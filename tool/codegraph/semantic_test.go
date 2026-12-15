@@ -3,6 +3,7 @@ package codegraph_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -104,8 +105,8 @@ func TestTheShippedPromptLoadsAsAReplacement(t *testing.T) {
 func TestCodegraphSemanticReranksByEmbedding(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
-		"a.go": "package app\n\n// rate limits the requests\nfunc RateLimit() {}\n",
-		"b.go": "package app\n\n// retries a failed upload\nfunc Retry() {}\n",
+		"a.go": "package app\n\nfunc RateLimit() { /* rate limits the requests */ }\n",
+		"b.go": "package app\n\nfunc Retry() { /* retries a failed upload */ }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -178,8 +179,8 @@ func TestCodegraphSemanticSkipsDotDirectories(t *testing.T) {
 	if err := os.Mkdir(hidden, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	source(t, dir, "visible.go", "package app\n// rate limits the requests\n")
-	source(t, hidden, "cached.go", "package app\n// rate limits the requests\n")
+	source(t, dir, "visible.go", "package app\nfunc RateLimits() { /* rate limits the requests */ }\n")
+	source(t, hidden, "cached.go", "package app\nfunc RateLimits() { /* rate limits the requests */ }\n")
 	env := core.PrepareEnv{WorkingDir: dir}
 	tool := codegraph.New().WithEmbedder(&fakeEmbedder{high: "rate limits"})
 	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"rate limits"}`), env)
@@ -195,9 +196,9 @@ func TestCodegraphSemanticSkipsDotDirectories(t *testing.T) {
 func TestCodegraphSemanticReadGates(t *testing.T) {
 	dir := t.TempDir()
 	outside := t.TempDir()
-	source(t, dir, "visible.go", "package app\n// needle visible\n")
-	source(t, dir, "secret.go", "package app\n// needle protectedsecret\n")
-	source(t, outside, "outside.go", "package app\n// needle outsidesecret\n")
+	source(t, dir, "visible.go", "package app\nfunc Visible() { /* needle visible */ }\n")
+	source(t, dir, "secret.go", "package app\nfunc Secret() { /* needle protectedsecret */ }\n")
+	source(t, outside, "outside.go", "package app\nfunc Outside() { /* needle outsidesecret */ }\n")
 	for name, target := range map[string]string{
 		"protected-link.go": filepath.Join(dir, "secret.go"),
 		"outside-link.go":   filepath.Join(outside, "outside.go"),
@@ -285,8 +286,8 @@ func TestCodegraphSemanticReadsTheLanguagesTheOtherVerbsRead(t *testing.T) {
 // one file: no sibling's text reaches the embedder.
 func TestCodegraphSemanticEmbedsOnlyTheFileNamed(t *testing.T) {
 	dir := t.TempDir()
-	source(t, dir, "named.go", "package app\n// needle named\n")
-	source(t, dir, "sibling.go", "package app\n// needle sibling\n")
+	source(t, dir, "named.go", "package app\nfunc Named() { /* needle named */ }\n")
+	source(t, dir, "sibling.go", "package app\nfunc Sibling() { /* needle sibling */ }\n")
 	env := core.PrepareEnv{WorkingDir: dir}
 	embedder := &fakeEmbedder{}
 	tool := codegraph.New().WithEmbedder(embedder)
@@ -308,7 +309,7 @@ func TestCodegraphSemanticEmbedsOnlyTheFileNamed(t *testing.T) {
 // stays out of the embedder.
 func TestCodegraphSemanticJudgesALinkByItsTarget(t *testing.T) {
 	dir := t.TempDir()
-	source(t, dir, "visible.go", "package app\n// needle visible\n")
+	source(t, dir, "visible.go", "package app\nfunc Visible() { /* needle visible */ }\n")
 	source(t, dir, "data.bin", "needle binarydata\n")
 	if err := os.Symlink(filepath.Join(dir, "data.bin"), filepath.Join(dir, "alias.go")); err != nil {
 		t.Fatal(err)
@@ -354,6 +355,78 @@ func TestCodegraphSemanticWithoutEmbedderRefuses(t *testing.T) {
 	got := query(t, env, `{"verb":"semantic","symbol":"anything"}`)
 	if !got.IsError || !strings.Contains(got.Text, "embed role") {
 		t.Fatalf("missing embedder must refuse with the reason: %q", got.Text)
+	}
+}
+
+func TestSemanticDeclarationsAndIdentifierParts(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\nfunc OneLine() {\n println(\"line one\")\n}\n")
+	source(t, dir, "b.cpp", "void one_line() {\n // line one\n}\n")
+	e := &fakeEmbedder{high: "OneLine"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"the one line"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "a.go:2-4 func OneLine") || !strings.Contains(r.Text, "b.cpp:1-3") || len(e.texts) != 3 {
+		t.Fatalf("rows %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+func TestSemanticPrefilterRanksBeforeCap(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	b.WriteString("package app\n")
+	for i := 0; i < 110; i++ {
+		fmt.Fprintf(&b, "func Weak%d() { println(\"alpha\") }\n", i)
+	}
+	source(t, dir, "a.go", b.String())
+	source(t, dir, "z.go", "package app\nfunc AlphaBeta() {}\n")
+	e := &fakeEmbedder{high: "AlphaBeta"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"alpha beta"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "z.go:2 func AlphaBeta") || len(e.texts) != 101 || len(strings.Split(r.Text, "\n")) > 21 {
+		t.Fatalf("rows %q, text count %d, error %v", r.Text, len(e.texts), err)
+	}
+}
+
+func TestSemanticMatchesBeyondEmbeddingBound(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "large.go", "package app\nfunc Large() {\n/* "+strings.Repeat("filler ", 1300)+" needle */\n}\n")
+	e := &fakeEmbedder{high: "filler"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "large.go:2-4 func Large") || len(e.texts) != 2 || len([]rune(e.texts[1])) > 8000 {
+		t.Fatalf("rows %q, texts %d, error %v", r.Text, len(e.texts), err)
+	}
+}
+
+func TestSemanticMarkdownSectionsAndStopwords(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "notes.md", "# Alpha\nalpha text\nalpha again\n\n# Beta\nbeta text\n")
+	source(t, dir, "other.md", "# Other\nthe text\n")
+	e := &fakeEmbedder{high: "alpha"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"the alpha"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "notes.md:1-4 chunk Alpha") || len(e.texts) != 2 || strings.Contains(r.Text, "Beta") {
+		t.Fatalf("rows %q, texts %q, error %v", r.Text, e.texts, err)
 	}
 }
 

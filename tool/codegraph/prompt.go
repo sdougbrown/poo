@@ -11,7 +11,7 @@ var sectionText string
 
 // semanticLine is the line a session with an embedder adds: the verb
 // exists only there.
-const semanticLine = "- `semantic` takes a natural-language query in `symbol` and returns scored chunk locations. It reranks a keyword prefilter, which limits recall."
+const semanticLine = "- `semantic` takes a natural-language query in `symbol` and returns scored declaration and Markdown section locations. It reranks a keyword prefilter, which limits recall."
 
 // section is the guidance the tool brings to the system prompt.
 //

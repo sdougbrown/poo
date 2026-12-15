@@ -75,7 +75,7 @@ func (t *Tool) Spec() core.ToolSpec {
 	symbolDescription := "The identifier to look up. Omit it only with defs and an explicit path: defs then lists the declarations of the file or directory the path names."
 	if t.embedder != nil {
 		verbs += `, "semantic"`
-		verbDescription += " semantic reranks keyword-prefiltered chunks by embedding similarity and returns their scores; recall is limited to the keyword prefilter."
+		verbDescription += " semantic reranks keyword-prefiltered declarations and Markdown sections by embedding similarity and returns their scores; recall is limited to the keyword prefilter."
 		symbolDescription += " For semantic, provide a natural-language query instead."
 	}
 	return core.ToolSpec{

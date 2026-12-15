@@ -4105,9 +4105,11 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 
 Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it — or list what one file declares. The tool parses on every call and holds no index, so an answer is as fresh as the tree, and a configured language server resolves the rows for the files it claims.
 
-- `verb` (string, required): `defs` lists declarations, `refs` lists uses, and `callers` lists uses in call position inside a function or method. With an embed role, `semantic` reranks keyword-prefiltered chunks by embedding similarity and returns scored chunk locations.
+- `verb` (string, required): `defs` lists declarations, `refs` lists uses, and `callers` lists uses in call position inside a function or method. With an embed role, `semantic` reranks keyword-prefiltered declarations and Markdown sections by embedding similarity.
 - `symbol` (string): The identifier to look up, or a natural-language query for `semantic`. Omit it only with `defs` and an explicit `path`.
 - `path` (string, optional): Restrict the search to one file or directory. The default is the working directory.
+
+Semantic search scores up to 100 candidates and returns at most 20 rows. It embeds at most 8,000 characters of each declaration or Markdown section. The prefilter ranks distinct query-word matches, weights name matches more heavily, and excludes short words and common stopwords. Recall is limited to that prefilter.
 
 A `defs` with a `path` and no `symbol` lists the declarations of the file or directory the path names. A file's listing resolves through the language server claiming its extension, falling back to the walk's own declaration list when none claims it; a file whose extension neither tier reads is refused, with [`read`](#read) or [`grep`](#grep) as the guidance. Rows carry the same provenance the other verbs' do. For example, `{"verb":"defs","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
 
