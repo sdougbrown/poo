@@ -286,6 +286,7 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		}
 		restored.Metadata.Roles.Chat = &model
 		opts.Model = model
+		opts.PromptVariant = model.PromptVariant
 		opts.ToolsMode = string(model.Tools.Mode)
 		if opts.ReasoningEffort != "" && model.CheckReasoning(opts.ReasoningEffort) != nil {
 			opts.ReasoningEffort = "off"

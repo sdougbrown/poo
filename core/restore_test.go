@@ -50,8 +50,12 @@ func restoreOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) c
 
 func TestRestoreSwitchDoesNotReusePreviousModelsPrompt(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.SystemPrompt = "fresh prompt"
-	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	opts.PromptVariant = "old"
+	opts.Prompt = []func(*prompt.Builder){func(b *prompt.Builder) {
+		b.Set("family", "default prompt")
+		b.SetVariant("family", "new", "fresh prompt")
+	}}
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", PromptVariant: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
 	records := []core.Record{header("test"),
 		&core.SystemPromptRecord{Text: "old model prompt"},
 		&core.ModelsChangedRecord{From: "fast", To: "new"},
