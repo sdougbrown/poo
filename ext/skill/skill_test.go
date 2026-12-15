@@ -153,9 +153,6 @@ func TestLoadShadowsANameTheEarlierDirectoryDefines(t *testing.T) {
 	}
 }
 
-// TestLoadKeepsADescriptionToOneLine covers the catalog's line: a
-// description written for a person browsing skills runs to paragraphs,
-// and the prompt carries the first sentence.
 func TestLoadKeepsADescriptionToOneLine(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "long", front("description: >-\n  Does the first thing. Then it does the second thing, which\n  would be a second line and a second paragraph.\n"))
@@ -168,8 +165,85 @@ func TestLoadKeepsADescriptionToOneLine(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("the set holds %d skills, want one", len(got))
 	}
-	if got[0].Description != "Does the first thing." {
-		t.Errorf("the description is %q, want the first sentence", got[0].Description)
+	if got[0].Description != "Does the first thing. Then it does the second thing, which would be a second line and a second paragraph." {
+		t.Errorf("the description is %q, want the whole collapsed description", got[0].Description)
+	}
+}
+
+func TestLoadPreservesLongDescriptionGuidance(t *testing.T) {
+	dir := t.TempDir()
+	description := "Summarizes work. " + strings.Repeat("Other context ", 90) + ". use only when reviewing. USE THIS WHEN auditing. Do NOT use for writing."
+	writeSkill(t, dir, "guidance", front("description: "+description+"\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := set.Skills()[0].Description
+	want := "Summarizes work. use only when reviewing. USE THIS WHEN auditing. Do NOT use for writing."
+	if got != want {
+		t.Errorf("description = %q, want %q", got, want)
+	}
+}
+
+func TestLoadPreservesDescriptionsAtRuneLimit(t *testing.T) {
+	dir := t.TempDir()
+	description := "Use when needed. " + strings.Repeat("界", 1007)
+	writeSkill(t, dir, "boundary", front("description: "+description+"\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Skills()[0].Description; got != description {
+		t.Errorf("description at rune limit was shortened: %q", got)
+	}
+}
+
+func TestLoadPrioritizesTriggersOverExclusions(t *testing.T) {
+	dir := t.TempDir()
+	trigger := "Use when " + strings.Repeat("review ", 140) + "needed."
+	description := "Summarizes work. Do not use for writing. " + trigger + " " + strings.Repeat("Extra ", 100)
+	writeSkill(t, dir, "priority", front("description: "+description+"\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := set.Skills()[0].Description
+	if !strings.Contains(got, trigger) || strings.Contains(got, "Do not use") || strings.Contains(got, "Extra") {
+		t.Errorf("description did not prioritize the trigger: %q", got)
+	}
+}
+
+// TestLoadKeepsASentenceWholeAcrossAnAbbreviation covers the overflow
+// split: a period inside a sentence, as in "e.g.", does not end it, so
+// the exclusion keeps what it excludes.
+func TestLoadKeepsASentenceWholeAcrossAnAbbreviation(t *testing.T) {
+	dir := t.TempDir()
+	exclusion := "Do not use for e.g. production deployments."
+	description := "Summarizes work. " + strings.Repeat("Extra words here. ", 80) + "Use when reviewing. " + exclusion
+	writeSkill(t, dir, "abbreviation", front("description: "+description+"\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Skills()[0].Description; !strings.HasSuffix(got, exclusion) {
+		t.Errorf("the exclusion was cut at the abbreviation: %q", got)
+	}
+}
+
+// TestLoadSplitsSentencesAtEveryStop covers the overflow split's other
+// stops: "!" and "?" end a sentence as "." does, and a lowercase word
+// after one continues it.
+func TestLoadSplitsSentencesAtEveryStop(t *testing.T) {
+	dir := t.TempDir()
+	description := "Summarizes work! " + strings.Repeat("Is this extra? ", 80) + "Use when asked what? or why. Do not use for writing! or editing."
+	writeSkill(t, dir, "stops", front("description: "+description+"\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Summarizes work! Use when asked what? or why. Do not use for writing! or editing."
+	if got := set.Skills()[0].Description; got != want {
+		t.Errorf("description = %q, want %q", got, want)
 	}
 }
 
@@ -191,7 +265,7 @@ func TestLoadIgnoresADirectoryThatIsNotThere(t *testing.T) {
 // marked.
 func TestLoadCutsALongSingleSentence(t *testing.T) {
 	dir := t.TempDir()
-	long := strings.Repeat("word ", 60) + "final"
+	long := strings.Repeat("word ", 250) + "final"
 	writeSkill(t, dir, "wide", front("description: "+long+"\n"))
 
 	set, err := skill.Load(dir)
@@ -206,8 +280,9 @@ func TestLoadCutsALongSingleSentence(t *testing.T) {
 	if !strings.HasSuffix(description, "\u2026") {
 		t.Errorf("the cut description does not end with an ellipsis: %q", description)
 	}
-	if runes := len([]rune(description)); runes > 201 {
-		t.Errorf("the description is %d runes, want 200 plus the ellipsis", runes)
+	// The last whole word within the budget ends at rune 1019.
+	if runes := len([]rune(description)); runes != 1020 {
+		t.Errorf("the description is %d runes, want 1020", runes)
 	}
 	// The cut lands on a word: no half word before the ellipsis.
 	trimmed := strings.TrimSuffix(description, "\u2026")
@@ -221,7 +296,7 @@ func TestLoadCutsALongSingleSentence(t *testing.T) {
 // boundary, so the catalog never carries half a rune.
 func TestLoadCutsNonLatinTextWhereItCanBeRead(t *testing.T) {
 	dir := t.TempDir()
-	writeSkill(t, dir, "wide", front("description: "+strings.Repeat("\u4e16", 210)+"\n"))
+	writeSkill(t, dir, "wide", front("description: "+strings.Repeat("\u4e16", 1050)+"\n"))
 
 	set, err := skill.Load(dir)
 	if err != nil {
@@ -234,8 +309,9 @@ func TestLoadCutsNonLatinTextWhereItCanBeRead(t *testing.T) {
 	if !utf8.ValidString(got[0].Description) {
 		t.Errorf("the description is not valid UTF-8: %q", got[0].Description)
 	}
-	if runes := len([]rune(got[0].Description)); runes > 201 {
-		t.Errorf("the description is %d runes, want 200 plus the ellipsis", runes)
+	// With no word to cut at, the cut fills the budget.
+	if runes := len([]rune(got[0].Description)); runes != 1024 {
+		t.Errorf("the description is %d runes, want 1024", runes)
 	}
 }
 
