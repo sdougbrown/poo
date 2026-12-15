@@ -146,7 +146,8 @@ func (e *UnansweredCallError) Is(target error) bool { return target == ErrUnansw
 
 // Restored is what a restore produced.
 type Restored struct {
-	// Metadata is the session's metadata, as the records hold it.
+	// Metadata describes the recorded session. After a model switch,
+	// Restore resolves the chat role from the current catalog.
 	Metadata SessionMetadata `json:"metadata"`
 	// Warnings are the differences the check found and allowed: a
 	// changed settings hash or a changed build, and a switched model
@@ -369,6 +370,12 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	if err != nil {
 		s.rollbackConstruction()
 		return nil, Restored{}, err
+	}
+	if switched {
+		if _, err := foreignBlocks(s.history, s.opts.Model.API); err != nil {
+			s.rollbackConstruction()
+			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: err.Error()}
+		}
 	}
 	// The continuation is the session's to carry out, not the restore's:
 	// the run it resumes starts when the caller asks for it.

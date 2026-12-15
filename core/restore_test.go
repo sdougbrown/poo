@@ -205,6 +205,29 @@ func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {
 	}
 }
 
+func TestRestoreSwitchChecksRequiredProviderBlocks(t *testing.T) {
+	for _, required := range []bool{true, false} {
+		opts := restoreOptions(t, scripted(nil), &recordingSink{})
+		opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
+		opts.Models["other"] = chatModel("other", 32768)
+		block := &core.ProviderBlock{API: core.APIAnthropicMessages, Type: "thinking_signature", Required: required, Data: json.RawMessage(`"signature"`)}
+		records := []core.Record{header("test"),
+			&core.MessageRecord{Role: core.RoleAssistant, Content: []core.ContentBlock{{Kind: core.ContentProvider, Provider: block}}},
+			&core.ModelsChangedRecord{From: "fast", To: "other"},
+		}
+		s, _, err := core.Restore(opts, records)
+		if s != nil {
+			s.Close()
+		}
+		if required && (s != nil || !errors.Is(err, core.ErrSessionIncompatible)) {
+			t.Fatalf("required block: got error %v, want session_incompatible and no session", err)
+		}
+		if !required && (s == nil || err != nil) {
+			t.Fatalf("optional block prevented restore: %v", err)
+		}
+	}
+}
+
 func TestRestoreSwitchRejectsNonChatModel(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "embed-only", Ops: []core.Op{core.OpEmbed}}
