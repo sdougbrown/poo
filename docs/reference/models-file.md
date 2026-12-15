@@ -66,7 +66,7 @@ endpoints:
 | Key | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `endpoint` | `string` | Yes for HTTP endpoints | Base URL of the endpoint (e.g. `http://localhost:4000/v1`); omit for a command-backed `claude-agent` endpoint. |
-| `command` | `string` | No | Executable a command-backed endpoint runs. `claude-agent` defaults to `claude`. |
+| `command` | `string` | No | Executable a command-backed endpoint runs. `claude-agent` defaults to `claude`; other endpoints reject it. |
 | `api` | `string` | No | Wire API spoken by the endpoint: `chat_completions` (default when omitted), `responses`, `anthropic_messages`, or `cli_agent`. Inherited by models under this endpoint. |
 | `api_key_env` | `string` | No | Environment variable holding the API key. Also matched against stored key providers in the auth file (see [Providers & Auth](/configuration/providers-and-auth)). |
 | `api_key` | `string` | **Refused** | **Always rejected.** See [Literal `api_key` Refusal](#literal-api-key-refusal). |

@@ -261,6 +261,103 @@ func TestCLIProbeDiscoversModelsThroughTheCatalog(t *testing.T) {
 	}
 }
 
+func TestCommandOnAnotherEndpointIsRejectedAtLoad(t *testing.T) {
+	body := "version: 1\n" +
+		"endpoints:\n" +
+		"  my-claude:\n" +
+		"    command: claude\n" +
+		"    skip_probe: true\n" +
+		"models:\n" +
+		"  opus:\n" +
+		"    endpoint: my-claude\n" +
+		"    model_id: opus\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: opus\n"
+	_, err := config.Parse([]byte(body), config.FormatYAML)
+	if err == nil {
+		t.Fatal("the settings loaded, want a refusal")
+	}
+	code, _ := config.CodeOf(err)
+	field, _ := config.FieldOf(err)
+	if code != config.CodeInvalid || field != "endpoints.my-claude.command" {
+		t.Errorf("error = %v (code %q field %q), want invalid endpoints.my-claude.command", err, code, field)
+	}
+}
+
+func TestCLIAgentDeclarationMustMatchTheProviderEndpoint(t *testing.T) {
+	cases := []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{
+			name:  "cli model on another endpoint",
+			body:  "version: 1\nendpoints:\n  other:\n    endpoint: http://localhost:4000/v1\nmodels:\n  opus:\n    endpoint: other\n    model_id: opus\n    api: cli_agent\n    context_limit: 200000\nroles:\n  chat: opus\n",
+			field: "models.opus.endpoint",
+		},
+		{
+			name:  "chat model on the claude-agent endpoint",
+			body:  "version: 1\nendpoints:\n  claude-agent:\n    skip_probe: true\nmodels:\n  opus:\n    endpoint: claude-agent\n    model_id: opus\n    context_limit: 200000\nroles:\n  chat: opus\n",
+			field: "models.opus.api",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Parse([]byte(tc.body), config.FormatYAML)
+			if err == nil {
+				t.Fatal("the settings loaded, want a refusal")
+			}
+			field, _ := config.FieldOf(err)
+			if field != tc.field {
+				t.Errorf("error = %v (field %q), want field %q", err, field, tc.field)
+			}
+		})
+	}
+}
+
+func TestModelsFileRejectsCLIDeclarationsOnAnotherEndpoint(t *testing.T) {
+	cases := []struct {
+		name       string
+		endpoint   string
+		wantSubstr string
+	}{
+		{
+			name:       "command on another endpoint",
+			endpoint:   "    command: claude\n",
+			wantSubstr: "command is only supported on the claude-agent endpoint",
+		},
+		{
+			name:       "cli_agent api on another endpoint",
+			endpoint:   "    api: cli_agent\n",
+			wantSubstr: "the cli_agent API is served by the claude-agent endpoint",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			modelsPath := filepath.Join(t.TempDir(), "models.yaml")
+			modelsFile := "endpoints:\n" +
+				"  my-claude:\n" +
+				tc.endpoint +
+				"    skip_probe: true\n" +
+				"    models:\n" +
+				"      opus:\n" +
+				"        model_id: opus\n" +
+				"        context_limit: 200000\n"
+			if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+				t.Fatalf("writing the models file: %v", err)
+			}
+			_, err := config.Parse([]byte("version: 1\nmodels_file: "+modelsPath+"\nroles:\n  chat: my-claude/opus\n"), config.FormatYAML)
+			if err == nil {
+				t.Fatal("the settings loaded, want a refusal")
+			}
+			if !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Errorf("error = %v, want %q", err, tc.wantSubstr)
+			}
+		})
+	}
+}
+
 func TestSettingsOverlayPreservesModelsFileCommand(t *testing.T) {
 	dir := t.TempDir()
 	modelsPath := filepath.Join(dir, "models.yaml")

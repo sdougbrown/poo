@@ -115,6 +115,16 @@ func usageOf(items []core.StreamItem) *core.UsageReport {
 	return nil
 }
 
+func usageCountOf(items []core.StreamItem) int {
+	count := 0
+	for _, item := range items {
+		if item.Kind == "usage" {
+			count++
+		}
+	}
+	return count
+}
+
 func callsOf(items []core.StreamItem) []core.ToolCallDelta {
 	var out []core.ToolCallDelta
 	for _, item := range items {
@@ -188,6 +198,9 @@ func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
 	usage := usageOf(items)
 	if usage == nil {
 		t.Fatal("no usage item")
+	}
+	if count := usageCountOf(items); count != 1 {
+		t.Errorf("usage items = %d, want 1", count)
 	}
 	if usage.InputTokens != 192 || usage.OutputTokens != 25 {
 		t.Errorf("usage = %+v, want input 192 output 25", usage)
@@ -756,6 +769,42 @@ func TestForkIsRefused(t *testing.T) {
 	var perr *core.ProviderError
 	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindInvalidRequest {
 		t.Errorf("Fork error = %v, want invalid_request", err)
+	}
+}
+
+func TestProbeFailsWhenItsBudgetExpires(t *testing.T) {
+	fake := buildFake(t)
+	state := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := claudeagent.Probe(ctx, claudeagent.Options{
+			Executable: fake,
+			Env:        []string{"PATH=" + os.Getenv("PATH"), "FAKE_CLAUDE_STATE=" + state, "FAKE_CLAUDE_PROBE_DELAY=10s"},
+		})
+		done <- err
+	}()
+	marker := filepath.Join(state, "probing")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("the probe never reached the context-limit request")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Probe returned a partial discovery after its context expired")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Probe did not return after its context expired")
 	}
 }
 

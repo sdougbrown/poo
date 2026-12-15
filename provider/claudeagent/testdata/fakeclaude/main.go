@@ -206,12 +206,6 @@ func main() {
 					"delta": map[string]any{"type": "input_json_delta", "partial_json": string(raw)},
 				}})
 			}
-			if os.Getenv("FAKE_CLAUDE_NO_ASSISTANT_FALLBACK") != "1" {
-				emit(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{
-					"id": msgID, "model": model, "role": "assistant",
-					"content": []contentBlock{block}, "usage": usage,
-				}})
-			}
 			emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_stop", "index": i}})
 		}
 		emit(map[string]any{"type": "stream_event", "event": map[string]any{
@@ -220,6 +214,12 @@ func main() {
 			"usage": usage,
 		}})
 		emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_stop"}})
+		if os.Getenv("FAKE_CLAUDE_NO_ASSISTANT_FALLBACK") != "1" {
+			emit(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{
+				"id": msgID, "model": model, "role": "assistant",
+				"content": blocks, "usage": usage,
+			}})
+		}
 	}
 	emitResult := func(text string, isError bool) {
 		subtype := "success"
@@ -321,31 +321,15 @@ func main() {
 				"input_tokens": 2, "output_tokens": 10,
 				"cache_read_input_tokens": 90, "cache_creation_input_tokens": 100,
 			}
-			emit(map[string]any{"type": "stream_event", "event": map[string]any{
-				"type":    "message_start",
-				"message": map[string]any{"id": "msg-tools", "model": "fake-model", "usage": usage},
-			}})
-			for i, call := range calls {
-				block := contentBlock{Type: "tool_use", ID: call.ID, Name: call.Name, Input: call.Arguments}
-				emit(map[string]any{"type": "stream_event", "event": map[string]any{
-					"type": "content_block_start", "index": i,
-					"content_block": map[string]any{"type": "tool_use", "id": block.ID, "name": block.Name, "input": map[string]any{}},
-				}})
-				raw, _ := json.Marshal(block.Input)
-				emit(map[string]any{"type": "stream_event", "event": map[string]any{
-					"type": "content_block_delta", "index": i,
-					"delta": map[string]any{"type": "input_json_delta", "partial_json": string(raw)},
-				}})
-				emit(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{
-					"id": "msg-tools", "model": "fake-model", "role": "assistant",
-					"content": []contentBlock{block}, "usage": usage,
-				}})
-				emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_stop", "index": i}})
+			blocks := make([]contentBlock, 0, len(calls))
+			for _, call := range calls {
+				args := call.Arguments
+				if len(args) == 0 {
+					args = json.RawMessage(`{}`)
+				}
+				blocks = append(blocks, contentBlock{Type: "tool_use", ID: call.ID, Name: call.Name, Input: args})
 			}
-			emit(map[string]any{"type": "stream_event", "event": map[string]any{
-				"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use"}, "usage": usage,
-			}})
-			emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_stop"}})
+			emitMessage("msg-tools", "fake-model", blocks, "tool_use", usage)
 			callbacks := append([]toolCallSpec(nil), calls...)
 			if os.Getenv("FAKE_CLAUDE_REVERSE_CALLBACKS") == "1" {
 				for i, j := 0, len(callbacks)-1; i < j; i, j = i+1, j-1 {
@@ -446,6 +430,14 @@ func main() {
 				}
 				respond(env.RequestID, map[string]any{"model": modelName})
 			case "get_context_usage":
+				if st.stateDir != "" {
+					_ = os.WriteFile(filepath.Join(st.stateDir, "probing"), []byte("1"), 0o644)
+				}
+				if raw := os.Getenv("FAKE_CLAUDE_PROBE_DELAY"); raw != "" {
+					if d, err := time.ParseDuration(raw); err == nil {
+						time.Sleep(d)
+					}
+				}
 				limit := 1000000
 				if v := os.Getenv("FAKE_CLAUDE_CONTEXT"); v != "" {
 					fmt.Sscanf(v, "%d", &limit)

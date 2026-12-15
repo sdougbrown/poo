@@ -122,6 +122,9 @@ func (s *Settings) checkValues() error {
 	if err := s.checkRoles(); err != nil {
 		return err
 	}
+	if err := s.checkCLIEndpoints(); err != nil {
+		return err
+	}
 	for _, name := range slices.Sorted(maps.Keys(s.Models)) {
 		model := s.Models[name]
 		if err := model.Retry.Validate(); err != nil {
@@ -184,6 +187,28 @@ func (s *Settings) checkRoles() error {
 			Code:    CodeInvalid,
 			Field:   "roles." + name,
 			Message: "the settings do not have this role",
+		}
+	}
+	return nil
+}
+
+// checkCLIEndpoints checks that command-backed and cli_agent declarations name
+// the one endpoint that serves them.
+func (s *Settings) checkCLIEndpoints() error {
+	for _, name := range slices.Sorted(maps.Keys(s.Endpoints)) {
+		if problem := commandEndpointProblem(name, s.Endpoints[name].Command); problem != "" {
+			return &Error{Code: CodeInvalid, Field: "endpoints." + name + ".command", Message: problem}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Models)) {
+		model := s.Models[name]
+		api := core.API(model.API)
+		if problem := cliEndpointProblem(model.Endpoint, api); problem != "" {
+			field := "models." + name + ".api"
+			if api == core.APICLIAgent {
+				field = "models." + name + ".endpoint"
+			}
+			return &Error{Code: CodeInvalid, Field: field, Message: problem}
 		}
 	}
 	return nil

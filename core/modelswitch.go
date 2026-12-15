@@ -144,19 +144,20 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 		return modelSwitchCommit{}, err
 	}
 
-	// The switch itself: the transport, the model's identity, the
-	// window and the output limit.
-	var replaced ChatTransport
-	if transport != nil && !sameTransport(transport, s.opts.Transport) {
-		replaced = s.opts.Transport
-		s.opts.Transport = transport
-	}
 	// The model keeps the identifier the endpoint calls it by, and the
 	// name is the fallback. The wire API stays the one the session
 	// speaks, so the model info and the session agree.
 	info.ModelID = modelID
 	info.API = api
 	info.ContextLimit = limit
+	// The switch itself: a fresh transport for the same model leaves the
+	// live transport in place, so a no-op reconfigure keeps its process.
+	var replaced ChatTransport
+	if transport != nil && !sameTransport(transport, s.opts.Transport) &&
+		!(s.opts.Transport != nil && sameModel(s.opts.Model, info)) {
+		replaced = s.opts.Transport
+		s.opts.Transport = transport
+	}
 	// A native compaction's guard compares the input the last compaction left
 	// against the window that measured it. A change to the window or to the
 	// endpoint's input cap therefore starts the guard over.
@@ -184,6 +185,14 @@ func sameTransport(a, b ChatTransport) bool {
 		return false
 	}
 	return a == b
+}
+
+func sameModel(a, b ModelInfo) bool {
+	return a.Name == b.Name &&
+		a.Provider == b.Provider &&
+		a.Endpoint == b.Endpoint &&
+		a.ModelID == b.ModelID &&
+		a.API == b.API
 }
 
 // modelSwitchCommit carries the post-lock record and event payload for a

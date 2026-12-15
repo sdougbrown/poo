@@ -870,10 +870,11 @@ type streamDelta struct {
 }
 
 type assistantMessage struct {
-	ID      string           `json:"id"`
-	Model   string           `json:"model"`
-	Content []assistantBlock `json:"content"`
-	Usage   *wireUsage       `json:"usage"`
+	ID         string           `json:"id"`
+	Model      string           `json:"model"`
+	Content    []assistantBlock `json:"content"`
+	Usage      *wireUsage       `json:"usage"`
+	StopReason string           `json:"stop_reason"`
 }
 
 type assistantBlock struct {
@@ -967,10 +968,20 @@ func (s *stream) handleAssistant(env *wireEnvelope) {
 	if msg.Model == "<synthetic>" {
 		return
 	}
-	if !s.streamActive || (s.msgID != "" && msg.ID != "" && msg.ID != s.msgID) {
+	if s.msgID == "" {
 		s.startMessage(msg.ID)
+	} else if msg.ID != "" && msg.ID != s.msgID {
+		if s.streamActive {
+			s.startMessage(msg.ID)
+		} else {
+			s.msgID = msg.ID
+		}
+	}
+	if s.stopReason == "" && msg.StopReason != "" {
+		s.stopReason = msg.StopReason
 	}
 	s.mergeUsage(msg.Usage)
+	sawToolUse := false
 	for _, block := range msg.Content {
 		switch block.Type {
 		case "text":
@@ -1011,7 +1022,11 @@ func (s *stream) handleAssistant(env *wireEnvelope) {
 				name:      s.exposedName(block.Name),
 				arguments: append(json.RawMessage(nil), args...),
 			}
+			sawToolUse = true
 		}
+	}
+	if sawToolUse && !s.streamActive && (s.stopReason == "" || s.stopReason == "tool_use") {
+		s.finishToolCalls()
 	}
 }
 
@@ -1119,6 +1134,24 @@ func (s *stream) sendToolCalls() ([]string, bool) {
 	return ids, true
 }
 
+func (s *stream) finishToolCalls() {
+	if s.terminal {
+		return
+	}
+	ids, ok := s.sendToolCalls()
+	if !ok {
+		return
+	}
+	if !s.send(core.StreamItem{Kind: "finish", FinishReason: core.FinishToolCalls}) {
+		return
+	}
+	if len(ids) > 0 {
+		s.session.completeTools(s, ids)
+	} else {
+		s.session.completeStream(s)
+	}
+}
+
 func (s *stream) handleMessageStop() {
 	s.streamActive = false
 	s.emitUsage()
@@ -1126,18 +1159,10 @@ func (s *stream) handleMessageStop() {
 		return
 	}
 	if s.stopReason == "tool_use" || (s.stopReason == "" && len(s.toolUses) > 0) {
-		ids, ok := s.sendToolCalls()
-		if !ok {
+		if len(s.toolUses) == 0 {
 			return
 		}
-		if !s.send(core.StreamItem{Kind: "finish", FinishReason: core.FinishToolCalls}) {
-			return
-		}
-		if len(ids) > 0 {
-			s.session.completeTools(s, ids)
-		} else {
-			s.session.completeStream(s)
-		}
+		s.finishToolCalls()
 	}
 }
 
@@ -1156,18 +1181,7 @@ func (s *stream) handleResult(env *wireEnvelope) {
 		finish = finishReason(s.stopReason)
 	}
 	if finish == core.FinishToolCalls {
-		ids, ok := s.sendToolCalls()
-		if !ok {
-			return
-		}
-		if !s.send(core.StreamItem{Kind: "finish", FinishReason: core.FinishToolCalls}) {
-			return
-		}
-		if len(ids) > 0 {
-			s.session.completeTools(s, ids)
-		} else {
-			s.session.completeStream(s)
-		}
+		s.finishToolCalls()
 		return
 	}
 	if !s.send(core.StreamItem{Kind: "finish", FinishReason: finish}) {

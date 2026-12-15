@@ -95,7 +95,7 @@ Map of `<name>` to endpoint configuration object. Credentials resolve from `api_
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `endpoints.<name>.endpoint` | `string` | Required for HTTP endpoints | Base URL for the endpoint (legacy alias: `base_url`). Omit for a command-backed endpoint such as `claude-agent`. |
-| `endpoints.<name>.command` | `string` | Empty (`claude` for `claude-agent`) | Executable a command-backed endpoint runs. `POO_CLAUDE_PATH` overrides it. |
+| `endpoints.<name>.command` | `string` | Empty (`claude` for `claude-agent`) | Executable a command-backed endpoint runs. Only the `claude-agent` endpoint accepts it. `POO_CLAUDE_PATH` overrides it. |
 | `endpoints.<name>.api_key_env` | `string` | Empty | Environment variable name holding the API key. Automatically scrubbed from child tool environments. |
 | `endpoints.<name>.api_key` | `string` | Empty | Literal API key stored in settings (fallback when `api_key_env` is unset or empty). |
 | `endpoints.<name>.session_header` | `string` | Empty | HTTP header name that carries the session ID for gateway routing. |

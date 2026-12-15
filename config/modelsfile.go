@@ -596,7 +596,14 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		endpoint := f.Endpoints[name]
-		if endpoint.Endpoint == "" && endpoint.Command == "" && core.API(endpoint.API) != core.APICLIAgent {
+		api := core.API(endpoint.API)
+		if problem := commandEndpointProblem(name, endpoint.Command); problem != "" {
+			return catalog.FileSettings{}, fmt.Errorf("the endpoint %s: %s", name, problem)
+		}
+		if problem := cliEndpointProblem(name, api); problem != "" {
+			return catalog.FileSettings{}, fmt.Errorf("the endpoint %s: %s", name, problem)
+		}
+		if endpoint.Endpoint == "" && endpoint.Command == "" && api != core.APICLIAgent {
 			return catalog.FileSettings{}, fmt.Errorf("the endpoint %s declares no endpoint", name)
 		}
 		if endpoint.APIKey != nil {

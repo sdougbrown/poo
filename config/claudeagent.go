@@ -13,6 +13,26 @@ import (
 // EnvClaudePath overrides the claude-agent CLI executable.
 const EnvClaudePath = "POO_CLAUDE_PATH"
 
+func commandEndpointProblem(name, command string) string {
+	if command == "" || name == claudeagent.Provider {
+		return ""
+	}
+	return fmt.Sprintf("command is only supported on the %s endpoint; endpoint %s is HTTP-backed", claudeagent.Provider, name)
+}
+
+func cliEndpointProblem(endpoint string, api core.API) string {
+	isCLI := api == core.APICLIAgent
+	isProvider := endpoint == claudeagent.Provider
+	switch {
+	case isCLI && !isProvider:
+		return fmt.Sprintf("the %s API is served by the %s endpoint; endpoint %s is not that endpoint",
+			core.APICLIAgent, claudeagent.Provider, endpoint)
+	case !isCLI && isProvider:
+		return fmt.Sprintf("the %s endpoint serves only the %s API", claudeagent.Provider, core.APICLIAgent)
+	}
+	return ""
+}
+
 func claudeExecutable(command string) string {
 	if env := os.Getenv(EnvClaudePath); env != "" {
 		return env

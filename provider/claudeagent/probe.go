@@ -24,12 +24,13 @@ type Model struct {
 	SupportsThinkingOff bool
 }
 
-const probeTimeout = 45 * time.Second
+const (
+	probeModelTimeout = 5 * time.Second
+	probeMargin       = 10 * time.Second
+)
 
 // Probe asks the CLI which models it serves and their context windows.
 func Probe(ctx context.Context, opts Options) (Discovery, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
 	p, err := startProcess(ctx, processConfig{
 		executable:   opts.Executable,
 		dir:          opts.Dir,
@@ -56,6 +57,8 @@ func Probe(ctx context.Context, opts Options) (Discovery, error) {
 	if err := json.Unmarshal(p.initRaw, &init); err != nil {
 		return Discovery{}, fmt.Errorf("claudeagent: decode initialize: %w", err)
 	}
+	probeCtx, cancel := context.WithTimeout(ctx, probeMargin+time.Duration(len(init.Models))*probeModelTimeout)
+	defer cancel()
 	out := Discovery{Version: init.Version}
 	seen := map[string]bool{}
 	for i, entry := range init.Models {
@@ -71,18 +74,17 @@ func Probe(ctx context.Context, opts Options) (Discovery, error) {
 			EffortLevels:        append([]string(nil), entry.SupportedEffortLevels...),
 			SupportsThinkingOff: entry.SupportsThinkingOff,
 		}
-		if ctx.Err() != nil {
-			out.Models = append(out.Models, model)
-			break
+		model.ContextLimit = probeContextLimit(probeCtx, p, entry.Value, i)
+		if err := probeCtx.Err(); err != nil {
+			return Discovery{}, fmt.Errorf("claudeagent: probe the models: %w", err)
 		}
-		model.ContextLimit = probeContextLimit(ctx, p, entry.Value, i)
 		out.Models = append(out.Models, model)
 	}
 	return out, nil
 }
 
 func probeContextLimit(ctx context.Context, p *process, id string, index int) int {
-	reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, probeModelTimeout)
 	defer cancel()
 	if _, err := p.controlRequest(reqCtx, fmt.Sprintf("set-model-%d", index), map[string]any{
 		"subtype": "set_model",
