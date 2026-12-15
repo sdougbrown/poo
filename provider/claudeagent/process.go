@@ -213,6 +213,8 @@ func buildEnv(base []string) []string {
 	env["DISABLE_AUTO_COMPACT"] = "1"
 	env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
 	env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+	env["ENABLE_TOOL_SEARCH"] = "false"
+	env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
 	out := make([]string, 0, len(env))
 	for k, v := range env {
 		out = append(out, k+"="+v)

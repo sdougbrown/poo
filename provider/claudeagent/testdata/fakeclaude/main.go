@@ -580,9 +580,11 @@ func sendErrorResult(mode string, send func(any)) {
 func recordLaunch(dir, version string) {
 	raw, _ := json.Marshal(map[string]any{
 		"pid": os.Getpid(), "args": os.Args[1:], "version": version,
-		"entrypoint":          os.Getenv("CLAUDE_CODE_ENTRYPOINT"),
-		"no_prefix":           os.Getenv("CLAUDE_AGENT_SDK_MCP_NO_PREFIX"),
-		"disable_autocompact": os.Getenv("DISABLE_AUTO_COMPACT"),
+		"entrypoint":                   os.Getenv("CLAUDE_CODE_ENTRYPOINT"),
+		"no_prefix":                    os.Getenv("CLAUDE_AGENT_SDK_MCP_NO_PREFIX"),
+		"disable_autocompact":          os.Getenv("DISABLE_AUTO_COMPACT"),
+		"enable_tool_search":           os.Getenv("ENABLE_TOOL_SEARCH"),
+		"disable_nonessential_traffic": os.Getenv("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
 	})
 	path := filepath.Join(dir, "launches.jsonl")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
