@@ -245,7 +245,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	// neither the Go parser's own nor in the declaration tables — a
 	// file whose shape no walk tier reads, whatever the locator. Only
 	// a server claiming the extension can answer it.
-	ext := strings.ToLower(filepath.Ext(p.file))
+	ext := sourceExt(p.file)
 	untabled := p.symbol == "" && p.file != "" && ext != ".go" && outline.DeclarationQueries[ext] == ""
 	if t.locator != nil && (p.symbol != "" || (p.verb == "defs" && p.file != "")) {
 		// The base is the search's own: a single-file search resolves
@@ -442,6 +442,16 @@ func readGates(env core.PrepareEnv, protected []string, path string) (resolved s
 	return path, true, guarded, gerr
 }
 
+// sourceExt returns a path's extension as the declaration tables spell
+// it: lowercased, except ".C", which names C++ where ".c" names C.
+func sourceExt(path string) string {
+	ext := filepath.Ext(path)
+	if ext == ".C" {
+		return ext
+	}
+	return strings.ToLower(ext)
+}
+
 func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
@@ -465,10 +475,7 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 		if guarded {
 			return nil, true, true, nil
 		}
-		ext := filepath.Ext(path)
-		if ext != ".C" {
-			ext = strings.ToLower(ext)
-		}
+		ext := sourceExt(path)
 		if ext != ".go" && outline.DeclarationQueries[ext] == "" {
 			return nil, false, false, nil
 		}

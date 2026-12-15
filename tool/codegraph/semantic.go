@@ -32,7 +32,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if client == nil {
 		return failure(fmt.Errorf("semantic needs an embed role in settings (roles: {embed: <model>}); this session names none"))
 	}
-	cands, skipped, err := collectCandidates(p, env, p.symbol)
+	cands, skipped, err := collectCandidates(ctx, p, env, p.symbol)
 	if err != nil {
 		return failure(err)
 	}
@@ -79,7 +79,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 // collectCandidates walks the root and lifts the texts the prefilter keeps:
 // lines whose source mentions the query's words, capped at
 // semanticMaxCandidates.
-func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanticText, int, error) {
+func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, query string) ([]semanticText, int, error) {
 	words := strings.Fields(strings.ToLower(query))
 	if len(words) == 0 {
 		return nil, 0, nil
@@ -91,6 +91,9 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 	seen := map[string]bool{}
 	// A call that named one file walks that file alone.
 	err := filepath.WalkDir(p.canonicalPath(), func(path string, d os.DirEntry, err error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err != nil {
 			return nil
 		}
@@ -115,10 +118,7 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 		seen[resolved] = true
 		// The extension is the resolved target's: a link's name does not
 		// make its target a source file.
-		ext := filepath.Ext(resolved)
-		if ext != ".C" {
-			ext = strings.ToLower(ext)
-		}
+		ext := sourceExt(resolved)
 		if ext != ".go" && ext != ".md" && outline.DeclarationQueries[ext] == "" {
 			return nil
 		}
@@ -155,5 +155,9 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 		}
 		return nil
 	})
+	// A call cancelled during the last file sends nothing to the embedder.
+	if err == nil {
+		err = ctx.Err()
+	}
 	return out, skipped, err
 }
