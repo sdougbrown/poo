@@ -92,7 +92,17 @@ func TestRestoreSwitchKeepsReasoningReset(t *testing.T) {
 	}
 }
 
-func TestRestoreSwitchKeepsPreviousWindowWhenUnknown(t *testing.T) {
+func TestRestoreSwitchRejectsUnknownModel(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "missing"}}
+	_, _, err := core.Restore(opts, records)
+	var incompatible *core.IncompatibleError
+	if !errors.As(err, &incompatible) || incompatible.Code != core.CodeUnknownModel {
+		t.Fatalf("missing model: got %v, want unknown_model", err)
+	}
+}
+
+func TestRestoreSwitchInheritsWindowWhenTargetHasNoLimit(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opts.Models["large"] = core.ModelInfo{Name: "large", ModelID: "large", ContextLimit: 65536, Ops: []core.Op{core.OpChat}}
 	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
