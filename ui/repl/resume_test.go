@@ -478,7 +478,7 @@ func TestTheExitHintNamesTheSessionAndResumeCommand(t *testing.T) {
 		t.Fatalf("the repl exited %d, want 0", code)
 	}
 	drawn := ansi.Strip(out.String())
-	want := sessionhint.Resume("poo repl", "s9", "fix tests", dir, nil)  // the fake server carries no store flags
+	want := sessionhint.Resume("poo repl", "s9", "fix tests", dir, nil) // the fake server carries no store flags
 	if !strings.Contains(drawn, want) {
 		t.Errorf("the exit output does not hold %q:\n%s", want, drawn)
 	}
