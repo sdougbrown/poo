@@ -68,6 +68,10 @@ func addFinishTool(runtime *config.Runtime) error {
 // primary tool, and the file tools are the conveniences around it.
 const defaultProfile = code.Name
 
+// DefaultProfile returns the profile a session runs under when neither
+// the command line nor the settings name one.
+func DefaultProfile() string { return defaultProfile }
+
 // linkedProfiles returns the profiles the command links.
 //
 // The command offers the three profiles the plan names, and no others:
@@ -79,6 +83,10 @@ func linkedProfiles() []profile.Profile {
 	searching.Tools = append(searching.Tools, codegraph.Name)
 	return []profile.Profile{base.Profile(), coding, searching}
 }
+
+// LinkedProfiles returns the profiles this composition links, for a
+// caller that resolves a profile name without building a session.
+func LinkedProfiles() []profile.Profile { return linkedProfiles() }
 
 // linkedTools returns the tools the command links.
 //

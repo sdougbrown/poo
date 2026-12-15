@@ -212,6 +212,9 @@ func (s *fakeServer) line(line []byte) {
 		s.closed = false
 		chat := s.chat
 		s.publishLocked(func(state *protocol.LiveState) {
+			state.Session.ID = "s1"
+			state.Session.Name = s.sessionName
+			state.Session.WorkingDir = "/sessions/workdir"
 			state.Model.Chat = chat
 			state.Model.Reasoning = s.level
 			state.Model.ContextLimit = s.windowOf(chat)
@@ -246,6 +249,9 @@ func (s *fakeServer) line(line []byte) {
 		s.mu.Lock()
 		s.closed = false
 		s.publishLocked(func(state *protocol.LiveState) {
+			state.Session.ID = params.SessionID
+			state.Session.Name = s.sessionName
+			state.Session.WorkingDir = "/sessions/workdir"
 			state.Model.Chat = s.chat
 			state.Model.Reasoning = s.level
 			state.Model.ContextLimit = s.windowOf(s.chat)

@@ -11,6 +11,7 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/server/standard"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/ui/repl"
 )
@@ -225,11 +226,14 @@ func interactiveProfileKey(settings *config.Settings, d door) string {
 // spells it for the child, so a session the default listing filters on
 // is a session the door would have opened.
 func doorProfileName(settings *config.Settings, d door) string {
+	// The standard composition is the one this binary links, so its
+	// profile names are the ones a build would resolve.
+	standardProfiles := standard.LinkedProfiles()
 	opts := config.BuildOptions{
 		Settings:       settings,
 		Overrides:      config.Overrides{Profile: interactiveProfileKey(settings, d)},
-		DefaultProfile: defaultProfile,
-		Profiles:       linkedProfiles(),
+		DefaultProfile: standard.DefaultProfile(),
+		Profiles:       standardProfiles,
 	}
 	name, err := config.ResolveProfileName(opts)
 	if err != nil {
