@@ -778,3 +778,30 @@ func TestASwitchWarnsWhenTheFamilyGuidanceCannotFollow(t *testing.T) {
 		t.Errorf("the switch's warnings under POO_DEBUG are %v, want the variantless note", outcome.Warnings)
 	}
 }
+
+type sliceTransport struct {
+	turns []string
+}
+
+func (sliceTransport) Stream(context.Context, core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	return nil, core.Rendered{}, errors.New("not called")
+}
+
+func (sliceTransport) Fork(context.Context, core.Rendered, []core.Message, int, core.ForkOptions) (core.StreamReader, error) {
+	return nil, errors.New("not called")
+}
+
+func TestSwitchingANonComparableTransportDoesNotPanic(t *testing.T) {
+	s := newTestSession(t, core.Options{
+		Transport:    sliceTransport{turns: []string{"old"}},
+		Tools:        map[string]core.Tool{"echo": &echoTool{}},
+		ToolOrder:    []string{"echo"},
+		SessionID:    "s1",
+		Model:        chatModel("old", 100000),
+		SystemPrompt: "the system prompt",
+		WorkingDir:   t.TempDir(),
+	})
+	if _, err := s.SetModel(chatModel("next", 100000), sliceTransport{turns: []string{"next"}}); err != nil {
+		t.Fatalf("switching models: %v", err)
+	}
+}

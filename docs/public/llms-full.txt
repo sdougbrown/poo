@@ -768,7 +768,7 @@ poo resolves every model through a single catalog that merges built-in family ru
 
 Configuration splits model setup into three blocks in `settings.yaml` (see [Settings Reference](/reference/settings)):
 
-- **`endpoints`** — where a server lives and how to reach it (`endpoint` base URL, `api_key_env` or `api_key`, optional `session_header`, `skip_probe`, `instructions_per_question`).
+- **`endpoints`** — where a server lives and how to reach it (`endpoint` base URL, optional `command` for a `cli_agent` CLI, `api_key_env` or `api_key`, optional `session_header`, `skip_probe`, `instructions_per_question`).
 - **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`).
 - **`roles`** — assigns a catalog model name to each job a session performs.
 
@@ -849,9 +849,11 @@ Each model in the catalog is assembled from four layers merged in order. Later l
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
+Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`).
+
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 
-`tools.mode` also defaults, and the role decides it. A model that serves `chat` gets `auto`: the tools go in the request, and a model that answers them as text is still read. A model that serves no chat operation — a decision model — gets `none`, because the text parser reading its answer for a call it cannot make is the only thing a mode would change there. The Messages and Responses wires make native calls and nothing else, so their models get `native`.
+`tools.mode` also defaults, and the role decides it. A model that serves `chat` gets `auto`: the tools go in the request, and a model that answers them as text is still read. A model that serves no chat operation — a decision model — gets `none`, because the text parser reading its answer for a call it cannot make is the only thing a mode would change there. The Messages, Responses, and CLI Agent wires make native calls and nothing else, so their models get `native`.
 
 Only a model that names `none` sends no tools. An empty mode is never a mode of its own: the Chat Completions wire reads anything that is not `native` or `auto` as "send nothing", so a model given tool instructions in the prompt with no tools on the wire writes the call into its answer instead.
 
@@ -867,7 +869,7 @@ poo distinguishes three token limits on a model:
 | `input_limit` | Largest prompt the endpoint accepts (when smaller than `context_limit`) | Caps the prompt budget used by compaction and model-switch checks (`min(context_limit, input_limit)`), while leaving `max_tokens` sized from `context_limit` |
 | `max_output` | Maximum tokens the model writes in one response | Sets the request's `max_tokens` ceiling |
 
-poo always computes and sends `max_tokens` rather than relying on an endpoint's hidden default. When `max_output` is unset or `0`, poo derives a default ceiling from `context_limit`:
+poo always computes and sends `max_tokens` rather than relying on an endpoint's hidden default. A `cli_agent` model is the exception: poo sends it no `max_tokens`, and the CLI and model's own output limit governs. When `max_output` is unset or `0`, poo derives a default ceiling from `context_limit`:
 
 | `context_limit` | Default `max_output` |
 | :--- | :--- |
@@ -1009,6 +1011,7 @@ The table below shows what poo sends for each combination of `reasoning.chat` (o
 Notes on transport behavior:
 - **Anthropic Messages (`api: anthropic_messages`)**: when `param` starts with `output_config.`, the transport automatically sets `thinking.type: "adaptive"`. When `param` starts with `thinking.`, it automatically sets `thinking.type: "enabled"`.
 - **Codex / Responses (`api: responses`)**: only accepts `mode: effort` with `param: reasoning_effort`. Toggle or budget controls on a Responses model return a configuration error.
+- **Claude Agent (`api: cli_agent`)**: accepts `mode: effort` with `low`, `medium`, `high`, `xhigh`, or `max`, and passes the active level to the CLI as `--effort`. `default` and `off` omit the flag; toggle, budget, and sampling fields are not sent.
 
 ## `reasoning_levels` and Off-Word Handling
 
@@ -1165,7 +1168,7 @@ When `tools_mode` is `text` or `auto`, the OpenAI Chat Completions text parser s
 
 # Providers & Auth
 
-`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages.
+`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available. Custom endpoints can speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages. They can also drive a local agent CLI through `cli_agent`.
 
 ## Credential Files & Resolution
 
@@ -1486,6 +1489,39 @@ The `zai` and `zai-anthropic` endpoints are probed: the plan key reads the model
 
 A literal `api_key` in settings resolves per endpoint name, so write it under each `zai` endpoint you use. `poo login zai` and `ZAI_API_KEY` need neither.
 
+### Claude Agent (`claude-agent`)
+
+`claude-agent` delegates model calls to the installed Claude Code CLI. It uses the login the CLI already holds: a Claude subscription, an API key, or a cloud provider configured for `claude`. poo stores no credential for it. The CLI is reached through the `cli_agent` wire API. poo remains the harness: tools run through poo's policy and executor, and poo's store owns the history and compaction.
+
+```yaml
+endpoints:
+  claude-agent:
+    command: claude
+
+models:
+  opus:
+    endpoint: claude-agent
+    model_id: opus
+    api: cli_agent
+    context_limit: 1000000
+    inputs: [text, image]
+    reasoning:
+      mode: effort
+    reasoning_levels: [low, medium, high, xhigh, max]
+
+roles:
+  chat: opus
+```
+
+- **CLI version:** Claude Code 2.1.248 or newer.
+- **Isolation:** the transport runs the CLI with its built-in tools, project instructions, user settings, user hooks, plugins, skills, slash commands, session persistence, and auto-compaction disabled. Admin-managed policy settings and managed-plugin hooks still apply under `--safe-mode`. poo's system prompt replaces the CLI's default prompt, and poo's offered tools are exposed under their own names through an in-process MCP server named `poo`.
+- **Discovery:** with `skip_probe` false (the default), `poo models` asks the CLI for its models and their context windows and lists them as `claude-agent/<id>`. Discovered models read text and images and default to native tool calling. Declare a model under `models` with `context_limit` when a session must run before a probe has cached that answer.
+- **Compaction:** `Fork` is refused because the CLI cannot replay a forked request. `summary` works through its ask request; `mine` and `pointer` fall back from the refused fork to their ask pass. `handoff` and `native` do not run.
+- **Request limits:** poo sends no `max_tokens`; the CLI and model choose their own output limit, and a response cut there settles `output_truncated` from the endpoint's limit.
+- **Retries:** CLI failures map to poo's provider error classes, so retryable server, network, and rate-limit failures follow the model's retry budget and report their attempts.
+- **Environment:** the CLI runs in the session's working directory with the scrubbed session environment plus its own isolation variables. `command` names the executable; `POO_CLAUDE_PATH` overrides it, and `claude` on `PATH` is the fallback.
+- **Entrypoint label:** the transport sets `CLAUDE_CODE_ENTRYPOINT=poo` instead of the SDK's default `sdk-*` label. [anthropics/claude-code#97074](https://github.com/anthropics/claude-code/issues/97074) reports that headless `claude -p` (`sdk-cli`) consumes more of the subscription window per token than interactive `cli`. Whether the `poo` label receives the same metering is unverified; measure usage before relying on a subscription login for heavy work.
+
 ## Custom Endpoints
 
 Declare custom OpenAI-compatible, OpenAI Responses, or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
@@ -1527,7 +1563,8 @@ roles:
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `endpoint` | `string` | Base URL for the provider API (required). |
+| `endpoint` | `string` | Base URL for the provider API (required for HTTP endpoints; omit for a command-backed endpoint). |
+| `command` | `string` | Executable a command-backed endpoint runs, such as the `claude-agent` CLI. |
 | `api_key_env` | `string` | Environment variable holding the API key (checked before credential files and `api_key`). |
 | `api_key` | `string` | Literal API key fallback when `api_key_env` is unset. |
 | `session_header` | `string` | HTTP header name carrying the session ID on turns, forks, and compactions. |
@@ -1541,6 +1578,7 @@ Each model (or endpoint in a models file) selects its wire transport with `api`:
 - `chat_completions` (default when omitted) — OpenAI Chat Completions API.
 - `anthropic_messages` — Anthropic Messages API (content blocks, streaming tools, thinking signatures, effort/budget controls).
 - `responses` — OpenAI Responses API, stateless only. Any endpoint that serves `<base>/responses` with a bearer key can use it; the built-in `openai-codex` provider keeps its Codex-specific variant of the same API.
+- `cli_agent` — a local agent CLI driven over its stream protocol. The `claude-agent` endpoint is the provider that ships; see [Claude Agent](#claude-agent-claude-agent).
 
 By default, an `anthropic_messages` request marks a prompt-cache breakpoint on the system block, so the tool definitions and the system prompt cache together. It marks another on the newest message, so the conversation behind it caches. The endpoint reports cache reads and writes in each request's usage, and `poo` records the read count in the run's token accounting. A prefix below the model's minimum, or one that changes every turn, misses the cache without failing.
 
@@ -2341,6 +2379,8 @@ Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.poi
 | `handoff` | Forks the chat model to write a continuation note, then ends the run (`context_exhausted`) with the handoff text. | Orchestrators that prefer starting fresh sessions from an explicit handoff rather than mutating history. | Caller must handle `context_exhausted` and seed a new session. | Terminates the run; does not continue in-place. |
 | `native` | Asks the provider's own compaction endpoint to produce an opaque compacted window and installs it as the view. | When using a provider that supports server-side state compaction. | Model declares `ops: [chat, compact]` and uses a transport implementing `NativeCompactor` (currently `openai-codex`). | Provider-locked; opaque state cannot be transferred across models or providers. |
 | `none` | Disables compaction completely. | Short runs, benchmarks, or callers managing context externally. | None. | Run settles `context_exhausted` (`no_output_room` or `prompt_limit`) once the window fills. |
+
+A `cli_agent` model (such as `claude-agent`) refuses `Fork`, so `handoff` and `native` cannot run on it. `summary` works through its ask request; `mine` and `pointer` fall back from the refused fork to their ask pass.
 
 ## Strategies in detail
 
@@ -6656,7 +6696,8 @@ Map of `<name>` to endpoint configuration object. Credentials resolve from `api_
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `endpoints.<name>.endpoint` | `string` | Required | Base URL for the endpoint (legacy alias: `base_url`). |
+| `endpoints.<name>.endpoint` | `string` | Required for HTTP endpoints | Base URL for the endpoint (legacy alias: `base_url`). Omit for a command-backed endpoint such as `claude-agent`. |
+| `endpoints.<name>.command` | `string` | Empty (`claude` for `claude-agent`) | Executable a command-backed endpoint runs. Only the `claude-agent` endpoint accepts it. `POO_CLAUDE_PATH` overrides it. |
 | `endpoints.<name>.api_key_env` | `string` | Empty | Environment variable name holding the API key. Automatically scrubbed from child tool environments. |
 | `endpoints.<name>.api_key` | `string` | Empty | Literal API key stored in settings (fallback when `api_key_env` is unset or empty). |
 | `endpoints.<name>.session_header` | `string` | Empty | HTTP header name that carries the session ID for gateway routing. |
@@ -6671,8 +6712,8 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 |---|---|---|---|
 | `models.<name>.endpoint` | `string` | Required | Name of the endpoint serving this model. |
 | `models.<name>.model_id` | `string` | Required | Model identifier sent to the endpoint. |
-| `models.<name>.api` | `string` | Chat completions | Wire API dialect used to talk to the model (e.g., `responses`). See [Wire API Mapping](/reference/wire-api-mapping). |
-| `models.<name>.tools_mode` | `string` | `auto` for a chat model, `none` for a model without the `chat` op | How tool calls are requested: `native`, `text`, `auto`, or `none`. Only `none` sends no tools. See [Models & Catalog](/configuration/models-and-catalog#resolution-order). |
+| `models.<name>.api` | `string` | Chat completions | Wire API dialect used to talk to the model (e.g., `responses` or `cli_agent`). See [Wire API Mapping](/reference/wire-api-mapping). |
+| `models.<name>.tools_mode` | `string` | `auto` for a chat model (`native` on native-only wires), `none` for a model without the `chat` op | How tool calls are requested: `native`, `text`, `auto`, or `none`. Only `none` sends no tools. See [Models & Catalog](/configuration/models-and-catalog#resolution-order). |
 | `models.<name>.ops` | `string[]` | Model default | Operations the model serves (e.g., `compact` for native compaction). |
 | `models.<name>.inputs` | `string[]` | Model default | Input modalities the model accepts (e.g., `text`, `image`). |
 | `models.<name>.context_limit` | `int` | Model default | Total context window size in tokens (prompt plus output). |
@@ -7208,8 +7249,9 @@ endpoints:
 
 | Key | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `endpoint` | `string` | Yes | Base URL of the endpoint (e.g. `http://localhost:4000/v1`). |
-| `api` | `string` | No | Wire API spoken by the endpoint: `chat_completions` (default when omitted), `responses`, or `anthropic_messages`. Inherited by models under this endpoint. |
+| `endpoint` | `string` | Yes for HTTP endpoints | Base URL of the endpoint (e.g. `http://localhost:4000/v1`); omit for a command-backed `claude-agent` endpoint. |
+| `command` | `string` | No | Executable a command-backed endpoint runs. `claude-agent` defaults to `claude`; other endpoints reject it. |
+| `api` | `string` | No | Wire API spoken by the endpoint: `chat_completions` (default when omitted), `responses`, `anthropic_messages`, or `cli_agent`. Inherited by models under this endpoint. |
 | `api_key_env` | `string` | No | Environment variable holding the API key. Also matched against stored key providers in the auth file (see [Providers & Auth](/configuration/providers-and-auth)). |
 | `api_key` | `string` | **Refused** | **Always rejected.** See [Literal `api_key` Refusal](#literal-api-key-refusal). |
 | `session_header` | `string` | No | HTTP header name that carries the session ID on requests (for gateways that route a conversation's requests together). |
@@ -7229,7 +7271,7 @@ endpoints:
 | `max_output` | `int` | No | Maximum output tokens per response. |
 | `reasoning` | `object` | No | Reasoning control object with `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (dot-path string). See [Reasoning & Sampling](/configuration/reasoning-and-sampling). |
 | `reasoning_levels` | `string[]` | No | Accepted reasoning levels, lowest first (e.g. `[off, low, medium, high, xhigh]`). |
-| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. The catalog defaults a chat model to `auto` and a model without the `chat` op to `none`, so only an explicit `none` sends no tools. |
+| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. The catalog defaults a chat model to `auto` (`native` on Messages, Responses, and CLI Agent) and a model without `chat` to `none`. Only an explicit `none` sends no tools. |
 | `prompt_variant` | `string` | No | Prompt section variant key (used by model-family prompt guidance). |
 | `quirks` | `string[]` | No | Ordered list of transport quirks (e.g. `think_tags`, `audio_url`). See [Transport Quirks](/configuration/reasoning-and-sampling#transport-quirks). |
 | `retry` | `object` | No | Retry budget override: `attempts`, `network_attempts`, and `backoff_ms` (waits between attempts in milliseconds, doubling along the list; also paces continuation turns after an interrupted stream, up to two consecutive breaks). See the settings table for the plan's defaults. |
@@ -8670,9 +8712,9 @@ endings.
 
 # Wire API mapping
 
-A paper round-trip through poo's internal message model, for the three wire
-APIs the model has to survive: **Chat Completions**, **OpenAI Responses
-(stateless)** and **Anthropic Messages**.
+A paper round-trip through poo's internal message model for each wire API:
+**Chat Completions**, **OpenAI Responses (stateless)**, **Anthropic Messages**,
+and the delegated **CLI Agent**.
 
 The question every row answers is the same one: if a provider sends a piece of
 content, does poo's internal model hold it, and can poo put it back on the
@@ -8803,6 +8845,20 @@ Two placement rules belong to the API, and a transport has to honour them:
   them into the user message that follows the assistant's `tool_use`.
 - Thinking blocks come **first** in an assistant message. poo preserves block
   order, so the transport keeps the order and the rule holds.
+
+## CLI Agent (claude-agent)
+
+The `cli_agent` wire API delegates each model call to a provider CLI while poo keeps the session loop, tools, permissions, history and compaction. The shipped provider is `claude-agent`, which speaks Claude Code's `stream-json` control protocol.
+
+| # | CLI | Internal | Back | Lossless |
+|---|---|---|---|---|
+| G1 | initialize `systemPrompt` | `Message{Role:system, Content:[text]}` | initialize `systemPrompt` | **yes, in content** |
+| G2 | text blocks and streamed deltas | `Message{Role:user/assistant, Content:[text,thinking]}` | a new user turn or a checkpoint turn | **yes for text**; checkpoints omit thinking |
+| G3 | assistant `tool_use` and MCP `tools/call` | `Content{kind:tool_call}` then `Message{Role:tool}` | poo runs the tool through its policy and executor and answers the parked MCP call with the result | **yes** |
+| G4 | MCP `tools/list` | `ToolSpec{Name, Description, Schema}` | poo's tool names, descriptions and schemas as an in-process MCP server | **yes** |
+| G5 | per-message `usage` on the assistant event | `UsageReport{InputTokens, OutputTokens, CacheReadTokens}` | — (response side) | **yes**; cache writes fold into input tokens, and cost and turn counts are not carried |
+| G6 | result `stop_reason` and `is_error` | `FinishReason` and `ProviderError` | — (response side) | **yes** — `end_turn` → `stop`, `max_tokens` → `length`, refusal → `refusal`; CLI errors map to provider kinds |
+| G7 | CLI transcript | poo's history view | a fresh CLI gets a checkpoint | **no** — `Fork` is refused; the transcript is never resumed by id |
 
 ## Gaps this round trip found, and how they are closed
 

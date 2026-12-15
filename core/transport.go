@@ -129,6 +129,13 @@ const (
 	FinishRefusal FinishReason = "refusal"
 )
 
+// SessionTransportCloser is implemented by a transport that owns per-session
+// resources such as a child process. A session closes its own state when it
+// closes; a transport shared by several sessions stays up for the others.
+type SessionTransportCloser interface {
+	CloseSession(sessionID string) error
+}
+
 // StreamReader is the read side of a provider response.
 //
 // The reader yields deltas, tool calls, usage and a finish reason. It is

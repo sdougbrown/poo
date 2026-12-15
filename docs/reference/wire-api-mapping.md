@@ -1,8 +1,8 @@
 # Wire API mapping
 
-A paper round-trip through poo's internal message model, for the three wire
-APIs the model has to survive: **Chat Completions**, **OpenAI Responses
-(stateless)** and **Anthropic Messages**.
+A paper round-trip through poo's internal message model for each wire API:
+**Chat Completions**, **OpenAI Responses (stateless)**, **Anthropic Messages**,
+and the delegated **CLI Agent**.
 
 The question every row answers is the same one: if a provider sends a piece of
 content, does poo's internal model hold it, and can poo put it back on the
@@ -133,6 +133,20 @@ Two placement rules belong to the API, and a transport has to honour them:
   them into the user message that follows the assistant's `tool_use`.
 - Thinking blocks come **first** in an assistant message. poo preserves block
   order, so the transport keeps the order and the rule holds.
+
+## CLI Agent (claude-agent)
+
+The `cli_agent` wire API delegates each model call to a provider CLI while poo keeps the session loop, tools, permissions, history and compaction. The shipped provider is `claude-agent`, which speaks Claude Code's `stream-json` control protocol.
+
+| # | CLI | Internal | Back | Lossless |
+|---|---|---|---|---|
+| G1 | initialize `systemPrompt` | `Message{Role:system, Content:[text]}` | initialize `systemPrompt` | **yes, in content** |
+| G2 | text blocks and streamed deltas | `Message{Role:user/assistant, Content:[text,thinking]}` | a new user turn or a checkpoint turn | **yes for text**; checkpoints omit thinking |
+| G3 | assistant `tool_use` and MCP `tools/call` | `Content{kind:tool_call}` then `Message{Role:tool}` | poo runs the tool through its policy and executor and answers the parked MCP call with the result | **yes** |
+| G4 | MCP `tools/list` | `ToolSpec{Name, Description, Schema}` | poo's tool names, descriptions and schemas as an in-process MCP server | **yes** |
+| G5 | per-message `usage` on the assistant event | `UsageReport{InputTokens, OutputTokens, CacheReadTokens}` | — (response side) | **yes**; cache writes fold into input tokens, and cost and turn counts are not carried |
+| G6 | result `stop_reason` and `is_error` | `FinishReason` and `ProviderError` | — (response side) | **yes** — `end_turn` → `stop`, `max_tokens` → `length`, refusal → `refusal`; CLI errors map to provider kinds |
+| G7 | CLI transcript | poo's history view | a fresh CLI gets a checkpoint | **no** — `Fork` is refused; the transcript is never resumed by id |
 
 ## Gaps this round trip found, and how they are closed
 

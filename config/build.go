@@ -26,6 +26,7 @@ import (
 	"github.com/sdougbrown/poo/provider/anthropic"
 	"github.com/sdougbrown/poo/provider/auth"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/provider/claudeagent"
 	"github.com/sdougbrown/poo/provider/embed"
 	"github.com/sdougbrown/poo/provider/openai"
 	"github.com/sdougbrown/poo/provider/responses"
@@ -2930,6 +2931,7 @@ func (s *Settings) CatalogOptions() catalog.Options {
 		Settings: s.CatalogSettings(),
 		File:     s.modelsFileLayer,
 		Cached:   true,
+		ProbeCLI: probeCLIEndpoint,
 		// The probes ask with the key the endpoint's credential resolves to, so
 		// a hosted provider's list reaches the catalog with the key the operator
 		// just signed in with.
@@ -2951,6 +2953,7 @@ func (s *Settings) CatalogSettings() catalog.Settings {
 	for name, endpoint := range s.Endpoints {
 		settings.Endpoints[name] = catalog.EndpointSettings{
 			Endpoint:      endpoint.Endpoint,
+			Command:       endpoint.Command,
 			APIKeyEnv:     endpoint.APIKeyEnv,
 			APIKey:        endpoint.APIKey,
 			SessionHeader: endpoint.SessionHeader,
@@ -3210,6 +3213,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		Set:         maps.Clone(settings.Tools.Env.Set),
 	}
 	scrub.Names = append(scrub.Names, EnvOverrideNames...)
+	scrub.Names = append(scrub.Names, EnvClaudePath)
 	if r.Catalog != nil {
 		scrub.Names = append(scrub.Names, r.Catalog.CredentialEnvNames()...)
 	}
@@ -4958,6 +4962,8 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 	switch model.Provider {
 	case auth.ProviderCodex:
 		return r.codexTransport(model)
+	case claudeagent.Provider:
+		return r.claudeAgentTransport(model)
 	}
 	// The header a session travels by is the endpoint's own declaration:
 	// a gateway that requires one names it where the endpoint is declared,
@@ -5002,6 +5008,13 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			HTTPClient:    r.httpClient,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
+	case poo.APICLIAgent:
+		return nil, &Error{
+			Code:  CodeUnsupported,
+			Field: "models." + model.Name + ".endpoint",
+			Message: fmt.Sprintf("the %s API is served by the %s provider: name the model's endpoint %s",
+				poo.APICLIAgent, claudeagent.Provider, claudeagent.Provider),
+		}
 	default:
 		return nil, &Error{
 			Code:  CodeUnsupported,

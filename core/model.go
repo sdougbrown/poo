@@ -179,6 +179,8 @@ const (
 	APIResponses API = "responses"
 	// APIAnthropicMessages is the Anthropic Messages API.
 	APIAnthropicMessages API = "anthropic_messages"
+	// APICLIAgent is a delegated agent CLI driven as a subprocess.
+	APICLIAgent API = "cli_agent"
 )
 
 // ContentKind names the type of a content block.

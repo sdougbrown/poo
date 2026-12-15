@@ -99,6 +99,9 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 			s.stageModelLocked(tx)
 			tx.commitLocked()
 			s.mu.Unlock()
+			if closer, ok := modelChanged.replaced.(SessionTransportCloser); ok {
+				_ = closer.CloseSession(s.opts.SessionID)
+			}
 			return result, writeErr
 		}
 	}
@@ -121,6 +124,9 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 	s.mu.Unlock()
 
 	if modelChanged != nil {
+		if closer, ok := modelChanged.replaced.(SessionTransportCloser); ok {
+			_ = closer.CloseSession(s.opts.SessionID)
+		}
 		s.emitModelsChanged(*modelChanged)
 	}
 	if stepErr != nil {

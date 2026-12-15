@@ -1,0 +1,23 @@
+# Runs poo's session over the installed Claude Code CLI and its existing login.
+# poo keeps the tools, permissions, history, and compaction.
+#
+#     poo run --settings _examples/claude-agent.settings.yaml "Summarize this repo."
+version: 1
+
+endpoints:
+  claude-agent:
+    command: claude
+
+models:
+  opus:
+    endpoint: claude-agent
+    model_id: opus
+    api: cli_agent
+    context_limit: 1000000
+    inputs: [text, image]
+    reasoning:
+      mode: effort
+    reasoning_levels: [low, medium, high, xhigh, max]
+
+roles:
+  chat: opus

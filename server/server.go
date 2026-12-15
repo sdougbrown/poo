@@ -856,6 +856,11 @@ func (f *Server) runtimeForLoad(meta session.Metadata) (*config.Runtime, error) 
 // talks to once the switch is done. A level the new model does not take is
 // reset by the switch itself, so the result says what the session runs
 // at.
+func sameChatModel(a, b core.ModelInfo) bool {
+	return a.Name == b.Name && a.Provider == b.Provider && a.Endpoint == b.Endpoint &&
+		a.ModelID == b.ModelID && a.API == b.API
+}
+
 func (f *Server) Configure(ctx context.Context, sess *core.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
 	runtime, err := f.runtimeFor("", "")
 	if err != nil {
@@ -881,11 +886,20 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 		model, ok := f.modelFor(params.Models.Chat)
 		if !ok {
 			prepErr = core.ErrUnknownModel
-		} else if transport, err := runtime.Transport(model); err != nil {
-			prepErr = err
 		} else {
-			cfg.Chat = &core.ModelConfiguration{Info: model, Transport: transport}
-			hasWork = true
+			var transport core.ChatTransport
+			if !sameChatModel(sess.ChatModel(), model) {
+				resolved, err := runtime.Transport(model)
+				if err != nil {
+					prepErr = err
+				} else {
+					transport = resolved
+				}
+			}
+			if prepErr == nil {
+				cfg.Chat = &core.ModelConfiguration{Info: model, Transport: transport}
+				hasWork = true
+			}
 		}
 	}
 	if prepErr == nil && params.Models != nil && params.Models.Decider != "" {

@@ -503,8 +503,10 @@ type modelsFile struct {
 // modelsEndpoint is one endpoint a models file declares: where it is, how it is
 // reached, and the models it serves.
 type modelsEndpoint struct {
-	// Endpoint is the endpoint's base URL.
+	// Endpoint is the endpoint's base URL. Empty for a command-backed endpoint.
 	Endpoint string `json:"endpoint"`
+	// Command is the executable a command-backed endpoint runs.
+	Command string `json:"command,omitempty"`
 	// API is the wire API the endpoint speaks, as poo names it. Empty is chat
 	// completions.
 	API string `json:"api,omitempty"`
@@ -594,7 +596,14 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		endpoint := f.Endpoints[name]
-		if endpoint.Endpoint == "" {
+		api := core.API(endpoint.API)
+		if problem := commandEndpointProblem(name, endpoint.Command); problem != "" {
+			return catalog.FileSettings{}, fmt.Errorf("the endpoint %s: %s", name, problem)
+		}
+		if problem := cliEndpointProblem(name, api); problem != "" {
+			return catalog.FileSettings{}, fmt.Errorf("the endpoint %s: %s", name, problem)
+		}
+		if endpoint.Endpoint == "" && endpoint.Command == "" && api != core.APICLIAgent {
 			return catalog.FileSettings{}, fmt.Errorf("the endpoint %s declares no endpoint", name)
 		}
 		if endpoint.APIKey != nil {
@@ -607,6 +616,7 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 		}
 		out.Endpoints[name] = catalog.EndpointSettings{
 			Endpoint:                endpoint.Endpoint,
+			Command:                 endpoint.Command,
 			API:                     core.API(endpoint.API),
 			APIKeyEnv:               endpoint.APIKeyEnv,
 			SessionHeader:           endpoint.SessionHeader,

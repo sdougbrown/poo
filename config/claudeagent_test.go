@@ -1,0 +1,660 @@
+package config_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/provider/claudeagent"
+)
+
+func buildFakeCLI(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "fakeclaude")
+	cmd := osexec.Command("go", "build", "-o", binary, "../provider/claudeagent/testdata/fakeclaude")
+	cmd.Env = os.Environ()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building the fake CLI: %v\n%s", err, out)
+	}
+	return binary
+}
+
+type echoPrepared struct{ text string }
+
+func (p echoPrepared) Summary() string { return "echo " + p.text }
+
+type echoTool struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (e *echoTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        "echo",
+		Description: "Echo text back.",
+		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}`),
+		Class:       core.ClassReadOnly,
+		PrimaryArg:  "text",
+	}
+}
+
+func (e *echoTool) Prepare(raw json.RawMessage, _ core.PrepareEnv) (core.Prepared, error) {
+	var a struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	return echoPrepared{text: a.Text}, nil
+}
+
+func (e *echoTool) Call(_ context.Context, in core.Prepared, _ core.ToolEnv) (core.ToolResult, error) {
+	p := in.(echoPrepared)
+	e.mu.Lock()
+	e.calls = append(e.calls, p.text)
+	e.mu.Unlock()
+	return core.ToolResult{Text: "poo echoed " + p.text}, nil
+}
+
+type sink struct {
+	mu      sync.Mutex
+	records []core.Record
+}
+
+func (s *sink) Append(_ context.Context, rec core.Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.records = append(s.records, rec)
+	return nil
+}
+
+func (s *sink) Flush(context.Context) error { return nil }
+
+func (s *sink) contains(text string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rec := range s.records {
+		raw, err := json.Marshal(rec)
+		if err == nil && strings.Contains(string(raw), text) {
+			return true
+		}
+	}
+	return false
+}
+
+func claudeSettings(fake string) string {
+	return "version: 1\n" +
+		"endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: " + fake + "\n" +
+		"    skip_probe: true\n" +
+		"models:\n" +
+		"  opus:\n" +
+		"    endpoint: claude-agent\n" +
+		"    model_id: opus\n" +
+		"    api: cli_agent\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: opus\n"
+}
+
+func TestACLIAgentModelRunsWithPooTools(t *testing.T) {
+	fake := buildFakeCLI(t)
+	state := t.TempDir()
+	t.Setenv("FAKE_CLAUDE_STATE", state)
+	t.Setenv("FAKE_CLAUDE_TOOL", `{"id":"call_1","name":"echo","arguments":{"text":"hi"}}`)
+	settings, err := config.Parse([]byte(claudeSettings(fake)), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	if model.API != core.APICLIAgent {
+		t.Fatalf("model API = %q, want cli_agent", model.API)
+	}
+	tr, err := runtime.Transport(model)
+	if err != nil {
+		t.Fatalf("building transport: %v", err)
+	}
+	if _, ok := tr.(*claudeagent.Transport); !ok {
+		t.Fatalf("transport = %T, want *claudeagent.Transport", tr)
+	}
+
+	tool := &echoTool{}
+	rec := &sink{}
+	s, err := core.New(core.Options{
+		Transport:    tr,
+		Tools:        map[string]core.Tool{"echo": tool},
+		ToolOrder:    []string{"echo"},
+		Sink:         rec,
+		SessionID:    "s1",
+		Model:        model,
+		SystemPrompt: "the system prompt",
+		WorkingDir:   t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("building session: %v", err)
+	}
+	defer s.Close()
+
+	if _, err := s.Prompt(context.Background(), "call the echo tool"); err != nil {
+		t.Fatalf("prompting: %v", err)
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("waiting: %v", err)
+	}
+	if res.Reason != core.ReasonEndTurn {
+		t.Errorf("settled %q (%s), want end_turn", res.Reason, res.Detail.Text)
+	}
+	tool.mu.Lock()
+	calls := append([]string(nil), tool.calls...)
+	tool.mu.Unlock()
+	if len(calls) != 1 || calls[0] != "hi" {
+		t.Errorf("poo tool calls = %v, want one echo call with hi", calls)
+	}
+	raw, err := os.ReadFile(filepath.Join(state, "tool_results.json"))
+	if err != nil {
+		t.Fatalf("reading tool results: %v", err)
+	}
+	if !strings.Contains(string(raw), "poo echoed hi") {
+		t.Errorf("CLI saw tool results %s, want poo's result", raw)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !rec.contains("poo echoed hi") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !rec.contains("poo echoed hi") {
+		t.Error("the session log holds no final answer from the CLI")
+	}
+}
+
+func TestClaudeAgentProviderRequiresCLIAgentAPI(t *testing.T) {
+	fake := buildFakeCLI(t)
+	settings, err := config.Parse([]byte(claudeSettings(fake)), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	_, err = runtime.Transport(core.ModelInfo{
+		Name:     "opus",
+		Provider: claudeagent.Provider,
+		ModelID:  "opus",
+		API:      core.APIChatCompletions,
+	})
+	var cfgErr *config.Error
+	if err == nil || !asConfigError(err, &cfgErr) || cfgErr.Field != "models.opus.api" {
+		t.Fatalf("error = %v, want models.opus.api refusal", err)
+	}
+	_, err = runtime.Transport(core.ModelInfo{
+		Name:     "other",
+		Provider: "other",
+		ModelID:  "opus",
+		API:      core.APICLIAgent,
+	})
+	if err == nil || !asConfigError(err, &cfgErr) || cfgErr.Field != "models.other.endpoint" {
+		t.Fatalf("error = %v, want models.other.endpoint refusal", err)
+	}
+}
+
+func asConfigError(err error, target **config.Error) bool {
+	if e, ok := err.(*config.Error); ok {
+		*target = e
+		return true
+	}
+	return false
+}
+
+func TestCLIProbeDiscoversModelsThroughTheCatalog(t *testing.T) {
+	fake := buildFakeCLI(t)
+	state := t.TempDir()
+	t.Setenv("FAKE_CLAUDE_STATE", state)
+	t.Setenv("FAKE_CLAUDE_CONTEXT", "123456")
+	settings, err := config.Parse([]byte("version: 1\nendpoints:\n  claude-agent:\n    command: "+fake+"\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	opts := settings.CatalogOptions()
+	opts.StateDir = t.TempDir()
+	cat := catalog.New(opts)
+	if err := cat.Reprobe(context.Background()); err != nil {
+		t.Fatalf("reprobing: %v", err)
+	}
+	var found bool
+	for _, model := range cat.List() {
+		if model.Name == "claude-agent/opus" {
+			found = true
+			if model.ContextLimit != 123456 {
+				t.Errorf("opus context = %d, want 123456", model.ContextLimit)
+			}
+			if model.API != core.APICLIAgent {
+				t.Errorf("opus API = %q, want cli_agent", model.API)
+			}
+			if model.Tools.Mode != core.ToolsNative {
+				t.Errorf("opus tools mode = %q, want native", model.Tools.Mode)
+			}
+			if !model.Reads(core.ModalityImage) {
+				t.Error("opus reads no images")
+			}
+			if model.Reasoning.Mode != core.ReasoningEffort {
+				t.Errorf("opus reasoning mode = %q, want effort", model.Reasoning.Mode)
+			}
+			if len(model.ReasoningLevels) != 5 {
+				t.Errorf("opus reasoning levels = %v", model.ReasoningLevels)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("catalog holds no claude-agent/opus: %+v", cat.List())
+	}
+}
+
+func TestCommandOnAnotherEndpointIsRejectedAtLoad(t *testing.T) {
+	body := "version: 1\n" +
+		"endpoints:\n" +
+		"  my-claude:\n" +
+		"    command: claude\n" +
+		"    skip_probe: true\n" +
+		"models:\n" +
+		"  opus:\n" +
+		"    endpoint: my-claude\n" +
+		"    model_id: opus\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: opus\n"
+	_, err := config.Parse([]byte(body), config.FormatYAML)
+	if err == nil {
+		t.Fatal("the settings loaded, want a refusal")
+	}
+	code, _ := config.CodeOf(err)
+	field, _ := config.FieldOf(err)
+	if code != config.CodeInvalid || field != "endpoints.my-claude.command" {
+		t.Errorf("error = %v (code %q field %q), want invalid endpoints.my-claude.command", err, code, field)
+	}
+}
+
+func TestCLIAgentDeclarationMustMatchTheProviderEndpoint(t *testing.T) {
+	cases := []struct {
+		name  string
+		body  string
+		field string
+	}{
+		{
+			name:  "cli model on another endpoint",
+			body:  "version: 1\nendpoints:\n  other:\n    endpoint: http://localhost:4000/v1\nmodels:\n  opus:\n    endpoint: other\n    model_id: opus\n    api: cli_agent\n    context_limit: 200000\nroles:\n  chat: opus\n",
+			field: "models.opus.endpoint",
+		},
+		{
+			name:  "chat model on the claude-agent endpoint",
+			body:  "version: 1\nendpoints:\n  claude-agent:\n    skip_probe: true\nmodels:\n  opus:\n    endpoint: claude-agent\n    model_id: opus\n    context_limit: 200000\nroles:\n  chat: opus\n",
+			field: "models.opus.api",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := config.Parse([]byte(tc.body), config.FormatYAML)
+			if err == nil {
+				t.Fatal("the settings loaded, want a refusal")
+			}
+			field, _ := config.FieldOf(err)
+			if field != tc.field {
+				t.Errorf("error = %v (field %q), want field %q", err, field, tc.field)
+			}
+		})
+	}
+}
+
+func TestModelsFileRejectsCLIDeclarationsOnAnotherEndpoint(t *testing.T) {
+	cases := []struct {
+		name       string
+		endpoint   string
+		wantSubstr string
+	}{
+		{
+			name:       "command on another endpoint",
+			endpoint:   "    command: claude\n",
+			wantSubstr: "command is only supported on the claude-agent endpoint",
+		},
+		{
+			name:       "cli_agent api on another endpoint",
+			endpoint:   "    api: cli_agent\n",
+			wantSubstr: "the cli_agent API is served by the claude-agent endpoint",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			modelsPath := filepath.Join(t.TempDir(), "models.yaml")
+			modelsFile := "endpoints:\n" +
+				"  my-claude:\n" +
+				tc.endpoint +
+				"    skip_probe: true\n" +
+				"    models:\n" +
+				"      opus:\n" +
+				"        model_id: opus\n" +
+				"        context_limit: 200000\n"
+			if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+				t.Fatalf("writing the models file: %v", err)
+			}
+			_, err := config.Parse([]byte("version: 1\nmodels_file: "+modelsPath+"\nroles:\n  chat: my-claude/opus\n"), config.FormatYAML)
+			if err == nil {
+				t.Fatal("the settings loaded, want a refusal")
+			}
+			if !strings.Contains(err.Error(), tc.wantSubstr) {
+				t.Errorf("error = %v, want %q", err, tc.wantSubstr)
+			}
+		})
+	}
+}
+
+func TestSettingsOverlayInheritsModelsFileCLIAPI(t *testing.T) {
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: /custom/claude\n" +
+		"    api: cli_agent\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\n" +
+		"models_file: " + modelsPath + "\n" +
+		"models:\n" +
+		"  opus:\n" +
+		"    endpoint: claude-agent\n" +
+		"    model_id: opus\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	if model.API != core.APICLIAgent {
+		t.Errorf("model API = %q, want cli_agent", model.API)
+	}
+}
+
+func TestSettingsOverlayCannotMoveAFileCLIModelToHTTP(t *testing.T) {
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: claude\n" +
+		"    api: cli_agent\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n" +
+		"  other:\n" +
+		"    endpoint: http://localhost:4000/v1\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      qwen:\n" +
+		"        model_id: qwen\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\n" +
+		"models_file: " + modelsPath + "\n" +
+		"models:\n" +
+		"  claude-agent/opus:\n" +
+		"    endpoint: other\n" +
+		"    model_id: opus\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: claude-agent/opus\n"
+	_, err := config.Parse([]byte(body), config.FormatYAML)
+	if err == nil {
+		t.Fatal("the settings loaded, want a refusal")
+	}
+	field, _ := config.FieldOf(err)
+	if field != "models.claude-agent/opus.endpoint" {
+		t.Errorf("error = %v (field %q), want models.claude-agent/opus.endpoint", err, field)
+	}
+}
+
+func TestSettingsOverlayPreservesModelsFileCommand(t *testing.T) {
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: /custom/claude\n" +
+		"    api: cli_agent\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\n" +
+		"models_file: " + modelsPath + "\n" +
+		"endpoints:\n" +
+		"  claude-agent:\n" +
+		"    skip_probe: true\n" +
+		"roles:\n" +
+		"  chat: claude-agent/opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	endpoint, ok := runtime.Catalog.Endpoints()["claude-agent"]
+	if !ok {
+		t.Fatal("catalog holds no claude-agent endpoint")
+	}
+	if endpoint.Command != "/custom/claude" {
+		t.Errorf("command = %q, want /custom/claude", endpoint.Command)
+	}
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	if _, err := runtime.Transport(model); err != nil {
+		t.Fatalf("building transport: %v", err)
+	}
+}
+
+func TestModelsFileCLIEndpointNeedsNoCommand(t *testing.T) {
+	modelsPath := filepath.Join(t.TempDir(), "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    api: cli_agent\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\nmodels_file: " + modelsPath + "\nroles:\n  chat: claude-agent/opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	if _, err := runtime.Transport(model); err != nil {
+		t.Fatalf("building transport: %v", err)
+	}
+}
+
+func TestCLIEndpointWithoutCommandStillProbes(t *testing.T) {
+	fake := buildFakeCLI(t)
+	t.Setenv("POO_CLAUDE_PATH", fake)
+	t.Setenv("FAKE_CLAUDE_STATE", t.TempDir())
+	t.Setenv("FAKE_CLAUDE_CONTEXT", "123456")
+	body := "version: 1\n" +
+		"endpoints:\n" +
+		"  claude-agent:\n" +
+		"models:\n" +
+		"  opus:\n" +
+		"    endpoint: claude-agent\n" +
+		"    model_id: opus\n" +
+		"    api: cli_agent\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	opts := settings.CatalogOptions()
+	opts.StateDir = t.TempDir()
+	cat := catalog.New(opts)
+	if err := cat.Reprobe(context.Background()); err != nil {
+		t.Fatalf("reprobing: %v", err)
+	}
+	for _, model := range cat.List() {
+		if model.Name == "claude-agent/sonnet" && model.ContextLimit == 123456 && model.API == core.APICLIAgent {
+			return
+		}
+	}
+	t.Fatalf("catalog held no probed claude-agent/sonnet: %+v", cat.List())
+}
+
+type denyPolicy struct{}
+
+func (denyPolicy) BeforeTool(core.HookContext, core.ToolCallInfo) (core.ToolDecision, error) {
+	return core.Deny("blocked by poo policy"), nil
+}
+
+func TestPooPolicyDeniesACLICalledTool(t *testing.T) {
+	fake := buildFakeCLI(t)
+	state := t.TempDir()
+	t.Setenv("FAKE_CLAUDE_STATE", state)
+	t.Setenv("FAKE_CLAUDE_TOOL", `{"id":"call_1","name":"echo","arguments":{"text":"hi"}}`)
+	settings, err := config.Parse([]byte(claudeSettings(fake)), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	tr, err := runtime.Transport(model)
+	if err != nil {
+		t.Fatalf("building transport: %v", err)
+	}
+	tool := &echoTool{}
+	rec := &sink{}
+	s, err := core.New(core.Options{
+		Transport:    tr,
+		Tools:        map[string]core.Tool{"echo": tool},
+		ToolOrder:    []string{"echo"},
+		Sink:         rec,
+		SessionID:    "s1",
+		Model:        model,
+		SystemPrompt: "the system prompt",
+		WorkingDir:   t.TempDir(),
+	}, core.WithPolicy(denyPolicy{}))
+	if err != nil {
+		t.Fatalf("building session: %v", err)
+	}
+	defer s.Close()
+	if _, err := s.Prompt(context.Background(), "call the echo tool"); err != nil {
+		t.Fatalf("prompting: %v", err)
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("waiting: %v", err)
+	}
+	if res.Reason != core.ReasonEndTurn {
+		t.Errorf("settled %q, want end_turn", res.Reason)
+	}
+	tool.mu.Lock()
+	calls := len(tool.calls)
+	tool.mu.Unlock()
+	if calls != 0 {
+		t.Errorf("the tool ran %d times, want 0 under a deny policy", calls)
+	}
+	raw, err := os.ReadFile(filepath.Join(state, "tool_results.json"))
+	if err != nil {
+		t.Fatalf("reading tool results: %v", err)
+	}
+	if !strings.Contains(string(raw), "blocked by poo policy") {
+		t.Errorf("CLI saw %s, want the policy denial", raw)
+	}
+}
+
+func TestClaudePathEnvironmentOverridesCommand(t *testing.T) {
+	fake := buildFakeCLI(t)
+	state := t.TempDir()
+	t.Setenv("FAKE_CLAUDE_STATE", state)
+	t.Setenv("FAKE_CLAUDE_REPLY", "env works")
+	t.Setenv("POO_CLAUDE_PATH", fake)
+	settings, err := config.Parse([]byte(claudeSettings("/no/such/binary")), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	for _, entry := range runtime.Env {
+		if strings.HasPrefix(entry, "POO_CLAUDE_PATH=") {
+			t.Errorf("POO_CLAUDE_PATH leaked into the session environment: %s", entry)
+		}
+	}
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	tr, err := runtime.Transport(model)
+	if err != nil {
+		t.Fatalf("building transport: %v", err)
+	}
+	t.Cleanup(func() {
+		if closer, ok := tr.(interface{ Close() error }); ok {
+			_ = closer.Close()
+		}
+	})
+	r, _, err := tr.Stream(context.Background(), core.ChatRequest{
+		Model:     "opus",
+		ModelInfo: core.ModelInfo{API: core.APICLIAgent, ModelID: "opus", ContextLimit: 200000},
+		SessionID: "s1",
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hello")},
+	})
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	var text strings.Builder
+	for {
+		item, err := r.Next()
+		if err != nil {
+			break
+		}
+		if item.Kind == "delta" && item.Delta != nil && item.Delta.Kind == "text" {
+			text.WriteString(item.Delta.Text)
+		}
+	}
+	_ = r.Close()
+	if text.String() != "env works" {
+		t.Errorf("answer = %q, want env works", text.String())
+	}
+}

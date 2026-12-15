@@ -102,6 +102,9 @@ type Options struct {
 	// client that says nothing is named by the HTTP library alone. Empty
 	// sends none.
 	UserAgent string
+	// ProbeCLI probes a command-backed endpoint and returns its models.
+	// Nil leaves command-backed endpoints unprobed.
+	ProbeCLI func(ctx context.Context, endpoint Endpoint) (map[string]Discovered, error)
 	// EndpointKey resolves the key an endpoint's credential reads, and an
 	// endpoint whose key is not in reach resolves to the empty string. The
 	// probes ask with it: a hosted provider's model list is served to a key,

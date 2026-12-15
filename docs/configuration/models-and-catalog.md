@@ -11,7 +11,7 @@ poo resolves every model through a single catalog that merges built-in family ru
 
 Configuration splits model setup into three blocks in `settings.yaml` (see [Settings Reference](/reference/settings)):
 
-- **`endpoints`** — where a server lives and how to reach it (`endpoint` base URL, `api_key_env` or `api_key`, optional `session_header`, `skip_probe`, `instructions_per_question`).
+- **`endpoints`** — where a server lives and how to reach it (`endpoint` base URL, optional `command` for a `cli_agent` CLI, `api_key_env` or `api_key`, optional `session_header`, `skip_probe`, `instructions_per_question`).
 - **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`).
 - **`roles`** — assigns a catalog model name to each job a session performs.
 
@@ -92,9 +92,11 @@ Each model in the catalog is assembled from four layers merged in order. Later l
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
+Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`).
+
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 
-`tools.mode` also defaults, and the role decides it. A model that serves `chat` gets `auto`: the tools go in the request, and a model that answers them as text is still read. A model that serves no chat operation — a decision model — gets `none`, because the text parser reading its answer for a call it cannot make is the only thing a mode would change there. The Messages and Responses wires make native calls and nothing else, so their models get `native`.
+`tools.mode` also defaults, and the role decides it. A model that serves `chat` gets `auto`: the tools go in the request, and a model that answers them as text is still read. A model that serves no chat operation — a decision model — gets `none`, because the text parser reading its answer for a call it cannot make is the only thing a mode would change there. The Messages, Responses, and CLI Agent wires make native calls and nothing else, so their models get `native`.
 
 Only a model that names `none` sends no tools. An empty mode is never a mode of its own: the Chat Completions wire reads anything that is not `native` or `auto` as "send nothing", so a model given tool instructions in the prompt with no tools on the wire writes the call into its answer instead.
 
@@ -110,7 +112,7 @@ poo distinguishes three token limits on a model:
 | `input_limit` | Largest prompt the endpoint accepts (when smaller than `context_limit`) | Caps the prompt budget used by compaction and model-switch checks (`min(context_limit, input_limit)`), while leaving `max_tokens` sized from `context_limit` |
 | `max_output` | Maximum tokens the model writes in one response | Sets the request's `max_tokens` ceiling |
 
-poo always computes and sends `max_tokens` rather than relying on an endpoint's hidden default. When `max_output` is unset or `0`, poo derives a default ceiling from `context_limit`:
+poo always computes and sends `max_tokens` rather than relying on an endpoint's hidden default. A `cli_agent` model is the exception: poo sends it no `max_tokens`, and the CLI and model's own output limit governs. When `max_output` is unset or `0`, poo derives a default ceiling from `context_limit`:
 
 | `context_limit` | Default `max_output` |
 | :--- | :--- |

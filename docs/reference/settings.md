@@ -94,7 +94,8 @@ Map of `<name>` to endpoint configuration object. Credentials resolve from `api_
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `endpoints.<name>.endpoint` | `string` | Required | Base URL for the endpoint (legacy alias: `base_url`). |
+| `endpoints.<name>.endpoint` | `string` | Required for HTTP endpoints | Base URL for the endpoint (legacy alias: `base_url`). Omit for a command-backed endpoint such as `claude-agent`. |
+| `endpoints.<name>.command` | `string` | Empty (`claude` for `claude-agent`) | Executable a command-backed endpoint runs. Only the `claude-agent` endpoint accepts it. `POO_CLAUDE_PATH` overrides it. |
 | `endpoints.<name>.api_key_env` | `string` | Empty | Environment variable name holding the API key. Automatically scrubbed from child tool environments. |
 | `endpoints.<name>.api_key` | `string` | Empty | Literal API key stored in settings (fallback when `api_key_env` is unset or empty). |
 | `endpoints.<name>.session_header` | `string` | Empty | HTTP header name that carries the session ID for gateway routing. |
@@ -109,8 +110,8 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 |---|---|---|---|
 | `models.<name>.endpoint` | `string` | Required | Name of the endpoint serving this model. |
 | `models.<name>.model_id` | `string` | Required | Model identifier sent to the endpoint. |
-| `models.<name>.api` | `string` | Chat completions | Wire API dialect used to talk to the model (e.g., `responses`). See [Wire API Mapping](/reference/wire-api-mapping). |
-| `models.<name>.tools_mode` | `string` | `auto` for a chat model, `none` for a model without the `chat` op | How tool calls are requested: `native`, `text`, `auto`, or `none`. Only `none` sends no tools. See [Models & Catalog](/configuration/models-and-catalog#resolution-order). |
+| `models.<name>.api` | `string` | Chat completions | Wire API dialect used to talk to the model (e.g., `responses` or `cli_agent`). See [Wire API Mapping](/reference/wire-api-mapping). |
+| `models.<name>.tools_mode` | `string` | `auto` for a chat model (`native` on native-only wires), `none` for a model without the `chat` op | How tool calls are requested: `native`, `text`, `auto`, or `none`. Only `none` sends no tools. See [Models & Catalog](/configuration/models-and-catalog#resolution-order). |
 | `models.<name>.ops` | `string[]` | Model default | Operations the model serves (e.g., `compact` for native compaction). |
 | `models.<name>.inputs` | `string[]` | Model default | Input modalities the model accepts (e.g., `text`, `image`). |
 | `models.<name>.context_limit` | `int` | Model default | Total context window size in tokens (prompt plus output). |

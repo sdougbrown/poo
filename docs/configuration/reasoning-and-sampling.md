@@ -94,6 +94,7 @@ The table below shows what poo sends for each combination of `reasoning.chat` (o
 Notes on transport behavior:
 - **Anthropic Messages (`api: anthropic_messages`)**: when `param` starts with `output_config.`, the transport automatically sets `thinking.type: "adaptive"`. When `param` starts with `thinking.`, it automatically sets `thinking.type: "enabled"`.
 - **Codex / Responses (`api: responses`)**: only accepts `mode: effort` with `param: reasoning_effort`. Toggle or budget controls on a Responses model return a configuration error.
+- **Claude Agent (`api: cli_agent`)**: accepts `mode: effort` with `low`, `medium`, `high`, `xhigh`, or `max`, and passes the active level to the CLI as `--effort`. `default` and `off` omit the flag; toggle, budget, and sampling fields are not sent.
 
 ## `reasoning_levels` and Off-Word Handling
 
