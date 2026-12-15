@@ -648,8 +648,8 @@ type Options struct {
 	// caller that names no models at all has no catalog to check
 	// against, and the roles are not checked.
 	Models map[string]ModelInfo
-	// RestoreTransport supplies the chat transport when a recorded switch
-	// selects another model. Without it Restore keeps Transport.
+	// RestoreTransport is required when Restore applies a recorded switch
+	// to a different model. It may return Transport if both models share it.
 	RestoreTransport func(ModelInfo) (ChatTransport, error)
 	// SettingsHash is the hash of the settings the session was built
 	// with.

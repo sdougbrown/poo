@@ -208,9 +208,11 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 
 	// The recorded text already includes its sections. Applying the
 	// current sections on top would duplicate them.
-	text, hasRecordedPrompt := recordedPrompt(records, opts.Models != nil)
-	if hasRecordedPrompt {
-		opts.SystemPrompt = text
+	recorded, modelChanged := recordedPrompt(records)
+	base, sections := opts.SystemPrompt, opts.Prompt
+	useRecorded := recorded != nil && (!modelChanged || opts.Models == nil)
+	if useRecorded {
+		opts.SystemPrompt = recorded.Text
 		opts.Prompt = nil
 	}
 	// The options are applied before the session is built, so a
@@ -220,11 +222,26 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	opts.Prompt = slices.Clone(opts.Prompt)
 	opts.withPrompt = slices.Clone(opts.withPrompt)
 	for _, fn := range fns {
-		if fn != nil {
-			fn(&opts)
+		if fn == nil {
+			continue
+		}
+		fn(&opts)
+		// An option can add or remove the catalog. Select the matching
+		// prompt before the next option edits it.
+		if modelChanged && (opts.Models == nil) != useRecorded {
+			useRecorded = opts.Models == nil
+			if useRecorded {
+				if opts.SystemPrompt == base {
+					opts.SystemPrompt = recorded.Text
+				}
+				opts.Prompt = nil
+			} else if opts.SystemPrompt == recorded.Text {
+				opts.SystemPrompt = base
+				opts.Prompt = slices.Concat(sections, opts.Prompt)
+			}
 		}
 	}
-	if hasRecordedPrompt {
+	if useRecorded {
 		opts.loadPrompt = nil
 	}
 	if opts.SessionID == "" {
@@ -284,13 +301,17 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: fmt.Sprintf("poo: the model %q does not serve chat", target)}
 		}
 		model.ContextLimit, switchWarnings = switchWindow(target, model.ContextLimit, window)
-		if opts.RestoreTransport != nil {
-			transport, err := opts.RestoreTransport(model)
-			if err != nil {
-				return nil, Restored{}, err
+		if opts.RestoreTransport == nil {
+			return nil, Restored{}, &IncompatibleError{
+				Code:    CodeSessionIncompatible,
+				Message: fmt.Sprintf("poo: restoring the switch to %q requires RestoreTransport", target),
 			}
-			opts.Transport = transport
 		}
+		transport, err := opts.RestoreTransport(model)
+		if err != nil {
+			return nil, Restored{}, err
+		}
+		opts.Transport = transport
 		restored.Metadata.Roles.Chat = &model
 		opts.Model = model
 		opts.PromptVariant = model.PromptVariant
@@ -423,18 +444,18 @@ func sessionHeader(records []Record) *SessionCreatedRecord {
 	return nil
 }
 
-// recordedPrompt returns the last system prompt the records hold.
+// recordedPrompt returns the last system prompt and whether the model changed afterward.
 //
 // Only switches since the last prompt matter. A round trip restores
 // the same model, so its recorded prompt still applies.
-func recordedPrompt(records []Record, applySwitches bool) (string, bool) {
+func recordedPrompt(records []Record) (*SystemPromptRecord, bool) {
 	var from, to string
 	for _, rec := range slices.Backward(records) {
 		switch r := rec.(type) {
 		case *SystemPromptRecord:
-			return r.Text, from == to
+			return r, from != to
 		case *ModelsChangedRecord:
-			if applySwitches && r.To != "" {
+			if r.To != "" {
 				from = r.From
 				if to == "" {
 					to = r.To
@@ -442,7 +463,7 @@ func recordedPrompt(records []Record, applySwitches bool) (string, bool) {
 			}
 		}
 	}
-	return "", false
+	return nil, false
 }
 
 func unknownModel(name string) error {

@@ -40,6 +40,7 @@ func header(sessionID string) *core.SessionCreatedRecord {
 func restoreOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) core.Options {
 	t.Helper()
 	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return tr, nil }
 	opts.Profiles = []core.Profile{{Name: "code", Tools: []core.ToolInfo{{Name: "echo", Class: core.ClassReadOnly}}}}
 	opts.Models = map[string]core.ModelInfo{
 		"fast": {Name: "fast", ModelID: "test-model", ContextLimit: 32768, Ops: []core.Op{core.OpChat, core.OpCompact}},
@@ -61,30 +62,34 @@ func TestRestoreSwitchDoesNotReusePreviousModelsPrompt(t *testing.T) {
 		&core.SystemPromptRecord{Text: "old model prompt"},
 		&core.ModelsChangedRecord{From: "fast", To: "new"},
 	}
-	s, _, err := core.Restore(opts, records)
+	s, _, err := core.Restore(opts, records, func(o *core.Options) { o.SystemPrompt += " with edit" })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := s.PromptState().Text; !strings.Contains(got, "fresh prompt") || strings.Contains(got, "old model prompt") {
+	if got := s.PromptState().Text; !strings.Contains(got, "fresh prompt") || !strings.Contains(got, "with edit") || strings.Contains(got, "old model prompt") {
 		t.Fatalf("unexpected prompt after switch: %q", got)
 	}
 }
 
 func TestRestoreSwitchKeepsPromptWhenModelIsUnchanged(t *testing.T) {
-	for _, name := range []string{"switch back", "no catalog"} {
+	for _, name := range []string{"switch back", "no catalog", "option removes catalog"} {
 		t.Run(name, func(t *testing.T) {
 			opts := restoreOptions(t, scripted(nil), &recordingSink{})
 			records := []core.Record{header("test"),
 				&core.SystemPromptRecord{Text: "recorded prompt"},
 				&core.ModelsChangedRecord{From: "fast", To: "other"},
 			}
-			if name == "switch back" {
+			var options []core.Option
+			switch name {
+			case "switch back":
 				records = append(records, &core.ModelsChangedRecord{From: "other", To: "fast"})
-			} else {
+			case "no catalog":
 				opts.Models = nil
+			case "option removes catalog":
+				options = append(options, func(o *core.Options) { o.Models = nil })
 			}
-			s, _, err := core.Restore(opts, records)
+			s, _, err := core.Restore(opts, records, options...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,6 +98,67 @@ func TestRestoreSwitchKeepsPromptWhenModelIsUnchanged(t *testing.T) {
 				t.Fatalf("lost recorded prompt: %q", got)
 			}
 		})
+	}
+}
+
+func TestRestoreCatalogAdditionKeepsEditedPrompt(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	catalog := opts.Models
+	catalog["other"] = core.ModelInfo{Name: "other", ModelID: "other", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	opts.Models = nil
+	opts.Prompt = []func(*prompt.Builder){func(b *prompt.Builder) { b.Set("original", "existing section") }}
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "existing section"},
+		&core.ModelsChangedRecord{From: "fast", To: "other"},
+	}
+	edit := func(o *core.Options) {
+		o.SystemPrompt += " with edit"
+		o.Prompt = append(o.Prompt, func(b *prompt.Builder) { b.Set("extra", "caller section") })
+	}
+	s, _, err := core.Restore(opts, records, edit, func(o *core.Options) { o.Models = catalog })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got := s.PromptState().Text
+	if s.ChatModel().Name != "other" || strings.Count(got, "existing section") != 1 || !strings.Contains(got, "with edit") || !strings.Contains(got, "caller section") {
+		t.Fatalf("resumed model %q with prompt %q", s.ChatModel().Name, got)
+	}
+}
+
+func TestRestoreCatalogRemovalKeepsPromptOverride(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "recorded prompt"},
+		&core.ModelsChangedRecord{From: "fast", To: "other"},
+	}
+	s, _, err := core.Restore(opts, records, func(o *core.Options) {
+		o.Models = nil
+		o.SystemPrompt = "explicit override"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.PromptState().Text; got != "explicit override" {
+		t.Fatalf("lost prompt override: %q", got)
+	}
+}
+
+func TestRestoreIgnoredSwitchPreservesExplicitPromptEdit(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models = nil
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "recorded prompt"},
+		&core.ModelsChangedRecord{From: "fast", To: "other"},
+	}
+	s, _, err := core.Restore(opts, records, func(o *core.Options) { o.SystemPrompt += " with edit" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.PromptState().Text; got != "recorded prompt with edit" {
+		t.Fatalf("unexpected prompt: %q", got)
 	}
 }
 
@@ -168,6 +234,23 @@ func TestRestoreSwitchFirstRequest(t *testing.T) {
 		}
 	}
 	t.Fatal("missing run.started")
+}
+
+func TestRestoreSwitchRefusesUnresolvedTransport(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.RestoreTransport = nil
+	opts.Model.Endpoint = "https://opening.example"
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Endpoint: "https://other.example", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "new"}}
+	s, _, err := core.Restore(opts, records)
+	if s != nil {
+		s.Close()
+		t.Fatal("restore reused the opening transport for a different endpoint")
+	}
+	var incompatible *core.IncompatibleError
+	if !errors.As(err, &incompatible) || incompatible.Code != core.CodeSessionIncompatible {
+		t.Fatalf("missing transport: got %v, want session_incompatible", err)
+	}
 }
 
 func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {
