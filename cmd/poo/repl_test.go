@@ -14,6 +14,7 @@ import (
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/server/standard"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/ui/repl"
 )
@@ -693,6 +694,62 @@ roles:
 			// handoff is an argv the child parses, not a string pair.
 			if _, err := clicontract.Parse(pooApp(io.Discard), server); err != nil {
 				t.Fatalf("the server refused the profile word (%v): %v", server, err)
+			}
+		})
+	}
+}
+
+// TestTheDoorFilterFallsBackToTheSettingsLayers covers the name the
+// default listing filters on when the profile resolution fails: the
+// interactive key when it is set, the settings' profile otherwise, and
+// the composition's default when neither is.
+func TestTheDoorFilterFallsBackToTheSettingsLayers(t *testing.T) {
+	cases := []struct {
+		name string
+		keys string
+		want string
+	}{
+		{
+			name: "the settings' profile answers when no interactive key is set",
+			keys: "profile: mine\n",
+			want: "mine",
+		},
+		{
+			name: "the interactive key answers over the settings' profile",
+			keys: "profile: mine\ninteractive_profile: theirs\n",
+			want: "theirs",
+		},
+		{
+			name: "an unknown interactive key still answers",
+			keys: "profile: mine\ninteractive_profile: ghost\n",
+			want: "ghost",
+		},
+		{
+			// With no settings layer set, the candidate chain reaches the
+			// composition's default profile, which is buildable, so the
+			// resolution answers it: the filter shows code's sessions.
+			name: "no settings layer names the composition default",
+			keys: "",
+			want: standard.DefaultProfile(),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			settingsFile := filepath.Join(dir, "settings.yaml")
+			body := "version: 1\n" + tc.keys
+			if err := os.WriteFile(settingsFile, []byte(body), 0o644); err != nil {
+				t.Fatalf("writing the settings: %v", err)
+			}
+			settings, err := config.Load(settingsFile)
+			if err != nil {
+				t.Fatalf("loading the settings: %v", err)
+			}
+			if got := doorProfileName(settings, doorRepl); got != tc.want {
+				t.Errorf("the repl filter answers %q, want %q", got, tc.want)
+			}
+			if got := doorProfileName(settings, doorTUI); got != tc.want {
+				t.Errorf("the tui filter answers %q, want %q", got, tc.want)
 			}
 		})
 	}

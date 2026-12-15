@@ -235,14 +235,12 @@ func doorProfileName(settings *config.Settings, d door) string {
 		DefaultProfile: standard.DefaultProfile(),
 		Profiles:       standardProfiles,
 	}
-	name, err := config.ResolveProfileName(opts)
-	if err != nil {
-		// The interactive key or the settings' profile naming a profile
-		// this binary does not link fails the build the same way, so the
-		// filter answers with the name as resolved and lets the refusal
-		// say so.
-		return config.BuildOptions{Settings: settings, Overrides: config.Overrides{Profile: interactiveProfileKey(settings, d)}}.Overrides.Profile
-	}
+	// The name comes back beside the error: the interactive key or the
+	// settings' profile naming a profile this binary does not link fails
+	// the build the same way, so the filter answers with the name the
+	// resolution picked and the door's own refusal says why it is not
+	// buildable.
+	name, _ := config.ResolveProfileName(opts)
 	return name
 }
 
