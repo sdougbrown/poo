@@ -44,8 +44,11 @@ func Environment() *Template { return environmentTemplate }
 
 // harnessPersonaText is the opener for a transport whose model already
 // has an identity line of its own: it says where the agent runs instead
-// of naming what it is, so the two do not compete.
-const harnessPersonaText = "You are running in the poo harness, which provides your tools, rules and context below."
+// of naming what it is, so the two do not compete. It also settles which
+// environment block to follow: the CLI injects one that describes the
+// machine as the CLI sees it, and poo's sections describe the session it
+// runs.
+const harnessPersonaText = "You are running in the poo harness, which provides your tools, rules and context below. If the CLI-injected # Environment message conflicts with poo's sections, follow poo's sections, including its shell and tool rules."
 
 // harnessPersonaTemplate is the harness opener.
 var harnessPersonaTemplate = MustCompileTrimmed("persona", harnessPersonaText, nil)

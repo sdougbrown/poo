@@ -271,34 +271,6 @@ func TestSystemPromptIsUnchangedByDefault(t *testing.T) {
 	}
 }
 
-func TestSystemPromptNamesPoosSectionsWhenEnabled(t *testing.T) {
-	state := t.TempDir()
-	tr := claudeagent.New(claudeagent.Options{Executable: buildFake(t), Env: append(os.Environ(), "FAKE_CLAUDE_STATE="+state), PooSections: true})
-	t.Cleanup(func() { _ = tr.Close() })
-	original := "Poo's prompt sections"
-	r, _, err := tr.Stream(context.Background(), chatRequest("prompt", "hello", core.NewTextMessage(core.RoleSystem, original)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := drain(t, r); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(state, "initialize.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var init struct {
-		SystemPrompt string `json:"systemPrompt"`
-	}
-	if err := json.Unmarshal(raw, &init); err != nil {
-		t.Fatal(err)
-	}
-	want := "If the CLI-injected # Environment message conflicts with poo's sections below, follow poo's sections, including its shell and tool rules.\n\n" + original
-	if init.SystemPrompt != want {
-		t.Errorf("system prompt = %q, want %q", init.SystemPrompt, want)
-	}
-}
-
 func TestStreamedThinkingDoesNotDependOnAssistantFallback(t *testing.T) {
 	tr, _ := newTransport(t, "FAKE_CLAUDE_REPLY=all done", "FAKE_CLAUDE_THINKING=thinking", "FAKE_CLAUDE_NO_ASSISTANT_FALLBACK=1")
 	r, _, err := tr.Stream(context.Background(), chatRequest("s1", "hello"))

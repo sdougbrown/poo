@@ -70,13 +70,6 @@ func probeCLIEndpoint(ctx context.Context, endpoint catalog.Endpoint) (map[strin
 	return out, nil
 }
 
-// pooSectionsPrompt reports whether a claude-agent session's prompt is
-// poo's own sections rather than a replaced prompt. A replaced prompt is
-// the operator's text, and poo's precedence guidance does not apply to it.
-func (r *Runtime) pooSectionsPrompt() bool {
-	return r.Settings.SystemPrompt.Replace == ""
-}
-
 func (r *Runtime) claudeAgentTransport(model core.ModelInfo) (core.ChatTransport, error) {
 	if model.API != core.APICLIAgent {
 		return nil, &Error{
@@ -91,9 +84,8 @@ func (r *Runtime) claudeAgentTransport(model core.ModelInfo) (core.ChatTransport
 		command = endpoint.Command
 	}
 	return claudeagent.New(claudeagent.Options{
-		Executable:  claudeExecutable(command),
-		Dir:         r.Options.WorkingDir,
-		Env:         r.Env,
-		PooSections: r.pooSectionsPrompt(),
+		Executable: claudeExecutable(command),
+		Dir:        r.Options.WorkingDir,
+		Env:        r.Env,
 	}), nil
 }

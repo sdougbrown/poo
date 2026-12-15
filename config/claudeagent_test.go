@@ -805,6 +805,7 @@ func TestClaudePathEnvironmentOverridesCommand(t *testing.T) {
 
 func TestClaudeAgentTransportPromptPrecedence(t *testing.T) {
 	fake := buildFakeCLI(t)
+	const precedence = "If the CLI-injected # Environment message conflicts with poo's sections, follow poo's sections, including its shell and tool rules."
 	for _, tc := range []struct {
 		name           string
 		extra          string
@@ -825,28 +826,21 @@ func TestClaudeAgentTransportPromptPrecedence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tr, err := runtime.Transport(model)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = tr.(*claudeagent.Transport).Close() })
-			// The build's stored transport is the one sessions use, and it
-			// was built before resolvePrompt: it decides PooSections on the
-			// state the build has at that point.
-			stored, ok := runtime.Options.Transport.(*claudeagent.Transport)
+			tr, ok := runtime.Options.Transport.(*claudeagent.Transport)
 			if !ok {
 				t.Fatalf("built transport = %T, want *claudeagent.Transport", runtime.Options.Transport)
 			}
-			if stored != tr {
-				t.Cleanup(func() { _ = tr.(*claudeagent.Transport).Close() })
-				tr = stored
-			}
+			t.Cleanup(func() { _ = tr.Close() })
 			prompt := core.PromptBuilder(runtime.Options).Render()
+			if got := strings.Contains(prompt, precedence); got != tc.wantPrecedence {
+				t.Errorf("the prompt carries the precedence guidance = %v, want %v: %q", got, tc.wantPrecedence, prompt[:min(len(prompt), 200)])
+			}
+			// The transport sends the prompt as rendered: the guidance is
+			// part of poo's sections, not something prepended on every stream.
 			r, _, err := tr.Stream(context.Background(), core.ChatRequest{ModelInfo: model, SessionID: "prompt", Messages: []core.Message{core.NewTextMessage(core.RoleSystem, prompt), core.NewTextMessage(core.RoleUser, "hello")}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer r.Close()
 			for {
 				if _, err := r.Next(); err == io.EOF {
 					break
@@ -854,6 +848,7 @@ func TestClaudeAgentTransportPromptPrecedence(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			_ = r.Close()
 			raw, err := os.ReadFile(filepath.Join(state, "initialize.json"))
 			if err != nil {
 				t.Fatal(err)
@@ -864,13 +859,17 @@ func TestClaudeAgentTransportPromptPrecedence(t *testing.T) {
 			if err := json.Unmarshal(raw, &init); err != nil {
 				t.Fatal(err)
 			}
-			const precedence = "If the CLI-injected # Environment message conflicts with poo's sections below, follow poo's sections, including its shell and tool rules.\n\n"
-			want := prompt
-			if tc.wantPrecedence {
-				want = precedence + want
+			if init.SystemPrompt != prompt {
+				t.Errorf("the transport sent a different prompt than rendered:\n sent %q\n want %q", init.SystemPrompt, prompt)
 			}
-			if init.SystemPrompt != want {
-				t.Errorf("system prompt = %q, want %q", init.SystemPrompt, want)
+			// A client prompt override replaces the whole prompt after the
+			// build; the guidance belongs to poo's sections and goes with them.
+			if tc.wantPrecedence {
+				b := core.PromptBuilder(runtime.Options)
+				b.Replace("Client override prompt.")
+				if strings.Contains(b.Render(), precedence) {
+					t.Errorf("a replaced prompt kept the precedence guidance")
+				}
 			}
 		})
 	}

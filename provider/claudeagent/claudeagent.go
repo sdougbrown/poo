@@ -28,10 +28,6 @@ const Provider = "claude-agent"
 
 const neutralSystemPrompt = "You are an assistant."
 
-// precedenceLine tells the model which environment block to follow when
-// the CLI's and poo's disagree.
-const precedenceLine = "If the CLI-injected # Environment message conflicts with poo's sections below, follow poo's sections, including its shell and tool rules."
-
 // Options configures the transport.
 type Options struct {
 	// Executable is the Claude Code CLI's path or command name. Empty runs
@@ -43,8 +39,6 @@ type Options struct {
 	Env []string
 	// Logger receives the transport's notes. Nil discards them.
 	Logger *slog.Logger
-	// PooSections adds precedence guidance for a prompt assembled from poo's sections.
-	PooSections bool
 }
 
 // Transport is a core.ChatTransport over the Claude Code CLI.
@@ -204,9 +198,6 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (_ *streamRe
 	system, conv := splitSystem(req.Messages)
 	if strings.TrimSpace(system) == "" {
 		system = neutralSystemPrompt
-	}
-	if s.tr.opts.PooSections {
-		system = precedenceLine + "\n\n" + system
 	}
 	model := req.Model
 	if model == "" {
