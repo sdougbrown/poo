@@ -11,6 +11,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/embed"
+	"github.com/sdougbrown/poo/safety/protect"
 	"github.com/sdougbrown/poo/tool/outline"
 )
 
@@ -40,7 +41,7 @@ type semanticText struct {
 // one embed call scores them against the query, and the top rows come back
 // ordered by cosine. The verb is rerank-only: recall comes from the
 // prefilter, and the header says so.
-func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env core.PrepareEnv) (core.ToolResult, error) {
+func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env core.PrepareEnv, protected *protect.Set) (core.ToolResult, error) {
 	if client == nil {
 		return failure(fmt.Errorf("semantic needs an embed role in settings (roles: {embed: <model>}); this session names none"))
 	}
@@ -57,7 +58,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if budget == 0 {
 		return failure(fmt.Errorf("semantic embed model context_limit %d leaves no room for candidate text", client.(interface{ ContextLimit() int }).ContextLimit()))
 	}
-	cands, skipped, failed, err := collectCandidates(ctx, p, env, words, budget)
+	cands, skipped, failed, err := collectCandidates(ctx, p, env, protected, words, budget)
 	if err != nil {
 		return failure(err)
 	}
@@ -104,7 +105,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 
 // collectCandidates ranks gated declarations and Markdown sections before
 // limiting the texts sent to the embedder.
-func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, words map[string]bool, budget int) ([]semanticText, int, int, error) {
+func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, protected *protect.Set, words map[string]bool, budget int) ([]semanticText, int, int, error) {
 	var out []semanticText
 	skipped, failed := 0, 0
 	// A file the walk reaches twice, directly and through a link, is
@@ -125,8 +126,8 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 		}
 		// A file the gates cannot judge is not read. The gates match
 		// the spelling the call reached as well as the resolved path.
-		resolved, reachable, guarded, gerr := readGates(env, env.ProtectedPaths, p.reached(path))
-		if gerr != nil || !reachable {
+		resolved, reachable, guarded := readGates(env, protected, p.reached(path))
+		if !reachable {
 			return nil
 		}
 		if guarded {

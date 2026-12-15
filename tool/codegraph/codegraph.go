@@ -251,8 +251,14 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return failure(err)
 	}
 	verbLabel := p.verb
+	// The globs are compiled once per call and every path the call reads
+	// is checked against that set.
+	protectedSet, err := protect.Compile(env.ProtectedPaths)
+	if err != nil {
+		return failure(core.InvalidArgsf("%s: %v", Name, err))
+	}
 	if p.verb == "semantic" {
-		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv)
+		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv, protectedSet)
 	}
 	// The language servers answer first when one claims the file
 	// extension: their rows resolve through the server's own analysis,
@@ -293,10 +299,10 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			// A server's rows pass the same gates the walk's own do,
 			// shared with the walk so the two tiers can never disagree
 			// about one file.
-			resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
+			resolved, reachable, guarded := readGates(core.PrepareEnv{
 				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots, RestrictRead: env.RestrictRead,
-			}, env.ProtectedPaths, p.reached(path))
-			if !reachable || (gerr == nil && guarded) {
+			}, protectedSet, p.reached(path))
+			if !reachable || guarded {
 				continue
 			}
 			path = resolved
@@ -323,7 +329,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if lspAnswered && len(lspRows) > 0 {
 		skipExts = t.locator.AnsweredExtensions()
 	}
-	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots, skipExts)
+	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, protectedSet, env.RestrictRead, env.ReadRoots, skipExts)
 	if err != nil {
 		return failure(err)
 	}
@@ -437,20 +443,16 @@ func symbolKindName(kind int) string {
 // resolved path comes back — the gates read the target, and the row
 // reports it — and guarded marks a path a protected glob matched, for
 // the caller that counts such a file separately from one it cannot
-// read. A guard error leaves the row reachable: the caller that can
-// fail the search on it does.
-func readGates(env core.PrepareEnv, protected []string, path string) (resolved string, reachable bool, guarded bool, gerr error) {
+// read.
+func readGates(env core.PrepareEnv, protected *protect.Set, path string) (resolved string, reachable bool, guarded bool) {
 	// The check sees the path as it was reached and its resolved
 	// target: a link named by a glob is protected, and so is a link to
 	// a protected file.
-	resolved, guarded, gerr = protect.Check(protected, path)
-	if gerr != nil {
-		return path, false, false, gerr
-	}
+	resolved, guarded = protected.Check(path)
 	if env.RestrictRead && !fileio.Reachable(env, resolved) {
-		return resolved, false, false, nil
+		return resolved, false, false
 	}
-	return resolved, true, guarded, nil
+	return resolved, true, guarded
 }
 
 // sourceExt returns a path's extension as the declaration tables spell
@@ -463,7 +465,7 @@ func sourceExt(path string) string {
 	return strings.ToLower(ext)
 }
 
-func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
+func search(ctx context.Context, p prepared, base string, protected *protect.Set, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
@@ -474,12 +476,9 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 		// The gates match the spelling the call reached and its resolved
 		// target, the way the lsp rows' do — one sequence, shared, so the
 		// tiers agree on every file.
-		resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
+		resolved, reachable, guarded := readGates(core.PrepareEnv{
 			WorkingDir: base, ReadRoots: readRoots, RestrictRead: restrictRead,
 		}, protected, p.reached(path))
-		if gerr != nil {
-			return nil, true, false, gerr
-		}
 		if !reachable {
 			return nil, false, false, nil
 		}

@@ -117,7 +117,12 @@ func (s *Set) Match(target string) bool {
 		return false
 	}
 	abs := absPath(target)
-	resolved := resolvePath(abs)
+	return s.match(abs, resolvePath(abs))
+}
+
+// match reports whether the globs match a path by either spelling: as
+// given, and with its symlinks resolved.
+func (s *Set) match(abs, resolved string) bool {
 	for _, pattern := range s.patterns {
 		if matchSegments(pattern, splitPath(resolved)) {
 			return true
@@ -375,22 +380,6 @@ func Within(dir, path string) bool {
 	return within(absPath(dir), absPath(path))
 }
 
-// Guarded reports whether a path is protected by the given globs.
-//
-// Pass the path as the call reached it, not a resolved form: Match checks
-// the given spelling as well as the resolved target, so a link named by
-// a glob is protected whatever its target is called.
-//
-// A malformed glob is an error: a caller that cannot compile the globs
-// must not run the call unprotected.
-func Guarded(globs []string, target string) (bool, error) {
-	set, err := Compile(globs)
-	if err != nil {
-		return false, err
-	}
-	return set.Match(target), nil
-}
-
 // Check reports whether the path as a call reached it is protected, and
 // returns that path's resolved absolute form. It is the one call a tool
 // makes: the globs see the given spelling, and the resolved path is what
@@ -400,13 +389,20 @@ func Check(globs []string, given string) (resolved string, protected bool, err e
 	if err != nil {
 		return Resolve(given), false, err
 	}
-	return Resolve(given), set.Match(given), nil
+	resolved, protected = set.Check(given)
+	return resolved, protected, nil
 }
 
 // Check is Check on an already-compiled set, for a walk that checks many
-// paths against the same globs.
+// paths against the same globs. The path is resolved once and matched by
+// both spellings from that one resolution.
 func (s *Set) Check(given string) (resolved string, protected bool) {
-	return Resolve(given), s.Match(given)
+	abs := absPath(given)
+	resolved = resolvePath(abs)
+	if s == nil || len(s.patterns) == 0 {
+		return resolved, false
+	}
+	return resolved, s.match(abs, resolved)
 }
 
 // Len returns the number of globs in the set.
