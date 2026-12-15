@@ -77,6 +77,33 @@ func set(names ...string) map[string]bool {
 	return out
 }
 
+func cppMemberIsMethod(n *gts.Node, lang *gts.Language) bool {
+	method := false
+	for n != nil {
+		switch n.Type(lang) {
+		case "function_declarator":
+			method = true
+			n = n.ChildByFieldName("declarator", lang)
+		case "pointer_declarator", "reference_declarator", "array_declarator":
+			method = false
+			n = n.ChildByFieldName("declarator", lang)
+		case "parenthesized_declarator":
+			var child *gts.Node
+			for i := 0; i < n.ChildCount(); i++ {
+				c := n.Child(i)
+				if c.Type(lang) != "(" && c.Type(lang) != ")" {
+					child = c
+					break
+				}
+			}
+			n = child
+		default:
+			return method
+		}
+	}
+	return method
+}
+
 // treeRefs answers refs and callers for one tree-sitter language file by
 // walking the parse tree. Every row is a name-based candidate: the walk sees
 // names, not bindings.

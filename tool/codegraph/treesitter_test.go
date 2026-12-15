@@ -136,6 +136,47 @@ func TestCodegraphCppDefsAndScopes(t *testing.T) {
 	}
 }
 
+func TestCodegraphCppMemberDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	treeSource(t, dir, "shape.h", "int add(int a, int b);\nstruct point { int x; int (*callback)(int); };\n")
+	treeSource(t, dir, "widget.cpp", "class Widget { public: int size() const; int value; int *data(); int (wrapped)(); };\nint Widget::size() const { return 3; }\nnamespace geo { int area(int w) { return w; } }\n")
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","path":"."}`)
+	if got.IsError {
+		t.Fatal(got.Text)
+	}
+	for _, want := range []string{"prototype add", "struct point", "field x", "field callback", "class Widget", "method size", "field value", "method data", "method wrapped", "function size", "namespace geo", "function area"} {
+		if strings.Count(got.Text, want) != 1 {
+			t.Errorf("want exactly one %q in %q", want, got.Text)
+		}
+	}
+	for _, unwanted := range []string{"method x", "method callback", "method value", "field size", "field data", "field wrapped"} {
+		if strings.Contains(got.Text, unwanted) {
+			t.Errorf("unexpected %q in %q", unwanted, got.Text)
+		}
+	}
+}
+
+func TestCodegraphCStructAndHeaderDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	source := "typedef struct point { int x; int (*callback)(int); } point;\nint add(int a, int b);\n#define LIMIT 3\n"
+	treeSource(t, dir, "shape.c", source)
+	treeSource(t, dir, "shape.h", source)
+	for _, file := range []string{"shape.c", "shape.h"} {
+		got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","path":"`+file+`"}`)
+		if got.IsError {
+			t.Fatal(got.Text)
+		}
+		for _, want := range []string{"struct point", "field x", "field callback", "type point", "prototype add", "macro LIMIT"} {
+			if strings.Count(got.Text, want) != 1 {
+				t.Errorf("%s: want exactly one %q in %q", file, want, got.Text)
+			}
+		}
+		if strings.Contains(got.Text, "method ") {
+			t.Errorf("%s: unexpected method in %q", file, got.Text)
+		}
+	}
+}
+
 func TestCodegraphHeaderReadsAsCpp(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.h", "class Widget {\npublic:\n    void draw();\n};\n")
