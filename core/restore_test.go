@@ -154,6 +154,40 @@ func TestRestoreSwitchKeepsTheRecordedToolsModeAfterASwitch(t *testing.T) {
 	}
 }
 
+// TestRestoreSwitchKeepsTheRecordedEffortWhenTheNameIsRepointed covers
+// the round trip the switch scan reads: the last record returns to the
+// opening model's name, and the settings now point that name at another
+// model_id. The effort decision is the recorded snapshot's to make — a
+// repointed name supplies nothing, the way the non-switched path's guard
+// reads — so a recorded level the restored model supports survives
+// instead of being downgraded to off.
+func TestRestoreSwitchKeepsTheRecordedEffortWhenTheNameIsRepointed(t *testing.T) {
+	created := header("test")
+	created.ReasoningEffort = "high"
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	// The opening model's name is repointed: same name, another model_id.
+	// The new model cannot take the recorded "high" level.
+	repointed := opts.Models["fast"]
+	repointed.ModelID = "repointed-model"
+	repointed.ReasoningLevels = []string{"low"}
+	opts.Models["fast"] = repointed
+	records := []core.Record{created,
+		&core.ModelsChangedRecord{From: "fast", To: "elsewhere"},
+		&core.ModelsChangedRecord{From: "elsewhere", To: "fast"},
+	}
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.ReasoningLevel(); got != "high" {
+		t.Errorf("reasoning after the round trip = %q, want the recorded high (the name points at another model)", got)
+	}
+	if got := s.ChatModel().ModelID; got != "test-model" {
+		t.Errorf("the restored model is %q, want the recorded test-model", got)
+	}
+}
+
 func TestRestoreSwitchRejectsUnknownModel(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "missing"}}
