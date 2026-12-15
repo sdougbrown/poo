@@ -40,39 +40,15 @@ func Fork(ctx context.Context, dir, id string, atSeq int64, build core.BuildInfo
 	if err != nil {
 		return Metadata{}, err
 	}
-	created, ok := recs[0].(*core.SessionCreatedRecord)
-	if !ok {
-		return Metadata{}, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session"}
-	}
-	cut, err := forkCut(recs, atSeq)
+	header, cut, err := PrepareFork(id, recs, atSeq, build)
 	if err != nil {
 		return Metadata{}, err
 	}
-	// The cut keeps the records up to one of them, and that record is
-	// where the fork's history ends.
-	last := recs[cut-1].Meta().Seq
-	if pending := PendingOf(id, recs[:cut]); !pending.IsEmpty() {
-		return Metadata{}, &Error{
-			Code:    CodeForkCut,
-			Message: fmt.Sprintf("the cut at %d is not a settled point: %s", last, pendingSummary(pending)),
-		}
-	}
-
-	// The header is the source's, rewritten for the session it makes:
-	// its own id and the lineage that names where it came from. The
-	// created record's time is left to the store's clock, as for any new
-	// session.
-	header := *created
-	header.SessionID = NewID()
-	header.CreatedAt = ""
-	header.Build = build
-	header.Lineage = &core.SessionLineage{SessionID: id, Seq: last}
-
 	store, err := NewStore(dir)
 	if err != nil {
 		return Metadata{}, err
 	}
-	target, err := store.Create(ctx, &header)
+	target, err := store.Create(ctx, header)
 	if err != nil {
 		_ = store.Close()
 		return Metadata{}, err
@@ -94,7 +70,44 @@ func Fork(ctx context.Context, dir, id string, atSeq int64, build core.BuildInfo
 		_ = os.Remove(store.path(target))
 		return Metadata{}, err
 	}
-	return MetadataOfRecord(&header), nil
+	return MetadataOfRecord(header), nil
+}
+
+// PrepareFork checks the cut and returns the new header and the number of
+// source records to keep, including the header it replaces.
+func PrepareFork(id string, recs []core.Record, atSeq int64, build core.BuildInfo) (*core.SessionCreatedRecord, int, error) {
+	if len(recs) == 0 {
+		return nil, 0, &Error{Code: CodeCorruptLog, Message: "the log holds no session"}
+	}
+	created, ok := recs[0].(*core.SessionCreatedRecord)
+	if !ok {
+		return nil, 0, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session"}
+	}
+	cut, err := forkCut(recs, atSeq)
+	if err != nil {
+		return nil, 0, err
+	}
+	// The cut keeps the records up to one of them, and that record is
+	// where the fork's history ends.
+	last := recs[cut-1].Meta().Seq
+	if pending := PendingOf(id, recs[:cut]); !pending.IsEmpty() {
+		return nil, 0, &Error{
+			Code:    CodeForkCut,
+			Message: fmt.Sprintf("the cut at %d is not a settled point: %s", last, pendingSummary(pending)),
+		}
+	}
+
+	// The header is the source's, rewritten for the session it makes:
+	// its own id and the lineage that names where it came from. The
+	// created record's time is left to the store's clock, as for any new
+	// session.
+	header := *created
+	header.SessionID = NewID()
+	header.CreatedAt = ""
+	header.Build = build
+	header.Lineage = &core.SessionLineage{SessionID: id, Seq: last}
+
+	return &header, cut, nil
 }
 
 // Discard deletes a session's file from a directory.

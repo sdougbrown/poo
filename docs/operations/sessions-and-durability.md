@@ -70,8 +70,10 @@ a later run in either session leaves the other's records alone.
   the cut in `lineage`, which `session/get` and `session/load` report, so a fork
   stays traceable after it is reloaded.
 
-The fork lives in the source's directory. A fork over a SQLite-backed store is
-not served: the copy reads the session's JSONL log.
+The fork lives where the source lives: beside it in the source's directory for
+a file-backed store, and in the same database for a SQLite-backed store. The
+copy's rows are new, so the database orders them; the records keep the
+sequence numbers and timestamps of the source in their payloads.
 
 ## Crash Recovery and Resumption
 

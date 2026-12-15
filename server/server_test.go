@@ -1271,10 +1271,7 @@ func TestAFailedForkLeavesNoSession(t *testing.T) {
 	}
 }
 
-// TestAServedDurableSqliteSessionIsNotForked covers the fork of a session
-// the sqlite store keeps: the fork copies the JSONL log, so the refusal is
-// the mode's, not a missing session's.
-func TestAServedDurableSqliteSessionIsNotForked(t *testing.T) {
+func TestAServedDurableSqliteSessionIsForked(t *testing.T) {
 	const storeName = "server_test_sqlite_fork"
 	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build core.BuildInfo) (session.Store, error) {
 		lease := sqlite.LeaseOptions{TTL: settings.LeaseTTL}
@@ -1301,16 +1298,55 @@ func TestAServedDurableSqliteSessionIsNotForked(t *testing.T) {
 		t.Fatalf("releasing the store: %v", err)
 	}
 
-	// The session exists, so the answer is not that it does not: the
-	// fork reads a log this store does not keep.
-	_, _, err = srv.Fork(ctx, protocol.ForkParams{SessionID: id, SessionDir: dir}, wire.FactoryEnv{})
-	if err == nil {
-		t.Fatal("the sqlite session was forked")
+	store, err := sqlite.New(filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	var coded interface{ ErrorCode() string }
-	if !errors.As(err, &coded) || coded.ErrorCode() != config.CodeUnsupported {
-		t.Fatalf("the fork returned %v, want the unsupported code", err)
+	defer store.Close()
+	loaded, err := store.Load(ctx, id)
+	if err != nil {
+		t.Fatal(err)
 	}
+	appendTurn := func() {
+		t.Helper()
+		for _, rec := range []core.Record{
+			&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started"), RunID: "r1", ModelID: "chat-model", ToolsMode: "native"},
+			&core.RunSettledRecord{RecordMeta: core.NewRecordMeta("run.settled"), RunID: "r1", Reason: core.ReasonFinished, Turns: 1},
+		} {
+			if err := store.Append(ctx, rec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	appendTurn()
+	fork, branch, err := srv.Fork(ctx, protocol.ForkParams{SessionID: id, SessionDir: dir}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer branch.Release()
+	defer fork.Close()
+	if fork.ID() == id {
+		t.Fatal("fork reused source id")
+	}
+	meta, err := store.Metadata(ctx, fork.ID())
+	if err != nil || meta.Lineage == nil || meta.Lineage.SessionID != id {
+		t.Fatalf("fork metadata: %+v, %v", meta, err)
+	}
+	t.Run("failed load discards the copy", func(t *testing.T) {
+		ghost := *loaded.Records[0].(*core.SessionCreatedRecord)
+		ghost.SessionID = "sess-ghost"
+		ghost.Profile = "ghost"
+		if _, err := store.Create(ctx, &ghost); err != nil {
+			t.Fatal(err)
+		}
+		appendTurn()
+		if _, _, err := srv.Fork(ctx, protocol.ForkParams{SessionID: ghost.SessionID, SessionDir: dir}, wire.FactoryEnv{}); !errors.Is(err, core.ErrUnknownProfile) {
+			t.Fatalf("fork: %v, want unknown profile at load", err)
+		}
+		if list, err := store.List(ctx); err != nil || len(list) != 3 {
+			t.Fatalf("sessions after failed fork: %+v, %v", list, err)
+		}
+	})
 }
 
 // TestAServedSessionPublishesItsPersistenceMode checks that live state names

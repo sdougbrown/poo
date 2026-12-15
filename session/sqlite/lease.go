@@ -364,6 +364,12 @@ func (a *LeaseAuthority) isLost() bool {
 // check does not create the lease row: a session that was never leased
 // has no lease and is not locked.
 func LeaseLocked(db *sql.DB, sessionID string, now time.Time) (bool, error) {
+	return leaseLocked(db, sessionID, now)
+}
+
+func leaseLocked(db interface {
+	QueryRow(string, ...any) *sql.Row
+}, sessionID string, now time.Time) (bool, error) {
 	var expiresAt string
 	err := db.QueryRow(`SELECT expires_at FROM leases WHERE session_id = ?`, sessionID).Scan(&expiresAt)
 	if err != nil {

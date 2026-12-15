@@ -765,16 +765,22 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 		}
 		return nil, nil, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
 	}
-	// The source's header is read through the store, the way a load reads
-	// it: a session another backend keeps is still a session, and the fork
-	// must refuse it as unsupported rather than answer that it is not
-	// there. The read takes no authority on the session.
+	// Read the header without taking authority on the source.
 	store, err := f.runtime.OpenStore(f.runtime.SessionMode, dir)
 	if err != nil {
 		return nil, nil, err
 	}
 	meta, metaErr := store.Metadata(ctx, params.SessionID)
-	closeErr := store.Close()
+	backend, native := store.(interface {
+		Fork(context.Context, string, int64, core.BuildInfo) (session.Metadata, error)
+		Discard(context.Context, string) error
+	})
+	var closeErr error
+	if native {
+		defer store.Close()
+	} else {
+		closeErr = store.Close()
+	}
 	if metaErr != nil {
 		return nil, nil, metaErr
 	}
@@ -788,9 +794,14 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 			Message: fmt.Sprintf("this process does not serve the %q mode", meta.Mode),
 		}
 	}
-	forked, err := session.Fork(ctx, dir, params.SessionID, params.AtSeq, f.runtime.Build)
+	var forked session.Metadata
+	if native {
+		forked, err = backend.Fork(ctx, params.SessionID, params.AtSeq, f.runtime.Build)
+	} else {
+		forked, err = session.Fork(ctx, dir, params.SessionID, params.AtSeq, f.runtime.Build)
+	}
 	if err != nil {
-		if errors.Is(err, session.ErrSessionNotFound) {
+		if !native && errors.Is(err, session.ErrSessionNotFound) {
 			// The store holds the session, and the fork copies the
 			// session's JSONL log: these records are kept another way,
 			// and the fork is not served for them.
@@ -804,9 +815,15 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	}
 	sess, info, err := f.Load(ctx, protocol.LoadParams{SessionID: forked.SessionID, SessionDir: dir}, env)
 	if err != nil {
-		// The client hears of no fork, so the session it does not know
-		// about is discarded: a later listing shows no fork that failed.
-		_ = session.Discard(dir, forked.SessionID)
+		var cleanupErr error
+		if native {
+			cleanupErr = backend.Discard(context.WithoutCancel(ctx), forked.SessionID)
+		} else {
+			cleanupErr = session.Discard(dir, forked.SessionID)
+		}
+		if cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("discarding fork %s: %w", forked.SessionID, cleanupErr))
+		}
 		return nil, nil, err
 	}
 	return sess, info, nil
