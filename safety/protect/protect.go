@@ -270,7 +270,13 @@ func maskPath(base, resolvedRoot, match string) (string, bool) {
 		}
 		match = target
 	}
-	rel, err := filepath.Rel(resolvedRoot, match)
+	return under(base, resolvedRoot, match)
+}
+
+// under reports the path a file under resolvedRoot has when the root is
+// named by base. A path outside resolvedRoot has no such spelling.
+func under(base, resolvedRoot, path string) (string, bool) {
+	rel, err := filepath.Rel(resolvedRoot, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
@@ -278,6 +284,19 @@ func maskPath(base, resolvedRoot, match string) (string, bool) {
 		return base, true
 	}
 	return filepath.Join(base, rel), true
+}
+
+// Respell returns path as it is spelled under root, where root is a
+// path a caller reached and resolved is its target. A path outside
+// resolved, or a root with one spelling, comes back unchanged.
+func Respell(root, resolved, path string) string {
+	if root == "" || root == resolved {
+		return path
+	}
+	if spelled, ok := under(root, resolved, path); ok {
+		return spelled
+	}
+	return path
 }
 
 // resolvePattern returns a pattern with its fixed prefix resolved.

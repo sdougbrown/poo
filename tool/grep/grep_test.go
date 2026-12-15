@@ -442,3 +442,27 @@ func TestNoMatchesIsAnEmptyResult(t *testing.T) {
 		t.Errorf("the output is %q, want the empty result", res.Text)
 	}
 }
+
+// TestAProtectedFileThroughALinkedRootIsSkipped covers a glob naming a
+// file through a symlinked root: grep honours it like codegraph does.
+func TestAProtectedFileThroughALinkedRootIsSkipped(t *testing.T) {
+	parent := t.TempDir()
+	target := filepath.Join(parent, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, target, "secret.go", "needle secret")
+	writeFile(t, target, "open.go", "needle open")
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	tool := grep.New()
+	res := callWith(t, tool, map[string]any{"pattern": "needle", "path": "link"}, parent, []string{filepath.Join(link, "secret.go")})
+	if !strings.Contains(res.Text, "needle open") || strings.Contains(res.Text, "needle secret") {
+		t.Errorf("the output is %q, want only the unprotected file", res.Text)
+	}
+	if !strings.Contains(res.Text, "1 protected files skipped") {
+		t.Errorf("the output is %q, want the protected count", res.Text)
+	}
+}

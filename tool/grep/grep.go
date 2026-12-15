@@ -100,8 +100,10 @@ type prepared struct {
 	pattern *regexp.Regexp
 	// source is the pattern as it was written.
 	source string
-	// root is the directory the search covers.
-	root string
+	// root is the directory the search covers, resolved, and spelling
+	// the root as the call named it; the protected globs match both.
+	root     string
+	spelling string
 	// glob filters the paths, matched against the path relative to the
 	// root.
 	glob string
@@ -197,11 +199,12 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		}
 	}
 	return &prepared{
-		pattern: re,
-		source:  a.Pattern,
-		root:    resolved,
-		glob:    a.Glob,
-		mode:    mode,
+		pattern:  re,
+		source:   a.Pattern,
+		root:     resolved,
+		spelling: abs,
+		glob:     a.Glob,
+		mode:     mode,
 	}, nil
 }
 
@@ -252,8 +255,10 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 				continue
 			}
 		}
-		// A protected file is skipped, and the count is reported.
-		if protected.Match(abs) {
+		// A protected file is skipped, and the count is reported. The
+		// path is matched under the root's spelling as well as its
+		// target's: a glob written through a symlinked root matches.
+		if protected.Match(protect.Respell(p.spelling, p.root, abs)) {
 			s.protected++
 			continue
 		}
