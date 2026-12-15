@@ -48,6 +48,24 @@ func restoreOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) c
 	return opts
 }
 
+func TestRestoreSwitchDoesNotReusePreviousModelsPrompt(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.SystemPrompt = "fresh prompt"
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "old model prompt"},
+		&core.ModelsChangedRecord{From: "fast", To: "new"},
+	}
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.PromptState().Text; !strings.Contains(got, "fresh prompt") || strings.Contains(got, "old model prompt") {
+		t.Fatalf("unexpected prompt after switch: %q", got)
+	}
+}
+
 func TestRestoreSwitchKeepsPreviousWindowWhenUnknown(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opts.Models["large"] = core.ModelInfo{Name: "large", ModelID: "large", ContextLimit: 65536, Ops: []core.Op{core.OpChat}}

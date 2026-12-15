@@ -420,20 +420,20 @@ func sessionHeader(records []Record) *SessionCreatedRecord {
 
 // recordedPrompt returns the last system prompt the records hold.
 //
-// The prompt is the one the last run carried: a session continues with
-// the prompt it was running under.
+// A switch after the last run invalidates the prompt rendered for the
+// previous model. Let construction render one for the new model.
 func recordedPrompt(records []Record) (string, bool) {
-	text := ""
-	found := false
-	for _, rec := range records {
-		prompt, ok := rec.(*SystemPromptRecord)
-		if !ok {
-			continue
+	for _, rec := range slices.Backward(records) {
+		switch r := rec.(type) {
+		case *SystemPromptRecord:
+			return r.Text, true
+		case *ModelsChangedRecord:
+			if r.To != "" && r.To != r.From {
+				return "", false
+			}
 		}
-		text = prompt.Text
-		found = true
 	}
-	return text, found
+	return "", false
 }
 
 func unknownModel(name string) error {
