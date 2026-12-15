@@ -233,7 +233,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 	verbLabel := p.verb
 	if p.verb == "semantic" {
-		return semanticAnswers(ctx, t.embedder, p, env.WorkingDir)
+		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv)
 	}
 	// The language servers answer first when one claims the file
 	// extension: their rows resolve through the server's own analysis,

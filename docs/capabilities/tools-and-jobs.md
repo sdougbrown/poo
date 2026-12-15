@@ -171,7 +171,7 @@ Rows match by name. Go answers are resolved with the parser; the other languages
 
 C++ member declarations without a body are listed as fields or methods. Method definitions, inline or out-of-class, are listed as functions, like Rust and Python function definitions.
 
-`semantic` only reranks candidates found by its keyword prefilter, so its recall is limited to those candidates.
+`semantic` only reranks candidates found by its keyword prefilter, so its recall is limited to those candidates. Before reading files or sending candidates to the embedder, it applies the same read-root and protected-path gates as the walk. Its header counts protected files skipped.
 
 When settings load an [`lsp.json` manifest](/capabilities/lsp-servers) whose server claims the file's extension, that server's resolved rows stand in for the candidates. The header reports `lsp-resolved`, each row names its server, and the walk skips the claimed extensions so one tier answers per verb. A server that fails to start or answer adds a note to the header, and the walk answers beside it.
 
