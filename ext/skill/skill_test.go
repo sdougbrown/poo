@@ -230,6 +230,23 @@ func TestLoadKeepsASentenceWholeAcrossAnAbbreviation(t *testing.T) {
 	}
 }
 
+// TestLoadSplitsSentencesAtEveryStop covers the overflow split's other
+// stops: "!" and "?" end a sentence as "." does, and a lowercase word
+// after one continues it.
+func TestLoadSplitsSentencesAtEveryStop(t *testing.T) {
+	dir := t.TempDir()
+	description := "Summarizes work! " + strings.Repeat("Is this extra? ", 80) + "Use when asked what? or why. Do not use for writing! or editing."
+	writeSkill(t, dir, "stops", front("description: "+description+"\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Summarizes work! Use when asked what? or why. Do not use for writing! or editing."
+	if got := set.Skills()[0].Description; got != want {
+		t.Errorf("description = %q, want %q", got, want)
+	}
+}
+
 // TestLoadIgnoresADirectoryThatIsNotThere covers a path with nothing at
 // it: the loader holds no skills for it and does not fail, because the
 // caller decides what a missing directory means.
@@ -263,8 +280,9 @@ func TestLoadCutsALongSingleSentence(t *testing.T) {
 	if !strings.HasSuffix(description, "\u2026") {
 		t.Errorf("the cut description does not end with an ellipsis: %q", description)
 	}
-	if runes := len([]rune(description)); runes > 1024 {
-		t.Errorf("the description is %d runes, want at most 1024", runes)
+	// The last whole word within the budget ends at rune 1019.
+	if runes := len([]rune(description)); runes != 1020 {
+		t.Errorf("the description is %d runes, want 1020", runes)
 	}
 	// The cut lands on a word: no half word before the ellipsis.
 	trimmed := strings.TrimSuffix(description, "\u2026")
@@ -291,8 +309,9 @@ func TestLoadCutsNonLatinTextWhereItCanBeRead(t *testing.T) {
 	if !utf8.ValidString(got[0].Description) {
 		t.Errorf("the description is not valid UTF-8: %q", got[0].Description)
 	}
-	if runes := len([]rune(got[0].Description)); runes > 1024 {
-		t.Errorf("the description is %d runes, want at most 1024", runes)
+	// With no word to cut at, the cut fills the budget.
+	if runes := len([]rune(got[0].Description)); runes != 1024 {
+		t.Errorf("the description is %d runes, want 1024", runes)
 	}
 }
 
