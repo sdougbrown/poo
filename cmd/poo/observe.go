@@ -14,24 +14,58 @@ import (
 	"github.com/sdougbrown/poo/wire"
 )
 
+// observeSocket is the serve process's observer socket, opened the first
+// time the settings or a feed need it and closed when serve ends.
+type observeSocket struct {
+	fleet *wire.Fleet
+	mu    sync.Mutex
+	path  string
+	close func()
+}
+
+// Open listens on the socket if it is not listening yet and reports its path.
+func (o *observeSocket) Open() (string, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.close == nil {
+		path, closeObserve, err := listenObserve(o.fleet)
+		if err != nil {
+			return "", err
+		}
+		o.path, o.close = path, closeObserve
+	}
+	return o.path, nil
+}
+
+// Close stops the socket if it was opened.
+func (o *observeSocket) Close() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.close != nil {
+		o.close()
+		o.close = nil
+	}
+}
+
 // Each serve process owns a private directory, including while it binds.
-func listenObserve(fleet *wire.Fleet) (func(), error) {
+func listenObserve(fleet *wire.Fleet) (string, func(), error) {
 	root, err := config.UserConfigDir()
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	parent := filepath.Join(root, "observe")
 	if err := os.MkdirAll(parent, 0700); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	dir, err := os.MkdirTemp(parent, "")
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	listener, err := net.Listen("unix", filepath.Join(dir, "wire.sock"))
+	path := filepath.Join(dir, "wire.sock")
+	listener, err := net.Listen("unix", path)
 	if err != nil {
 		os.Remove(dir)
-		return nil, err
+		return "", nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
@@ -65,7 +99,7 @@ func listenObserve(fleet *wire.Fleet) (func(), error) {
 			})
 		}
 	})
-	return func() {
+	return path, func() {
 		cancel()
 		listener.Close()
 		wg.Wait()

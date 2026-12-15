@@ -232,6 +232,10 @@ type BuildOptions struct {
 	// a server on a build with no launcher fails the build, because a
 	// session of that build could not start what its profile selected.
 	MCPLauncher MCPLauncher
+	// ObserveSocket opens the process's observer socket, if it is not open
+	// yet, and reports its path. A feed that names `session:observe_socket`
+	// resolves through it; nil means the binary serves no observers.
+	ObserveSocket func() (string, error)
 	// Profiles are the profiles the binary links.
 	Profiles []profile.Profile
 	// Executors are the executors the binary links.
@@ -450,6 +454,8 @@ type Runtime struct {
 	// Feeds are the feed manifests the settings name, or nil when the
 	// settings name none.
 	Feeds *feed.Set
+	// observeSocket is BuildOptions.ObserveSocket.
+	observeSocket func() (string, error)
 	// MCPServers are the MCP servers the chosen profile selects, in
 	// selection order. Nothing starts without one: the manifests load
 	// the declarations, and the selection is what a session starts.
@@ -720,7 +726,7 @@ func Build(opts BuildOptions) (*Runtime, error) {
 	}
 	settings = launchRoles.Apply(settings)
 
-	runtime := &Runtime{Settings: settings, httpClient: opts.HTTPClient, LaunchRoles: launchRoles}
+	runtime := &Runtime{Settings: settings, httpClient: opts.HTTPClient, LaunchRoles: launchRoles, observeSocket: opts.ObserveSocket}
 	// The build's own name is what the runtime's requests call themselves,
 	// and the catalog is the first thing built: the probes it carries name
 	// the client from the first one, not from the transports alone.
@@ -3454,6 +3460,8 @@ type feedWiring struct {
 	// lookup resolves a manifest's `env:NAME` reference against the
 	// session's scrubbed environment.
 	lookup func(string) (string, bool)
+	// observeSocket resolves a manifest's `session:observe_socket`.
+	observeSocket func() (string, error)
 }
 
 // newFeedWiring returns the wiring the session's executor and environment
@@ -3469,7 +3477,17 @@ func newFeedWiring(r *Runtime) feedWiring {
 	if r.Settings.Feeds.Filter.MaxBytes != nil {
 		maxBytes = *r.Settings.Feeds.Filter.MaxBytes
 	}
-	return feedWiring{executor: r.executor, lookup: exec.Lookup(r.Env), filterMaxBytes: maxBytes}
+	return feedWiring{executor: r.executor, lookup: exec.Lookup(r.Env), filterMaxBytes: maxBytes, observeSocket: r.feedObserveSocket}
+}
+
+// feedObserveSocket answers a feed's `session:observe_socket`: the socket's
+// path when the session is observable, and empty when the settings turned
+// observation off, so the feed runs without it instead of failing.
+func (r *Runtime) feedObserveSocket() (string, error) {
+	if r.observeSocket == nil || !r.Observable(r.Profile.Name) {
+		return "", nil
+	}
+	return r.observeSocket()
 }
 
 // feedSpec maps the manifest entry's fields onto the core's spec.
@@ -3504,7 +3522,13 @@ func (w feedWiring) stateRun(spec feed.Spec) feed.StateRun {
 // so a manifest's `session:id` and `scope:NAME` references both resolve
 // beside the session the instance runs beside.
 func (w feedWiring) resolver(io poo.FeedIO) func(scope, name string) (string, error) {
-	return exec.ScopedResolver(io.SessionID, io.Scope)
+	resolve := exec.ScopedResolver(io.SessionID, io.Scope)
+	return func(scope, name string) (string, error) {
+		if scope == "session" && name == exec.ObserveSocketReference {
+			return w.observeSocket()
+		}
+		return resolve(scope, name)
+	}
 }
 
 // stage returns one attempt's resolver and the delivery wrapper its

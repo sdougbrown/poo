@@ -1,0 +1,4 @@
+#!/bin/sh
+# A fixture feed: it emits the observer socket its environment resolved,
+# bracketed so an empty one is still a message.
+printf '{"text": "socket=[%s]"}\n' "$POO_OBSERVE_SOCKET"

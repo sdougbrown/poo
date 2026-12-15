@@ -67,6 +67,8 @@ type Options struct {
 	Profiles []profile.Profile
 	// Build names the binary that serves.
 	Build core.BuildInfo
+	// ObserveSocket is config.BuildOptions.ObserveSocket.
+	ObserveSocket func() (string, error)
 	// SessionTools changes every runtime the server builds, before a
 	// session is created from it.
 	//
@@ -98,6 +100,7 @@ func (opts Options) BuildOptions() config.BuildOptions {
 		Executors:      opts.Executors,
 		Build:          opts.Build,
 		PromptFS:       opts.PromptFS,
+		ObserveSocket:  opts.ObserveSocket,
 	}
 }
 

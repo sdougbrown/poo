@@ -8,6 +8,7 @@ import (
 
 	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/safety/exec"
 )
 
 // HasProfile reports whether the runtime knows the name, even if settings
@@ -18,12 +19,31 @@ func (r *Runtime) HasProfile(name string) bool {
 }
 
 // Observable resolves visibility for the profile that opened the session.
+// The settings decide when they say; otherwise a feed that names
+// `session:observe_socket` opts the session in.
 func (r *Runtime) Observable(name string) bool {
 	enabled := r.resolvedProfiles[name].observe
 	if enabled == nil {
 		enabled = r.Settings.Observe.Enabled
 	}
-	return enabled != nil && *enabled
+	if enabled != nil {
+		return *enabled
+	}
+	return r.feedsNameObserveSocket()
+}
+
+func (r *Runtime) feedsNameObserveSocket() bool {
+	if r.Feeds == nil {
+		return false
+	}
+	for _, spec := range r.Feeds.Specs() {
+		for _, binding := range spec.Env {
+			if binding.Reference && binding.Scope == "session" && binding.From == exec.ObserveSocketReference {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type profilePromptStep struct {

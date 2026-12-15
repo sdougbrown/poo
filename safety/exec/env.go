@@ -129,6 +129,20 @@ const (
 // error when it does not. The manifest load's validation and the resolver
 // answer through it, so the accepted names live in one place — the scope
 // itself is spelled here alone.
+// ObserveSocketReference is the session value a feed names to read this
+// process's observer socket: `session:observe_socket`. Only a feed may name
+// it, and naming it is the feed's opt-in to observation.
+const ObserveSocketReference = "observe_socket"
+
+// ValidFeedSessionReference is ValidSessionReference for a feed manifest,
+// which may also name the observer socket.
+func ValidFeedSessionReference(scope, name string) error {
+	if scope == sessionReferenceScope && name == ObserveSocketReference {
+		return nil
+	}
+	return ValidSessionReference(scope, name)
+}
+
 func ValidSessionReference(scope, name string) error {
 	if scope != sessionReferenceScope {
 		return fmt.Errorf("unknown reference scope %q", scope)
