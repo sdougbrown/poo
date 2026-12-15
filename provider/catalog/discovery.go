@@ -195,14 +195,14 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 	}
 	c.applyDiscovery(found)
 	if scoped {
-		if len(updated) == 0 {
-			return nil
+		if err == nil && len(updated) != 0 {
+			if err := cache.saveUpdates(now, updated); err != nil {
+				c.warn("the discovery cache could not be updated", slog.Any("error", err))
+			}
 		}
-		err = cache.saveUpdates(now, updated)
-	} else {
-		err = cache.save(*found)
+		return nil
 	}
-	if err != nil {
+	if err := cache.save(*found); err != nil {
 		c.warn("the discovery cache could not be written",
 			slog.Any("error", err))
 	}
