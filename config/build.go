@@ -1304,7 +1304,10 @@ func ResolveProfileName(opts BuildOptions) (string, error) {
 		return name, nil
 	}
 	if _, err := profile.Find(opts.Profiles, name); err != nil {
-		return "", &Error{Code: CodeUnsupported, Field: "profile", Message: err.Error(), Err: err}
+		// The candidate name comes back beside the error: a reader that
+		// filters rather than builds still wants the name the resolution
+		// picked, even when the build it would fail.
+		return name, &Error{Code: CodeUnsupported, Field: "profile", Message: err.Error(), Err: err}
 	}
 	return name, nil
 }
