@@ -213,6 +213,23 @@ func TestLoadPrioritizesTriggersOverExclusions(t *testing.T) {
 	}
 }
 
+// TestLoadKeepsASentenceWholeAcrossAnAbbreviation covers the overflow
+// split: a period inside a sentence, as in "e.g.", does not end it, so
+// the exclusion keeps what it excludes.
+func TestLoadKeepsASentenceWholeAcrossAnAbbreviation(t *testing.T) {
+	dir := t.TempDir()
+	exclusion := "Do not use for e.g. production deployments."
+	description := "Summarizes work. " + strings.Repeat("Extra words here. ", 80) + "Use when reviewing. " + exclusion
+	writeSkill(t, dir, "abbreviation", front("description: "+description+"\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := set.Skills()[0].Description; !strings.HasSuffix(got, exclusion) {
+		t.Errorf("the exclusion was cut at the abbreviation: %q", got)
+	}
+}
+
 // TestLoadIgnoresADirectoryThatIsNotThere covers a path with nothing at
 // it: the loader holds no skills for it and does not fail, because the
 // caller decides what a missing directory means.

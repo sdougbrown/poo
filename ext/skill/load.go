@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -148,10 +150,22 @@ func oneLine(description string) string {
 	var sentences []string
 	start := 0
 	for i := 0; i < len(line); i++ {
-		if (line[i] == '.' || line[i] == '!' || line[i] == '?') && (i+1 == len(line) || line[i+1] == ' ') {
-			sentences = append(sentences, strings.TrimSpace(line[start:i+1]))
-			start = i + 1
+		if line[i] != '.' && line[i] != '!' && line[i] != '?' {
+			continue
 		}
+		if i+1 < len(line) && line[i+1] != ' ' {
+			continue
+		}
+		// A lowercase letter after the stop continues the sentence, as
+		// after "e.g.", unless it opens guidance.
+		if i+2 < len(line) {
+			rest := line[i+2:]
+			if next, _ := utf8.DecodeRuneInString(rest); unicode.IsLower(next) && !strings.HasPrefix(rest, "use ") && !strings.HasPrefix(rest, "do not use") {
+				continue
+			}
+		}
+		sentences = append(sentences, strings.TrimSpace(line[start:i+1]))
+		start = i + 1
 	}
 	if tail := strings.TrimSpace(line[start:]); tail != "" {
 		sentences = append(sentences, tail)
