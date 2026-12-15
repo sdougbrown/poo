@@ -151,9 +151,7 @@ type UnresolvedError struct {
 	// lowest name first. It is empty for a model no role names, and for a role
 	// no model in the catalog can serve.
 	Known []string
-	// Hint names the remedy for a failure a declared command-backed
-	// endpoint could explain: what the CLI reports is what the catalog
-	// holds. Empty when no command-backed endpoint is declared.
+	// Hint is an optional diagnostic suffix for the endpoint named by the model.
 	Hint string
 }
 
@@ -165,12 +163,8 @@ func (e *UnresolvedError) Error() string {
 		return fmt.Sprintf("catalog: no model is assigned to the %q role%s", e.Role, knownSuffix(e.Role, e.Known))
 	}
 	known := knownSuffix(e.Role, e.Known)
-	hint := ""
-	if e.Hint != "" {
-		hint = e.Hint
-	}
 	return fmt.Sprintf("catalog: the model %q assigned to the %q role is not in the catalog%s%s",
-		e.Name, e.Role, known, hint)
+		e.Name, e.Role, known, e.Hint)
 }
 
 // knownSuffix names the models that serve a role, for an error that says what

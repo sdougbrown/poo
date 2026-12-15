@@ -156,5 +156,6 @@ poo roles --model local/qwen3-8b
 It prints a table of `ROLE`, `MODEL`, `PROVIDER`, `CREDENTIAL` (`env:<VAR>`, `static`, or `none`), and `SOURCE` for `chat`, `decider`, `compaction`, and `embed`. `SOURCE` names the setting or flag that assigned the role, such as `roles.chat`, `roles_file.profiles.reviewer.roles.chat`, or `--model`. The `reasoning` row shows the effective chat reasoning level and its source, including `default` when the launch uses the model default.
 
 - Prints no secrets and triggers no token refresh.
-- Uses the same role resolution as a session build, including `--profile`, `--roles-file`, and `--model`.
+- Uses the same role assignments as a session build, including `--profile`, `--roles-file`, and `--model`.
+- Reads cached discovery without probing. A session build can discover command-backed models that `poo roles` cannot yet see.
 - Exits non-zero if any assigned role cannot be resolved or does not serve the required operation. In that case, it lists the catalog models that could serve that role.

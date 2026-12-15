@@ -3,6 +3,7 @@ package config_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -572,32 +573,80 @@ func TestAColdCacheResolvesTheRoleAtBuild(t *testing.T) {
 	}
 }
 
+func TestBuildRejectsModelRemovedByCLIProbe(t *testing.T) {
+	fake := buildFakeCLI(t)
+	state := t.TempDir()
+	t.Setenv(catalog.StateRootEnv, state)
+	cacheDir := filepath.Join(state, "poo")
+	if err := os.Mkdir(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const stale = `{"version":1,"endpoints":{"claude-agent":{"fetched_at":"2000-01-01T00:00:00Z","shape":"cli","models":{"retired":{"model_id":"retired","context_limit":1024}}}}}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := "version: 1\nendpoints:\n  claude-agent:\n    command: " + fake + "\nroles:\n  chat: claude-agent/retired\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = config.Build(config.BuildOptions{
+		Settings: settings, WorkingDir: t.TempDir(), DefaultProfile: "code", Profiles: theProfiles(),
+	})
+	var unresolved *catalog.UnresolvedError
+	if !errors.As(err, &unresolved) || unresolved.Name != "claude-agent/retired" {
+		t.Fatalf("build error = %v, want unresolved claude-agent/retired", err)
+	}
+}
+
 // TestTheUnresolvedRoleNamesTheCommandBackedRemedy covers the error path
 // the first-start fix cannot paper over: a probe that cannot name the
 // model fails the role, and the failure says what to do about a
 // command-backed endpoint instead of leaving the operator guessing.
 func TestTheUnresolvedRoleNamesTheCommandBackedRemedy(t *testing.T) {
 	fake := buildFakeCLI(t)
-	t.Setenv(catalog.StateRootEnv, t.TempDir())
 	settingsYAML := "version: 1\n" +
 		"endpoints:\n" +
+		"  hosted:\n" +
+		"    endpoint: https://example.invalid/v1\n" +
 		"  claude-agent:\n" +
-		"    command: " + fake + "\n" +
-		"    skip_probe: true\n" +
-		"roles:\n" +
-		"  chat: claude-agent/opus\n"
-	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
-	if err != nil {
-		t.Fatalf("decoding settings: %v", err)
-	}
-	_, err = config.Build(config.BuildOptions{Settings: settings, WorkingDir: t.TempDir()})
-	if err == nil {
-		t.Fatal("the build resolved a model nothing declares, want an unresolved role")
-	}
-	for _, want := range []string{"command-backed endpoint", "poo models", "context_limit"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("the error %q does not name %q", err, want)
-		}
+		"    command: " + fake + "\n"
+	for _, tc := range []struct {
+		name, model string
+		skipProbe   bool
+		want, omit  []string
+	}{
+		{"CLI", "claude-agent/unknown", false, []string{`command-backed endpoint "claude-agent"`, "poo models", "context_limit"}, nil},
+		{"skip_probe", "claude-agent/opus", true, []string{"skip_probe", "context_limit"}, []string{"poo models"}},
+		{"HTTP", "hosted/typo", true, nil, []string{"command-backed endpoint", "poo models"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(catalog.StateRootEnv, t.TempDir())
+			body := settingsYAML
+			if tc.skipProbe {
+				body += "    skip_probe: true\n"
+			}
+			body += "roles:\n  chat: " + tc.model + "\n"
+			settings, err := config.Parse([]byte(body), config.FormatYAML)
+			if err != nil {
+				t.Fatalf("decoding settings: %v", err)
+			}
+			_, err = config.Build(config.BuildOptions{Settings: settings, WorkingDir: t.TempDir()})
+			var unresolved *catalog.UnresolvedError
+			if !errors.As(err, &unresolved) || unresolved.Name != tc.model {
+				t.Fatalf("build error = %v, want unresolved model %q", err, tc.model)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error %q does not name %q", err, want)
+				}
+			}
+			for _, omit := range tc.omit {
+				if strings.Contains(err.Error(), omit) {
+					t.Errorf("the error %q should not name %q", err, omit)
+				}
+			}
+		})
 	}
 }
 

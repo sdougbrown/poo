@@ -434,24 +434,20 @@ func (c *Catalog) commandBacked(endpoint Endpoint) bool {
 // RefreshCommandBacked probes the command-backed endpoints the cache does
 // not hold a fresh answer for, and merges what they reported.
 //
-// The session build reads the discovery layer from the cache and asks no
-// endpoint, because a build must not wait on a server that may be down. A
-// command-backed endpoint is a local CLI: its probe is a subprocess with a
-// deadline of its own, and without it the models the CLI serves stay
-// invisible until something else probes. The build asks exactly these
-// endpoints, and only when the cache is stale.
+// A session build skips HTTP probes so it does not wait on unavailable servers.
+// Local CLI probes have their own deadline and let the first build resolve models
+// that only the CLI reports.
 func (c *Catalog) RefreshCommandBacked(ctx context.Context) error {
 	var names []string
-	for name, endpoint := range c.endpoints {
-		if endpoint.SkipProbe || !c.commandBacked(endpoint) {
-			continue
+	for _, name := range c.endpointNames() {
+		if c.commandBacked(c.endpoints[name]) {
+			names = append(names, name)
 		}
-		names = append(names, name)
 	}
 	if len(names) == 0 {
+		c.applyCached()
 		return nil
 	}
-	sort.Strings(names)
 	return c.refresh(ctx, names, false)
 }
 
