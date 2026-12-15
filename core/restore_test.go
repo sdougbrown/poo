@@ -205,6 +205,21 @@ func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {
 	}
 }
 
+func TestRestoreSwitchRejectsNonChatModel(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "embed-only", Ops: []core.Op{core.OpEmbed}}
+	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "new"}}
+	s, _, err := core.Restore(opts, records)
+	if s != nil {
+		s.Close()
+		t.Fatal("restore opened a session with an embedding-only model")
+	}
+	var incompatible *core.IncompatibleError
+	if !errors.As(err, &incompatible) || incompatible.Code != core.CodeSessionIncompatible {
+		t.Fatalf("non-chat model: got %v, want session_incompatible", err)
+	}
+}
+
 func TestRestoreSwitchRejectsUnknownModel(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "missing"}}
