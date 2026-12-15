@@ -53,7 +53,11 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if len(words) == 0 {
 		return core.ToolResult{Text: fmt.Sprintf("[%s semantic %s · query has no usable words; rephrase with more specific terms]", Name, p.symbol)}, nil
 	}
-	cands, skipped, failed, err := collectCandidates(ctx, p, env, words, semanticTextBudget(client))
+	budget := semanticTextBudget(client)
+	if budget == 0 {
+		return failure(fmt.Errorf("semantic embed model context_limit %d leaves no room for candidate text", client.(interface{ ContextLimit() int }).ContextLimit()))
+	}
+	cands, skipped, failed, err := collectCandidates(ctx, p, env, words, budget)
 	if err != nil {
 		return failure(err)
 	}
@@ -192,9 +196,12 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 			decl.path = rel
 			var parts []string
 			for line := starts[i]; line < decl.last; line++ {
-				if owners[line] == i {
+				if owners[line] == i || line == decl.first-1 && semanticFunction(decl) && owners[line] >= 0 && semanticFunction(declarations[owners[line]]) {
 					parts = append(parts, lines[line])
 				}
+			}
+			if len(parts) == 0 && semanticFunction(decl) {
+				parts = append(parts, lines[decl.first-1])
 			}
 			text := semanticLimitText(strings.Join(parts, "\n"), budget)
 			if strings.TrimSpace(text) == "" {
@@ -221,6 +228,9 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 			return out[i].rank > out[j].rank
 		}
 		a, b := out[i].row, out[j].row
+		if at, bt := semanticTestFile(a.path), semanticTestFile(b.path); at != bt {
+			return !at
+		}
 		if a.path != b.path {
 			return a.path < b.path
 		}
@@ -243,6 +253,18 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 		err = ctx.Err()
 	}
 	return out, skipped, failed, err
+}
+
+func semanticTestFile(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if part == "test" || part == "tests" || part == "__tests__" || part == "testdata" {
+			return true
+		}
+	}
+	name := filepath.Base(path)
+	ext := strings.ToLower(filepath.Ext(name))
+	return strings.HasSuffix(name, "_test.go") || ext == ".py" && (strings.HasPrefix(name, "test_") || strings.HasSuffix(name, "_test.py")) ||
+		(ext == ".js" || ext == ".jsx" || ext == ".ts" || ext == ".tsx" || ext == ".mjs" || ext == ".cjs" || ext == ".mts" || ext == ".cts") && (strings.Contains(name, ".test.") || strings.Contains(name, ".spec."))
 }
 
 func semanticFunction(r row) bool {
@@ -292,6 +314,45 @@ func semanticCommentStart(lines []string, first int) int {
 		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "@") {
 			first--
 			continue
+		}
+		if strings.HasSuffix(line, ")") {
+			depth, end := 0, first
+			for start := first - 1; start >= 0; start-- {
+				var quote rune
+				escaped := false
+				for _, ch := range lines[start] {
+					if quote != 0 {
+						if escaped {
+							escaped = false
+						} else if ch == '\\' {
+							escaped = true
+						} else if ch == quote {
+							quote = 0
+						}
+						continue
+					}
+					if ch == '#' {
+						break
+					}
+					switch ch {
+					case '\'', '"':
+						quote = ch
+					case ')':
+						depth++
+					case '(':
+						depth--
+					}
+				}
+				if depth <= 0 {
+					if depth == 0 && strings.HasPrefix(strings.TrimSpace(lines[start]), "@") {
+						first = start
+					}
+					break
+				}
+			}
+			if first != end {
+				continue
+			}
 		}
 		if strings.HasSuffix(line, "*/") {
 			start := first - 1

@@ -173,7 +173,7 @@ Rows match by name. Go answers are resolved with the parser; the other languages
 
 C++ member declarations without a body are listed as fields or methods. Method definitions, inline or out-of-class, are listed as functions, like Rust and Python function definitions.
 
-`semantic` only reranks candidates found by its keyword prefilter, so its recall is limited to those candidates. Before reading files or sending candidates to the embedder, it applies the same read-root and protected-path gates as the walk. Its header counts protected files skipped and files that failed or only partly parsed.
+`semantic` only reranks candidates found by its keyword prefilter, so its recall is limited to those candidates. Ties in prefilter rank favor non-test files; test files remain eligible. Function candidates include attached comments and decorators, and functions sharing a line can share that line's text. Before reading files or sending candidates to the embedder, it applies the same read-root and protected-path gates as the walk. Its header counts protected files skipped and files that failed or only partly parsed. If the embed model's declared context limit leaves no room for candidate text, `semantic` returns an error without embedding.
 
 When settings load an [`lsp.json` manifest](/capabilities/lsp-servers) whose server claims the file's extension, that server's resolved rows stand in for the candidates. The header reports `lsp-resolved`, each row names its server, and the walk skips the claimed extensions so one tier answers per verb. A server that fails to start or answer adds a note to the header, and the walk answers beside it.
 
