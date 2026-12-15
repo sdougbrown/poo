@@ -306,6 +306,26 @@ func TestRestoreSwitchDowngradesTheEffortTheWayALiveSwitchDoes(t *testing.T) {
 	}
 }
 
+func TestRestoreSwitchIgnoresRepointedWindow(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
+	opts.Models["fast"] = core.ModelInfo{Name: "fast", ModelID: "replacement", ContextLimit: 8192, Ops: []core.Op{core.OpChat}}
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
+	records := []core.Record{header("test"),
+		&core.ModelsChangedRecord{From: "fast", To: "new"},
+		&core.ModelsChangedRecord{From: "new", To: "fast"},
+		&core.ModelsChangedRecord{From: "fast", To: "new"},
+	}
+	s, restored, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.ChatModel().ContextLimit; got != 32768 || !strings.Contains(strings.Join(restored.Warnings, "\n"), "32768-token window") {
+		t.Fatalf("got window %d and warnings %v, want the recorded 32768-token window", got, restored.Warnings)
+	}
+}
+
 func TestRestoreSwitchInheritsWindowWhenTargetHasNoLimit(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }

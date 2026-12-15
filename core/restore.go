@@ -261,16 +261,13 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		if change, ok := rec.(*ModelsChangedRecord); ok && change.To != "" {
 			target = change.To
 			if model, ok := opts.Models[target]; ok {
-				if model.ContextLimit > 0 {
-					window = model.ContextLimit
-				}
-				// The effort downgrade reads the entry the record's
-				// target names only when it is the same model the
-				// records name: a name the settings repoint at another
-				// model supplies nothing, the way the non-switched
-				// role's guard below reads.
+				// A replacement under the opening name cannot supply the
+				// recorded model's window or reasoning levels.
 				if role != nil && target == modelLabel(*role) && role.ModelID != model.ModelID {
 					continue
+				}
+				if model.ContextLimit > 0 {
+					window = model.ContextLimit
 				}
 				opts.ReasoningEffort = resetReasoningLevel(opts.ReasoningEffort, model)
 			}
@@ -344,14 +341,9 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	if !switched && created.ToolsMode != "" {
 		opts.Model.Tools.Mode = created.ToolsMode
 	}
-	// A recorded effort level forces the effort control on, the way a
-	// level named at the flag does. See ForcesEffortControl for the rule
-	// and what stays beside the forcing.
+	// A switch can reset the recorded effort to off. Only the final
+	// level determines whether to force the model's effort control.
 	if ForcesEffortControl(opts.ReasoningEffort) {
-		// The recorded effort level forces the effort control on, the way
-		// a level named at the flag does, and the wire spelling is the
-		// model's own — see ForcedEffortControl, the one place the
-		// spelling rule lives.
 		opts.Model.Reasoning = opts.Model.ForcedEffortControl()
 	}
 	// The session-start hooks do not run: the records hold the messages
