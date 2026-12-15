@@ -329,6 +329,31 @@ func TestRestoreSwitchDowngradesTheEffortTheWayALiveSwitchDoes(t *testing.T) {
 	}
 }
 
+func TestRestoreSwitchKeepsTheTargetsReasoningControl(t *testing.T) {
+	created := header("test")
+	created.ReasoningEffort = "high"
+	tr := scripted([]fakeResponse{{text: "done"}})
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return tr, nil }
+	target := chatModel("toggle", 32768)
+	target.Reasoning = core.ReasoningControl{Mode: core.ReasoningToggle, Param: core.ReasoningPathToggle}
+	target.ReasoningLevels = []string{"off", "high"}
+	opts.Models[target.Name] = target
+	s, _, err := core.Restore(opts, []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: target.Name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	runSession(t, s, "again")
+	requests := tr.Requests()
+	if len(requests) != 1 {
+		t.Fatalf("got %d requests, want 1", len(requests))
+	}
+	if got := requests[0].ModelInfo.Reasoning; got.Mode != core.ReasoningToggle || got.Param != core.ReasoningPathToggle || s.ReasoningLevel() != "high" {
+		t.Fatalf("got control %+v at level %q, want toggle at high", got, s.ReasoningLevel())
+	}
+}
+
 func TestRestoreSwitchIgnoresRepointedWindow(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }

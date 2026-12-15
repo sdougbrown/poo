@@ -342,9 +342,8 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	if !switched && created.ToolsMode != "" {
 		opts.Model.Tools.Mode = created.ToolsMode
 	}
-	// A switch can reset the recorded effort to off. Only the final
-	// level determines whether to force the model's effort control.
-	if ForcesEffortControl(opts.ReasoningEffort) {
+	// A live switch keeps the target model's own reasoning control.
+	if !switched && ForcesEffortControl(opts.ReasoningEffort) {
 		opts.Model.Reasoning = opts.Model.ForcedEffortControl()
 	}
 	// The session-start hooks do not run: the records hold the messages
