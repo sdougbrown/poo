@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/wire"
@@ -35,6 +38,14 @@ func listenObserve(fleet *wire.Fleet) (func(), error) {
 	wg.Go(func() {
 		for {
 			conn, err := listener.Accept()
+			if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+					continue
+				}
+			}
 			if err != nil {
 				return
 			}
