@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sdougbrown/poo/ext/lsp"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1991,6 +1994,153 @@ var _ perm.Asker = (*perm.WireAsker)(nil)
 
 // The context is what the store's prune runs under.
 var _ = context.Background
+
+// chatEndpoint is an httptest endpoint that answers one chat completion
+// and records the requests it got. The handler speaks the streaming chat
+// completions shape the openai transport reads.
+type chatEndpoint struct {
+	server   *httptest.Server
+	mu       sync.Mutex
+	requests []string
+}
+
+func newChatEndpoint(t *testing.T, modelID string) *chatEndpoint {
+	t.Helper()
+	e := &chatEndpoint{}
+	e.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		e.mu.Lock()
+		e.requests = append(e.requests, string(body))
+		e.mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		payload := `{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}],"model":"` + modelID + `"}`
+		_, _ = io.WriteString(w, "data: "+payload+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	t.Cleanup(e.server.Close)
+	return e
+}
+
+func (e *chatEndpoint) count() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.requests)
+}
+
+// TestTheResumeOfASwitchedSessionTalksToTheSwitchedModel covers the
+// transport a resumed session sends on: the whole point of the restore's
+// switched branch is that a session which switched to a model on another
+// endpoint keeps that endpoint after a resume. The test resumes through
+// the factory — the wiring the CLI uses — over two endpoints, and the
+// request must land on the switched model's endpoint.
+func TestTheResumeOfASwitchedSessionTalksToTheSwitchedModel(t *testing.T) {
+	opening := newChatEndpoint(t, "test-model")
+	switched := newChatEndpoint(t, "switched-model")
+	settings, err := config.Parse([]byte(`version: 1
+endpoints:
+  test:
+    endpoint: `+opening.server.URL+`/v1
+    api_key_env: POO_TEST_KEY
+  other:
+    endpoint: `+switched.server.URL+`/v1
+    api_key_env: POO_TEST_KEY
+models:
+  test-model:
+    endpoint: test
+    model_id: test-model
+    api: chat_completions
+    tools_mode: native
+    ops: [chat]
+    context_limit: 32768
+  switched-model:
+    endpoint: other
+    model_id: switched-model
+    api: chat_completions
+    tools_mode: native
+    ops: [chat]
+    context_limit: 32768
+roles:
+  chat: test-model
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	dir := t.TempDir()
+	settings.Session.Dir = &dir
+	runtime := build(t, settings, config.Overrides{})
+
+	ctx := context.Background()
+	sess, err := runtime.CreateSession(ctx, runtime.Store, &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{
+			Format: core.FormatVersion, SessionID: "s1", Mode: "durable", CreatedAt: "2026-10-22T12:00:00Z",
+			WorkingDir: dir, Profile: "code", Model: core.SessionModel{ModelID: "test-model"}, ContextLimit: 32768,
+		},
+	})
+	if err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if _, err := sess.Prompt(ctx, "hello"); err != nil {
+		t.Fatalf("prompting the opening model: %v", err)
+	}
+	if _, err := sess.Wait(ctx); err != nil {
+		t.Fatalf("waiting for the opening run: %v", err)
+	}
+	// The session switches to the model on the other endpoint, the way a
+	// live /model switch does: the switch resolves the catalog entry and
+	// builds the transport for it.
+	info, err := runtime.Catalog.Resolve("switched-model")
+	if err != nil {
+		t.Fatalf("resolving the switched model: %v", err)
+	}
+	transport, err := runtime.Transport(info)
+	if err != nil {
+		t.Fatalf("building the switched transport: %v", err)
+	}
+	if _, err := sess.SetModel(info, transport); err != nil {
+		t.Fatalf("switching the model: %v", err)
+	}
+	if err := sess.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if opening.count() == 0 || switched.count() != 0 {
+		t.Fatalf("prelude: the opening endpoint got %d requests and the switched one %d", opening.count(), switched.count())
+	}
+	beforeOpening, beforeSwitched := opening.count(), switched.count()
+
+	resumed, err := runtime.ResumeSession(ctx, runtime.Store, "s1")
+	if err != nil {
+		t.Fatalf("resuming the session: %v", err)
+	}
+	defer resumed.Session.Close()
+	if _, err := resumed.Session.Prompt(ctx, "again"); err != nil {
+		t.Fatalf("prompting the resumed session: %v", err)
+	}
+	if _, err := resumed.Session.Wait(ctx); err != nil {
+		t.Fatalf("waiting for the resumed run: %v", err)
+	}
+	// The request follows the switched model's transport: the resumed
+	// session asks the endpoint the switch moved to, and the opening
+	// endpoint gets nothing new.
+	if got := opening.count(); got != beforeOpening {
+		t.Errorf("the opening endpoint got %d requests after the resume, want the %d it had before", got, beforeOpening)
+	}
+	if got := switched.count(); got <= beforeSwitched {
+		t.Error("the switched endpoint got no request from the resumed session")
+		return
+	}
+	switched.mu.Lock()
+	body := switched.requests[len(switched.requests)-1]
+	switched.mu.Unlock()
+	var parsed struct {
+		Model string `json:"model"`
+	}
+	if json.Unmarshal([]byte(body), &parsed) != nil {
+		t.Fatalf("reading the resumed request: %s", body)
+	}
+	if parsed.Model != "switched-model" {
+		t.Errorf("the resumed run asked for %q, want switched-model", parsed.Model)
+	}
+}
 
 // TestTheRuntimeCreatesAndResumesASession covers the factory: the
 // runtime creates a session in the store, and the session is loaded
