@@ -206,10 +206,12 @@ func main() {
 					"delta": map[string]any{"type": "input_json_delta", "partial_json": string(raw)},
 				}})
 			}
-			emit(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{
-				"id": msgID, "model": model, "role": "assistant",
-				"content": []contentBlock{block}, "usage": usage,
-			}})
+			if os.Getenv("FAKE_CLAUDE_NO_ASSISTANT_FALLBACK") != "1" {
+				emit(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{
+					"id": msgID, "model": model, "role": "assistant",
+					"content": []contentBlock{block}, "usage": usage,
+				}})
+			}
 			emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_stop", "index": i}})
 		}
 		emit(map[string]any{"type": "stream_event", "event": map[string]any{

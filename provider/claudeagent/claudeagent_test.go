@@ -227,6 +227,24 @@ func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
 	}
 }
 
+func TestStreamedThinkingDoesNotDependOnAssistantFallback(t *testing.T) {
+	tr, _ := newTransport(t, "FAKE_CLAUDE_REPLY=all done", "FAKE_CLAUDE_THINKING=thinking", "FAKE_CLAUDE_NO_ASSISTANT_FALLBACK=1")
+	r, _, err := tr.Stream(context.Background(), chatRequest("s1", "hello"))
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	items, err := drain(t, r)
+	if err != nil {
+		t.Fatalf("draining: %v", err)
+	}
+	if got := textOf(items); got != "all done" {
+		t.Errorf("text = %q, want all done", got)
+	}
+	if got := thinkingOf(items); got != "thinking" {
+		t.Errorf("thinking = %q, want the streamed thinking delta", got)
+	}
+}
+
 func TestPooExecutesTheToolAndReturnsItsResult(t *testing.T) {
 	tr, state := newTransport(t, `FAKE_CLAUDE_TOOL={"id":"call_1","name":"echo","arguments":{"text":"hi"}}`)
 	tools := []core.ToolSpec{{
