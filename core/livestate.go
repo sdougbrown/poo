@@ -1558,6 +1558,38 @@ func (s *Session) LiveStateChanged() (int64, <-chan struct{}) {
 	return rev, changed
 }
 
+// LiveActivity is the observer row's fields, read from the session's live
+// state without copying the state's maps or value bytes.
+type LiveActivity struct {
+	SessionID          string
+	Name               string
+	WorkingDir         string
+	Model              string
+	Admission          string
+	RunID              string
+	Phase              string
+	PendingPermissions int
+}
+
+// LiveActivity returns the observer row's fields as they stand.
+func (s *Session) LiveActivity() LiveActivity {
+	b := s.events
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	row := LiveActivity{
+		SessionID:          b.live.Session.ID,
+		Name:               b.live.Session.Name,
+		WorkingDir:         b.live.Session.WorkingDir,
+		Model:              b.live.Model.Chat,
+		Admission:          b.live.Admission,
+		PendingPermissions: len(b.live.Asks),
+	}
+	if b.live.Run != nil {
+		row.RunID, row.Phase = b.live.Run.ID, b.live.Run.Phase
+	}
+	return row
+}
+
 // LiveState returns the session's live state as it stands.
 //
 // The snapshot is a copy, its maps, lists and value bytes included, so a

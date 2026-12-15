@@ -83,7 +83,12 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	o.endpointFlags.applyChatOverride(&overrides)
-	srv, err := server.New(pooOptions(settings, overrides, workDir))
+	fleet := wire.NewFleet()
+	observe := &observeSocket{fleet: fleet}
+	defer observe.Close()
+	options := pooOptions(settings, overrides, workDir)
+	options.ObserveSocket = observe.Open
+	srv, err := server.New(options)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo serve: %v\n", err)
 		return exit{usageExitCode}
@@ -91,7 +96,16 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	if warning := srv.Warning(); warning != "" {
 		fmt.Fprintf(stderr, "poo serve: warning: %s\n", warning)
 	}
+	// A profile the settings make observable opens the socket at once; a
+	// feed that asks for it opens it when the feed first starts.
+	if srv.ObservationEnabled() {
+		if _, err := observe.Open(); err != nil {
+			fmt.Fprintf(stderr, "poo serve: observe: %v\n", err)
+			return exit{operationalExitCode}
+		}
+	}
 	err = wire.Serve(wire.Options{
+		Observe:   fleet,
 		In:        os.Stdin,
 		Out:       stdout,
 		Factory:   srv,

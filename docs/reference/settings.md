@@ -22,6 +22,12 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 | `ui` | `string` | Binary's default front door (`repl`) | Interface launched by a bare `poo` invocation. Must be linked into the binary. |
 | `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins the rows the width wrapped, so a paragraph copies as one line and a split url copies whole; `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
 
+### `observe`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `observe.enabled` | `bool` | `false` | Include sessions in the [observer stream](/extending/wire-protocol#observer-stream) by default. |
+
 ## Profiles
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for profile inheritance and layering details.
@@ -50,6 +56,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `profiles.<name>.base` | `string` | Required | Name of the linked or defined profile this profile inherits from. |
+| `profiles.<name>.observe.enabled` | `bool` | Inherited | Override the base profile's visibility, falling back to `observe.enabled`. |
 | `profiles.<name>.skills_defaults` | `bool` | Inherits `skills.default` | Overrides whether the settings' own skills catalog (`skills.default` and `skills.user_path`) loads for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. |
 | `profiles.<name>.user_prompt` | `bool` | Inherits `session.user_prompt` | Overrides whether the operator's instructions (`session.user_prompt_file` / `session.user_prompt`) fill the prompt's `user` section for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` on the invocation still wins over the profile's word. A `user` section set through `system_prompt.sections` is not affected. |
 | `profiles.<name>.mcp_defaults` | `bool` | Inherits `mcp.defaults` | Overrides whether poo's default `mcp` directory loads for sessions under this profile. |

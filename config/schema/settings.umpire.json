@@ -5,6 +5,9 @@
       "required": true,
       "isEmpty": "number"
     },
+    "observe.enabled": {
+      "isEmpty": "boolean"
+    },
     "ui": {
       "isEmpty": "string"
     },

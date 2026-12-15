@@ -159,6 +159,8 @@ type Options struct {
 	// connection. Nil links none: the server announces no view, and the
 	// view/* methods are methods it does not have.
 	View func(ViewConn) ViewHost
+	// Observe receives visible openings independently of the client's view.
+	Observe *Fleet
 	// Extension adds to the protocol: methods of its own, capability keys,
 	// result fields, and notifications. Nil links none, and the server is
 	// the plain one.
@@ -266,6 +268,8 @@ type Forker interface {
 
 // Info is what the factory says about a session it built.
 type Info struct {
+	// Observable allows this opening to appear in the observer's fleet.
+	Observable bool
 	// Mode is the session's persistence mode: "logged" or "ephemeral".
 	Mode string
 	// Name is the session's name, and empty when it has none.

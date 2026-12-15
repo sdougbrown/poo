@@ -8,6 +8,7 @@ import (
 
 	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/safety/exec"
 )
 
 // HasProfile reports whether the runtime knows the name, even if settings
@@ -15,6 +16,34 @@ import (
 func (r *Runtime) HasProfile(name string) bool {
 	_, err := profile.Find(r.profileDefinitions, name)
 	return err == nil
+}
+
+// Observable resolves visibility for the profile that opened the session.
+// The settings decide when they say; otherwise a feed that names
+// `session:observe_socket` opts the session in.
+func (r *Runtime) Observable(name string) bool {
+	enabled := r.resolvedProfiles[name].observe
+	if enabled == nil {
+		enabled = r.Settings.Observe.Enabled
+	}
+	if enabled != nil {
+		return *enabled
+	}
+	return r.feedsNameObserveSocket()
+}
+
+func (r *Runtime) feedsNameObserveSocket() bool {
+	if r.Feeds == nil {
+		return false
+	}
+	for _, spec := range r.Feeds.Specs() {
+		for _, binding := range spec.Env {
+			if binding.Reference && binding.Scope == "session" && binding.From == exec.ObserveSocketReference {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type profilePromptStep struct {
@@ -29,6 +58,7 @@ type profilePromptStep struct {
 }
 
 type resolvedProfile struct {
+	observe          *bool
 	FeedsDefaults    *bool
 	RegistryDefaults *bool
 	ModelFamily      *bool
@@ -189,6 +219,7 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		}
 
 		merged := resolvedProfile{
+			observe:              parent.observe,
 			FeedsDefaults:        parent.FeedsDefaults,
 			RegistryDefaults:     parent.RegistryDefaults,
 			ModelFamily:          parent.ModelFamily,
@@ -204,6 +235,9 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			permissionRulesField: parent.permissionRulesField,
 			registryCommands:     cloneCommands(parent.registryCommands),
 			feedsCommands:        cloneCommands(parent.feedsCommands),
+		}
+		if definition.Observe.Enabled != nil {
+			merged.observe = definition.Observe.Enabled
 		}
 		if definition.FeedsDefaults != nil {
 			merged.FeedsDefaults = definition.FeedsDefaults

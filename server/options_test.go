@@ -27,6 +27,7 @@ func TestBuildOptionsCarryAllRuntimeFields(t *testing.T) {
 		Profiles:       []profile.Profile{{}},
 		Build:          core.BuildInfo{Name: "test"},
 		PromptFS:       fstest.MapFS{"base.md": {Data: []byte("custom prompt")}},
+		ObserveSocket:  func() (string, error) { return "", nil },
 	}
 	in, out := reflect.ValueOf(opts), reflect.ValueOf(opts.BuildOptions())
 	for i := range in.NumField() {

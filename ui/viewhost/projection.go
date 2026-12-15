@@ -134,20 +134,20 @@ func (p *projection) setSibling(row plugin.Sibling) {
 
 // siblingRowOf builds the row from the state the owner holds.
 func siblingRowOf(id string, state client.State) plugin.Sibling {
+	activity := state.Activity()
 	row := plugin.Sibling{
 		ID:        id,
-		Dir:       state.Session.WorkingDir,
-		Admission: state.Admission,
-		Model:     state.Model.Chat,
+		Dir:       activity.WorkingDir,
+		Admission: activity.Admission,
+		Model:     activity.Model,
+		Run:       state.Run != nil,
+		Phase:     activity.Phase,
 	}
 	if focus := state.Focus; focus != nil {
 		row.Focus, row.Linked = focus.Root, focus.Linked
 	}
 	if git := state.Git; git != nil {
 		row.Branch = git.Branch
-	}
-	if state.Run != nil {
-		row.Run, row.Phase = true, state.Run.Phase
 	}
 	return row
 }

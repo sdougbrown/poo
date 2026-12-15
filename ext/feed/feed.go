@@ -598,7 +598,7 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 			}
 			continue
 		}
-		if err := exec.ValidSessionReference(binding.Scope, binding.From); err != nil {
+		if err := exec.ValidFeedSessionReference(binding.Scope, binding.From); err != nil {
 			return Spec{}, fmt.Errorf("feed manifest %s: feed %q: %w", path, name, err)
 		}
 	}
