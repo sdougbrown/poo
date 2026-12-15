@@ -889,13 +889,10 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 		if nameNode == nil || node == nil || nameNode.IsMissing() {
 			continue
 		}
-		if vocabKey(ext) == "cpp" && node.Type(lang) == "field_declaration" {
-			if kind == "method" {
-				continue
-			}
-			if cppMemberIsMethod(nameNode, lang) {
-				kind = "method"
-			}
+		// The C query names every member a field; a C++ member whose
+		// declarator is a function is a method.
+		if vocabKey(ext) == "cpp" && node.Type(lang) == "field_declaration" && cppMemberIsMethod(nameNode, lang) {
+			kind = "method"
 		}
 		// A grammar may capture a whole declarator (C, C++ fold the name
 		// into pointer, array and function declarators), so the captured
