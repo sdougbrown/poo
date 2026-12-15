@@ -15,7 +15,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -64,14 +67,7 @@ func Open(path string) (*sql.DB, error) {
 	if err := ensurePrivate(path); err != nil {
 		return nil, err
 	}
-	dsn := path
-	if strings.Contains(path, "?") {
-		dsn += "&"
-	} else {
-		dsn += "?"
-	}
-	dsn += fmt.Sprintf("_journal_mode=WAL&_busy_timeout=%d&_txlock=immediate&_pragma=synchronous(FULL)", busyTimeoutMS)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +86,34 @@ func Open(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// dsn is the SQLite URI for the database at path.
+//
+// The path is escaped as a file URI path. A directory or filename
+// containing ?, #, % or a space therefore names one literal file instead
+// of URI parameters. The pragmas ride in the query.
+//
+// provider/auth's opencodeDSN escapes opencode's database path by its own
+// percent-encoding. The two never share a caller, but an escaping fix
+// made here checks that one too.
+func dsn(path string) string {
+	p := filepath.ToSlash(path)
+	if strings.HasPrefix(p, "/") {
+		p = "/" + strings.TrimLeft(p, "/")
+	}
+	u := url.URL{
+		Scheme:   "file",
+		Path:     p,
+		OmitHost: true,
+	}
+	q := u.Query()
+	q.Set("_journal_mode", "WAL")
+	q.Set("_busy_timeout", strconv.Itoa(busyTimeoutMS))
+	q.Set("_txlock", "immediate")
+	q.Set("_pragma", "synchronous(FULL)")
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // openConnection opens the database's first connection.
@@ -140,15 +164,14 @@ var beforePrivateOpen func(path string)
 // 0600, and not truncated when it already exists. A zero-length WAL is a
 // fresh one to the driver. A file an older run left readable is narrowed.
 //
-// The path may carry a DSN query, which the driver receives whole: only
-// the database file and its siblings are touched here. An existing entry
-// that is not a regular file is refused, and each file is opened without
-// following a link and narrowed through its descriptor: a symlink planted
-// in a directory another user can write would otherwise be chmod'd and
-// written through.
+// The path is the literal database path: the driver receives it as a
+// file URI, so only the database file and its siblings are touched here.
+// An existing entry that is not a regular file is refused. Each file is
+// opened without following a link and narrowed through its descriptor: a
+// symlink planted in a directory another user can write would otherwise
+// be chmod'd and written through.
 func ensurePrivate(path string) error {
-	dbPath, _, _ := strings.Cut(path, "?")
-	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm"} {
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
 		info, err := os.Lstat(p)
 		if err == nil && !info.Mode().IsRegular() {
 			return fmt.Errorf("session/sqlite: making %s private: it is not a regular file", p)
