@@ -2,6 +2,10 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -148,6 +152,74 @@ reasoning:
 	}
 	if got := resumed.ReasoningLevel(); got != "low" {
 		t.Errorf("the resumed session's reasoning is %q, want the recorded one", got)
+	}
+}
+
+func TestLoadRestoresLastChatSwitch(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	settings := servedSettings(t, search.Name, `{"chat":"chat-model"}`)
+	requests := make(chan string, 1)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Model string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		select {
+		case requests <- r.URL.Path + " " + body.Model:
+		default:
+			t.Error("unexpected extra request")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, `data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+	}))
+	defer endpoint.Close()
+	settings.Endpoints["grace"] = config.Endpoint{Endpoint: endpoint.URL + "/opening/v1"}
+	settings.Endpoints["other"] = config.Endpoint{Endpoint: endpoint.URL + "/selected/v1"}
+	settings.Models["second"] = reasoningModel("second")
+	last := reasoningModel("last")
+	last.Endpoint = "other"
+	settings.Models["last"] = last
+	first := newServer(t, settings)
+	env := wire.FactoryEnv{Client: silentClient{}}
+	sess, info, err := first.Create(ctx, protocol.CreateParams{Profile: search.Name, WorkingDir: dir, SessionDir: dir}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"second", "last"} {
+		if _, err := first.Configure(ctx, sess, protocol.ConfigureParams{Models: &protocol.ModelRoles{Chat: name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	params := protocol.LoadParams{SessionID: sess.ID(), SessionDir: dir}
+	if err := sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatal(err)
+	}
+	resumed, loaded, err := newServer(t, settings).Load(ctx, params, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.Release()
+	defer resumed.Close()
+	if got := resumed.ChatModel(); got.Name != "last" || got.ModelID != "last" || loaded.Models.Chat != "last" {
+		t.Fatalf("resumed %q (%q), advertised %q; want last", got.Name, got.ModelID, loaded.Models.Chat)
+	}
+	if _, err := resumed.Prompt(ctx, "again"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resumed.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-requests:
+		if got != "/selected/v1/chat/completions last" {
+			t.Fatalf("unexpected resumed request: %s", got)
+		}
+	default:
+		t.Fatal("no resumed request")
 	}
 }
 

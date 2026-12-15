@@ -68,23 +68,30 @@ func (s *Session) ReasoningLevel() string {
 	return s.opts.ReasoningEffort
 }
 
+// resetReasoningLevel applies the level fallback rule to one level for one
+// model. A switch that left the level alone would make every request a
+// configuration error, so a level the model does not take falls back to
+// off. Off is the one setting every model takes: a model that declares an
+// off word or a switch is asked for quiet explicitly, a model whose effort
+// control has no off word is sent its quietest declared level, and a model
+// that controls no reasoning, or that thinks by budget, is sent no
+// reasoning field at all. The request that asks for quiet is the same one
+// in every case: the closest to off the model's wire can say.
+//
+// The live switch (setModelLocked) and the restore's switch scan both
+// apply this rule, so the resumed session and the live-switched one send
+// the same level for the same model and level pair.
+func resetReasoningLevel(level string, m ModelInfo) string {
+	if level == "" || m.CheckReasoning(level) == nil {
+		return level
+	}
+	return "off"
+}
+
 // resetReasoningLocked takes the session's reasoning level back to one the
 // model it now talks to can run at.
 //
-// A switch that left the level alone would make every request a
-// configuration error, so a level the new model does not take falls back
-// to off. Off is the one setting every model takes: a model that declares
-// an off word or a switch is asked for quiet explicitly, a model whose
-// effort control has no off word is sent its quietest declared level, and
-// a model that controls no reasoning, or that thinks by budget, is sent
-// no reasoning field at all. The request that asks for quiet is the same
-// one in every case: the closest to off the model's wire can say.
-//
 // The caller holds the session's lock.
 func (s *Session) resetReasoningLocked() {
-	level := s.opts.ReasoningEffort
-	if level == "" || s.opts.Model.CheckReasoning(level) == nil {
-		return
-	}
-	s.opts.ReasoningEffort = "off"
+	s.opts.ReasoningEffort = resetReasoningLevel(s.opts.ReasoningEffort, s.opts.Model)
 }

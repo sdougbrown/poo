@@ -146,10 +146,13 @@ func (e *UnansweredCallError) Is(target error) bool { return target == ErrUnansw
 
 // Restored is what a restore produced.
 type Restored struct {
-	// Metadata is the session's metadata, as the records hold it.
+	// Metadata describes the recorded session. After a model switch,
+	// Restore resolves the chat role from the current catalog.
 	Metadata SessionMetadata `json:"metadata"`
 	// Warnings are the differences the check found and allowed: a
-	// changed settings hash or a changed build.
+	// changed settings hash or a changed build, and a switched model
+	// whose window the session could not keep from the model's own
+	// declaration.
 	Warnings []string `json:"warnings,omitempty"`
 	// Runs are the runs the records hold, in order.
 	Runs []string `json:"runs,omitempty"`
@@ -174,8 +177,9 @@ type Restored struct {
 //
 // The history comes from the records: the messages, the hook-appended
 // messages, the steering, the compactions and each run's recorded
-// system prompt. No hook runs and no prompt is rendered again, so a
-// session that was recorded under another prompt keeps that prompt.
+// system prompt. No hook runs. Restore keeps the last recorded prompt
+// unless the session resumes with a different model. In that case,
+// it renders the sections for the selected model.
 //
 // The job results that were never delivered, and a feed's accepted
 // inputs, are queued again, so they follow the session's idle policy
@@ -202,13 +206,9 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	}
 	restored := Restored{Metadata: created.Metadata()}
 
-	// The prompt is the recorded one. It is never rendered from the
-	// sections again, so a change in the prompt's sections cannot reach
-	// a session that was recorded under another one. The sections the
-	// options were built with are not applied to it either: the recorded
-	// text is the whole prompt, and an edit on top of it would add a
-	// section the record already carries.
-	text, hasRecordedPrompt := recordedPrompt(records)
+	// The recorded text already includes its sections. Applying the
+	// current sections on top would duplicate them.
+	text, hasRecordedPrompt := recordedPrompt(records, opts.Models != nil)
 	if hasRecordedPrompt {
 		opts.SystemPrompt = text
 		opts.Prompt = nil
@@ -248,7 +248,53 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	opts.openingMode = restored.Metadata.Mode
 	// The chat role is the recorded one: the effective role comes from
 	// the metadata, not from the current defaults.
-	if role := restored.Metadata.Roles.Chat; role != nil {
+	// Switches record catalog names, not snapshots. Only the last target
+	// needs to be available, and a return to the opening model keeps its
+	// recorded settings.
+	role := restored.Metadata.Roles.Chat
+	window := created.ContextLimit
+	if role != nil && role.ContextLimit > 0 {
+		window = role.ContextLimit
+	}
+	var target string
+	var switchWarnings []string
+	for _, rec := range records {
+		if change, ok := rec.(*ModelsChangedRecord); ok && change.To != "" {
+			target = change.To
+			if model, ok := opts.Models[target]; ok {
+				// A replacement under the opening name cannot supply the
+				// recorded model's window or reasoning levels.
+				if role != nil && target == modelLabel(*role) && role.ModelID != model.ModelID {
+					continue
+				}
+				if model.ContextLimit > 0 {
+					window = model.ContextLimit
+				}
+				opts.ReasoningEffort = resetReasoningLevel(opts.ReasoningEffort, model)
+			}
+		}
+	}
+	switched := target != "" && opts.Models != nil && (role == nil || target != modelLabel(*role))
+	if switched {
+		model, ok := opts.Models[target]
+		if !ok {
+			return nil, Restored{}, unknownModel(target)
+		}
+		if !model.HasOp(OpChat) {
+			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: fmt.Sprintf("poo: the model %q does not serve chat", target)}
+		}
+		model.ContextLimit, switchWarnings = switchWindow(target, model.ContextLimit, window)
+		if opts.RestoreTransport != nil {
+			transport, err := opts.RestoreTransport(model)
+			if err != nil {
+				return nil, Restored{}, err
+			}
+			opts.Transport = transport
+		}
+		restored.Metadata.Roles.Chat = &model
+		opts.Model = model
+		opts.PromptVariant = model.PromptVariant
+	} else if role != nil {
 		model := *role
 		// A limit the recorded role leaves unknown comes from the current
 		// settings' entry of the same name, when that entry still names
@@ -293,17 +339,11 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	}
 	// The request's shape is the recorded one too: the role's model may
 	// carry it, and the header's own fields fill it when it does not.
-	if created.ToolsMode != "" {
+	if !switched && created.ToolsMode != "" {
 		opts.Model.Tools.Mode = created.ToolsMode
 	}
-	// A recorded effort level forces the effort control on, the way a
-	// level named at the flag does. See ForcesEffortControl for the rule
-	// and what stays beside the forcing.
-	if ForcesEffortControl(created.ReasoningEffort) {
-		// The recorded effort level forces the effort control on, the way
-		// a level named at the flag does, and the wire spelling is the
-		// model's own — see ForcedEffortControl, the one place the
-		// spelling rule lives.
+	// A live switch keeps the target model's own reasoning control.
+	if !switched && ForcesEffortControl(opts.ReasoningEffort) {
 		opts.Model.Reasoning = opts.Model.ForcedEffortControl()
 	}
 	// The session-start hooks do not run: the records hold the messages
@@ -324,10 +364,17 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		return nil, Restored{}, err
 	}
 	restored.Warnings = warnings
+	restored.Warnings = append(restored.Warnings, switchWarnings...)
 	lastCompaction, err := s.rebuild(records, &restored)
 	if err != nil {
 		s.rollbackConstruction()
 		return nil, Restored{}, err
+	}
+	if switched {
+		if _, err := foreignBlocks(s.history, s.opts.Model.API); err != nil {
+			s.rollbackConstruction()
+			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: err.Error()}
+		}
 	}
 	// The continuation is the session's to carry out, not the restore's:
 	// the run it resumes starts when the caller asks for it.
@@ -378,20 +425,31 @@ func sessionHeader(records []Record) *SessionCreatedRecord {
 
 // recordedPrompt returns the last system prompt the records hold.
 //
-// The prompt is the one the last run carried: a session continues with
-// the prompt it was running under.
-func recordedPrompt(records []Record) (string, bool) {
-	text := ""
-	found := false
-	for _, rec := range records {
-		prompt, ok := rec.(*SystemPromptRecord)
-		if !ok {
-			continue
+// Only switches since the last prompt matter. A round trip restores
+// the same model, so its recorded prompt still applies.
+func recordedPrompt(records []Record, applySwitches bool) (string, bool) {
+	var from, to string
+	for _, rec := range slices.Backward(records) {
+		switch r := rec.(type) {
+		case *SystemPromptRecord:
+			return r.Text, from == to
+		case *ModelsChangedRecord:
+			if applySwitches && r.To != "" {
+				from = r.From
+				if to == "" {
+					to = r.To
+				}
+			}
 		}
-		text = prompt.Text
-		found = true
 	}
-	return text, found
+	return "", false
+}
+
+func unknownModel(name string) error {
+	return &IncompatibleError{
+		Code:    CodeUnknownModel,
+		Message: fmt.Sprintf("poo: the session's model %q is not in this build's settings", name),
+	}
 }
 
 // learnedOutputLimit returns the last output cap the records hold for a
@@ -434,10 +492,7 @@ func checkCompatibility(opts Options, meta SessionMetadata) ([]string, error) {
 		for _, role := range meta.Roles.Models() {
 			name := modelLabel(*role)
 			if _, ok := opts.Models[name]; !ok {
-				return nil, &IncompatibleError{
-					Code:    CodeUnknownModel,
-					Message: fmt.Sprintf("poo: the session's model %q is not in this build's settings", name),
-				}
+				return nil, unknownModel(name)
 			}
 		}
 	}

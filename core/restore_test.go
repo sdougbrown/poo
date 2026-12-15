@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -46,6 +47,212 @@ func restoreOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) c
 	opts.SettingsHash = "settings-1"
 	opts.Build = core.BuildInfo{Name: "poo", Version: "test"}
 	return opts
+}
+
+func TestRestoreSwitchDoesNotReusePreviousModelsPrompt(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.PromptVariant = "old"
+	opts.Prompt = []func(*prompt.Builder){func(b *prompt.Builder) {
+		b.Set("family", "default prompt")
+		b.SetVariant("family", "new", "fresh prompt")
+	}}
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", PromptVariant: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "old model prompt"},
+		&core.ModelsChangedRecord{From: "fast", To: "new"},
+	}
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.PromptState().Text; !strings.Contains(got, "fresh prompt") || strings.Contains(got, "old model prompt") {
+		t.Fatalf("unexpected prompt after switch: %q", got)
+	}
+}
+
+func TestRestoreSwitchKeepsPromptWhenModelIsUnchanged(t *testing.T) {
+	for _, name := range []string{"switch back", "no catalog"} {
+		t.Run(name, func(t *testing.T) {
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			records := []core.Record{header("test"),
+				&core.SystemPromptRecord{Text: "recorded prompt"},
+				&core.ModelsChangedRecord{From: "fast", To: "other"},
+			}
+			if name == "switch back" {
+				records = append(records, &core.ModelsChangedRecord{From: "other", To: "fast"})
+			} else {
+				opts.Models = nil
+			}
+			s, _, err := core.Restore(opts, records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if got := s.PromptState().Text; got != "recorded prompt" {
+				t.Fatalf("lost recorded prompt: %q", got)
+			}
+		})
+	}
+}
+
+func TestRestoreSwitchKeepsReasoningReset(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opening := header("test")
+	opening.ReasoningEffort = "high"
+	low := chatModel("low", 32768)
+	low.ReasoningLevels = []string{"low"}
+	opts.Models[low.Name] = low
+	opts.ReasoningEffort = opening.ReasoningEffort
+	live := newTestSession(t, opts)
+	if _, err := live.SetModel(low); err != nil {
+		t.Fatal(err)
+	}
+	if got := live.ReasoningLevel(); got != "off" {
+		t.Fatalf("live switch kept unsupported effort %q", got)
+	}
+	replacement := low
+	replacement.Name, replacement.ModelID = "fast", "replacement"
+	opts.Models["fast"] = replacement
+
+	for _, tc := range []struct{ via, want string }{
+		{"low", live.ReasoningLevel()},
+		{"removed", "high"}, // The replacement cannot supply the original model's levels.
+	} {
+		records := []core.Record{opening,
+			&core.ModelsChangedRecord{From: "fast", To: tc.via},
+			&core.ModelsChangedRecord{From: tc.via, To: "fast"},
+		}
+		s, _, err := core.Restore(opts, records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.ChatModel().ModelID; got != "test-model" || s.ReasoningLevel() != tc.want {
+			t.Errorf("via %s: got %s at %s, want test-model at %s", tc.via, got, s.ReasoningLevel(), tc.want)
+		}
+		s.Close()
+	}
+}
+
+func TestRestoreSwitchFirstRequest(t *testing.T) {
+	created := header("test")
+	created.ToolsMode, created.ReasoningEffort = core.ToolsText, "high"
+	sink := &recordingSink{}
+	tr := scripted([]fakeResponse{{text: "done"}})
+	opts := restoreOptions(t, tr, sink)
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return tr, nil }
+	target := chatModel("toggle", 32768)
+	target.Tools.Mode = core.ToolsNative
+	target.Reasoning = core.ReasoningControl{Mode: core.ReasoningToggle, Param: core.ReasoningPathToggle}
+	target.ReasoningLevels = []string{"off", "high"}
+	opts.Models[target.Name] = target
+	s, _, err := core.Restore(opts, []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: target.Name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	runSession(t, s, "again")
+	requests := tr.Requests()
+	if len(requests) != 1 {
+		t.Fatalf("got %d requests, want 1", len(requests))
+	}
+	if got := requests[0].ModelInfo.Reasoning; got.Mode != target.Reasoning.Mode || got.Param != target.Reasoning.Param || s.ReasoningLevel() != "high" {
+		t.Errorf("got control %+v at %q, want toggle at high", got, s.ReasoningLevel())
+	}
+	for _, rec := range sink.Records() {
+		if started, ok := rec.(*core.RunStartedRecord); ok {
+			if started.ToolsMode != created.ToolsMode {
+				t.Errorf("tools mode = %q, want %q", started.ToolsMode, created.ToolsMode)
+			}
+			return
+		}
+	}
+	t.Fatal("missing run.started")
+}
+
+func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	want := errors.New("missing credential")
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return nil, want }
+	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "new"}}
+	s, _, err := core.Restore(opts, records)
+	if s != nil {
+		s.Close()
+		t.Fatal("restore returned a session without a working transport")
+	}
+	if !errors.Is(err, want) {
+		t.Fatalf("restore error = %v, want %v", err, want)
+	}
+}
+
+func TestRestoreSwitchAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		required     bool
+		want         error
+	}{
+		{"missing model", "missing", false, core.ErrUnknownModel},
+		{"embedding only", "embed", false, core.ErrSessionIncompatible},
+		{"required foreign block", "chat", true, core.ErrSessionIncompatible},
+		{"optional foreign block", "chat", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
+			opts.Models["chat"] = chatModel("chat", 32768)
+			opts.Models["embed"] = core.ModelInfo{Name: "embed", ModelID: "embed", Ops: []core.Op{core.OpEmbed}}
+			block := &core.ProviderBlock{API: core.APIAnthropicMessages, Type: "thinking_signature", Required: tc.required, Data: json.RawMessage(`"signature"`)}
+			records := []core.Record{header("test"),
+				&core.MessageRecord{Role: core.RoleAssistant, Content: []core.ContentBlock{{Kind: core.ContentProvider, Provider: block}}},
+				&core.ModelsChangedRecord{From: "fast", To: tc.target},
+			}
+			s, _, err := core.Restore(opts, records)
+			if s != nil {
+				s.Close()
+			}
+			if !errors.Is(err, tc.want) || (s != nil) != (tc.want == nil) {
+				t.Fatalf("session opened: %t, error: %v, want %v", s != nil, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRestoreSwitchInheritsPreviousWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		via  []string
+		want int
+	}{
+		{"opening", nil, 32768},
+		{"intermediate", []string{"large"}, 65536},
+		{"repointed", []string{"new", "fast"}, 32768},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
+			replacement := chatModel("fast", 8192)
+			replacement.ModelID = "replacement"
+			opts.Models["fast"] = replacement
+			opts.Models["large"] = chatModel("large", 65536)
+			opts.Models["new"] = chatModel("new", 0)
+			records := []core.Record{header("test")}
+			from := "fast"
+			for _, to := range append(tc.via, "new") {
+				records = append(records, &core.ModelsChangedRecord{From: from, To: to})
+				from = to
+			}
+			s, restored, err := core.Restore(opts, records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			warning := fmt.Sprintf("%d-token window", tc.want)
+			if got := s.ChatModel().ContextLimit; got != tc.want || !strings.Contains(strings.Join(restored.Warnings, "\n"), warning) {
+				t.Fatalf("got window %d and warnings %v, want %s", got, restored.Warnings, warning)
+			}
+		})
+	}
 }
 
 // TestTheRestoredSessionSendsTheSameNextRequest covers the restore's

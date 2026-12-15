@@ -65,6 +65,15 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	return *res.ModelSwitch, err
 }
 
+func switchWindow(name string, declared, previous int) (int, []string) {
+	if declared > 0 {
+		return declared, nil
+	}
+	return previous, []string{fmt.Sprintf(
+		"the model %q declares no context limit, so the session keeps the %d-token window",
+		name, previous)}
+}
+
 // setModelLocked validates and installs a chat model switch while the caller
 // holds s.mu. It does not publish live state or write the models_changed
 // record: Configure writes the record outside the lock, then publishes and
@@ -101,14 +110,7 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	// The view must fit the new model's prompt limit and leave room to
 	// answer in its window. It is never truncated, so a view that does
 	// not fit is a warning and the next run settles context_exhausted.
-	limit := info.ContextLimit
-	var warnings []string
-	if limit <= 0 {
-		limit = s.opts.Model.ContextLimit
-		warnings = append(warnings, fmt.Sprintf(
-			"the model %q declares no context limit, so the session keeps the %d-token window",
-			name, limit))
-	}
+	limit, warnings := switchWindow(name, info.ContextLimit, s.opts.Model.ContextLimit)
 	promptLimit := PromptLimitOf(limit, info.InputLimit)
 	if exhausted, reason := s.contextExhaustedLocked(info, limit); exhausted {
 		warnings = append(warnings, fmt.Sprintf(
