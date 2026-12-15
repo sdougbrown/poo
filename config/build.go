@@ -4225,7 +4225,7 @@ func (r *Runtime) resolvePrompt(opts BuildOptions, workingDir string) error {
 	// On the claude-agent transport the CLI supplies its own identity
 	// line, so the default persona is a harness opener that composes
 	// with it. The directory and the settings still come after and win.
-	if r.chatModelResolved && r.Options.Model.Provider == claudeagent.Provider {
+	if r.usesClaudeAgentPrompt() {
 		r.Prompt = append(r.Prompt, func(b *prompt.Builder) {
 			b.SetTemplateDefault(prompt.PersonaSection, prompt.HarnessPersona())
 		})

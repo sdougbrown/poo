@@ -237,17 +237,45 @@ func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
 	if err := json.Unmarshal(initRaw, &initReq); err != nil {
 		t.Fatalf("decoding initialize: %v", err)
 	}
-	if !strings.HasSuffix(initReq.SystemPrompt, "\n\nthe system prompt") {
-		t.Errorf("initialize systemPrompt = %q, missing custom system prompt", initReq.SystemPrompt)
+	if initReq.SystemPrompt != "the system prompt" {
+		t.Errorf("initialize systemPrompt = %q, want the system prompt", initReq.SystemPrompt)
 	}
 	if len(initReq.SDKMcpServers) != 1 || initReq.SDKMcpServers[0] != "poo" {
 		t.Errorf("initialize sdkMcpServers = %v", initReq.SDKMcpServers)
 	}
 }
 
-func TestSystemPromptNamesPoosSectionsAsTheOnesToFollow(t *testing.T) {
+func TestSystemPromptIsUnchangedByDefault(t *testing.T) {
 	tr, state := newTransport(t)
 	original := "You are an agent in the poo harness.\n\n<environment>\nShell: /bin/bash -c\n</environment>"
+	r, _, err := tr.Stream(context.Background(), chatRequest("prompt", "hello", core.NewTextMessage(core.RoleSystem, original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := drain(t, r); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(state, "initialize.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var init struct {
+		SystemPrompt string `json:"systemPrompt"`
+	}
+	if err := json.Unmarshal(raw, &init); err != nil {
+		t.Fatal(err)
+	}
+	want := original
+	if init.SystemPrompt != want {
+		t.Errorf("system prompt = %q, want %q", init.SystemPrompt, want)
+	}
+}
+
+func TestSystemPromptNamesPoosSectionsWhenEnabled(t *testing.T) {
+	state := t.TempDir()
+	tr := claudeagent.New(claudeagent.Options{Executable: buildFake(t), Env: append(os.Environ(), "FAKE_CLAUDE_STATE="+state), PooSections: true})
+	t.Cleanup(func() { _ = tr.Close() })
+	original := "Poo's prompt sections"
 	r, _, err := tr.Stream(context.Background(), chatRequest("prompt", "hello", core.NewTextMessage(core.RoleSystem, original)))
 	if err != nil {
 		t.Fatal(err)

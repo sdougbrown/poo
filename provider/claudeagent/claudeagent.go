@@ -43,6 +43,8 @@ type Options struct {
 	Env []string
 	// Logger receives the transport's notes. Nil discards them.
 	Logger *slog.Logger
+	// PooSections adds precedence guidance for a prompt assembled from poo's sections.
+	PooSections bool
 }
 
 // Transport is a core.ChatTransport over the Claude Code CLI.
@@ -203,10 +205,9 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (_ *streamRe
 	if strings.TrimSpace(system) == "" {
 		system = neutralSystemPrompt
 	}
-	// The CLI adds its own environment message after the first user
-	// message, which describes the machine as the CLI sees it. poo's
-	// sections describe the session it actually runs.
-	system = precedenceLine + "\n\n" + system
+	if s.tr.opts.PooSections {
+		system = precedenceLine + "\n\n" + system
+	}
 	model := req.Model
 	if model == "" {
 		model = req.ModelInfo.ModelID

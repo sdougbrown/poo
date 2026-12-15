@@ -70,6 +70,10 @@ func probeCLIEndpoint(ctx context.Context, endpoint catalog.Endpoint) (map[strin
 	return out, nil
 }
 
+func (r *Runtime) usesClaudeAgentPrompt() bool {
+	return r.chatModelResolved && r.Options.Model.Provider == claudeagent.Provider && r.Options.SystemPrompt == ""
+}
+
 func (r *Runtime) claudeAgentTransport(model core.ModelInfo) (core.ChatTransport, error) {
 	if model.API != core.APICLIAgent {
 		return nil, &Error{
@@ -84,8 +88,9 @@ func (r *Runtime) claudeAgentTransport(model core.ModelInfo) (core.ChatTransport
 		command = endpoint.Command
 	}
 	return claudeagent.New(claudeagent.Options{
-		Executable: claudeExecutable(command),
-		Dir:        r.Options.WorkingDir,
-		Env:        r.Env,
+		Executable:  claudeExecutable(command),
+		Dir:         r.Options.WorkingDir,
+		Env:         r.Env,
+		PooSections: r.usesClaudeAgentPrompt(),
 	}), nil
 }
