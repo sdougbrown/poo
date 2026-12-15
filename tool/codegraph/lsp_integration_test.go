@@ -529,3 +529,34 @@ func TestToolLocatorFailureNotesInHeader(t *testing.T) {
 		t.Fatalf("the walk did not answer beside the failed server: %s", result.Text)
 	}
 }
+
+// TestToolLSPRowsHonorAProtectedPathThroughALinkedRoot covers a server
+// answering with the resolved target of a search rooted at a link: a
+// glob naming the file through the link still drops the row.
+func TestToolLSPRowsHonorAProtectedPathThroughALinkedRoot(t *testing.T) {
+	binary := buildFixture(t)
+	parent := t.TempDir()
+	target := filepath.Join(parent, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeLSPManifest(t, parent, binary)
+	mustWrite(t, filepath.Join(target, "app.py"), "def run():\n    pass\n")
+	mustWrite(t, filepath.Join(parent, "answers.json"),
+		`{"defs": [{"uri": "`+filepath.Join(target, "app.py")+`", "line": 0, "name": "run"}], "refs": [], "calls": []}`)
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(parent, "answers.json"))
+	set, err := manifest.Load(filepath.Join(parent, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	env := core.PrepareEnv{WorkingDir: parent, ProtectedPaths: []string{filepath.Join(link, "app.py")}}
+	result := callEnv(t, tool, env, `{"verb":"defs","symbol":"run","path":"link"}`)
+	if strings.Contains(result.Text, "def run") || strings.Contains(result.Text, "app.py") {
+		t.Fatalf("a server row for a protected path leaked: %s", result.Text)
+	}
+}

@@ -110,6 +110,9 @@ type prepared struct {
 	path string
 	abs  string
 	file string
+	// spelling is the root as the call reached it, before symlinks were
+	// resolved; the protected globs match it as well as the target.
+	spelling string
 }
 
 func (p prepared) Summary() string {
@@ -179,28 +182,48 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 	if a.Path != "" {
 		root = fileio.Resolve(a.Path, env.WorkingDir)
 	}
-	abs := protect.Resolve(root)
-	if env.RestrictRead && !reachable(env, abs) {
-		return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
-	}
-	protected, err := protect.Guarded(env.ProtectedPaths, abs)
+	// The globs match the path as given and its resolved target, so
+	// the check runs before resolving: a link named by a glob is
+	// protected whatever its target is called.
+	protected, err := protect.Guarded(env.ProtectedPaths, root)
 	if err != nil {
 		return prepared{}, core.InvalidArgsf("%s: %v", Name, err)
 	}
+	abs := protect.Resolve(root)
 	if protected {
 		return prepared{}, core.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
+	}
+	if env.RestrictRead && !reachable(env, abs) {
+		return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
 		return prepared{}, core.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
 	}
-	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs}
+	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs, spelling: root}
 	if !info.IsDir() {
 		// A single-file search reads only this file.
 		p.file = abs
 		p.abs = filepath.Dir(abs)
 	}
 	return p, nil
+}
+
+// reached returns the path as the call reaches it: through a symlinked
+// root the walk sees the target's spelling, and the globs must match the
+// spelling the call used too.
+func (p prepared) reached(path string) string {
+	if p.spelling == "" || p.spelling == p.abs {
+		return path
+	}
+	rel, err := filepath.Rel(p.abs, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	if p.file != "" {
+		return p.spelling
+	}
+	return filepath.Join(p.spelling, rel)
 }
 
 // row is one answer line, before rendering.
@@ -276,7 +299,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			// about one file.
 			resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
 				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots, RestrictRead: env.RestrictRead,
-			}, env.ProtectedPaths, path)
+			}, env.ProtectedPaths, p.reached(path))
 			if !reachable || (gerr == nil && guarded) {
 				continue
 			}
@@ -421,16 +444,19 @@ func symbolKindName(kind int) string {
 // read. A guard error leaves the row reachable: the caller that can
 // fail the search on it does.
 func readGates(env core.PrepareEnv, protected []string, path string) (resolved string, reachable bool, guarded bool, gerr error) {
-	// The read resolves symlinks, so the gates check the resolved
-	// target: a link named outside a protected glob must not read a
-	// protected file through it.
-	if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
-		path = resolved
+	// The globs match the path as it was reached and its resolved
+	// target: a link named by a glob is protected, and so is a link to
+	// a protected file.
+	guarded, gerr = protect.Guarded(protected, path)
+	if gerr != nil {
+		return path, false, false, gerr
+	}
+	if r, rerr := filepath.EvalSymlinks(path); rerr == nil {
+		path = r
 	}
 	if env.RestrictRead && !fileio.Reachable(env, protect.Resolve(path)) {
 		return path, false, false, nil
 	}
-	guarded, gerr = protect.Guarded(protected, path)
 	return path, true, guarded, gerr
 }
 
@@ -456,7 +482,7 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 		// do — one sequence, shared, so the tiers agree on every file.
 		resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
 			WorkingDir: base, ReadRoots: readRoots, RestrictRead: restrictRead,
-		}, protected, path)
+		}, protected, p.reached(path))
 		if gerr != nil {
 			return nil, true, false, gerr
 		}
