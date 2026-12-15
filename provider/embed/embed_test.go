@@ -12,6 +12,15 @@ import (
 	"github.com/sdougbrown/poo/provider/embed"
 )
 
+func TestClientContextLimit(t *testing.T) {
+	for _, limit := range []int{500, 0} {
+		client := embed.New(core.ModelInfo{ModelID: "m", ContextLimit: limit}, "")
+		if got := client.ContextLimit(); got != limit {
+			t.Errorf("ContextLimit() = %d, want %d", got, limit)
+		}
+	}
+}
+
 func TestClientEmbedsAndOrdersByIndex(t *testing.T) {
 	var gotPath, gotAuth string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

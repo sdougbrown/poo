@@ -173,6 +173,52 @@ func TestCodegraphSemanticSendsTaskPrefixes(t *testing.T) {
 	}
 }
 
+func TestCodegraphSemanticRealClientContextLimit(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "large.go", "package app\nfunc Needle() { /* "+strings.Repeat("a", 3000)+" */ }\n")
+	var inputs []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		inputs = body.Input
+		data := make([]map[string]any, len(inputs))
+		for i := range data {
+			data[i] = map[string]any{"index": i, "embedding": []float32{1}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer server.Close()
+	client := embed.New(core.ModelInfo{Endpoint: server.URL, ModelID: "m", ContextLimit: 600}, "")
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(client)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || result.IsError || !strings.Contains(result.Text, "Needle") || len(inputs) != 2 {
+		t.Fatalf("result %q error %v inputs %d", result.Text, err, len(inputs))
+	}
+	var cost float64
+	for _, ch := range inputs[1] {
+		switch {
+		case ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9':
+			cost += .5
+		case ch == ' ' || ch == '\n' || ch == '\t':
+			cost += .25
+		default:
+			cost++
+		}
+	}
+	if cost > 536 {
+		t.Errorf("candidate estimated cost %v exceeds 536", cost)
+	}
+}
+
 func TestCodegraphSemanticSkipsDotDirectories(t *testing.T) {
 	dir := t.TempDir()
 	hidden := filepath.Join(dir, ".cache")

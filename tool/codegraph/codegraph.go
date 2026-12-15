@@ -360,9 +360,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if lspNote != "" {
 		header += " · lsp: " + lspNote
 	}
-	if failed > 0 {
-		header += fmt.Sprintf(" · %d file%s failed to parse", failed, pluralS(failed))
-	}
+	header += failedParseNote(failed)
 	if len(rows) > maxRows {
 		header += fmt.Sprintf(" · first %d shown", maxRows)
 	}
@@ -373,13 +371,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if candidateRows && (verbLabel != "defs" || p.file != "") {
 		header += " · non-Go rows are name-based candidates"
 	}
-	if skipped > 0 {
-		word := "files"
-		if skipped == 1 {
-			word = "file"
-		}
-		header += fmt.Sprintf(" · %d protected %s skipped", skipped, word)
-	}
+	header += protectedSkipNote(skipped)
 	if len(rows) == 0 && p.verb == "defs" && p.path == "" && filepath.IsLocal(p.symbol) {
 		browse := args{Verb: "defs", Path: p.symbol}
 		if scope, err := prepare(browse, env.PrepareEnv); err == nil && scope.file == "" && !skipDir(filepath.Base(scope.abs)) {
@@ -561,7 +553,7 @@ func treeRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row,
 	}
 }
 
-func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
+func goSearch(path, symbol, verb, base string) ([]row, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -569,6 +561,10 @@ func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
 	if len(data) > outline.MaxFileBytes {
 		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
 	}
+	return goSearchData(path, symbol, verb, base, data)
+}
+
+func goSearchData(path, symbol, verb, base string, data []byte) (found []row, errOut error) {
 	fset := token.NewFileSet()
 	file, perr := parser.ParseFile(fset, path, data, parser.ParseComments)
 	if file == nil {
@@ -866,6 +862,10 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 	if len(data) > outline.MaxFileBytes {
 		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
 	}
+	return treeDefsData(ctx, path, ext, symbol, base, data)
+}
+
+func treeDefsData(ctx context.Context, path, ext, symbol, base string, data []byte) ([]row, error) {
 	g, err := outline.LoadGrammar(ext)
 	if err != nil {
 		return nil, err
@@ -960,6 +960,20 @@ func pluralS(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+func failedParseNote(count int) string {
+	if count == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" · %d file%s failed to parse", count, pluralS(count))
+}
+
+func protectedSkipNote(count int) string {
+	if count == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" · %d protected file%s skipped", count, pluralS(count))
 }
 
 func failure(err error) (core.ToolResult, error) {

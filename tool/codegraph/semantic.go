@@ -17,7 +17,7 @@ import (
 // semanticMaxCandidates bounds the prefilter: the texts one embed call
 // carries, chosen by simple name and content matching before any embedding.
 const semanticMaxCandidates = 100
-const semanticMaxRows = 20
+const semanticMaxRows = min(maxRows, 20)
 
 func semanticTextBudget(client embed.Client) int {
 	if limited, ok := client.(interface{ ContextLimit() int }); ok {
@@ -61,13 +61,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if err != nil {
 		return failure(err)
 	}
-	skipNote := ""
-	if skipped > 0 {
-		skipNote = fmt.Sprintf(" · %d protected file%s skipped", skipped, pluralS(skipped))
-	}
-	if failed > 0 {
-		skipNote += fmt.Sprintf(" · %d file%s failed to parse", failed, pluralS(failed))
-	}
+	skipNote := protectedSkipNote(skipped) + failedParseNote(failed)
 	if len(cands) == 0 {
 		return core.ToolResult{Text: fmt.Sprintf("[%s semantic %s · 0 candidates matched the prefilter%s]", Name, p.symbol, skipNote)}, nil
 	}
@@ -157,9 +151,9 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 		case ".md":
 			declarations = markdownSections(lines, rel)
 		case ".go":
-			declarations, parseErr = goSearch(resolved, "", "defs", env.WorkingDir)
+			declarations, parseErr = goSearchData(resolved, "", "defs", env.WorkingDir, data)
 		default:
-			declarations, parseErr = treeDefs(ctx, resolved, ext, "", env.WorkingDir)
+			declarations, parseErr = treeDefsData(ctx, resolved, ext, "", env.WorkingDir, data)
 		}
 		if err := ctx.Err(); err != nil {
 			return err
