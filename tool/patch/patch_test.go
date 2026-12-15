@@ -597,3 +597,25 @@ func mustJSON(t *testing.T, doc string) []byte {
 	}
 	return raw
 }
+
+// TestALinkNamedByAProtectedGlobIsRefused covers a glob that names the
+// link's own spelling: a patch through the link is refused.
+func TestALinkNamedByAProtectedGlobIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	target := writeFile(t, dir, "real.txt", "one\n")
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	raw, err := json.Marshal(map[string]any{"patch": "*** Begin Patch\n*** Update File: link.txt\n@@\n-one\n+two\n*** End Patch\n"})
+	if err != nil {
+		t.Fatalf("marshalling: %v", err)
+	}
+	_, err = New().Prepare(raw, core.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{link}})
+	if err == nil || !strings.Contains(err.Error(), "protected by configuration") {
+		t.Fatalf("a link named by a protected glob was not refused: %v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "one\n" {
+		t.Errorf("the file holds %q, want it unchanged", got)
+	}
+}

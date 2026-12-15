@@ -377,3 +377,57 @@ func TestCodegraphCandidateNoteMatchesRows(t *testing.T) {
 		t.Fatalf("Go-only defs mislabelled: %q", got.Text)
 	}
 }
+
+// TestCodegraphProtectsALinkByItsOwnName covers a glob that names the
+// link: a link whose name is protected is not read, whatever its target
+// is called.
+func TestCodegraphProtectsALinkByItsOwnName(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "real.go", "package app\n\nfunc Visible() {}\n")
+	link := filepath.Join(dir, "linked.go")
+	if err := os.Symlink(filepath.Join(dir, "real.go"), link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	env := core.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{link}, RestrictRead: true}
+	got := query(t, env, `{"verb":"defs","symbol":"Visible","path":"linked.go"}`)
+	if strings.Contains(got.Text, "func Visible") {
+		t.Fatalf("single-file search read a protected link: %q", got.Text)
+	}
+	// In a directory holding only the protected link, the walk skips
+	// the link rather than reading its target under the target's name.
+	only := t.TempDir()
+	sole := filepath.Join(only, "linked.go")
+	if err := os.Symlink(filepath.Join(dir, "real.go"), sole); err != nil {
+		t.Fatal(err)
+	}
+	walkEnv := core.PrepareEnv{WorkingDir: only, ProtectedPaths: []string{sole}}
+	got = query(t, walkEnv, `{"verb":"defs","symbol":"Visible"}`)
+	if strings.Contains(got.Text, "func Visible") || !strings.Contains(got.Text, "1 protected file skipped") {
+		t.Fatalf("the walk read a protected link: %q", got.Text)
+	}
+}
+
+// TestCodegraphProtectsADescendantThroughALinkedRoot covers a glob that
+// names a file through a symlinked directory: a search rooted at the
+// link still honours it.
+func TestCodegraphProtectsADescendantThroughALinkedRoot(t *testing.T) {
+	parent := t.TempDir()
+	target := filepath.Join(parent, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source(t, target, "secret.go", "package app\n\nfunc Hidden() {}\n")
+	source(t, target, "open.go", "package app\n\nfunc Open() {}\n")
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	env := core.PrepareEnv{WorkingDir: parent, RestrictRead: true, ProtectedPaths: []string{filepath.Join(link, "secret.go")}}
+	got := query(t, env, `{"verb":"defs","path":"link"}`)
+	if strings.Contains(got.Text, "func Hidden") {
+		t.Fatalf("a protected file read through a linked root: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "func Open") {
+		t.Fatalf("the unprotected sibling vanished: %q", got.Text)
+	}
+}

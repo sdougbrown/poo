@@ -711,3 +711,38 @@ func TestSemanticMarkdownSectionsAndStopwords(t *testing.T) {
 }
 
 func jsonArgs(raw string) json.RawMessage { return json.RawMessage(raw) }
+
+// TestCodegraphSemanticProtectsADescendantThroughALinkedRoot covers the
+// semantic tier on a search rooted at a link: a glob naming a file
+// through the link keeps that file's text out of the embedder.
+func TestCodegraphSemanticProtectsADescendantThroughALinkedRoot(t *testing.T) {
+	parent := t.TempDir()
+	target := filepath.Join(parent, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source(t, target, "secret.go", "package app\n// needle hiddensecret\nfunc Hidden() {}\n")
+	source(t, target, "open.go", "package app\n// needle openvisible\nfunc Open() {}\n")
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	env := core.PrepareEnv{WorkingDir: parent, RestrictRead: true, ProtectedPaths: []string{filepath.Join(link, "secret.go")}}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle","path":"link"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if strings.Contains(texts, "hiddensecret") || !strings.Contains(texts, "openvisible") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
+	if !strings.Contains(r.Text, "1 protected file skipped") {
+		t.Errorf("the protected skip is not reported: %q", r.Text)
+	}
+}

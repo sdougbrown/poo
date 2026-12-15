@@ -1,9 +1,10 @@
 // Package protect matches the paths a run must not touch.
 //
 // The paths come from the operator's settings as globs. A glob is matched
-// against the resolved absolute path of a file, so a symlink into a
-// protected place is protected as well, and "**" crosses the directory
-// separators.
+// against a path's resolved absolute form and the path as it was given,
+// so a symlink into a protected place is protected as well and a link
+// named by a glob is protected whatever its target is called. "**"
+// crosses the directory separators.
 //
 // The package imports the standard library only, so the tools and a
 // sandboxing executor can share it.
@@ -108,13 +109,20 @@ func expandHome(glob string) (string, error) {
 //
 // The path is resolved first: a symlink whose target is protected is
 // protected as well. The path is matched as it was given too, so a glob
-// written with a symlinked prefix still matches.
+// naming the link itself, or written with a symlinked prefix, matches.
+// Pass the path as the call reached it; a resolved path has lost the
+// spelling the link was named by.
 func (s *Set) Match(target string) bool {
 	if s == nil || len(s.patterns) == 0 {
 		return false
 	}
 	abs := absPath(target)
-	resolved := resolvePath(abs)
+	return s.match(abs, resolvePath(abs))
+}
+
+// match reports whether the globs match a path by either spelling: as
+// given, and with its symlinks resolved.
+func (s *Set) match(abs, resolved string) bool {
 	for _, pattern := range s.patterns {
 		if matchSegments(pattern, splitPath(resolved)) {
 			return true
@@ -270,7 +278,13 @@ func maskPath(base, resolvedRoot, match string) (string, bool) {
 		}
 		match = target
 	}
-	rel, err := filepath.Rel(resolvedRoot, match)
+	return under(base, resolvedRoot, match)
+}
+
+// under reports the path a file under resolvedRoot has when the root is
+// named by base. A path outside resolvedRoot has no such spelling.
+func under(base, resolvedRoot, path string) (string, bool) {
+	rel, err := filepath.Rel(resolvedRoot, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
@@ -278,6 +292,19 @@ func maskPath(base, resolvedRoot, match string) (string, bool) {
 		return base, true
 	}
 	return filepath.Join(base, rel), true
+}
+
+// Respell returns path as it is spelled under root, where root is a
+// path a caller reached and resolved is its target. A path outside
+// resolved, or a root with one spelling, comes back unchanged.
+func Respell(root, resolved, path string) string {
+	if root == "" || root == resolved {
+		return path
+	}
+	if spelled, ok := under(root, resolved, path); ok {
+		return spelled
+	}
+	return path
 }
 
 // resolvePattern returns a pattern with its fixed prefix resolved.
@@ -353,16 +380,29 @@ func Within(dir, path string) bool {
 	return within(absPath(dir), absPath(path))
 }
 
-// Guarded reports whether a path is protected by the given globs.
-//
-// A malformed glob is an error: a caller that cannot compile the globs
-// must not run the call unprotected.
-func Guarded(globs []string, target string) (bool, error) {
+// Check reports whether the path as a call reached it is protected, and
+// returns that path's resolved absolute form. It is the one call a tool
+// makes: the globs see the given spelling, and the resolved path is what
+// the tool reads or writes.
+func Check(globs []string, given string) (resolved string, protected bool, err error) {
 	set, err := Compile(globs)
 	if err != nil {
-		return false, err
+		return Resolve(given), false, err
 	}
-	return set.Match(target), nil
+	resolved, protected = set.Check(given)
+	return resolved, protected, nil
+}
+
+// Check is Check on an already-compiled set, for a walk that checks many
+// paths against the same globs. The path is resolved once and matched by
+// both spellings from that one resolution.
+func (s *Set) Check(given string) (resolved string, protected bool) {
+	abs := absPath(given)
+	resolved = resolvePath(abs)
+	if s == nil || len(s.patterns) == 0 {
+		return resolved, false
+	}
+	return resolved, s.match(abs, resolved)
 }
 
 // Len returns the number of globs in the set.

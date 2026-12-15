@@ -138,3 +138,25 @@ func TestAWriteOutsideTheWorkingDirectoryIsRefused(t *testing.T) {
 		t.Errorf("the refusal says %q, want it to name the boundary", err.Error())
 	}
 }
+
+// TestALinkNamedByAProtectedGlobIsRefused covers a glob that names the
+// link's own spelling: the link is protected whatever its target is
+// called.
+func TestALinkNamedByAProtectedGlobIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real.txt")
+	if err := os.WriteFile(target, []byte("one\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	res := call(t, map[string]any{"path": "link.txt", "content": "two"}, dir, []string{link})
+	if !res.IsError || !strings.Contains(res.Text, "protected by configuration") {
+		t.Fatalf("a link named by a protected glob was not refused: %q", res.Text)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "one\n" {
+		t.Errorf("the file holds %q, want it unchanged", got)
+	}
+}

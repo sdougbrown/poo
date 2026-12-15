@@ -705,3 +705,26 @@ func TestAOneItemBatchMatchesTheSingularCall(t *testing.T) {
 		t.Errorf("the one-item batch wrote %q, want the singular result %q", got, singular(true))
 	}
 }
+
+// TestALinkNamedByAProtectedGlobIsRefused covers a glob that names the
+// link's own spelling: the link is protected whatever its target is
+// called.
+func TestALinkNamedByAProtectedGlobIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	target := writeFile(t, dir, "real.txt", "one\n")
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	raw, err := json.Marshal(map[string]any{"path": "link.txt", "old": "one", "new": "two"})
+	if err != nil {
+		t.Fatalf("marshalling args: %v", err)
+	}
+	_, err = edit.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{link}})
+	if err == nil || !strings.Contains(err.Error(), "protected by configuration") {
+		t.Fatalf("a link named by a protected glob was not refused: %v", err)
+	}
+	if got := readFile(t, target); got != "one\n" {
+		t.Errorf("the file holds %q, want it unchanged", got)
+	}
+}

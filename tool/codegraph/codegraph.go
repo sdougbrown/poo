@@ -110,6 +110,9 @@ type prepared struct {
 	path string
 	abs  string
 	file string
+	// spelling is the root as the call reached it, before symlinks were
+	// resolved; the protected globs match it as well as the target.
+	spelling string
 }
 
 func (p prepared) Summary() string {
@@ -179,28 +182,44 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 	if a.Path != "" {
 		root = fileio.Resolve(a.Path, env.WorkingDir)
 	}
-	abs := protect.Resolve(root)
-	if env.RestrictRead && !reachable(env, abs) {
-		return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
-	}
-	protected, err := protect.Guarded(env.ProtectedPaths, abs)
+	// The check sees the given spelling and the resolved target: a link
+	// named by a glob is protected whatever its target is called.
+	abs, protected, err := protect.Check(env.ProtectedPaths, root)
 	if err != nil {
 		return prepared{}, core.InvalidArgsf("%s: %v", Name, err)
 	}
 	if protected {
 		return prepared{}, core.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
 	}
+	if env.RestrictRead && !reachable(env, abs) {
+		return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
+	}
 	info, err := os.Stat(abs)
 	if err != nil {
 		return prepared{}, core.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
 	}
-	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs}
+	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs, spelling: root}
 	if !info.IsDir() {
 		// A single-file search reads only this file.
 		p.file = abs
 		p.abs = filepath.Dir(abs)
 	}
 	return p, nil
+}
+
+// reached returns the path as the call reaches it: through a symlinked
+// root the walk sees the target's spelling, and the globs must match the
+// spelling the call used too.
+func (p prepared) reached(path string) string {
+	// A single-file call reaches only its own file: the spelling is that
+	// file's, and a sibling row keeps its own path.
+	if p.file != "" {
+		if path == p.file {
+			return p.spelling
+		}
+		return path
+	}
+	return protect.Respell(p.spelling, p.abs, path)
 }
 
 // row is one answer line, before rendering.
@@ -232,8 +251,14 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return failure(err)
 	}
 	verbLabel := p.verb
+	// The globs are compiled once per call and every path the call reads
+	// is checked against that set.
+	protectedSet, err := protect.Compile(env.ProtectedPaths)
+	if err != nil {
+		return failure(core.InvalidArgsf("%s: %v", Name, err))
+	}
 	if p.verb == "semantic" {
-		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv)
+		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv, protectedSet)
 	}
 	// The language servers answer first when one claims the file
 	// extension: their rows resolve through the server's own analysis,
@@ -274,10 +299,10 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			// A server's rows pass the same gates the walk's own do,
 			// shared with the walk so the two tiers can never disagree
 			// about one file.
-			resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
+			resolved, reachable, guarded := readGates(core.PrepareEnv{
 				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots, RestrictRead: env.RestrictRead,
-			}, env.ProtectedPaths, path)
-			if !reachable || (gerr == nil && guarded) {
+			}, protectedSet, p.reached(path))
+			if !reachable || guarded {
 				continue
 			}
 			path = resolved
@@ -304,7 +329,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if lspAnswered && len(lspRows) > 0 {
 		skipExts = t.locator.AnsweredExtensions()
 	}
-	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots, skipExts)
+	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, protectedSet, env.RestrictRead, env.ReadRoots, skipExts)
 	if err != nil {
 		return failure(err)
 	}
@@ -418,20 +443,16 @@ func symbolKindName(kind int) string {
 // resolved path comes back — the gates read the target, and the row
 // reports it — and guarded marks a path a protected glob matched, for
 // the caller that counts such a file separately from one it cannot
-// read. A guard error leaves the row reachable: the caller that can
-// fail the search on it does.
-func readGates(env core.PrepareEnv, protected []string, path string) (resolved string, reachable bool, guarded bool, gerr error) {
-	// The read resolves symlinks, so the gates check the resolved
-	// target: a link named outside a protected glob must not read a
-	// protected file through it.
-	if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
-		path = resolved
+// read.
+func readGates(env core.PrepareEnv, protected *protect.Set, path string) (resolved string, reachable bool, guarded bool) {
+	// The check sees the path as it was reached and its resolved
+	// target: a link named by a glob is protected, and so is a link to
+	// a protected file.
+	resolved, guarded = protected.Check(path)
+	if env.RestrictRead && !fileio.Reachable(env, resolved) {
+		return resolved, false, false
 	}
-	if env.RestrictRead && !fileio.Reachable(env, protect.Resolve(path)) {
-		return path, false, false, nil
-	}
-	guarded, gerr = protect.Guarded(protected, path)
-	return path, true, guarded, gerr
+	return resolved, true, guarded
 }
 
 // sourceExt returns a path's extension as the declaration tables spell
@@ -444,7 +465,7 @@ func sourceExt(path string) string {
 	return strings.ToLower(ext)
 }
 
-func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
+func search(ctx context.Context, p prepared, base string, protected *protect.Set, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
@@ -452,14 +473,12 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 	// processFile guards, counts, and answers one file. ok reports whether
 	// the file was in scope to scan at all.
 	processFile := func(path string) (found []row, ok bool, blocked bool, gerr error) {
-		// The gates read the resolved target, the way the lsp rows'
-		// do — one sequence, shared, so the tiers agree on every file.
-		resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
+		// The gates match the spelling the call reached and its resolved
+		// target, the way the lsp rows' do — one sequence, shared, so the
+		// tiers agree on every file.
+		resolved, reachable, guarded := readGates(core.PrepareEnv{
 			WorkingDir: base, ReadRoots: readRoots, RestrictRead: restrictRead,
-		}, protected, path)
-		if gerr != nil {
-			return nil, true, false, gerr
-		}
+		}, protected, p.reached(path))
 		if !reachable {
 			return nil, false, false, nil
 		}
