@@ -209,7 +209,8 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// The recorded text already includes its sections. Applying the
 	// current sections on top would duplicate them.
 	recorded, modelChanged := recordedPrompt(records)
-	if recorded != nil && !modelChanged {
+	base, sections := opts.SystemPrompt, opts.Prompt
+	if recorded != nil {
 		opts.SystemPrompt = recorded.Text
 		opts.Prompt = nil
 	}
@@ -224,13 +225,14 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 			fn(&opts)
 		}
 	}
-	// Options can supply or remove the catalog. Without one, Restore
-	// ignores switches and keeps the prompt from the last run.
-	if recorded != nil && modelChanged && opts.Models == nil {
-		opts.SystemPrompt = recorded.Text
-		opts.Prompt = nil
-	}
-	if recorded != nil && (!modelChanged || opts.Models == nil) {
+	// Only a switch applied with the final catalog needs fresh sections.
+	// Keep any explicit prompt overrides supplied by the options.
+	if recorded != nil && modelChanged && opts.Models != nil {
+		if opts.SystemPrompt == recorded.Text {
+			opts.SystemPrompt = base
+		}
+		opts.Prompt = slices.Concat(sections, opts.Prompt)
+	} else if recorded != nil {
 		opts.loadPrompt = nil
 	}
 	if opts.SessionID == "" {

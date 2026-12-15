@@ -100,6 +100,23 @@ func TestRestoreSwitchKeepsPromptWhenModelIsUnchanged(t *testing.T) {
 	}
 }
 
+func TestRestoreIgnoredSwitchPreservesExplicitPromptEdit(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models = nil
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "recorded prompt"},
+		&core.ModelsChangedRecord{From: "fast", To: "other"},
+	}
+	s, _, err := core.Restore(opts, records, func(o *core.Options) { o.SystemPrompt += " with edit" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.PromptState().Text; got != "recorded prompt with edit" {
+		t.Fatalf("unexpected prompt: %q", got)
+	}
+}
+
 func TestRestoreSwitchKeepsReasoningReset(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opening := header("test")
