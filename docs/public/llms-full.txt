@@ -866,7 +866,7 @@ Each model in the catalog is assembled from four layers merged in order. Later l
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
-Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`).
+Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`). A session's build asks them too when its cached answer is stale, so a first start needs no out-of-band probe.
 
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 
@@ -930,7 +930,8 @@ poo roles --model local/qwen3-8b
 It prints a table of `ROLE`, `MODEL`, `PROVIDER`, `CREDENTIAL` (`env:<VAR>`, `static`, or `none`), and `SOURCE` for `chat`, `decider`, `compaction`, and `embed`. `SOURCE` names the setting or flag that assigned the role, such as `roles.chat`, `roles_file.profiles.reviewer.roles.chat`, or `--model`. The `reasoning` row shows the effective chat reasoning level and its source, including `default` when the launch uses the model default.
 
 - Prints no secrets and triggers no token refresh.
-- Uses the same role resolution as a session build, including `--profile`, `--roles-file`, and `--model`.
+- Uses the same role assignments as a session build, including `--profile`, `--roles-file`, and `--model`.
+- Reads cached discovery without probing. A session build can discover command-backed models that `poo roles` cannot yet see.
 - Exits non-zero if any assigned role cannot be resolved or does not serve the required operation. In that case, it lists the catalog models that could serve that role.
 
 ---
@@ -1532,7 +1533,7 @@ roles:
 
 - **CLI version:** Claude Code 2.1.248 or newer.
 - **Isolation:** the transport runs the CLI with its built-in tools, project instructions, user settings, user hooks, plugins, skills, slash commands, session persistence, and auto-compaction disabled. Admin-managed policy settings and managed-plugin hooks still apply under `--safe-mode`. poo's system prompt replaces the CLI's default prompt, and poo's offered tools are exposed under their own names through an in-process MCP server named `poo`.
-- **Discovery:** with `skip_probe` false (the default), `poo models` asks the CLI for its models and their context windows and lists them as `claude-agent/<id>`. Discovered models read text and images and default to native tool calling. Declare a model under `models` with `context_limit` when a session must run before a probe has cached that answer.
+- **Discovery:** with `skip_probe` false (the default), the CLI is asked for its models, their context windows and effort levels. `poo models` asks on demand. A session's build asks too when the cached answer has gone stale, so the first start resolves the role on its own. Discovered models are listed as `claude-agent/<id>`, read text and images, and default to native tool calling. Declare a model under `models` with `context_limit` on a `skip_probe` endpoint.
 - **Compaction:** `Fork` is refused because the CLI cannot replay a forked request. `summary` works through its ask request; `mine` and `pointer` fall back from the refused fork to their ask pass. `handoff` and `native` do not run.
 - **Request limits:** poo sends no `max_tokens`; the CLI and model choose their own output limit, and a response cut there settles `output_truncated` from the endpoint's limit.
 - **Retries:** CLI failures map to poo's provider error classes, so retryable server, network, and rate-limit failures follow the model's retry budget and report their attempts.

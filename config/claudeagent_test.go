@@ -3,11 +3,15 @@ package config_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -538,6 +542,145 @@ func TestCLIEndpointWithoutCommandStillProbes(t *testing.T) {
 		}
 	}
 	t.Fatalf("catalog held no probed claude-agent/sonnet: %+v", cat.List())
+}
+
+// TestAColdCacheResolvesTheRoleAtBuild covers the first-start path: the
+// settings declare a command-backed endpoint and name a model only the
+// CLI's probe can know, with a discovery cache that holds nothing. The
+// build asks the CLI itself, so the role resolves without anything else
+// having run poo models first.
+func TestAColdCacheResolvesTheRoleAtBuild(t *testing.T) {
+	fake := buildFakeCLI(t)
+	t.Setenv(catalog.StateRootEnv, t.TempDir())
+	probeState := t.TempDir()
+	t.Setenv("FAKE_CLAUDE_STATE", probeState)
+	t.Setenv("FAKE_CLAUDE_CONTEXT", "200000")
+	var requests atomic.Int32
+	hosted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hosted.Close)
+	settingsYAML := "version: 1\n" +
+		"endpoints:\n" +
+		"  hosted:\n" +
+		"    endpoint: " + hosted.URL + "/v1\n" +
+		"  claude-agent:\n" +
+		"    command: " + fake + "\n" +
+		"roles:\n" +
+		"  chat: claude-agent/opus\n"
+	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving the chat model: %v", err)
+	}
+	if model.ContextLimit != 200000 {
+		t.Errorf("the chat model's context limit is %d, want the probe's 200000", model.ContextLimit)
+	}
+	if _, err := runtime.Transport(model); err != nil {
+		t.Errorf("building the transport: %v", err)
+	}
+	marker := filepath.Join(probeState, "probing")
+	if err := os.Remove(marker); err != nil {
+		t.Fatalf("cold build did not leave a probe marker: %v", err)
+	}
+	warm := build(t, settings, config.Overrides{})
+	if _, err := warm.ChatModel(); err != nil {
+		t.Fatalf("warm build lost the chat model: %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("warm build probe marker: want absent, stat returned %v", err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("session builds made %d HTTP probe requests, want none", got)
+	}
+}
+
+func TestBuildRejectsModelRemovedByCLIProbe(t *testing.T) {
+	fake := buildFakeCLI(t)
+	state := t.TempDir()
+	t.Setenv(catalog.StateRootEnv, state)
+	cacheDir := filepath.Join(state, "poo")
+	if err := os.Mkdir(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const stale = `{"version":1,"endpoints":{"claude-agent":{"fetched_at":"2000-01-01T00:00:00Z","shape":"cli","models":{"retired":{"model_id":"retired","context_limit":1024}}},"other":{"fetched_at":"2000-01-01T00:00:00Z","models":{"keep":{"model_id":"keep","context_limit":1024}}}}}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body := "version: 1\nendpoints:\n  claude-agent:\n    command: " + fake + "\nroles:\n  chat: claude-agent/retired\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = config.Build(config.BuildOptions{
+		Settings: settings, WorkingDir: t.TempDir(), DefaultProfile: "code", Profiles: theProfiles(),
+	})
+	var unresolved *catalog.UnresolvedError
+	if !errors.As(err, &unresolved) || unresolved.Name != "claude-agent/retired" {
+		t.Fatalf("build error = %v, want unresolved claude-agent/retired", err)
+	}
+	other := catalog.New(catalog.Options{Cached: true, StateDir: state, Settings: catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{"other": {Endpoint: "https://example.invalid/v1"}},
+	}})
+	if _, err := other.Resolve("other/keep"); err != nil {
+		t.Fatalf("CLI build removed the other project's cached model: %v", err)
+	}
+}
+
+// TestTheUnresolvedRoleNamesTheCommandBackedRemedy covers the error path
+// the first-start fix cannot paper over: a probe that cannot name the
+// model fails the role, and the failure says what to do about a
+// command-backed endpoint instead of leaving the operator guessing.
+func TestTheUnresolvedRoleNamesTheCommandBackedRemedy(t *testing.T) {
+	fake := buildFakeCLI(t)
+	settingsYAML := "version: 1\n" +
+		"endpoints:\n" +
+		"  hosted:\n" +
+		"    endpoint: https://example.invalid/v1\n" +
+		"  claude-agent:\n" +
+		"    command: " + fake + "\n"
+	for _, tc := range []struct {
+		name, model string
+		skipProbe   bool
+		want, omit  []string
+	}{
+		{"CLI", "claude-agent/unknown", false, []string{`command-backed endpoint "claude-agent"`, "poo models", "context_limit"}, nil},
+		{"skip_probe", "claude-agent/opus", true, []string{"skip_probe", "context_limit"}, []string{"poo models"}},
+		{"HTTP", "hosted/typo", true, nil, []string{"command-backed endpoint", "poo models"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(catalog.StateRootEnv, t.TempDir())
+			body := settingsYAML
+			if tc.skipProbe {
+				body += "    skip_probe: true\n"
+			}
+			body += "roles:\n  chat: " + tc.model + "\n"
+			settings, err := config.Parse([]byte(body), config.FormatYAML)
+			if err != nil {
+				t.Fatalf("decoding settings: %v", err)
+			}
+			_, err = config.Build(config.BuildOptions{Settings: settings, WorkingDir: t.TempDir()})
+			var unresolved *catalog.UnresolvedError
+			if !errors.As(err, &unresolved) || unresolved.Name != tc.model {
+				t.Fatalf("build error = %v, want unresolved model %q", err, tc.model)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the error %q does not name %q", err, want)
+				}
+			}
+			for _, omit := range tc.omit {
+				if strings.Contains(err.Error(), omit) {
+					t.Errorf("the error %q should not name %q", err, omit)
+				}
+			}
+		})
+	}
 }
 
 type denyPolicy struct{}

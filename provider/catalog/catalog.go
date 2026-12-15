@@ -203,12 +203,8 @@ func New(opts Options) *Catalog {
 
 // applyCached merges what the endpoints last reported, without asking them again.
 //
-// The cache is the one place a session learns what an endpoint serves, because a build does
-// not probe. Entries apply however old they are — an entry that went stale still describes
-// what a session may be using, and a model disappearing because the cache aged out would be
-// a failure nobody asked for; freshness is Refresh's decision, not the build's. The layer is
-// read through the same per-endpoint rule Refresh's stale fallback uses (cache.stale), so
-// the two readers cannot disagree; only the endpoints the catalog still declares are asked.
+// Entries apply however old they are. The layer uses the same per-endpoint rule as
+// Refresh's stale fallback and includes only endpoints the catalog still declares.
 // A cache that cannot be read is a catalog without this layer rather than a failed build.
 func (c *Catalog) applyCached() {
 	cache := c.cache()
@@ -506,7 +502,19 @@ func (c *Catalog) Roles() map[Role]string {
 // unresolved is the error for a model the catalog does not hold, with the models
 // that would have served the role.
 func (c *Catalog) unresolved(name string, role Role) *UnresolvedError {
-	return &UnresolvedError{Name: name, Role: role, Known: c.servable(role)}
+	return &UnresolvedError{Name: name, Role: role, Known: c.servable(role), Hint: c.commandBackedHint(name)}
+}
+
+func (c *Catalog) commandBackedHint(model string) string {
+	name, _, _ := strings.Cut(model, "/")
+	endpoint, ok := c.endpoints[name]
+	if !ok || !c.commandBacked(endpoint) {
+		return ""
+	}
+	if endpoint.SkipProbe {
+		return fmt.Sprintf("; the command-backed endpoint %q has skip_probe enabled: declare the model with a context_limit or remove skip_probe", name)
+	}
+	return fmt.Sprintf("; the command-backed endpoint %q serves what its CLI reports: check the CLI is installed and logged in, run poo models to probe it again, or declare the model with a context_limit", name)
 }
 
 // unassignedRole is the error for a role no model is assigned to.

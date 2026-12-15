@@ -11,6 +11,37 @@ import (
 	"github.com/sdougbrown/poo/ext/skill"
 )
 
+func TestPromptDoesNotProbeButModelsDoes(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("POO_CLAUDE_PATH", "")
+	marker := filepath.Join(dir, "launched")
+	t.Setenv("TEST_PROVIDER_MARKER", marker)
+	cli := filepath.Join(dir, "claude")
+	if err := os.WriteFile(cli, []byte("#!/bin/sh\nprintf launched > \"$TEST_PROVIDER_MARKER\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	settings := filepath.Join(dir, "settings.yaml")
+	body := "version: 1\nendpoints:\n  claude-agent:\n    command: " + cli + "\nroles:\n  chat: claude-agent/opus\n"
+	if err := os.WriteFile(settings, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr, stdout := runCLIWithStdout(t, "prompt", "--profile", "base", "--settings", settings)
+	if code != 0 || stdout == "" {
+		t.Fatalf("poo prompt exited with %d: %s", code, stderr)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("provider launch marker: want absent, stat returned %v", err)
+	}
+	code, stderr, _ = runCLIWithStdout(t, "models", "--settings", settings)
+	if code != 0 {
+		t.Fatalf("poo models exited with %d: %s", code, stderr)
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "launched" {
+		t.Fatalf("poo models did not launch the provider CLI: %q, %v", got, err)
+	}
+}
+
 func TestPromptPrettyFormatsSectionsAndSkills(t *testing.T) {
 	dir := t.TempDir()
 	skillDir := filepath.Join(dir, "skills", "demo")

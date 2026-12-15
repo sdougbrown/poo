@@ -109,7 +109,7 @@ Each model in the catalog is assembled from four layers merged in order. Later l
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
-Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`).
+Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`). A session's build asks them too when its cached answer is stale, so a first start needs no out-of-band probe.
 
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 
@@ -173,5 +173,6 @@ poo roles --model local/qwen3-8b
 It prints a table of `ROLE`, `MODEL`, `PROVIDER`, `CREDENTIAL` (`env:<VAR>`, `static`, or `none`), and `SOURCE` for `chat`, `decider`, `compaction`, and `embed`. `SOURCE` names the setting or flag that assigned the role, such as `roles.chat`, `roles_file.profiles.reviewer.roles.chat`, or `--model`. The `reasoning` row shows the effective chat reasoning level and its source, including `default` when the launch uses the model default.
 
 - Prints no secrets and triggers no token refresh.
-- Uses the same role resolution as a session build, including `--profile`, `--roles-file`, and `--model`.
+- Uses the same role assignments as a session build, including `--profile`, `--roles-file`, and `--model`.
+- Reads cached discovery without probing. A session build can discover command-backed models that `poo roles` cannot yet see.
 - Exits non-zero if any assigned role cannot be resolved or does not serve the required operation. In that case, it lists the catalog models that could serve that role.

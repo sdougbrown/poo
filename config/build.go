@@ -252,7 +252,7 @@ type BuildOptions struct {
 	// NoChatModel lets the build succeed without a chat model.
 	//
 	// A command that only shows the prompt does not need a model: the
-	// prompt names the model, and a name may be empty.
+	// prompt names the model, and a name may be empty. Discovery is cache-only.
 	NoChatModel bool
 	// UserPromptFile is the file the binary reads the user's
 	// instructions from when the settings name none. An empty value
@@ -2917,7 +2917,8 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 
 // CatalogOptions are the catalog options the settings describe: the settings' own layer, the
 // models file's layer below it, and what the endpoints last reported below that — read from the
-// cache, never probed, because a build does not reach the network.
+// cache. A runtime build refreshes missing or stale results for command-backed endpoints
+// with probing enabled. It never probes HTTP endpoints.
 //
 // The cached layer is for the build-only paths — a session's runtime, and a report on what
 // resolves. A path that probes after building (catalog.Build, `poo models`) strips Cached:
@@ -3020,7 +3021,18 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	catalogOptions.Logger = opts.Logger
 	catalogOptions.HTTPClient = opts.HTTPClient
 	catalogOptions.UserAgent = r.Build.UserAgent()
+	catalogOptions.Cached = opts.NoChatModel
 	cat := catalog.New(catalogOptions)
+	// A command-backed endpoint's models live behind its CLI: the build
+	// asks the local CLIs the settings declare, so a session runs on its
+	// first start rather than after something else has probed. The ask
+	// is scoped and cache-gated, so an HTTP endpoint is never reached
+	// and a warm cache is a no-op.
+	if !opts.NoChatModel {
+		if err := cat.RefreshCommandBacked(context.Background()); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+	}
 	if err := cat.CheckRoles(); err != nil {
 		// A command that shows the prompt may run without a chat model,
 		// but an explicit model is a promise: a name the catalog cannot
