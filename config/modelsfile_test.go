@@ -22,12 +22,26 @@ func TestEmbeddingPrefixesResolveFromModelsAndSettings(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			info, err := catalog.New(s.CatalogOptions()).Resolve("home/embed")
+			c := catalog.New(s.CatalogOptions())
+			info, err := c.Resolve("home/embed")
 			if err != nil {
 				t.Fatal(err)
 			}
 			if info.EmbeddingPrefixes.Query != tc.query || info.EmbeddingPrefixes.Document != tc.document {
 				t.Fatalf("prefixes = %+v", info.EmbeddingPrefixes)
+			}
+			// The explanation names each prefix and the layer that set it.
+			_, explained, err := c.Explain("home/embed")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]catalog.Explanation{}
+			for _, e := range explained {
+				got[e.Field] = e
+			}
+			query, document := got["embedding_prefixes.query"], got["embedding_prefixes.document"]
+			if query.Value != tc.query || document.Value != tc.document || query.Layer == "" || document.Layer == "" {
+				t.Errorf("explained prefixes = %+v, %+v", query, document)
 			}
 		})
 	}

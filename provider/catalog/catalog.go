@@ -430,6 +430,12 @@ func (c *Catalog) Explain(name string) (core.ModelInfo, []Explanation, error) {
 		{Field: fieldPromptVariant, Value: info.PromptVariant, Layer: source[fieldPromptVariant]},
 		{Field: fieldQuirks, Value: joinStrings(info.Quirks), Layer: source[fieldQuirks]},
 	}
+	if info.EmbeddingPrefixes.Query != "" {
+		out = append(out, Explanation{Field: "embedding_prefixes.query", Value: info.EmbeddingPrefixes.Query, Layer: source["embedding_prefixes.query"]})
+	}
+	if info.EmbeddingPrefixes.Document != "" {
+		out = append(out, Explanation{Field: "embedding_prefixes.document", Value: info.EmbeddingPrefixes.Document, Layer: source["embedding_prefixes.document"]})
+	}
 	if info.Retry != nil {
 		if info.Retry.Attempts > 0 {
 			out = append(out, Explanation{Field: "retry.attempts", Value: itoa(info.Retry.Attempts), Layer: source["retry.attempts"]})
