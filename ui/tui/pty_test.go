@@ -147,26 +147,18 @@ func (term *terminal) waitDrawn(t *testing.T, want string) {
 	}
 }
 
-// TestAPromptCycleOnATerminal covers the interface on a real terminal: it draws
-// a frame, takes a line typed at the editor, sends it as a prompt, and leaves on
-// Ctrl-C.
-// shutdown ends the interface on the terminal: ctrl-c until the exit code
-// arrives, with the grace window a run's own shutdown takes. The tests share
-// it, so the protocol is one thing to change.
+// A second Ctrl-C after raw mode ends can flush the unread exit hint.
 func shutdown(t *testing.T, term *terminal, codes chan int) {
 	t.Helper()
-	for i := 0; i < 5; i++ {
-		term.press(t, "\x03")
-		select {
-		case code := <-codes:
-			if code != 0 {
-				t.Errorf("the interface exited %d, want 0", code)
-			}
-			return
-		case <-time.After(300 * time.Millisecond):
+	term.press(t, "\x03")
+	select {
+	case code := <-codes:
+		if code != 0 {
+			t.Errorf("the interface exited %d, want 0", code)
 		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatal("the interface did not leave on Ctrl-C")
 	}
-	t.Fatal("the interface did not leave on Ctrl-C")
 }
 
 func TestAPromptCycleOnATerminal(t *testing.T) {
@@ -182,19 +174,7 @@ func TestAPromptCycleOnATerminal(t *testing.T) {
 	// The frame shows the line that was sent, not only the request that
 	// carried it.
 	term.waitDrawn(t, "hello from the terminal")
-
-	for i := 0; i < 5; i++ {
-		term.press(t, "\x03")
-		select {
-		case code := <-codes:
-			if code != 0 {
-				t.Errorf("the interface exited %d, want 0", code)
-			}
-			return
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-	t.Fatal("the interface did not leave on Ctrl-C")
+	shutdown(t, term, codes)
 }
 
 // TestTheJobsKeyAndTheLineBreakOnATerminal covers the two keys as a terminal
