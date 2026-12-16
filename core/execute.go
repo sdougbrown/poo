@@ -1142,6 +1142,7 @@ func (s *Session) toolEnvFor(runID, handle string) ToolEnv {
 		Handle:     handle,
 		Env:        s.opts.Env,
 		Tools:      s.toolInfos(),
+		Policy:     s.opts.Policy,
 		Settings:   s.opts.Settings,
 		Decider:    s.Decider(),
 	}

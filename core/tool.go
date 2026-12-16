@@ -139,6 +139,10 @@ type ToolEnv struct {
 	// Tools are the session's tools, in offer order, so a tool that
 	// scripts its siblings can name them for the model.
 	Tools []ToolInfo
+	// Policy is the session's permission policy slot, or nil. A tool that
+	// must consult a policy decision without asking the asker chain type
+	// asserts an optional interface on it.
+	Policy PolicyHook
 	// Settings holds the tool's own settings block.
 	Settings ToolSettings
 	// SetProgress registers a function the core may call to read the call's

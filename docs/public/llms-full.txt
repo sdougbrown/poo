@@ -4072,6 +4072,8 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 **Safety guarantees:**
 
 - Fails loudly if `old` is not found or matches more than once without `replace_all: true`, item by item in a batch, before any write lands.
+- A missing `old` that matches one whole-line span after whitespace normalization gets its source line range in the failure. The failure shows that span as a JSON-quoted candidate of at most 2000 characters, without changing the file.
+- `tools.read.restrict_to_working_dir: true` withholds the candidate when `read` cannot reach the file.
 - Writes atomically and preserves the existing file's permission mode; a batch writes once.
 - Refuses a batch whose intermediate content would grow past a multiple of the file's starting size.
 - Guards against concurrent edits to the same file (`{"code": "edit_conflict"}`).

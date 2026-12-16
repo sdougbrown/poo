@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/tool/edit"
+	readtool "github.com/sdougbrown/poo/tool/read"
 )
 
 // call runs an edit through the tool and returns the result.
@@ -726,5 +728,351 @@ func TestALinkNamedByAProtectedGlobIsRefused(t *testing.T) {
 	}
 	if got := readFile(t, target); got != "one\n" {
 		t.Errorf("the file holds %q, want it unchanged", got)
+	}
+}
+
+// TestAMissingOldTextShowsAnExactWhitespaceCandidate covers the
+// correction: when a unique whole-line span differs only in whitespace,
+// the failure includes the exact copyable text and its line range, and
+// the file remains unchanged.
+func TestAMissingOldTextShowsAnExactWhitespaceCandidate(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.go", "header\r\nfunc f() {\r\n\treturn\r\n}\r\ntail\r\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.go",
+		"old":  "func f() {\n    return\n}",
+		"new":  "func f() {}",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "lines 2–4") {
+		t.Errorf("the error is %q, want the candidate line range", res.Text)
+	}
+	// The candidate is JSON-quoted and preserves CRLF and indentation.
+	want, _ := json.Marshal("func f() {\r\n\treturn\r\n}")
+	if !strings.Contains(res.Text, string(want)) {
+		t.Errorf("the error is %q, want the JSON-quoted candidate %s", res.Text, want)
+	}
+	if got := readFile(t, path); got != "header\r\nfunc f() {\r\n\treturn\r\n}\r\ntail\r\n" {
+		t.Errorf("the file changed: %q", got)
+	}
+}
+
+// TestAWhitespaceCandidateKeepsTheRequestedFinalNewline covers the
+// trailing newline: the candidate includes it only when the old text
+// asks for one, and the corrected call then matches.
+func TestAWhitespaceCandidateKeepsTheRequestedFinalNewline(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "one\ntwo\nthree\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "one\n    two",
+		"new":  "ONE\nTWO",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	wantNoNL, _ := json.Marshal("one\ntwo")
+	if !strings.Contains(res.Text, string(wantNoNL)) {
+		t.Errorf("the error is %q, want the no-newline candidate %s", res.Text, wantNoNL)
+	}
+
+	res = call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "one\n    two\n",
+		"new":  "ONE\nTWO\n",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	wantNL, _ := json.Marshal("one\ntwo\n")
+	if !strings.Contains(res.Text, string(wantNL)) {
+		t.Errorf("the error is %q, want the newline candidate %s", res.Text, wantNL)
+	}
+	res = call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "one\ntwo\n",
+		"new":  "ONE\nTWO\n",
+	}, dir)
+	if res.IsError {
+		t.Fatalf("the corrected edit failed: %s", res.Text)
+	}
+	if got := readFile(t, path); got != "ONE\nTWO\nthree\n" {
+		t.Errorf("the file holds %q, want the corrected replacement", got)
+	}
+}
+
+// TestAnAmbiguousWhitespaceCandidateIsOmitted covers the safety rule:
+// two spans that match after whitespace normalization are never reduced
+// to a confident claim about one of them.
+func TestAnAmbiguousWhitespaceCandidateIsOmitted(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "head\na\n b\ntail\na\n  b\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "a\n    b",
+		"new":  "y",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "copy this exact old text") {
+		t.Errorf("the error shows a candidate for an ambiguous span: %q", res.Text)
+	}
+}
+
+// TestAnOversizedWhitespaceCandidateIsWithheld covers the excerpt limit:
+// a long matching span is reported by location, not quoted.
+func TestAnOversizedWhitespaceCandidateIsWithheld(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat("word ", 600) + "end"
+	writeFile(t, dir, "a.txt", long+"\n")
+	old := strings.ReplaceAll(long, " ", "  ")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  old,
+		"new":  "x",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "copy this exact old text") {
+		t.Errorf("the error quotes an oversized candidate: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "longer than 2000 characters") {
+		t.Errorf("the error is %q, want the size refusal", res.Text)
+	}
+}
+
+// TestAUnicodeWhitespaceCandidateIsExact covers multibyte text and the
+// character, not byte, excerpt bound.
+func TestAUnicodeWhitespaceCandidateIsExact(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "alpha\n\t日本語  🙂\nomega\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "  日本語 🙂",
+		"new":  "x",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	want, _ := json.Marshal("\t日本語  🙂")
+	if !strings.Contains(res.Text, string(want)) {
+		t.Errorf("the error is %q, want the exact Unicode candidate %s", res.Text, want)
+	}
+}
+
+// TestABatchFailureLabelsItsCandidateAfterPriorEdits covers the batch
+// position: the candidate belongs to the failing item's input after
+// earlier replacements, not to the file on disk.
+func TestABatchFailureLabelsItsCandidateAfterPriorEdits(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "alpha\n\tbeta\nomega\n    call(ALPHA)\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "alpha", "new": "ALPHA"},
+			{"old": "  beta", "new": "BETA"},
+		},
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the batch succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "edits[1] failed") {
+		t.Errorf("the error is %q, want it to name edits[1]", res.Text)
+	}
+	if !strings.Contains(res.Text, "candidate for edits[1] after earlier edits") {
+		t.Errorf("the error is %q, want the batch candidate label", res.Text)
+	}
+	want, _ := json.Marshal("\tbeta")
+	if !strings.Contains(res.Text, string(want)) {
+		t.Errorf("the error is %q, want the candidate %s", res.Text, want)
+	}
+	if !strings.Contains(res.Text, "line 2") {
+		t.Errorf("the error is %q, want the candidate's line", res.Text)
+	}
+	if got := readFile(t, path); got != "alpha\n\tbeta\nomega\n    call(ALPHA)\n" {
+		t.Errorf("the failed batch changed the file: %q", got)
+	}
+
+	// Replaying the corrected batch lands both replacements.
+	res = call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "alpha", "new": "ALPHA"},
+			{"old": "\tbeta", "new": "BETA"},
+		},
+	}, dir)
+	if res.IsError {
+		t.Fatalf("the corrected batch failed: %s", res.Text)
+	}
+	if got := readFile(t, path); got != "ALPHA\nBETA\nomega\n    call(ALPHA)\n" {
+		t.Errorf("the file holds %q, want the replayed batch result", got)
+	}
+}
+
+// TestARestrictedReadWithholdsTheEditCandidate covers the permission
+// boundary: an edit allowed outside the working directory must not
+// expose source text that restrict_to_working_dir denies to read.
+func TestARestrictedReadWithholdsTheEditCandidate(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "work")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("making the working dir: %v", err)
+	}
+	writeFile(t, parent, "outside.txt", "secret\n\tline\n")
+
+	raw, _ := json.Marshal(map[string]any{
+		"path": "../outside.txt",
+		"old":  "secret\n  line",
+		"new":  "x",
+	})
+	env := core.PrepareEnv{WorkingDir: dir}
+	prepared, err := edit.New().Prepare(raw, env)
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	restricted := env
+	restricted.RestrictRead = true
+	toolEnv := core.ToolEnv{PrepareEnv: restricted}
+	res, err := edit.New().Call(context.Background(), prepared, toolEnv)
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "copy this exact old text") {
+		t.Errorf("the failure leaked a source candidate under a restricted read: %q", res.Text)
+	}
+	if strings.Contains(res.Text, "re-read the file") {
+		t.Errorf("the withheld failure directs a read the restriction denies: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "withheld because read cannot reach this file") {
+		t.Errorf("the failure does not explain why the candidate is withheld: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "whitespace or indentation differs") {
+		t.Errorf("the failure lost the fallback hint: %q", res.Text)
+	}
+
+	// Without the read restriction, the same failure shows the candidate.
+	toolEnv = core.ToolEnv{PrepareEnv: env}
+	res, err = edit.New().Call(context.Background(), prepared, toolEnv)
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	want, _ := json.Marshal("secret\n\tline")
+	if !strings.Contains(res.Text, string(want)) {
+		t.Errorf("the unrestricted failure is %q, want the candidate %s", res.Text, want)
+	}
+}
+
+// TestASubstringDuplicateWhitespaceCandidateIsWithheld covers the
+// copyable promise: a whole-line unique candidate that also occurs as a
+// raw substring across a line boundary is not offered, because copying it
+// would still fail as ambiguous.
+func TestASubstringDuplicateWhitespaceCandidateIsWithheld(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "zabc\nL2x\nabc\nL2\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "abc\n    L2",
+		"new":  "y",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "copy this exact old text") {
+		t.Errorf("the error offers an ambiguous substring candidate: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "re-read") {
+		t.Errorf("the error lost the fallback guidance: %q", res.Text)
+	}
+}
+
+// TestAPolicyReadDenialWithholdsTheEditCandidate covers the policy
+// gate: a permission policy that denies read while allowing edit does
+// not let a whitespace-miss failure show the file's exact contents.
+func TestAPolicyReadDenialWithholdsTheEditCandidate(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, ".env", "API_KEY=secret\n\tline\n")
+	policy, err := perm.New(perm.Options{
+		Rules: []perm.Rule{
+			{Tool: "read", Action: perm.ActionDeny},
+			{Tool: "edit", Action: perm.ActionAllow},
+		},
+		Unmatched: perm.ActionAllow,
+	})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"path": ".env",
+		"old":  "API_KEY=secret\n  line",
+		"new":  "API_KEY=rotated",
+	})
+	env := core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
+		Policy:     policy,
+	}
+	prepared, err := edit.New().Prepare(raw, env.PrepareEnv)
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	res, err := edit.New().Call(context.Background(), prepared, env)
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "copy this exact old text") {
+		t.Errorf("the failure showed the read-denied source: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "withheld because read cannot reach this file") {
+		t.Errorf("the failure does not explain the withheld candidate: %q", res.Text)
+	}
+
+	// A policy that allows read shows the candidate.
+	allow, err := perm.New(perm.Options{Unmatched: perm.ActionAllow})
+	if err != nil {
+		t.Fatalf("building the allowing policy: %v", err)
+	}
+	env.Policy = allow
+	res, err = edit.New().Call(context.Background(), prepared, env)
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	want, _ := json.Marshal("API_KEY=secret\n\tline")
+	if !strings.Contains(res.Text, string(want)) {
+		t.Errorf("the allowed failure is %q, want the candidate %s", res.Text, want)
+	}
+}
+
+// TestTheCandidateBoundMatchesTheReadLineLimit covers the shared cap:
+// the edit excerpt bound is read.MaxLineChars, so a candidate never
+// offers a line read would truncate.
+func TestTheCandidateBoundMatchesTheReadLineLimit(t *testing.T) {
+	line := strings.Repeat("a", readtool.MaxLineChars-1)
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "\t"+line+"\n")
+	old := "  " + line
+	// The requested whitespace differs, and the exact candidate is
+	// exactly read.MaxLineChars characters, so it is offered.
+	res := call(t, edit.New(), map[string]any{"path": "a.txt", "old": old, "new": "x"}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "longer than") {
+		t.Errorf("a candidate of exactly read.MaxLineChars was refused: %q", res.Text)
 	}
 }
