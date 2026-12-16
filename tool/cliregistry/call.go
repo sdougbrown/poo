@@ -460,15 +460,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 		buf.Truncate(buf.Len() - 1)
 		raw := buf.Bytes()
 		if caps.RuneCount(string(raw)) <= cap {
-			text := string(raw)
-			if len(res.Stderr) > 0 {
-				text += "\n" + string(res.Stderr)
-			}
-			if res.Truncated {
-				text = appendDecodedTails(text, tails)
-				text += "\ntruncated: " + decodedTruncationHint(tails)
-			}
-			return core.ToolResult{Text: text, Structured: raw}, nil
+			return core.ToolResult{Text: decodedText(string(raw), res.Stderr, res.Truncated, tails, cap), Structured: raw}, nil
 		}
 		// An over-budget decoded result falls through to the envelope
 		// below, which elides the middle and keeps the exit code.
@@ -497,15 +489,74 @@ type streamTails struct {
 	stdoutTotal, stderrTotal int
 }
 
+// decodedText renders a decoded JSON result with any stderr diagnostics
+// and rolling tails, all within cap characters. The decoded JSON is kept
+// whole; the truncation note, the stderr prefix, and any kept tail share
+// the room the cap leaves after it. When a rolling tail exists, half the
+// remaining room is reserved for tails so a large captured stderr prefix
+// cannot hide the command's actual end.
+func decodedText(raw string, stderr []byte, truncated bool, tails streamTails, cap int) string {
+	text := raw
+	remaining := cap - caps.RuneCount(text)
+
+	note := ""
+	cutNote := ""
+	if truncated {
+		note = "\ntruncated: " + decodedTruncationHint(tails, 1)
+		cutNote = "\ntruncated: " + decodedTruncationHint(tails, 0)
+		reserve := note
+		if caps.RuneCount(cutNote) > caps.RuneCount(reserve) {
+			reserve = cutNote
+		}
+		remaining -= caps.RuneCount(reserve)
+	}
+	tailBudget := 0
+	if truncated && (tails.stdout != "" || tails.stderr != "") && remaining > 0 {
+		tailBudget = remaining / 2
+		if max := 2 * bash.CaptureTailCap; tailBudget > max {
+			tailBudget = max
+		}
+	}
+	if len(stderr) > 0 && remaining-tailBudget > 1 {
+		add := "\n" + caps.RunePrefix(string(stderr), remaining-tailBudget-1)
+		text += add
+		remaining -= caps.RuneCount(add)
+	}
+	if !truncated {
+		return text
+	}
+	before := caps.RuneCount(text)
+	if tailBudget > 0 {
+		text = appendDecodedTails(text, tails, tailBudget)
+		remaining -= caps.RuneCount(text) - before
+	}
+	if remaining <= 0 {
+		note = cutNote
+	}
+	return text + note
+}
+
 // appendDecodedTails appends any rolling suffix the capture kept after
-// an elision marker, so a decoded JSON result whose other stream
-// overflowed still shows the command's actual end.
-func appendDecodedTails(text string, tails streamTails) string {
+// an elision marker, within the remaining character budget, so a decoded
+// JSON result whose other stream overflowed still shows the command's
+// actual end without growing past the observation cap. It returns the
+// text extended and reports how many characters of each suffix fit.
+func appendDecodedTails(text string, tails streamTails, remaining int) string {
 	if tails.stdout != "" {
-		text += "\n… output elided …\n" + tails.stdout
+		const marker = "\n… output elided …\n"
+		if budget := remaining - caps.RuneCount(marker); budget > 0 {
+			keep := caps.RuneSuffix(tails.stdout, budget)
+			text += marker + keep
+			remaining -= len(marker) + caps.RuneCount(keep)
+		}
 	}
 	if tails.stderr != "" {
-		text += "\n… stderr elided …\n" + tails.stderr
+		const marker = "\n… stderr elided …\n"
+		if budget := remaining - caps.RuneCount(marker); budget > 0 {
+			keep := caps.RuneSuffix(tails.stderr, budget)
+			text += marker + keep
+			remaining -= len(marker) + caps.RuneCount(keep)
+		}
 	}
 	return text
 }
@@ -513,17 +564,25 @@ func appendDecodedTails(text string, tails streamTails) string {
 // decodedTruncationHint names which captured stream overflowed when a
 // decoded JSON result still fits the observation cap. The kept suffix is
 // appended as text by appendDecodedTails, not as an envelope field, so
-// the hint describes what the text shows.
-func decodedTruncationHint(tails streamTails) string {
+// the hint describes what the text shows. remaining is the budget left
+// after the text, reported when it is zero so the model knows a suffix
+// was cut short by the observation cap.
+func decodedTruncationHint(tails streamTails, remaining int) string {
+	base := ""
 	switch {
 	case tails.stdout != "" && tails.stderr != "":
-		return fmt.Sprintf("Output and stderr passed the capture limit of %d bytes. Their middles were dropped and up to %d bytes from each stream's actual end are shown after the elision markers.", bash.CaptureCap, bash.CaptureTailCap)
+		base = fmt.Sprintf("Output and stderr passed the capture limit of %d bytes. Their middles were dropped and up to %d bytes from each stream's actual end follow the elision markers.", bash.CaptureCap, bash.CaptureTailCap)
 	case tails.stdout != "":
-		return fmt.Sprintf("Output passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stdout's actual end are shown after the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
+		base = fmt.Sprintf("Output passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stdout's actual end follow the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
 	case tails.stderr != "":
-		return fmt.Sprintf("Stderr passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stderr's actual end are shown after the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
+		base = fmt.Sprintf("Stderr passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stderr's actual end follow the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
+	default:
+		base = bash.TruncationHint
 	}
-	return bash.TruncationHint
+	if remaining <= 0 {
+		return base + " The observation cap cut the kept suffix short; redirect to a file and inspect narrower ranges."
+	}
+	return base
 }
 
 // stoppedResult renders a call the run's context ended, and reports

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
@@ -261,7 +262,7 @@ func TestACallCLIToolCarriesJSONBoundArgsToTheChild(t *testing.T) {
 // the capture, the truncation note names stderr and the rolling tail
 // hint rather than claiming the stream's rest was dropped.
 func TestADecodedCLIWhoseStderrOverflowedNamesTheStderrStream(t *testing.T) {
-	tool := cliregistry.NewCall(load(t, jsonTool(t, `head -c 1400000 /dev/zero | tr '\0' a >&2; printf '%s' '{"ok":true}'; cat > /dev/null`)))
+	tool := cliregistry.NewCall(load(t, jsonTool(t, `head -c 1400000 /dev/zero | tr '\0' a >&2; printf 'STDERR-TAIL-UNIQUE-7c2e\n' >&2; printf '%s' '{"ok":true}'; cat > /dev/null`)))
 
 	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{
 		Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
@@ -278,7 +279,31 @@ func TestADecodedCLIWhoseStderrOverflowedNamesTheStderrStream(t *testing.T) {
 	if !strings.Contains(res.Text, "… stderr elided …") {
 		t.Errorf("the text %q has no elision marker for the kept stderr tail", res.Text)
 	}
-	if !strings.Contains(res.Text, strings.Repeat("a", 100)) {
-		t.Errorf("the text %q does not show the kept stderr suffix", res.Text)
+	if !strings.Contains(res.Text, "STDERR-TAIL-UNIQUE-7c2e") {
+		t.Errorf("the text %q does not show the kept stderr suffix marker", res.Text)
+	}
+}
+
+// TestADecodedCLIStaysWithinTheObservationCap covers the budget: a
+// decoded JSON result with a huge stderr capture never grows the tool
+// text past the observation cap, and still shows the kept tail when room
+// remains.
+func TestADecodedCLIStaysWithinTheObservationCap(t *testing.T) {
+	tool := cliregistry.NewCall(load(t, jsonTool(t, `head -c 1400000 /dev/zero | tr '\0' b >&2; printf 'STDERR-TAIL-CAP-4b1f\n' >&2; printf '%s' '{"ok":true}'; cat > /dev/null`)))
+	const cap = 4096
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: cap},
+	})
+	if res.IsError {
+		t.Fatalf("the call is an error: %q", res.Text)
+	}
+	if n := utf8.RuneCountInString(res.Text); n > cap {
+		t.Errorf("the text holds %d characters, over the %d cap", n, cap)
+	}
+	if !strings.Contains(res.Text, "Stderr passed the capture limit") {
+		t.Errorf("the text lacks the stderr truncation hint: %q", res.Text[:min(200, len(res.Text))])
+	}
+	if !strings.Contains(res.Text, "STDERR-TAIL-CAP-4b1f") {
+		t.Errorf("a %d-character cap left no room for the kept stderr tail", cap)
 	}
 }
