@@ -126,8 +126,9 @@ func TestAnOverflowingOutputKeepsTheCommandActualTail(t *testing.T) {
 	if !strings.Contains(tail, "UNIQUE-FINAL-ERROR-7f3a") {
 		t.Errorf("output_tail is %q, want the command's final diagnostic", tail)
 	}
-	if got := obs[bash.EnvelopeHint]; got != bash.RollingTailHint {
-		t.Errorf("hint is %q, want the rolling-tail hint", got)
+	wantHint := bash.RollingTailHint(utf8.RuneCountInString(tail))
+	if got := obs[bash.EnvelopeHint]; got != wantHint {
+		t.Errorf("hint is %q, want the rolling-tail hint with the delivered bound %d", got, utf8.RuneCountInString(tail))
 	}
 	if _, ok := obs[bash.EnvelopeOutput]; ok {
 		t.Errorf("the observation has a continuous output field: %v", obs)

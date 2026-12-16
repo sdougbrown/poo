@@ -124,3 +124,37 @@ func TestTheCaptureCountsAndTrimsUtf8AcrossArbitraryChunks(t *testing.T) {
 		}
 	}
 }
+
+// TestTheCaptureCountsAnIncompleteTrailingSequence covers bytes a
+// timeout or cancellation leaves mid multi-byte write: each incomplete
+// byte counts as one character in TotalRunes, the way utf8.RuneCount
+// counts it.
+func TestTheCaptureCountsAnIncompleteTrailingSequence(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "one byte", raw: "ab\xe2"},
+		{name: "two bytes", raw: "ab\xe2\x82"},
+		{name: "three-byte lead with one continuation", raw: "é\xf0\x9f"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := NewCappedBuffer(1 << 20)
+			_, _ = b.Write([]byte(tc.raw))
+			if got, want := b.TotalRunes(), utf8.RuneCountInString(tc.raw); got != want {
+				t.Errorf("TotalRunes is %d, want %d for %q", got, want, tc.raw)
+			}
+		})
+	}
+}
+
+// TestTheCaptureCountsInvalidBytesAsCharacters covers binary output:
+// every byte that does not form a valid rune counts as one character.
+func TestTheCaptureCountsInvalidBytesAsCharacters(t *testing.T) {
+	raw := []byte{0xff, 'a', 0xfe, 'b', 0x80}
+	b := NewCappedBuffer(1 << 20)
+	_, _ = b.Write(raw)
+	if got, want := b.TotalRunes(), len(raw); got != want {
+		t.Errorf("TotalRunes is %d, want %d for %v", got, want, raw)
+	}
+}

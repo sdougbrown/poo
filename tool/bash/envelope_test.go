@@ -458,8 +458,8 @@ func TestACutCaptureKeepsADisjointRollingTail(t *testing.T) {
 	if got := text(obs, bash.EnvelopeOutputTail); got != "rror-line\n" {
 		t.Errorf("output_tail is %q, want the rolling suffix", got)
 	}
-	if got := text(obs, bash.EnvelopeHint); got != bash.RollingTailHint {
-		t.Errorf("hint is %q, want RollingTailHint", got)
+	if got := text(obs, bash.EnvelopeHint); got != bash.RollingTailHint(10) {
+		t.Errorf("hint is %q, want RollingTailHint(10)", got)
 	}
 	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 80 {
 		t.Errorf("elided_chars is %v, want the dropped middle count", got)
@@ -512,7 +512,15 @@ func TestACaptureWithTailNeverJoinsDiscontinuousOutput(t *testing.T) {
 		t.Errorf("the rendered envelope joined discontinuous bytes: %s", rendered)
 	}
 	obs := observation(t, structured)
-	if text(obs, bash.EnvelopeOutputHead)+text(obs, bash.EnvelopeOutputTail) == "HEAD-ENDTAIL-START" {
-		t.Errorf("the fields joined discontinuous bytes")
+	head := text(obs, bash.EnvelopeOutputHead)
+	tail := text(obs, bash.EnvelopeOutputTail)
+	if head == "" || !strings.HasPrefix("HEAD-END", head) {
+		t.Errorf("output_head %q is not a non-empty prefix of HEAD-END", head)
+	}
+	if tail == "" || !strings.HasSuffix("TAIL-START", tail) {
+		t.Errorf("output_tail %q is not a non-empty suffix of TAIL-START", tail)
+	}
+	if strings.Contains(head, "TAIL") || strings.Contains(tail, "HEAD") {
+		t.Errorf("head and tail mixed disjoint bytes: %q / %q", head, tail)
 	}
 }

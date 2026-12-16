@@ -346,7 +346,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// command only for the executor to stop it gives a fast command
 	// time for its side effects. The call is classified the way a
 	// stopped one is.
-	if res, ok := stoppedResult(ctx.Err(), registry.Output{}, cap); ok {
+	if res, ok := stoppedResult(ctx.Err(), registry.Output{}, cap, streamTails{}); ok {
 		return res, nil
 	}
 
@@ -395,6 +395,12 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	code, waitErr := proc.Wait()
 
 	var signal string
+	tails := streamTails{
+		stdout:      stdout.Tail(),
+		stderr:      stderr.Tail(),
+		stdoutTotal: stdout.TotalRunes(),
+		stderrTotal: stderr.TotalRunes(),
+	}
 	out := registry.Output{
 		Stdout:    []byte(stdout.String()),
 		Stderr:    []byte(stderr.String()),
@@ -408,7 +414,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// its own keeps its own outcome, however long the teardown of what
 	// it left behind takes.
 	if proc.Stopped() {
-		if res, ok := stoppedResult(runCtx.Err(), out, cap); ok {
+		if res, ok := stoppedResult(runCtx.Err(), out, cap, tails); ok {
 			return res, nil
 		}
 	}
@@ -426,7 +432,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// A failed tool's exit and diagnostics take precedence over an incomplete write.
 	res, err := p.plan.Finish(out)
 	if err != nil {
-		return failed(tool, err, cap, signal)
+		return failed(tool, err, cap, signal, tails)
 	}
 	if errors.Is(waitErr, exec.ErrStdinIncomplete) {
 		return core.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), exec.ErrStdinIncomplete)
@@ -448,7 +454,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(res.Decoded); err != nil {
-			return failed(tool, err, cap, "")
+			return failed(tool, err, cap, "", tails)
 		}
 		// The encoder appends a newline; drop it.
 		buf.Truncate(buf.Len() - 1)
@@ -468,13 +474,26 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	}
 	returncode := res.ExitCode
 	text, structured := bash.Envelope(bash.Observation{
-		ExitCode:  &returncode,
-		Output:    string(res.Stdout),
-		Stderr:    string(res.Stderr),
-		Cap:       cap,
-		Truncated: res.Truncated,
+		ExitCode:         &returncode,
+		Output:           string(res.Stdout),
+		Stderr:           string(res.Stderr),
+		Cap:              cap,
+		Truncated:        res.Truncated,
+		OutputTail:       tails.stdout,
+		TotalChars:       tails.stdoutTotal,
+		StderrTail:       tails.stderr,
+		StderrTotalChars: tails.stderrTotal,
 	})
 	return core.ToolResult{Text: text, Structured: structured}, nil
+}
+
+// streamTails carries the rolling suffixes and total character counts of
+// the two captured streams from their buffers to the observation. They
+// are disjoint from the captured prefixes and are only reported when a
+// stream overflowed the capture limit.
+type streamTails struct {
+	stdout, stderr           string
+	stdoutTotal, stderrTotal int
 }
 
 // stoppedResult renders a call the run's context ended, and reports
@@ -483,23 +502,31 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 // Whatever the command wrote before it was stopped is kept: it is the
 // output the model needs to see why the call did not finish. A deadline
 // is a timeout; a cancellation is a failure without one.
-func stoppedResult(err error, out registry.Output, cap int) (core.ToolResult, bool) {
+func stoppedResult(err error, out registry.Output, cap int, tails streamTails) (core.ToolResult, bool) {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		text, structured := bash.Envelope(bash.Observation{
-			TimedOut:  true,
-			Output:    string(out.Stdout),
-			Stderr:    string(out.Stderr),
-			Cap:       cap,
-			Truncated: out.Truncated,
+			TimedOut:         true,
+			Output:           string(out.Stdout),
+			Stderr:           string(out.Stderr),
+			Cap:              cap,
+			Truncated:        out.Truncated,
+			OutputTail:       tails.stdout,
+			TotalChars:       tails.stdoutTotal,
+			StderrTail:       tails.stderr,
+			StderrTotalChars: tails.stderrTotal,
 		})
 		return core.ToolResult{Text: text, Structured: structured, IsError: true}, true
 	case errors.Is(err, context.Canceled):
 		text, structured := bash.Envelope(bash.Observation{
-			Output:    string(out.Stdout),
-			Stderr:    string(out.Stderr),
-			Cap:       cap,
-			Truncated: out.Truncated,
+			Output:           string(out.Stdout),
+			Stderr:           string(out.Stderr),
+			Cap:              cap,
+			Truncated:        out.Truncated,
+			OutputTail:       tails.stdout,
+			TotalChars:       tails.stdoutTotal,
+			StderrTail:       tails.stderr,
+			StderrTotalChars: tails.stderrTotal,
 		})
 		return core.ToolResult{Text: text, Structured: structured, IsError: true}, true
 	}
@@ -513,7 +540,7 @@ func stoppedResult(err error, out registry.Output, cap int) (core.ToolResult, bo
 // both streams, and may try something else. Anything else is the
 // environment being unusable, and it goes back as an error, named after the
 // tool that ran it.
-func failed(tool string, err error, cap int, signal string) (core.ToolResult, error) {
+func failed(tool string, err error, cap int, signal string, tails streamTails) (core.ToolResult, error) {
 	var exited *registry.ExecError
 	if errors.As(err, &exited) {
 		// A process that died by a signal has no exit status, so the
@@ -524,12 +551,16 @@ func failed(tool string, err error, cap int, signal string) (core.ToolResult, er
 			code = &exited.ExitCode
 		}
 		text, structured := bash.Envelope(bash.Observation{
-			ExitCode:  code,
-			Signal:    signal,
-			Output:    string(exited.Stdout),
-			Stderr:    string(exited.Stderr),
-			Cap:       cap,
-			Truncated: exited.Truncated,
+			ExitCode:         code,
+			Signal:           signal,
+			Output:           string(exited.Stdout),
+			Stderr:           string(exited.Stderr),
+			Cap:              cap,
+			Truncated:        exited.Truncated,
+			OutputTail:       tails.stdout,
+			TotalChars:       tails.stdoutTotal,
+			StderrTail:       tails.stderr,
+			StderrTotalChars: tails.stderrTotal,
 		})
 		return core.ToolResult{Text: text, Structured: structured, IsError: true}, nil
 	}

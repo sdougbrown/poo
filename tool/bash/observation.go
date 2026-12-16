@@ -37,9 +37,15 @@ type Observation struct {
 	// is disjoint from Output: never concatenate the two as continuous
 	// output.
 	OutputTail string
-	// TotalChars is the character count of the whole stream when the
-	// caller knows it. Zero leaves the count to the captured prefix.
+	// TotalChars is the character count of the whole stdout stream when
+	// the caller knows it. Zero leaves the count to the captured prefix.
 	TotalChars int
+	// StderrTail is the rolling suffix of a separately captured stderr
+	// stream, disjoint from Stderr.
+	StderrTail string
+	// StderrTotalChars is the character count of the whole stderr stream
+	// when the caller knows it.
+	StderrTotalChars int
 }
 
 // Envelope renders a command's outcome as the observation the model
@@ -91,72 +97,30 @@ func Envelope(o Observation) (string, json.RawMessage) {
 	outCap, errCap := streamCaps(o.Output, o.Stderr, cap)
 
 	elided := 0
-	outChars := caps.RuneCount(o.Output)
-	switch {
-	case o.Truncated && o.OutputTail != "":
-		// The prefix and the rolling suffix are disjoint. Keep both
-		// ends without presenting the suffix as a continuation of the
-		// prefix. A small end keeps all it needs and lends the rest of
-		// its share to the other.
-		prefixRunes := outChars
-		tailRunes := caps.RuneCount(o.OutputTail)
-		headBudget := outCap / 2
-		tailBudget := outCap - headBudget
-		if prefixRunes < headBudget {
-			tailBudget += headBudget - prefixRunes
-			headBudget = prefixRunes
-		}
-		if tailRunes < tailBudget {
-			headBudget += tailBudget - tailRunes
-			tailBudget = tailRunes
-		}
-		if headBudget > prefixRunes {
-			headBudget = prefixRunes
-		}
-		head := caps.RunePrefix(o.Output, headBudget)
-		tail := caps.RuneSuffix(o.OutputTail, tailBudget)
-		fields = append(fields,
-			field{Key: EnvelopeOutputHead, Value: head},
-			field{Key: EnvelopeOutputTail, Value: tail},
-		)
-		total := o.TotalChars
-		if total <= 0 {
-			total = prefixRunes + tailRunes
-		}
-		if dropped := total - caps.RuneCount(head) - caps.RuneCount(tail); dropped > 0 {
-			elided += dropped
-		}
-	case outChars <= outCap:
-		fields = append(fields, field{Key: EnvelopeOutput, Value: o.Output})
-	default:
-		head, tail := caps.SplitRunes(o.Output, outCap/2)
-		fields = append(fields,
-			field{Key: EnvelopeOutputHead, Value: head},
-			field{Key: EnvelopeOutputTail, Value: tail},
-		)
-		elided += outChars - 2*(outCap/2)
-	}
+	var outTailBound, errTailBound int
+	var streamElided int
+	fields, streamElided, outTailBound = addStreamFields(fields,
+		EnvelopeOutput, EnvelopeOutputHead, EnvelopeOutputTail,
+		o.Output, o.OutputTail, o.TotalChars, outCap, o.Truncated)
+	elided += streamElided
 	if o.Stderr != "" {
-		errChars := caps.RuneCount(o.Stderr)
-		if errChars <= errCap {
-			fields = append(fields, field{Key: EnvelopeStderr, Value: o.Stderr})
-		} else {
-			head, tail := caps.SplitRunes(o.Stderr, errCap/2)
-			fields = append(fields,
-				field{Key: EnvelopeStderrHead, Value: head},
-				field{Key: EnvelopeStderrTail, Value: tail},
-			)
-			elided += errChars - 2*(errCap/2)
-		}
+		fields, streamElided, errTailBound = addStreamFields(fields,
+			EnvelopeStderr, EnvelopeStderrHead, EnvelopeStderrTail,
+			o.Stderr, o.StderrTail, o.StderrTotalChars, errCap, o.Truncated)
+		elided += streamElided
 	}
 	if elided > 0 {
 		fields = append(fields, field{Key: EnvelopeElidedChars, Value: elided})
 	}
 	switch {
-	case o.Truncated && o.OutputTail != "":
+	case o.Truncated && (o.OutputTail != "" || o.StderrTail != ""):
+		hint := RollingTailHint(outTailBound)
+		if o.OutputTail == "" {
+			hint = StderrRollingTailHint(errTailBound)
+		}
 		fields = append(fields,
 			field{Key: EnvelopeTruncated, Value: true},
-			field{Key: EnvelopeHint, Value: RollingTailHint},
+			field{Key: EnvelopeHint, Value: hint},
 		)
 	case o.Truncated:
 		fields = append(fields,
@@ -170,6 +134,60 @@ func Envelope(o Observation) (string, json.RawMessage) {
 	}
 
 	return render(fields), mustJSON(fields)
+}
+
+// addStreamFields renders one stream's whole text, or its elided head and
+// tail, or its captured prefix and disjoint rolling suffix. It returns the
+// fields, the characters dropped from the middle, and the character budget
+// applied to the rolling suffix.
+func addStreamFields(fields []field, wholeKey, headKey, tailKey, prefix, tail string, totalChars, cap int, truncated bool) ([]field, int, int) {
+	prefixRunes := caps.RuneCount(prefix)
+	switch {
+	case truncated && tail != "":
+		// The prefix and rolling suffix are disjoint. Keep both ends
+		// without presenting the suffix as a continuation of the
+		// prefix. A small end keeps all it needs and lends the rest of
+		// its share to the other.
+		tailRunes := caps.RuneCount(tail)
+		headBudget := cap / 2
+		tailBudget := cap - headBudget
+		if prefixRunes < headBudget {
+			tailBudget += headBudget - prefixRunes
+			headBudget = prefixRunes
+		}
+		if tailRunes < tailBudget {
+			headBudget += tailBudget - tailRunes
+			tailBudget = tailRunes
+		}
+		if headBudget > prefixRunes {
+			headBudget = prefixRunes
+		}
+		head := caps.RunePrefix(prefix, headBudget)
+		tailOut := caps.RuneSuffix(tail, tailBudget)
+		fields = append(fields,
+			field{Key: headKey, Value: head},
+			field{Key: tailKey, Value: tailOut},
+		)
+		total := totalChars
+		if total <= 0 {
+			total = prefixRunes + tailRunes
+		}
+		dropped := total - caps.RuneCount(head) - caps.RuneCount(tailOut)
+		if dropped < 0 {
+			dropped = 0
+		}
+		return fields, dropped, tailBudget
+	case prefixRunes <= cap:
+		fields = append(fields, field{Key: wholeKey, Value: prefix})
+		return fields, 0, 0
+	default:
+		head, tailOut := caps.SplitRunes(prefix, cap/2)
+		fields = append(fields,
+			field{Key: headKey, Value: head},
+			field{Key: tailKey, Value: tailOut},
+		)
+		return fields, prefixRunes - 2*(cap/2), 0
+	}
 }
 
 // streamCaps divides the cap between the two streams.

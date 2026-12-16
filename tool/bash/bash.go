@@ -54,8 +54,17 @@ var TruncationHint = fmt.Sprintf("Output passed the capture limit of %d bytes an
 
 // RollingTailHint tells the model when output passed the capture limit
 // and output_tail holds a rolling suffix from the command's actual end.
-// The prefix and tail are disjoint, never continuous output.
-var RollingTailHint = fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head is the captured prefix and output_tail is up to %d bytes from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, CaptureTailCap)
+// tailBound is the character budget actually applied to output_tail in
+// the observation, not the capture buffer's larger rolling-suffix cap.
+func RollingTailHint(tailBound int) string {
+	return fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head is the captured prefix and output_tail is up to %d characters from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, tailBound)
+}
+
+// StderrRollingTailHint is RollingTailHint's stderr counterpart, used
+// when only stderr carries a rolling suffix.
+func StderrRollingTailHint(tailBound int) string {
+	return fmt.Sprintf("Output passed the capture limit of %d bytes. Stderr_head is the captured prefix and stderr_tail is up to %d characters from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, tailBound)
+}
 
 // ObservationCap returns the cap on the observation shown to the model.
 //
