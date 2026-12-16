@@ -136,7 +136,7 @@ func TestTheCaptureCountsAnIncompleteTrailingSequence(t *testing.T) {
 	}{
 		{name: "one byte", raw: "ab\xe2"},
 		{name: "two bytes", raw: "ab\xe2\x82"},
-		{name: "three-byte lead with one continuation", raw: "é\xf0\x9f"},
+		{name: "four-byte lead with one continuation", raw: "é\xf0\x9f"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := NewCappedBuffer(1 << 20)

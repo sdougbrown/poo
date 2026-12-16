@@ -66,6 +66,12 @@ func StderrRollingTailHint(tailBound int) string {
 	return fmt.Sprintf("Output passed the capture limit of %d bytes. Stderr_head is the captured prefix and stderr_tail is up to %d characters from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, tailBound)
 }
 
+// BothRollingTailHint tells the model when both streams passed the
+// capture limit and carry disjoint rolling suffixes.
+func BothRollingTailHint(outBound, errBound int) string {
+	return fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head and stderr_head are the captured prefixes; output_tail and stderr_tail are up to %d and %d characters from each stream's actual end. The middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, outBound, errBound)
+}
+
 // ObservationCap returns the cap on the observation shown to the model.
 //
 // The cap is context-relative: min(30000, floor(0.06 × context_limit ×

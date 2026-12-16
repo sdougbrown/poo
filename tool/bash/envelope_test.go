@@ -554,3 +554,28 @@ func TestAStderrRollingTailCoversTheSeparatelyCapturedStream(t *testing.T) {
 		t.Errorf("the observation kept stderr whole beside a rolling tail: %v", obs)
 	}
 }
+
+// TestABothStreamRollingTailCoversBothPairs covers the both-tail case:
+// the hint names output_head/output_tail and stderr_head/stderr_tail.
+func TestABothStreamRollingTailCoversBothPairs(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Output:           "out-prefix-0123456",
+		OutputTail:       "out-final-line\n",
+		TotalChars:       400,
+		Stderr:           "err-prefix-0123456",
+		StderrTail:       "err-final-line\n",
+		StderrTotalChars: 400,
+		Truncated:        true,
+		Cap:              20,
+	})
+	obs := observation(t, structured)
+	want := bash.BothRollingTailHint(5, 5)
+	if got := text(obs, bash.EnvelopeHint); got != want {
+		t.Errorf("hint is %q, want %q", got, want)
+	}
+	for _, key := range []string{bash.EnvelopeOutputHead, bash.EnvelopeOutputTail, bash.EnvelopeStderrHead, bash.EnvelopeStderrTail} {
+		if text(obs, key) == "" {
+			t.Errorf("%s is empty: %v", key, obs)
+		}
+	}
+}

@@ -113,14 +113,20 @@ func Envelope(o Observation) (string, json.RawMessage) {
 		fields = append(fields, field{Key: EnvelopeElidedChars, Value: elided})
 	}
 	switch {
-	case o.Truncated && (o.OutputTail != "" || o.StderrTail != ""):
-		hint := RollingTailHint(outTailBound)
-		if o.OutputTail == "" {
-			hint = StderrRollingTailHint(errTailBound)
-		}
+	case o.Truncated && o.OutputTail != "" && o.StderrTail != "":
 		fields = append(fields,
 			field{Key: EnvelopeTruncated, Value: true},
-			field{Key: EnvelopeHint, Value: hint},
+			field{Key: EnvelopeHint, Value: BothRollingTailHint(outTailBound, errTailBound)},
+		)
+	case o.Truncated && o.OutputTail != "":
+		fields = append(fields,
+			field{Key: EnvelopeTruncated, Value: true},
+			field{Key: EnvelopeHint, Value: RollingTailHint(outTailBound)},
+		)
+	case o.Truncated && o.StderrTail != "":
+		fields = append(fields,
+			field{Key: EnvelopeTruncated, Value: true},
+			field{Key: EnvelopeHint, Value: StderrRollingTailHint(errTailBound)},
 		)
 	case o.Truncated:
 		fields = append(fields,
