@@ -72,8 +72,11 @@ type HistoryItem struct {
 	// and "model", "tool" or "system" on a model's, a tool's or the
 	// system prompt's item. It is empty on a record that had none.
 	Origin Origin `json:"origin,omitempty"`
-	// Text is the item's text.
+	// Text excludes thinking in the display projection. Retained history
+	// folds thinking into Text in the original block order.
 	Text string `json:"text,omitempty"`
+	// Thinking is the model's reasoning for a message.
+	Thinking string `json:"thinking,omitempty"`
 	// Handle is the tool call's handle, for a tool item.
 	Handle string `json:"handle,omitempty"`
 	// Tool is the tool the item is about.
@@ -153,7 +156,7 @@ func ProjectHistoryBudgetSized(records []Record, beforeSeq int64, limit, budget 
 	if limit > MaxHistoryLimit {
 		limit = MaxHistoryLimit
 	}
-	items := historyItems(records)
+	items := historyItems(records, false)
 	older := make([]HistoryItem, 0, len(items))
 	for _, item := range items {
 		if beforeSeq > 0 && item.Seq >= beforeSeq {
@@ -186,10 +189,13 @@ func sizeOfItem(item HistoryItem) int {
 
 // historyItems computes the projection's entries from the records.
 //
+// Retained history sets foldThinking to preserve the original block
+// order for search. The display projection keeps Thinking separate.
+//
 // A tool result is one entry, not two: the record that holds the result
 // and the message that carries it say the same thing, and the result
 // says it with the handle.
-func historyItems(records []Record) []HistoryItem {
+func historyItems(records []Record, foldThinking bool) []HistoryItem {
 	items := make([]HistoryItem, 0, len(records))
 	for _, rec := range records {
 		meta := rec.Meta()
@@ -204,7 +210,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.RunID = r.RunID
 			item.Turn = r.Turn
 			item.Role = r.Role
-			item.Text = messageText(r.Content)
+			item.Text, item.Thinking = messageText(r.Content, foldThinking)
 			item.Attachments = r.Attachments
 		case *ToolCallRecord:
 			item.Type = HistoryToolCall
@@ -266,19 +272,21 @@ func historyItems(records []Record) []HistoryItem {
 	return items
 }
 
-// messageText returns the visible text a message's blocks hold.
-//
-// A tool call has its own entry, with the handle and the arguments, so
-// the message says only what the model read as text.
-func messageText(content []ContentBlock) string {
-	var b strings.Builder
+func messageText(content []ContentBlock, foldThinking bool) (text, thinking string) {
+	var reply, thoughts strings.Builder
 	for _, c := range content {
 		switch c.Kind {
-		case ContentText, ContentThinking:
-			b.WriteString(c.Text)
+		case ContentText:
+			reply.WriteString(c.Text)
+		case ContentThinking:
+			if foldThinking {
+				reply.WriteString(c.Text)
+			} else {
+				thoughts.WriteString(c.Text)
+			}
 		}
 	}
-	return b.String()
+	return reply.String(), thoughts.String()
 }
 
 // History is the retained read side of the history projection.
@@ -346,7 +354,7 @@ func NewHistory(records []Record) History {
 	sessionTurn := scanRunsOf(records).sessionTurns()
 	// The items are the projection's, with the turns renamed to the
 	// session's numbering.
-	items := historyItems(records)
+	items := historyItems(records, true)
 	for i, item := range items {
 		if turn, ok := sessionTurn[fmt.Sprintf("%s/%d", item.RunID, item.Turn)]; ok {
 			items[i].Turn = turn

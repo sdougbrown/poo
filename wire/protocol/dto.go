@@ -679,6 +679,8 @@ type HistoryParams struct {
 	// Limit is how many items the page holds. It is at most
 	// MaxHistoryLimit, and defaults to DefaultHistoryLimit.
 	Limit int `json:"limit,omitempty"`
+	// IncludeThinking requests the model's reasoning alongside visible text.
+	IncludeThinking bool `json:"include_thinking,omitempty"`
 }
 
 // AttachmentMeta is what an item says about an attachment it carries: its
@@ -748,8 +750,10 @@ type HistoryItem struct {
 	// that had none, which is every item a binary without
 	// capabilities.history_origin sends.
 	Origin string `json:"origin,omitempty"`
-	// Text is the item's text.
+	// Text is the item's visible text, excluding thinking.
 	Text string `json:"text,omitempty"`
+	// Thinking is the model's reasoning, present only when requested.
+	Thinking string `json:"thinking,omitempty"`
 	// Handle is the tool call's handle, for a tool item.
 	Handle string `json:"handle,omitempty"`
 	// Tool is the tool the item is about.

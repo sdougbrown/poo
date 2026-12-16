@@ -1126,7 +1126,49 @@ func TestWriteStallFailsTheTransport(t *testing.T) {
 	}
 }
 
-// The history pages backwards through the projection.
+func TestHistoryReturnsThinkingOnlyWhenRequested(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Thinking: "working", Text: "answer", Finish: "stop"})
+	})
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+	sessionID := createSession(t, h)
+	if _, err := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "question"}); err != nil {
+		t.Fatal(err)
+	}
+	h.event("run.settled")
+
+	for _, include := range []bool{false, true} {
+		result, err := h.call(protocol.MethodSessionHistory, protocol.HistoryParams{SessionID: sessionID, IncludeThinking: include})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !include && strings.Contains(string(result), `"thinking"`) {
+			t.Fatalf("unexpected field for legacy client: %s", result)
+		}
+		var page protocol.HistoryResult
+		if err := json.Unmarshal(result, &page); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if include {
+			want = "working"
+		}
+		var replies int
+		for _, item := range page.Items {
+			if item.Role == "assistant" {
+				replies++
+				if item.Text != "answer" || item.Thinking != want {
+					t.Fatalf("include_thinking=%t: %+v", include, item)
+				}
+			}
+		}
+		if replies != 1 {
+			t.Fatalf("got %d replies, want one: %s", replies, result)
+		}
+	}
+}
+
 func TestHistoryPagesBackwards(t *testing.T) {
 	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
