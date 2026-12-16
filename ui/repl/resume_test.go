@@ -105,6 +105,45 @@ func TestAResumedSessionLoadsInsteadOfCreating(t *testing.T) {
 	}
 }
 
+func TestResumeReplaysThinkingBeforeTheReply(t *testing.T) {
+	server := &fakeServer{t: t, historyPageSize: 1, history: []protocol.HistoryItem{
+		{Seq: 1, Type: "message", Role: "assistant", Thinking: "still looking"},
+		{Seq: 2, Type: "message", Role: "assistant", Thinking: "\x1b[2Jcounting files\x07", Text: "Three files."},
+	}}
+	out := resumeRepl(t, server, "s9")
+	if strings.Contains(out, "\x1b[2J") || strings.Contains(out, "\x07") {
+		t.Errorf("recorded controls reached the terminal: %q", out)
+	}
+	rest := ansi.Strip(out)
+	for _, want := range []string{"· thinking ·", "still looking", "· thinking ·", "counting files", "Three files."} {
+		_, after, ok := strings.Cut(rest, want)
+		if !ok {
+			t.Fatalf("missing %q in replay order:\n%s", want, ansi.Strip(out))
+		}
+		rest = after
+	}
+}
+
+func TestResumeRetriesWithoutThinkingOnOlderServers(t *testing.T) {
+	server := &fakeServer{t: t, historyRejectsThinking: true, historyPageSize: 1, history: []protocol.HistoryItem{
+		{Seq: 1, Type: "message", Role: "user", Text: "How many?"},
+		{Seq: 2, Type: "message", Role: "assistant", Text: "Three files."},
+	}}
+	out := ansi.Strip(resumeRepl(t, server, "s9"))
+	if strings.Count(out, "How many?") != 1 || strings.Count(out, "Three files.") != 1 || strings.Contains(out, "· thinking ·") {
+		t.Fatalf("unexpected legacy replay:\n%s", out)
+	}
+	var pages int
+	for _, method := range server.methodsSoFar() {
+		if method == protocol.MethodSessionHistory {
+			pages++
+		}
+	}
+	if pages != 3 {
+		t.Errorf("got %d history requests, want one refusal and two pages", pages)
+	}
+}
+
 // TestAResumedSessionWhoseLoadIsRefusedExits covers the refusal: a
 // server that refuses the load fails the start, and the repl exits
 // non-zero without falling through to creating a fresh session.

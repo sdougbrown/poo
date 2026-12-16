@@ -754,9 +754,12 @@ func (r *renderer) steerPrompt(text string) {
 	r.write(ansiBold + "» " + text + ansiReset + "\n")
 }
 
-// reply renders a reply the session already recorded, the way a stream's
-// flush renders one: the markdown is laid out and written whole.
-func (r *renderer) reply(text string) {
+// reply renders recorded thinking before the answer. Only a nonempty
+// answer replaces the previous reply for /copy.
+func (r *renderer) reply(text, thinking string) {
+	if strings.TrimSpace(thinking) != "" {
+		r.write(r.chunkBody("thinking", thinkingIntro+thinking))
+	}
 	if sanitize.Text(text) != "" {
 		r.lastReply.Reset()
 		r.lastReply.WriteString(text)

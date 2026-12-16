@@ -645,7 +645,7 @@ const (
 // of paging through all of it. A page that fails keeps what arrived and
 // warns, and the session still opens.
 func (m *machine) replay() {
-	items, truncated, err := client.PageHistory(m.conn, m.sessionID, 0, historyPage, historyItems)
+	items, truncated, err := client.PageHistoryWithOptions(m.conn, m.sessionID, 0, historyPage, historyItems, client.HistoryOptions{IncludeThinking: true})
 	if err != nil {
 		m.r.warning("the session's history could not be read: " + err.Error())
 	}
@@ -665,11 +665,8 @@ func (m *machine) replay() {
 // conversation, and a compaction is the one structural change worth a
 // line.
 //
-// The text is the session's, not this terminal's to obey: the replay
-// strips its escape sequences before rendering it, the way the live stream
-// strips what arrives, so a recorded sequence is not painted again.
-// Stripping escapes is all this does; whatever else the text carries is
-// the renderer's, on the replay as on the live path.
+// Strip terminal escapes before rendering. Sanitize reasoning before
+// checking whether it has enough text to warrant a heading.
 func (m *machine) replayItem(item protocol.HistoryItem) {
 	switch item.Type {
 	case "message":
@@ -677,7 +674,7 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 		case "user":
 			m.replayUser(item)
 		case "assistant":
-			m.r.reply(ansi.Strip(item.Text))
+			m.r.reply(ansi.Strip(item.Text), sanitize.Text(item.Thinking))
 		}
 	case "tool_call", "tool_result":
 		m.r.toolItem(item, false)

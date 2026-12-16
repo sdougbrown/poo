@@ -52,7 +52,8 @@ type fakeServer struct {
 	// historyPageSize is the page size session/history answers with,
 	// ignoring the limit the request named: the server does not honor
 	// the request. Zero honors it.
-	historyPageSize int
+	historyPageSize        int
+	historyRejectsThinking bool
 	// recoveredTail and interrupted are what session/load reports it
 	// recovered.
 	recoveredTail bool
@@ -301,6 +302,13 @@ func (s *fakeServer) line(line []byte) {
 		}
 		var params protocol.HistoryParams
 		json.Unmarshal(req.Params, &params)
+		if params.IncludeThinking && s.historyRejectsThinking {
+			s.write(map[string]any{
+				"jsonrpc": "2.0", "id": req.ID,
+				"error": protocol.Errorf(protocol.CodeInvalidParams, protocol.DataUnknownField, `json: unknown field "include_thinking"`),
+			})
+			return
+		}
 		s.mu.Lock()
 		known := append([]protocol.HistoryItem(nil), s.history...)
 		pageSize := s.historyPageSize
@@ -316,6 +324,9 @@ func (s *fakeServer) line(line []byte) {
 		for _, item := range known {
 			if params.BeforeSeq > 0 && item.Seq >= params.BeforeSeq {
 				continue
+			}
+			if !params.IncludeThinking {
+				item.Thinking = ""
 			}
 			page = append(page, item)
 		}
