@@ -2230,7 +2230,7 @@ A command filter runs an external command once per source record, transforming o
 To keep delivering when classification fails, have the filter write the
 original record and exit zero. Drop the record only when the classifier
 confirms that the entire batch can be ignored. See the
-[built-in `git-feedback filter` example](https://github.com/sdougbrown/git-feedback/blob/b154cb5f2ca1dd052d277eec14d913b5ac87f515/examples/poo/README.md#filter-marked-comments-without-a-decision-model)
+[built-in `git-feedback filter` example](https://github.com/sdougbrown/git-feedback/blob/main/examples/poo/README.md#filter-marked-comments-without-a-decision-model)
 for a runnable example. This does not recover from a filter that fails to
 launch or writes invalid output.
 
