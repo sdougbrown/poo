@@ -275,4 +275,10 @@ func TestADecodedCLIWhoseStderrOverflowedNamesTheStderrStream(t *testing.T) {
 	if strings.Contains(res.Text, "and the rest was dropped") {
 		t.Errorf("the text %q claims the tail is gone", res.Text)
 	}
+	if !strings.Contains(res.Text, "… stderr elided …") {
+		t.Errorf("the text %q has no elision marker for the kept stderr tail", res.Text)
+	}
+	if !strings.Contains(res.Text, strings.Repeat("a", 100)) {
+		t.Errorf("the text %q does not show the kept stderr suffix", res.Text)
+	}
 }

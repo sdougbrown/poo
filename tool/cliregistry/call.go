@@ -465,7 +465,8 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 				text += "\n" + string(res.Stderr)
 			}
 			if res.Truncated {
-				text += "\n" + decodedTruncationHint(tails)
+				text = appendDecodedTails(text, tails)
+				text += "\ntruncated: " + decodedTruncationHint(tails)
 			}
 			return core.ToolResult{Text: text, Structured: raw}, nil
 		}
@@ -496,21 +497,33 @@ type streamTails struct {
 	stdoutTotal, stderrTotal int
 }
 
-// decodedTruncationHint names which captured stream was cut when a
-// decoded JSON result still fits the observation cap. The tail bound a
-// rolling suffix is reported against is the capture suffix itself: the
-// decoded path shows no head/tail pair, so the suffix is not included in
-// the text and the hint only says which stream overflowed.
+// appendDecodedTails appends any rolling suffix the capture kept after
+// an elision marker, so a decoded JSON result whose other stream
+// overflowed still shows the command's actual end.
+func appendDecodedTails(text string, tails streamTails) string {
+	if tails.stdout != "" {
+		text += "\n… output elided …\n" + tails.stdout
+	}
+	if tails.stderr != "" {
+		text += "\n… stderr elided …\n" + tails.stderr
+	}
+	return text
+}
+
+// decodedTruncationHint names which captured stream overflowed when a
+// decoded JSON result still fits the observation cap. The kept suffix is
+// appended as text by appendDecodedTails, not as an envelope field, so
+// the hint describes what the text shows.
 func decodedTruncationHint(tails streamTails) string {
 	switch {
 	case tails.stdout != "" && tails.stderr != "":
-		return "truncated: " + bash.BothRollingTailHint(bash.CaptureTailCap, bash.CaptureTailCap)
+		return fmt.Sprintf("Output and stderr passed the capture limit of %d bytes. Their middles were dropped and up to %d bytes from each stream's actual end are shown after the elision markers.", bash.CaptureCap, bash.CaptureTailCap)
 	case tails.stdout != "":
-		return "truncated: " + bash.RollingTailHint(bash.CaptureTailCap)
+		return fmt.Sprintf("Output passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stdout's actual end are shown after the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
 	case tails.stderr != "":
-		return "truncated: " + bash.StderrRollingTailHint(bash.CaptureTailCap)
+		return fmt.Sprintf("Stderr passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stderr's actual end are shown after the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
 	}
-	return "truncated: " + bash.TruncationHint
+	return bash.TruncationHint
 }
 
 // stoppedResult renders a call the run's context ended, and reports
