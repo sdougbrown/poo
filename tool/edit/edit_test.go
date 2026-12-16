@@ -966,3 +966,27 @@ func TestARestrictedReadWithholdsTheEditCandidate(t *testing.T) {
 		t.Errorf("the unrestricted failure is %q, want the candidate %s", res.Text, want)
 	}
 }
+
+// TestASubstringDuplicateWhitespaceCandidateIsWithheld covers the
+// copyable promise: a whole-line unique candidate that also occurs as a
+// raw substring across a line boundary is not offered, because copying it
+// would still fail as ambiguous.
+func TestASubstringDuplicateWhitespaceCandidateIsWithheld(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "zabc\nL2x\nabc\nL2\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "abc\n    L2",
+		"new":  "y",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "copy this exact old text") {
+		t.Errorf("the error offers an ambiguous substring candidate: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "re-read") {
+		t.Errorf("the error lost the fallback guidance: %q", res.Text)
+	}
+}

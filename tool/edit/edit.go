@@ -561,11 +561,15 @@ func whitespaceCandidate(content, old string) (candidateSpan, bool) {
 		return candidateSpan{}, false
 	}
 	contentLines := splitSourceLines(content)
+	contentNorm := make([]string, len(contentLines))
+	for i, line := range contentLines {
+		contentNorm[i] = normalizeWhitespace(line.text)
+	}
 	matches := make([]int, 0, 1)
-	for start := 0; start+len(oldNorm) <= len(contentLines); start++ {
+	for start := 0; start+len(oldNorm) <= len(contentNorm); start++ {
 		ok := true
 		for j := range oldNorm {
-			if normalizeWhitespace(contentLines[start+j].text) != oldNorm[j] {
+			if contentNorm[start+j] != oldNorm[j] {
 				ok = false
 				break
 			}
@@ -595,6 +599,12 @@ func whitespaceCandidate(content, old string) (candidateSpan, bool) {
 		return candidateSpan{}, false
 	}
 	text := b.String()
+	// The candidate is unique among whole-line spans, but it can still
+	// occur as a raw substring across a line boundary. Only promise a
+	// copyable exact old text when the model's retry will match once.
+	if strings.Count(content, text) != 1 {
+		return candidateSpan{}, false
+	}
 	return candidateSpan{
 		text:      text,
 		start:     start + 1,
