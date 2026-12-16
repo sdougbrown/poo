@@ -37,7 +37,7 @@ Bash:
 - To be woken when something happens, run a background command that exits when it does. Its result wakes you.
 - For a log line, use `timeout 600 grep -m1 -E 'ERROR|ready' <(tail -F -n +1 build.log)` with "background": true. It wakes you on the first match, including one already in the file, or after 10 minutes.
 - Use the `<(...)` form, not `tail | grep`. In a pipe, tail may keep running after grep matches, so the wake comes late.
-- Long output is truncated with the middle elided. Use grep/sed/head/tail to inspect narrower ranges.
+- Long output is truncated with the middle elided. Output past the capture limit reports the captured prefix and a disjoint tail from the command's actual end. Use grep/sed/head/tail to inspect narrower ranges.
 
 Read:
 - The read shows a range of lines and names it, for example "[path · lines 1–2000 of 5312]".

@@ -3,6 +3,7 @@ package bash_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -101,5 +102,35 @@ func TestACutCaptureSaysSo(t *testing.T) {
 	obs = structured(t, call(t, tool, "echo whole", env))
 	if _, ok := obs[bash.EnvelopeTruncated]; ok {
 		t.Errorf("the observation of a whole capture says it was cut")
+	}
+}
+
+// TestAnOverflowingOutputKeepsTheCommandActualTail covers the failure
+// the old capture hid: padding past the capture cap followed by a unique
+// final line leaves that line in output_tail, with truncated=true and
+// the rolling-tail hint.
+func TestAnOverflowingOutputKeepsTheCommandActualTail(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{ObservationCap: core.NestedOutputCapChars, Timeout: 20 * time.Second}
+	env := core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
+		Env:        os.Environ(),
+	}
+	// 1.4 MiB of padding, then the only diagnostic the model can use.
+	cmd := "head -c 1400000 /dev/zero | tr '\\0' a; echo; echo UNIQUE-FINAL-ERROR-7f3a"
+	obs := structured(t, call(t, tool, cmd, env))
+	if truncated, _ := obs[bash.EnvelopeTruncated].(bool); !truncated {
+		t.Fatalf("the observation does not report capture truncation: keys %v", len(obs))
+	}
+	tail, _ := obs[bash.EnvelopeOutputTail].(string)
+	if !strings.Contains(tail, "UNIQUE-FINAL-ERROR-7f3a") {
+		t.Errorf("output_tail is %q, want the command's final diagnostic", tail)
+	}
+	wantHint := bash.RollingTailHint(utf8.RuneCountInString(tail))
+	if got := obs[bash.EnvelopeHint]; got != wantHint {
+		t.Errorf("hint is %q, want the rolling-tail hint with the delivered bound %d", got, utf8.RuneCountInString(tail))
+	}
+	if _, ok := obs[bash.EnvelopeOutput]; ok {
+		t.Errorf("the observation has a continuous output field: %v", obs)
 	}
 }

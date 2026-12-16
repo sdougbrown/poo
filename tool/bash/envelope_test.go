@@ -439,3 +439,143 @@ func TestACutCaptureEnvelope(t *testing.T) {
 		})
 	}
 }
+
+// TestACutCaptureKeepsADisjointRollingTail covers the envelope with a
+// rolling suffix: head comes from the captured prefix, tail from the
+// command's actual end, and the hint says the middle was dropped.
+func TestACutCaptureKeepsADisjointRollingTail(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Output:     "prefix-0123456789",
+		Truncated:  true,
+		OutputTail: "last-error-line\n",
+		TotalChars: 100,
+		Cap:        20,
+	})
+	obs := observation(t, structured)
+	if got := text(obs, bash.EnvelopeOutputHead); got != "prefix-012" {
+		t.Errorf("output_head is %q, want the prefix half", got)
+	}
+	if got := text(obs, bash.EnvelopeOutputTail); got != "rror-line\n" {
+		t.Errorf("output_tail is %q, want the rolling suffix", got)
+	}
+	if got := text(obs, bash.EnvelopeHint); got != bash.RollingTailHint(10) {
+		t.Errorf("hint is %q, want RollingTailHint(10)", got)
+	}
+	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 80 {
+		t.Errorf("elided_chars is %v, want the dropped middle count", got)
+	}
+	if _, ok := obs[bash.EnvelopeOutput]; ok {
+		t.Errorf("the observation kept output whole beside a rolling tail: %v", obs)
+	}
+}
+
+// TestAShortRollingTailLendsItsShareToThePrefix covers the budget: both
+// ends stay within the observation cap, and a short tail lets the prefix
+// keep more of its text.
+func TestAShortRollingTailLendsItsShareToThePrefix(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Output:     "prefix-0123456789",
+		Truncated:  true,
+		OutputTail: "end",
+		TotalChars: 50,
+		Cap:        16,
+	})
+	obs := observation(t, structured)
+	head := text(obs, bash.EnvelopeOutputHead)
+	tail := text(obs, bash.EnvelopeOutputTail)
+	if tail != "end" {
+		t.Errorf("output_tail is %q, want end", tail)
+	}
+	if len(head)+len(tail) > 16 {
+		t.Errorf("kept %d characters across head %q and tail %q, want at most 16", len(head)+len(tail), head, tail)
+	}
+	if len(head) != 13 {
+		t.Errorf("output_head keeps %d characters, want 13 after the short tail", len(head))
+	}
+}
+
+// TestACaptureWithTailNeverJoinsDiscontinuousOutput covers the safety
+// rule: the envelope names the two ends separately and never fabricates
+// a continuous output string.
+func TestACaptureWithTailNeverJoinsDiscontinuousOutput(t *testing.T) {
+	rendered, structured := bash.Envelope(bash.Observation{
+		Output:     "HEAD-END",
+		Truncated:  true,
+		OutputTail: "TAIL-START",
+		TotalChars: 1000,
+		Cap:        8,
+	})
+	if strings.Contains(rendered, `"output":`) {
+		t.Errorf("the rendered envelope has a continuous output field: %s", rendered)
+	}
+	if strings.Contains(rendered, "HEAD-ENDTAIL-START") {
+		t.Errorf("the rendered envelope joined discontinuous bytes: %s", rendered)
+	}
+	obs := observation(t, structured)
+	head := text(obs, bash.EnvelopeOutputHead)
+	tail := text(obs, bash.EnvelopeOutputTail)
+	if head == "" || !strings.HasPrefix("HEAD-END", head) {
+		t.Errorf("output_head %q is not a non-empty prefix of HEAD-END", head)
+	}
+	if tail == "" || !strings.HasSuffix("TAIL-START", tail) {
+		t.Errorf("output_tail %q is not a non-empty suffix of TAIL-START", tail)
+	}
+	if strings.Contains(head, "TAIL") || strings.Contains(tail, "HEAD") {
+		t.Errorf("head and tail mixed disjoint bytes: %q / %q", head, tail)
+	}
+}
+
+// TestAStderrRollingTailCoversTheSeparatelyCapturedStream covers the
+// stderr branch: a long stderr with a rolling suffix reports its own
+// head and tail, the stderr hint, and the elided middle from the stderr
+// character count.
+func TestAStderrRollingTailCoversTheSeparatelyCapturedStream(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Stderr:           "err-prefix-0123456789",
+		StderrTail:       "final-stderr-line\n",
+		StderrTotalChars: 500,
+		Truncated:        true,
+		Cap:              20,
+	})
+	obs := observation(t, structured)
+	if got := text(obs, bash.EnvelopeStderrHead); got != "err-prefix" {
+		t.Errorf("stderr_head is %q, want the captured stderr prefix half", got)
+	}
+	if got := text(obs, bash.EnvelopeStderrTail); got != "derr-line\n" {
+		t.Errorf("stderr_tail is %q, want the stderr rolling suffix", got)
+	}
+	if got := text(obs, bash.EnvelopeHint); got != bash.StderrRollingTailHint(10) {
+		t.Errorf("hint is %q, want StderrRollingTailHint(10)", got)
+	}
+	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 480 {
+		t.Errorf("elided_chars is %v, want 480 from StderrTotalChars", got)
+	}
+	if _, ok := obs[bash.EnvelopeStderr]; ok {
+		t.Errorf("the observation kept stderr whole beside a rolling tail: %v", obs)
+	}
+}
+
+// TestABothStreamRollingTailCoversBothPairs covers the both-tail case:
+// the hint names output_head/output_tail and stderr_head/stderr_tail.
+func TestABothStreamRollingTailCoversBothPairs(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Output:           "out-prefix-0123456",
+		OutputTail:       "out-final-line\n",
+		TotalChars:       400,
+		Stderr:           "err-prefix-0123456",
+		StderrTail:       "err-final-line\n",
+		StderrTotalChars: 400,
+		Truncated:        true,
+		Cap:              20,
+	})
+	obs := observation(t, structured)
+	want := bash.BothRollingTailHint(5, 5)
+	if got := text(obs, bash.EnvelopeHint); got != want {
+		t.Errorf("hint is %q, want %q", got, want)
+	}
+	for _, key := range []string{bash.EnvelopeOutputHead, bash.EnvelopeOutputTail, bash.EnvelopeStderrHead, bash.EnvelopeStderrTail} {
+		if text(obs, key) == "" {
+			t.Errorf("%s is empty: %v", key, obs)
+		}
+	}
+}

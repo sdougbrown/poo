@@ -346,7 +346,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// command only for the executor to stop it gives a fast command
 	// time for its side effects. The call is classified the way a
 	// stopped one is.
-	if res, ok := stoppedResult(ctx.Err(), registry.Output{}, cap); ok {
+	if res, ok := stoppedResult(ctx.Err(), registry.Output{}, cap, streamTails{}); ok {
 		return res, nil
 	}
 
@@ -395,6 +395,12 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	code, waitErr := proc.Wait()
 
 	var signal string
+	tails := streamTails{
+		stdout:      stdout.Tail(),
+		stderr:      stderr.Tail(),
+		stdoutTotal: stdout.TotalRunes(),
+		stderrTotal: stderr.TotalRunes(),
+	}
 	out := registry.Output{
 		Stdout:    []byte(stdout.String()),
 		Stderr:    []byte(stderr.String()),
@@ -408,7 +414,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// its own keeps its own outcome, however long the teardown of what
 	// it left behind takes.
 	if proc.Stopped() {
-		if res, ok := stoppedResult(runCtx.Err(), out, cap); ok {
+		if res, ok := stoppedResult(runCtx.Err(), out, cap, tails); ok {
 			return res, nil
 		}
 	}
@@ -426,7 +432,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// A failed tool's exit and diagnostics take precedence over an incomplete write.
 	res, err := p.plan.Finish(out)
 	if err != nil {
-		return failed(tool, err, cap, signal)
+		return failed(tool, err, cap, signal, tails)
 	}
 	if errors.Is(waitErr, exec.ErrStdinIncomplete) {
 		return core.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), exec.ErrStdinIncomplete)
@@ -448,33 +454,158 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(res.Decoded); err != nil {
-			return failed(tool, err, cap, "")
+			return failed(tool, err, cap, "", tails)
 		}
 		// The encoder appends a newline; drop it.
 		buf.Truncate(buf.Len() - 1)
 		raw := buf.Bytes()
 		if caps.RuneCount(string(raw)) <= cap {
-			text := string(raw)
-			if len(res.Stderr) > 0 {
-				text += "\n" + string(res.Stderr)
-			}
-			if res.Truncated {
-				text += "\ntruncated: " + bash.TruncationHint
-			}
-			return core.ToolResult{Text: text, Structured: raw}, nil
+			return core.ToolResult{Text: decodedText(string(raw), res.Stderr, res.Truncated, tails, cap), Structured: raw}, nil
 		}
 		// An over-budget decoded result falls through to the envelope
 		// below, which elides the middle and keeps the exit code.
 	}
 	returncode := res.ExitCode
 	text, structured := bash.Envelope(bash.Observation{
-		ExitCode:  &returncode,
-		Output:    string(res.Stdout),
-		Stderr:    string(res.Stderr),
-		Cap:       cap,
-		Truncated: res.Truncated,
+		ExitCode:         &returncode,
+		Output:           string(res.Stdout),
+		Stderr:           string(res.Stderr),
+		Cap:              cap,
+		Truncated:        res.Truncated,
+		OutputTail:       tails.stdout,
+		TotalChars:       tails.stdoutTotal,
+		StderrTail:       tails.stderr,
+		StderrTotalChars: tails.stderrTotal,
 	})
 	return core.ToolResult{Text: text, Structured: structured}, nil
+}
+
+// streamTails carries the rolling suffixes and total character counts of
+// the two captured streams from their buffers to the observation. They
+// are disjoint from the captured prefixes and are only reported when a
+// stream overflowed the capture limit.
+type streamTails struct {
+	stdout, stderr           string
+	stdoutTotal, stderrTotal int
+}
+
+// decodedText renders a decoded JSON result with any stderr diagnostics
+// and rolling tails, all within cap characters. The decoded JSON is kept
+// whole; the truncation note, the stderr prefix, and any kept tail share
+// the room the cap leaves after it. When a rolling tail exists, half the
+// remaining room is reserved for tails so a large captured stderr prefix
+// cannot hide the command's actual end.
+func decodedText(raw string, stderr []byte, truncated bool, tails streamTails, cap int) string {
+	text := raw
+	remaining := cap - caps.RuneCount(text)
+
+	note := ""
+	cutNote := ""
+	if truncated {
+		note = "\ntruncated: " + decodedTruncationHint(tails, 1)
+		cutNote = "\ntruncated: " + decodedTruncationHint(tails, 0)
+		reserve := note
+		if caps.RuneCount(cutNote) > caps.RuneCount(reserve) {
+			reserve = cutNote
+		}
+		remaining -= caps.RuneCount(reserve)
+	}
+	tailBudget := 0
+	if truncated && (tails.stdout != "" || tails.stderr != "") && remaining > 0 {
+		tailBudget = remaining / 2
+		if max := 2 * bash.CaptureTailCap; tailBudget > max {
+			tailBudget = max
+		}
+	}
+	if len(stderr) > 0 {
+		stderrText := string(stderr)
+		room := remaining - tailBudget - 1 // the leading newline
+		stderrRunes := caps.RuneCount(stderrText)
+		switch {
+		case room <= 0:
+		case stderrRunes <= room:
+			add := "\n" + stderrText
+			text += add
+			remaining -= caps.RuneCount(add)
+		default:
+			const marker = "\n… stderr elided …"
+			if markerRunes := caps.RuneCount(marker); room >= markerRunes {
+				add := "\n" + caps.RunePrefix(stderrText, room-markerRunes) + marker
+				text += add
+				remaining -= caps.RuneCount(add)
+			}
+		}
+	}
+	if !truncated {
+		return text
+	}
+	before := caps.RuneCount(text)
+	appended := false
+	if tailBudget > 0 {
+		text, appended = appendDecodedTails(text, tails, tailBudget)
+		remaining -= caps.RuneCount(text) - before
+	}
+	if remaining <= 0 {
+		note = cutNote
+	}
+	if !appended {
+		// No elision marker or tail was appended, so the tail hint's
+		// marker claim would be false.
+		note = "\ntruncated: " + bash.TruncationHint
+	}
+	return text + note
+}
+
+// appendDecodedTails appends any rolling suffix the capture kept after
+// an elision marker, within the remaining character budget, so a decoded
+// JSON result whose other stream overflowed still shows the command's
+// actual end without growing past the observation cap. It returns the
+// text extended and reports how many characters of each suffix fit.
+func appendDecodedTails(text string, tails streamTails, remaining int) (string, bool) {
+	appended := false
+	if tails.stdout != "" {
+		const marker = "\n… output elided …\n"
+		if budget := remaining - caps.RuneCount(marker); budget > 0 {
+			keep := caps.RuneSuffix(tails.stdout, budget)
+			text += marker + keep
+			remaining -= caps.RuneCount(marker) + caps.RuneCount(keep)
+			appended = true
+		}
+	}
+	if tails.stderr != "" {
+		const marker = "\n… stderr elided …\n"
+		if budget := remaining - caps.RuneCount(marker); budget > 0 {
+			keep := caps.RuneSuffix(tails.stderr, budget)
+			text += marker + keep
+			remaining -= caps.RuneCount(marker) + caps.RuneCount(keep)
+			appended = true
+		}
+	}
+	return text, appended
+}
+
+// decodedTruncationHint names which captured stream overflowed when a
+// decoded JSON result still fits the observation cap. The kept suffix is
+// appended as text by appendDecodedTails, not as an envelope field, so
+// the hint describes what the text shows. remaining is the budget left
+// after the text, reported when it is zero so the model knows a suffix
+// was cut short by the observation cap.
+func decodedTruncationHint(tails streamTails, remaining int) string {
+	base := ""
+	switch {
+	case tails.stdout != "" && tails.stderr != "":
+		base = fmt.Sprintf("Output and stderr passed the capture limit of %d bytes. Their middles were dropped and up to %d bytes from each stream's actual end follow the elision markers.", bash.CaptureCap, bash.CaptureTailCap)
+	case tails.stdout != "":
+		base = fmt.Sprintf("Output passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stdout's actual end follow the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
+	case tails.stderr != "":
+		base = fmt.Sprintf("Stderr passed the capture limit of %d bytes. The middle was dropped and up to %d bytes from stderr's actual end follow the elision marker.", bash.CaptureCap, bash.CaptureTailCap)
+	default:
+		base = bash.TruncationHint
+	}
+	if remaining <= 0 {
+		return base + " The observation cap cut the kept suffix short; redirect to a file and inspect narrower ranges."
+	}
+	return base
 }
 
 // stoppedResult renders a call the run's context ended, and reports
@@ -483,23 +614,31 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 // Whatever the command wrote before it was stopped is kept: it is the
 // output the model needs to see why the call did not finish. A deadline
 // is a timeout; a cancellation is a failure without one.
-func stoppedResult(err error, out registry.Output, cap int) (core.ToolResult, bool) {
+func stoppedResult(err error, out registry.Output, cap int, tails streamTails) (core.ToolResult, bool) {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		text, structured := bash.Envelope(bash.Observation{
-			TimedOut:  true,
-			Output:    string(out.Stdout),
-			Stderr:    string(out.Stderr),
-			Cap:       cap,
-			Truncated: out.Truncated,
+			TimedOut:         true,
+			Output:           string(out.Stdout),
+			Stderr:           string(out.Stderr),
+			Cap:              cap,
+			Truncated:        out.Truncated,
+			OutputTail:       tails.stdout,
+			TotalChars:       tails.stdoutTotal,
+			StderrTail:       tails.stderr,
+			StderrTotalChars: tails.stderrTotal,
 		})
 		return core.ToolResult{Text: text, Structured: structured, IsError: true}, true
 	case errors.Is(err, context.Canceled):
 		text, structured := bash.Envelope(bash.Observation{
-			Output:    string(out.Stdout),
-			Stderr:    string(out.Stderr),
-			Cap:       cap,
-			Truncated: out.Truncated,
+			Output:           string(out.Stdout),
+			Stderr:           string(out.Stderr),
+			Cap:              cap,
+			Truncated:        out.Truncated,
+			OutputTail:       tails.stdout,
+			TotalChars:       tails.stdoutTotal,
+			StderrTail:       tails.stderr,
+			StderrTotalChars: tails.stderrTotal,
 		})
 		return core.ToolResult{Text: text, Structured: structured, IsError: true}, true
 	}
@@ -513,7 +652,7 @@ func stoppedResult(err error, out registry.Output, cap int) (core.ToolResult, bo
 // both streams, and may try something else. Anything else is the
 // environment being unusable, and it goes back as an error, named after the
 // tool that ran it.
-func failed(tool string, err error, cap int, signal string) (core.ToolResult, error) {
+func failed(tool string, err error, cap int, signal string, tails streamTails) (core.ToolResult, error) {
 	var exited *registry.ExecError
 	if errors.As(err, &exited) {
 		// A process that died by a signal has no exit status, so the
@@ -524,12 +663,16 @@ func failed(tool string, err error, cap int, signal string) (core.ToolResult, er
 			code = &exited.ExitCode
 		}
 		text, structured := bash.Envelope(bash.Observation{
-			ExitCode:  code,
-			Signal:    signal,
-			Output:    string(exited.Stdout),
-			Stderr:    string(exited.Stderr),
-			Cap:       cap,
-			Truncated: exited.Truncated,
+			ExitCode:         code,
+			Signal:           signal,
+			Output:           string(exited.Stdout),
+			Stderr:           string(exited.Stderr),
+			Cap:              cap,
+			Truncated:        exited.Truncated,
+			OutputTail:       tails.stdout,
+			TotalChars:       tails.stdoutTotal,
+			StderrTail:       tails.stderr,
+			StderrTotalChars: tails.stderrTotal,
 		})
 		return core.ToolResult{Text: text, Structured: structured, IsError: true}, nil
 	}

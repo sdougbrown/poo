@@ -977,9 +977,9 @@ The bash tool's payload is the observation the model reads, as JSON:
 | `signal` | string | The name of the signal that terminated the process, such as `SIGKILL`. Absent when the process exited normally, timed out, or was cancelled. |
 | `output` | string | The output, when it fits under the observation cap. |
 | `output_head` | string | The head of the output, when it was elided. |
-| `output_tail` | string | The tail of the output, when it was elided. |
+| `output_tail` | string | The tail of the output, when it was elided. Past the capture limit it is a disjoint rolling suffix from the command's actual end. |
 | `elided_chars` | integer | The characters dropped from the middle. Absent when the output was not elided. |
-| `truncated` | boolean | True when the output passed the 1 MiB capture and the rest was dropped. Absent otherwise. |
+| `truncated` | boolean | True when the output passed the 1 MiB capture and the middle was dropped. Absent otherwise. |
 | `hint` | string | How to see the elided middle, or the dropped end when `truncated` is set. Absent when the output was neither elided nor truncated. |
 
 The observation cap and `elided_chars` are counted in characters, not
