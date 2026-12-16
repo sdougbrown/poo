@@ -35,8 +35,8 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 
 **Output & caps:**
 
-- Captures up to **1 MiB** of output; excess output is drained and flagged with `truncated: true`.
-- Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`).
+- Captures up to **1 MiB** of the output prefix and keeps a rolling suffix of up to **64 KiB** from the command's actual end; excess output is drained and flagged with `truncated: true`.
+- Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`). Past the capture limit, `output_head` is the captured prefix and `output_tail` is the disjoint suffix from the command's actual end.
 - Returns a JSON envelope with `returncode` (`null` if killed or timed out), `timed_out`, and `signal` (such as `SIGKILL`) on signal death. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
 
 **Settings:**

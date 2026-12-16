@@ -439,3 +439,80 @@ func TestACutCaptureEnvelope(t *testing.T) {
 		})
 	}
 }
+
+// TestACutCaptureKeepsADisjointRollingTail covers the envelope with a
+// rolling suffix: head comes from the captured prefix, tail from the
+// command's actual end, and the hint says the middle was dropped.
+func TestACutCaptureKeepsADisjointRollingTail(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Output:     "prefix-0123456789",
+		Truncated:  true,
+		OutputTail: "last-error-line\n",
+		TotalChars: 100,
+		Cap:        20,
+	})
+	obs := observation(t, structured)
+	if got := text(obs, bash.EnvelopeOutputHead); got != "prefix-012" {
+		t.Errorf("output_head is %q, want the prefix half", got)
+	}
+	if got := text(obs, bash.EnvelopeOutputTail); got != "rror-line\n" {
+		t.Errorf("output_tail is %q, want the rolling suffix", got)
+	}
+	if got := text(obs, bash.EnvelopeHint); got != bash.RollingTailHint {
+		t.Errorf("hint is %q, want RollingTailHint", got)
+	}
+	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 80 {
+		t.Errorf("elided_chars is %v, want the dropped middle count", got)
+	}
+	if _, ok := obs[bash.EnvelopeOutput]; ok {
+		t.Errorf("the observation kept output whole beside a rolling tail: %v", obs)
+	}
+}
+
+// TestAShortRollingTailLendsItsShareToThePrefix covers the budget: both
+// ends stay within the observation cap, and a short tail lets the prefix
+// keep more of its text.
+func TestAShortRollingTailLendsItsShareToThePrefix(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Output:     "prefix-0123456789",
+		Truncated:  true,
+		OutputTail: "end",
+		TotalChars: 50,
+		Cap:        16,
+	})
+	obs := observation(t, structured)
+	head := text(obs, bash.EnvelopeOutputHead)
+	tail := text(obs, bash.EnvelopeOutputTail)
+	if tail != "end" {
+		t.Errorf("output_tail is %q, want end", tail)
+	}
+	if len(head)+len(tail) > 16 {
+		t.Errorf("kept %d characters across head %q and tail %q, want at most 16", len(head)+len(tail), head, tail)
+	}
+	if len(head) != 13 {
+		t.Errorf("output_head keeps %d characters, want 13 after the short tail", len(head))
+	}
+}
+
+// TestACaptureWithTailNeverJoinsDiscontinuousOutput covers the safety
+// rule: the envelope names the two ends separately and never fabricates
+// a continuous output string.
+func TestACaptureWithTailNeverJoinsDiscontinuousOutput(t *testing.T) {
+	rendered, structured := bash.Envelope(bash.Observation{
+		Output:     "HEAD-END",
+		Truncated:  true,
+		OutputTail: "TAIL-START",
+		TotalChars: 1000,
+		Cap:        8,
+	})
+	if strings.Contains(rendered, `"output":`) {
+		t.Errorf("the rendered envelope has a continuous output field: %s", rendered)
+	}
+	if strings.Contains(rendered, "HEAD-ENDTAIL-START") {
+		t.Errorf("the rendered envelope joined discontinuous bytes: %s", rendered)
+	}
+	obs := observation(t, structured)
+	if text(obs, bash.EnvelopeOutputHead)+text(obs, bash.EnvelopeOutputTail) == "HEAD-ENDTAIL-START" {
+		t.Errorf("the fields joined discontinuous bytes")
+	}
+}

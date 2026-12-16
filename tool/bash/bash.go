@@ -49,8 +49,13 @@ const (
 const _ = uint(core.NestedOutputCapChars - CaptureCap)
 
 // TruncationHint tells the model how to see output past the capture
-// buffer.
+// buffer, when the observation cannot include the command's actual end.
 var TruncationHint = fmt.Sprintf("Output passed the capture limit of %d bytes and the rest was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap)
+
+// RollingTailHint tells the model when output passed the capture limit
+// and output_tail holds a rolling suffix from the command's actual end.
+// The prefix and tail are disjoint, never continuous output.
+var RollingTailHint = fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head is the captured prefix and output_tail is up to %d bytes from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, CaptureTailCap)
 
 // ObservationCap returns the cap on the observation shown to the model.
 //
@@ -70,6 +75,10 @@ func ObservationCap(contextLimit int) int {
 //
 //	{"returncode": int|null, "timed_out": false, "output_head": "...",
 //	 "output_tail": "...", "elided_chars": 1234, "hint": "..."}
+//
+// When output passed the capture buffer, output_head is the captured
+// prefix and output_tail is a disjoint rolling suffix from the command's
+// actual end, together with truncated=true and RollingTailHint.
 //
 // The cap and elided_chars are counted in characters, not bytes, and a
 // cut never splits a rune. returncode is null when the process was
@@ -350,12 +359,14 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 
 	text, structured := Envelope(Observation{
-		ExitCode:  res.exitCode,
-		TimedOut:  res.timedOut,
-		Signal:    res.signal,
-		Output:    res.output,
-		Truncated: res.truncated,
-		Cap:       cap,
+		ExitCode:   res.exitCode,
+		TimedOut:   res.timedOut,
+		Signal:     res.signal,
+		Output:     res.output,
+		Truncated:  res.truncated,
+		OutputTail: res.tail,
+		TotalChars: res.totalChars,
+		Cap:        cap,
 	})
 
 	return core.ToolResult{

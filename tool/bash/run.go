@@ -22,9 +22,14 @@ type result struct {
 	timedOut bool
 	// cancelled reports that the run's context ended the command.
 	cancelled bool
-	// output is the captured output, truncated to the capture cap.
+	// output is the captured prefix, truncated to the capture cap.
 	output string
-	// truncated reports that the capture cap dropped the end of the
+	// tail is the rolling suffix from the command's actual end when the
+	// capture overflowed, disjoint from output.
+	tail string
+	// totalChars is the whole stream's character count.
+	totalChars int
+	// truncated reports that the capture cap dropped the middle of the
 	// output.
 	truncated bool
 }
@@ -121,7 +126,12 @@ func (t *Tool) run(ctx context.Context, command string, env core.ToolEnv, timeou
 
 	code, _ := proc.Wait()
 
-	res := result{output: buf.String(), truncated: buf.Truncated()}
+	res := result{
+		output:     buf.String(),
+		tail:       buf.Tail(),
+		totalChars: buf.TotalRunes(),
+		truncated:  buf.Truncated(),
+	}
 	// A command that was killed has no exit code, and the model has to
 	// see that it failed.
 	if code >= 0 {

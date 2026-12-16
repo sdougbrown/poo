@@ -4006,8 +4006,8 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 
 **Output & caps:**
 
-- Captures up to **1 MiB** of output; excess output is drained and flagged with `truncated: true`.
-- Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`).
+- Captures up to **1 MiB** of the output prefix and keeps a rolling suffix of up to **64 KiB** from the command's actual end; excess output is drained and flagged with `truncated: true`.
+- Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`). Past the capture limit, `output_head` is the captured prefix and `output_tail` is the disjoint suffix from the command's actual end.
 - Returns a JSON envelope with `returncode` (`null` if killed or timed out), `timed_out`, and `signal` (such as `SIGKILL`) on signal death. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
 
 **Settings:**
@@ -8785,9 +8785,9 @@ The bash tool's payload is the observation the model reads, as JSON:
 | `signal` | string | The name of the signal that terminated the process, such as `SIGKILL`. Absent when the process exited normally, timed out, or was cancelled. |
 | `output` | string | The output, when it fits under the observation cap. |
 | `output_head` | string | The head of the output, when it was elided. |
-| `output_tail` | string | The tail of the output, when it was elided. |
+| `output_tail` | string | The tail of the output, when it was elided. Past the capture limit it is a disjoint rolling suffix from the command's actual end. |
 | `elided_chars` | integer | The characters dropped from the middle. Absent when the output was not elided. |
-| `truncated` | boolean | True when the output passed the 1 MiB capture and the rest was dropped. Absent otherwise. |
+| `truncated` | boolean | True when the output passed the 1 MiB capture and the middle was dropped. Absent otherwise. |
 | `hint` | string | How to see the elided middle, or the dropped end when `truncated` is set. Absent when the output was neither elided nor truncated. |
 
 The observation cap and `elided_chars` are counted in characters, not

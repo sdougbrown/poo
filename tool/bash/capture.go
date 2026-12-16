@@ -5,28 +5,50 @@ import (
 	"unicode/utf8"
 )
 
+// CaptureTailCap is the largest rolling suffix a CappedBuffer keeps
+// from the end of an overflowing stream, in bytes.
+const CaptureTailCap = 64 << 10
+
 // CappedBuffer collects output up to a limit and discards the rest.
 //
 // Write always reports the whole input as written, so the reader
-// draining the pipe never blocks on a full buffer.
+// draining the pipe never blocks on a full buffer. After the prefix
+// fills, the buffer also keeps a bounded rolling suffix of the end, so
+// a caller can report the command's actual tail without joining it to
+// the captured prefix as continuous output.
 type CappedBuffer struct {
 	mu    sync.Mutex
 	buf   []byte
 	limit int
+	// tail holds the last tailLimit bytes written after the prefix
+	// filled. It is a rolling suffix, not a continuation of buf.
+	tail      []byte
+	tailLimit int
 	// dropped reports that the buffer refused output, so a caller can
 	// say the capture is not the whole stream.
 	dropped bool
+	// totalRunes counts characters written to the whole stream, across
+	// arbitrary chunk boundaries.
+	totalRunes int
+	// pending holds a partial UTF-8 sequence carried between writes.
+	pending []byte
 }
 
 // NewCappedBuffer returns a buffer that keeps at most limit bytes.
 func NewCappedBuffer(limit int) *CappedBuffer {
-	return &CappedBuffer{limit: limit}
+	if limit < 0 {
+		limit = 0
+	}
+	return &CappedBuffer{limit: limit, tailLimit: CaptureTailCap}
 }
 
-// Write appends to the buffer until it is full, then discards.
+// Write appends to the buffer until it is full, then discards from the
+// prefix and rolls the suffix. It always reports the whole input as
+// written.
 func (b *CappedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.countRunes(p)
 	n := 0
 	if len(b.buf) < b.limit {
 		n = b.limit - len(b.buf)
@@ -37,8 +59,80 @@ func (b *CappedBuffer) Write(p []byte) (int, error) {
 	}
 	if n < len(p) {
 		b.dropped = true
+		b.rollTail(p[n:])
 	}
 	return len(p), nil
+}
+
+// rollTail adds bytes to the bounded rolling suffix and drops the
+// oldest bytes once the suffix is over its limit.
+func (b *CappedBuffer) rollTail(p []byte) {
+	if b.tailLimit <= 0 {
+		return
+	}
+	if len(p) >= b.tailLimit {
+		// A chunk at least as large as the whole suffix replaces it.
+		b.tail = append(b.tail[:0], p[len(p)-b.tailLimit:]...)
+		return
+	}
+	b.tail = append(b.tail, p...)
+	if len(b.tail) > b.tailLimit {
+		b.tail = append(b.tail[:0], b.tail[len(b.tail)-b.tailLimit:]...)
+	}
+}
+
+// countRunes counts characters in the stream, carrying an incomplete
+// UTF-8 sequence across Write calls. An invalid byte counts as one
+// character, the way utf8.RuneCount counts it.
+func (b *CappedBuffer) countRunes(p []byte) {
+	data := p
+	if len(b.pending) > 0 {
+		data = append(append([]byte(nil), b.pending...), p...)
+		b.pending = nil
+	}
+	for len(data) > 0 {
+		if !utf8.FullRune(data) {
+			b.pending = append(b.pending[:0], data...)
+			return
+		}
+		_, size := utf8.DecodeRune(data)
+		if size <= 0 {
+			size = 1
+		}
+		b.totalRunes++
+		data = data[size:]
+	}
+}
+
+// TotalRunes returns the number of characters written, including any
+// incomplete trailing sequence that was never completed.
+func (b *CappedBuffer) TotalRunes() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.totalRunes + len(b.pending)
+}
+
+// Tail returns the rolling suffix of bytes written after the prefix
+// filled. It returns "" when the stream fit the prefix. A cut that
+// lands inside a multi-byte character drops that character's leading
+// bytes rather than returning invalid UTF-8.
+func (b *CappedBuffer) Tail() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.dropped || len(b.tail) == 0 {
+		return ""
+	}
+	return trimLeadingPartialRune(string(b.tail))
+}
+
+// trimLeadingPartialRune drops the continuation bytes of a multi-byte
+// rune whose lead byte a tail cut left behind.
+func trimLeadingPartialRune(s string) string {
+	i := 0
+	for i < len(s) && i < utf8.UTFMax-1 && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return s[i:]
 }
 
 // Truncated reports whether the buffer discarded output.

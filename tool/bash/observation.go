@@ -32,6 +32,14 @@ type Observation struct {
 	// Truncated reports that the capture dropped the end of the output,
 	// so Output is not all the command wrote.
 	Truncated bool
+	// OutputTail is a rolling suffix from the command's actual end,
+	// present only when Truncated is true and the capture kept one. It
+	// is disjoint from Output: never concatenate the two as continuous
+	// output.
+	OutputTail string
+	// TotalChars is the character count of the whole stream when the
+	// caller knows it. Zero leaves the count to the captured prefix.
+	TotalChars int
 }
 
 // Envelope renders a command's outcome as the observation the model
@@ -47,8 +55,11 @@ type Observation struct {
 //	 "output_tail": "...", "elided_chars": 1234, "hint": "..."}
 //
 // Output past the capture buffer is dropped before the cap applies, and
-// the observation says so with "truncated": true and its own hint. A
-// timed-out command that was not truncated carries TimeoutHint instead.
+// the observation says so with "truncated": true and its own hint. When
+// the capture supplies a rolling OutputTail from the command's actual
+// end, output_head is the captured prefix and output_tail is that
+// disjoint suffix. A timed-out command that was not truncated carries
+// TimeoutHint instead.
 //
 // A command whose stderr is captured apart from its stdout carries it in
 // a field of its own, and the two streams share the cap: both stay whole
@@ -81,9 +92,43 @@ func Envelope(o Observation) (string, json.RawMessage) {
 
 	elided := 0
 	outChars := caps.RuneCount(o.Output)
-	if outChars <= outCap {
+	switch {
+	case o.Truncated && o.OutputTail != "":
+		// The prefix and the rolling suffix are disjoint. Keep both
+		// ends without presenting the suffix as a continuation of the
+		// prefix. A small end keeps all it needs and lends the rest of
+		// its share to the other.
+		prefixRunes := outChars
+		tailRunes := caps.RuneCount(o.OutputTail)
+		headBudget := outCap / 2
+		tailBudget := outCap - headBudget
+		if prefixRunes < headBudget {
+			tailBudget += headBudget - prefixRunes
+			headBudget = prefixRunes
+		}
+		if tailRunes < tailBudget {
+			headBudget += tailBudget - tailRunes
+			tailBudget = tailRunes
+		}
+		if headBudget > prefixRunes {
+			headBudget = prefixRunes
+		}
+		head := caps.RunePrefix(o.Output, headBudget)
+		tail := caps.RuneSuffix(o.OutputTail, tailBudget)
+		fields = append(fields,
+			field{Key: EnvelopeOutputHead, Value: head},
+			field{Key: EnvelopeOutputTail, Value: tail},
+		)
+		total := o.TotalChars
+		if total <= 0 {
+			total = prefixRunes + tailRunes
+		}
+		if dropped := total - caps.RuneCount(head) - caps.RuneCount(tail); dropped > 0 {
+			elided += dropped
+		}
+	case outChars <= outCap:
 		fields = append(fields, field{Key: EnvelopeOutput, Value: o.Output})
-	} else {
+	default:
 		head, tail := caps.SplitRunes(o.Output, outCap/2)
 		fields = append(fields,
 			field{Key: EnvelopeOutputHead, Value: head},
@@ -108,6 +153,11 @@ func Envelope(o Observation) (string, json.RawMessage) {
 		fields = append(fields, field{Key: EnvelopeElidedChars, Value: elided})
 	}
 	switch {
+	case o.Truncated && o.OutputTail != "":
+		fields = append(fields,
+			field{Key: EnvelopeTruncated, Value: true},
+			field{Key: EnvelopeHint, Value: RollingTailHint},
+		)
 	case o.Truncated:
 		fields = append(fields,
 			field{Key: EnvelopeTruncated, Value: true},
