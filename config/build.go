@@ -2679,11 +2679,24 @@ func withScriptsTool(tools []poo.ToolInfo, engine bool) []poo.ToolInfo {
 // hasScriptEngine reports whether the profile offers bash or codemode.
 func (r *Runtime) hasScriptEngine() bool {
 	for _, name := range r.toolNames {
-		if name == poo.ScriptEngineBash || name == poo.ScriptEngineCodemode {
+		if isScriptEngine(name) {
 			return true
 		}
 	}
 	return false
+}
+
+// offersScriptEngine reports whether a resolved tool set offers a script
+// engine.
+func offersScriptEngine(tools []poo.ToolInfo) bool {
+	return slices.ContainsFunc(tools, func(tool poo.ToolInfo) bool {
+		return isScriptEngine(tool.Name)
+	})
+}
+
+// isScriptEngine reports whether a tool name is a script engine.
+func isScriptEngine(name string) bool {
+	return name == poo.ScriptEngineBash || name == poo.ScriptEngineCodemode
 }
 
 // disableTools removes the tools the settings disable.
@@ -2936,11 +2949,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		}
 		resolved.Tools = withJobTools(resolved.Tools, feeds)
 		resolved.Tools = withSubscribeTool(resolved.Tools, optionalFeed)
-		if slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool {
-			return tool.Name == poo.ScriptEngineBash || tool.Name == poo.ScriptEngineCodemode
-		}) {
-			resolved.Tools = withScriptsTool(resolved.Tools, true)
-		}
+		resolved.Tools = withScriptsTool(resolved.Tools, offersScriptEngine(resolved.Tools))
 		out = append(out, resolved)
 	}
 	return out, nil

@@ -19,6 +19,7 @@ import (
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/ext/codemode"
 	"github.com/sdougbrown/poo/internal/caps"
+	"github.com/sdougbrown/poo/internal/jsonutil"
 )
 
 //go:embed prompt.md
@@ -125,7 +126,7 @@ func (p *prepared) Summary() string {
 // Prepare decodes and validates the arguments. It has no side effects.
 func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
-	if err := json.Unmarshal(raw, &a); err != nil {
+	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, core.InvalidArgsf("the arguments: %v", err)
 	}
 	if (strings.TrimSpace(a.Script) == "") == (strings.TrimSpace(a.Saved) == "") {

@@ -39,8 +39,9 @@ func TestSavedScriptRunsThroughBashWithFreshInputsAndRecordsItsRevision(t *testi
 	if callRec == nil || callRec.Script == nil {
 		t.Fatalf("the bash call record did not name the saved script: %+v", callRec)
 	}
-	if callRec.Script.Name != "matching" || callRec.Script.Revision != 1 || callRec.Script.Engine != core.ScriptEngineBash || len(callRec.Script.Sha256) != 64 {
-		t.Errorf("the script reference is %+v", callRec.Script)
+	wantHash := scriptHashForTest("grep -F -- \"$1\" | sort -u")
+	if callRec.Script.Name != "matching" || callRec.Script.Revision != 1 || callRec.Script.Engine != core.ScriptEngineBash || callRec.Script.Sha256 != wantHash {
+		t.Errorf("the script reference is %+v, want sha256 %s", callRec.Script, wantHash)
 	}
 	results := toolResults(sink, "bash")
 	if len(results) != 1 || results[0].IsError {

@@ -206,6 +206,14 @@ func (s *Session) saveScript(name, engine, source string) (Script, error) {
 	}
 	def := Script{Name: name, Engine: engine, Source: source, Revision: revision, Sha256: hash}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return Script{}, ErrSessionClosed
+	}
+	if s.broken {
+		s.mu.Unlock()
+		return Script{}, ErrSessionBroken
+	}
 	s.scripts[name] = &scriptDef{script: def}
 	s.mu.Unlock()
 	return def, nil
@@ -249,6 +257,14 @@ func (s *Session) removeScript(name string) (Script, error) {
 		return Script{}, err
 	}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return Script{}, ErrSessionClosed
+	}
+	if s.broken {
+		s.mu.Unlock()
+		return Script{}, ErrSessionBroken
+	}
 	def.removed = true
 	s.mu.Unlock()
 	return prev, nil

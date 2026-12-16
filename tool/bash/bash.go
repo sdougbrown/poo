@@ -239,12 +239,7 @@ func (p *prepared) ScriptUse() *core.ScriptRef { return p.script }
 
 // ResolvedArguments returns the resolved command and arguments.
 func (p *prepared) ResolvedArguments() json.RawMessage {
-	key, _ := json.Marshal(struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args,omitempty"`
-		Input   *string  `json:"input,omitempty"`
-	}{p.command, p.argData, p.input})
-	return key
+	return p.CanonicalKey()
 }
 
 // Summary describes the call for a human reader.
