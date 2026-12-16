@@ -363,3 +363,46 @@ func (a *fakeAsker) LastAsk() perm.Ask {
 	defer a.mu.Unlock()
 	return a.lastAsk
 }
+
+// TestReadAllowedCoversTheReadPolicy covers the read gate: a policy
+// denies read for a path, allows everything else, and ReadAllowed reports
+// the would-be read decision without an ask.
+func TestReadAllowedCoversTheReadPolicy(t *testing.T) {
+	dir := t.TempDir()
+	policy, err := perm.New(perm.Options{
+		Rules: []perm.Rule{
+			{Tool: "read", CommandPrefix: ".env", Action: perm.ActionDeny},
+			{Tool: "read", Action: perm.ActionAllow},
+			{Class: core.ClassSideEffecting, Action: perm.ActionAllow},
+		},
+		PrimaryArgs: map[string]string{"read": "path"},
+		Unmatched:   perm.ActionAllow,
+		WorkingDir:  dir,
+	})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	if !policy.ReadAllowed("src/main.go", dir) {
+		t.Error("ReadAllowed(\"src/main.go\") = false, want true")
+	}
+	if policy.ReadAllowed(".env", dir) {
+		t.Error("ReadAllowed(\".env\") = true, want false: a read deny must withhold")
+	}
+	if policy.ReadAllowed("", dir) {
+		t.Error("ReadAllowed(\"\") = true, want false")
+	}
+
+	// An ask does not count as allowed: the candidate is withheld until
+	// the read itself is allowed.
+	askPolicy, err := perm.New(perm.Options{
+		Rules:      []perm.Rule{{Tool: "read", Action: perm.ActionAsk}},
+		Unmatched:  perm.ActionAllow,
+		WorkingDir: dir,
+	})
+	if err != nil {
+		t.Fatalf("building the asking policy: %v", err)
+	}
+	if askPolicy.ReadAllowed("src/main.go", dir) {
+		t.Error("ReadAllowed with an asking read rule = true, want false")
+	}
+}
