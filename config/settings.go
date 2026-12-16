@@ -607,6 +607,10 @@ type Bash struct {
 	TimeoutS *int `json:"timeout_s,omitempty"`
 	// Executor is the executor the commands run through.
 	Executor *string `json:"executor,omitempty"`
+	// Persistent keeps one foreground shell per session instead of
+	// starting a fresh shell for every call. It requires the local
+	// executor, and background jobs keep running in fresh shells.
+	Persistent *bool `json:"persistent,omitempty"`
 }
 
 // DefaultCodemodeEngine is the engine a settings file gets when it names

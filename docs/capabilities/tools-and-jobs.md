@@ -39,6 +39,10 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 - Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`).
 - Returns a JSON envelope with `returncode` (`null` if killed or timed out), `timed_out`, and `signal` (such as `SIGKILL`) on signal death. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
 
+**Persistent mode (opt-in):**
+
+Set `tools.bash.persistent: true` to keep one foreground shell per session. Calls serialize on that shell, so `cd`, aliases, functions, traps and exported variables carry from one foreground call to the next. The observation reports `shell_dir`, `shell_generation`, and `shell_reset: true` when state was lost. A timeout, cancellation, shell exit, idle expiry (10 minutes) or marker framing failure reaps the process tree, increments the generation, and reports the lost state; the command is never retried. Background jobs, resumed sessions and other sessions keep fresh shells, and `tools.bash.persistent` requires `tools.bash.executor: local`. Persistent shell state is not visible to the permission engine: definitions made in one call are inherited by later calls, so this mode is not compatible with rules that must judge every command independently.
+
 **Settings:**
 
 ```yaml
@@ -46,6 +50,7 @@ tools:
   bash:
     timeout_s: 120
     executor: local   # or bwrap (see Sandboxing)
+    persistent: false # opt-in one shell per session
   env:
     scrub: [OPENAI_API_KEY, ANTHROPIC_API_KEY]
     # passthrough: [PATH, HOME, TERM]  # exclusive allowlist; set names

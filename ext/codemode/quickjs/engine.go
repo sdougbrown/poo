@@ -321,7 +321,8 @@ const wrapper = `((NAMES) => async (source) => {
   const commandFields = new Map([
     ["returncode", Number.isInteger], ["elided_chars", Number.isInteger],
     ["timed_out", (v) => typeof v === "boolean"], ["truncated", (v) => typeof v === "boolean"],
-    ...["signal", "output", "output_head", "output_tail", "stderr", "stderr_head", "stderr_tail", "hint"]
+    ["shell_generation", Number.isInteger], ["shell_reset", (v) => typeof v === "boolean"],
+    ...["signal", "output", "output_head", "output_tail", "stderr", "stderr_head", "stderr_tail", "hint", "shell_dir"]
       .map((field) => [field, (v) => typeof v === "string"]),
   ]);
   const text = (value) => {
@@ -352,6 +353,9 @@ const wrapper = `((NAMES) => async (source) => {
     }
     if (s.truncated) notice("output truncated");
     if (s.elided_chars) notice("elided " + s.elided_chars + " characters");
+    if (s.shell_dir) notice("shell cwd " + s.shell_dir);
+    if (s.shell_generation) notice("shell generation " + s.shell_generation);
+    if (s.shell_reset) notice("shell state lost and reset");
     if (s.hint) lines.push(s.hint);
     const stream = (key) => s[key] ?? (s[key + "_head"] ?? "") +
       (s[key + "_tail"] === undefined ? "" : "\n…\n" + s[key + "_tail"]);

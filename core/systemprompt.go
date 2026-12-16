@@ -63,11 +63,12 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		Model: opts.Model.ModelID,
 		API:   string(opts.Model.API),
 		// Profile is the name of the profile the session was built with.
-		Profile:       opts.Profile,
-		Tools:         tools,
-		Feeds:         feeds,
-		OptionalFeeds: optionalFeeds,
-		Variant:       opts.PromptVariant,
+		Profile:        opts.Profile,
+		Tools:          tools,
+		Feeds:          feeds,
+		OptionalFeeds:  optionalFeeds,
+		PersistentBash: opts.PersistentBash,
+		Variant:        opts.PromptVariant,
 	}
 }
 

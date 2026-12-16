@@ -32,6 +32,16 @@ type Observation struct {
 	// Truncated reports that the capture dropped the end of the output,
 	// so Output is not all the command wrote.
 	Truncated bool
+	// ShellDir is the effective directory of a persistent shell, when
+	// the observation comes from one.
+	ShellDir string
+	// ShellGeneration is the persistent shell generation.
+	ShellGeneration int
+	// ShellReset reports that persistent shell state was lost before
+	// this command ran.
+	ShellReset bool
+	// HintOverride replaces the standard hint when nonempty.
+	HintOverride string
 }
 
 // Envelope renders a command's outcome as the observation the model
@@ -107,7 +117,20 @@ func Envelope(o Observation) (string, json.RawMessage) {
 	if elided > 0 {
 		fields = append(fields, field{Key: EnvelopeElidedChars, Value: elided})
 	}
+	if o.ShellDir != "" || o.ShellGeneration > 0 {
+		if o.ShellDir != "" {
+			fields = append(fields, field{Key: EnvelopeShellDir, Value: o.ShellDir})
+		}
+		if o.ShellGeneration > 0 {
+			fields = append(fields, field{Key: EnvelopeShellGeneration, Value: o.ShellGeneration})
+		}
+		if o.ShellReset {
+			fields = append(fields, field{Key: EnvelopeShellReset, Value: true})
+		}
+	}
 	switch {
+	case o.HintOverride != "":
+		fields = append(fields, field{Key: EnvelopeHint, Value: o.HintOverride})
 	case o.Truncated:
 		fields = append(fields,
 			field{Key: EnvelopeTruncated, Value: true},

@@ -94,6 +94,7 @@ type SettingsFields struct {
 	SystemPromptRemove              []string       "json:\"system_prompt.remove,omitempty\""
 	SystemPromptReplace             *string        "json:\"system_prompt.replace,omitempty\""
 	ToolsBashExecutor               *string        "json:\"tools.bash.executor,omitempty\""
+	ToolsBashPersistent             *bool          "json:\"tools.bash.persistent,omitempty\""
 	ToolsBashTimeoutS               *float64       "json:\"tools.bash.timeout_s,omitempty\""
 	ToolsBwrapNetwork               *bool          "json:\"tools.bwrap.network,omitempty\""
 	ToolsBwrapRoBinds               []string       "json:\"tools.bwrap.ro_binds,omitempty\""
@@ -221,6 +222,7 @@ type SettingsAvailability struct {
 	SystemPromptRemove              FieldStatus
 	SystemPromptReplace             FieldStatus
 	ToolsBashExecutor               FieldStatus
+	ToolsBashPersistent             FieldStatus
 	ToolsBashTimeoutS               FieldStatus
 	ToolsBwrapNetwork               FieldStatus
 	ToolsBwrapRoBinds               FieldStatus
@@ -465,6 +467,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	SystemPromptReplaceSatisfied := func() bool { v := f.SystemPromptReplace; return v != nil && *v != "" }()
 	ToolsBashExecutorEnabled := true
 	ToolsBashExecutorSatisfied := func() bool { v := f.ToolsBashExecutor; return v != nil && *v != "" }()
+	ToolsBashPersistentEnabled := true
+	ToolsBashPersistentSatisfied := f.ToolsBashPersistent != nil
 	ToolsBashTimeoutSEnabled := true
 	ToolsBashTimeoutSSatisfied := f.ToolsBashTimeoutS != nil
 	ToolsBwrapNetworkEnabled := true
@@ -2697,6 +2701,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		ToolsBashPersistent: FieldStatus{
+			Required:  ToolsBashPersistentEnabled && false,
+			Enabled:   ToolsBashPersistentEnabled,
+			Satisfied: ToolsBashPersistentSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		ToolsBashTimeoutS: FieldStatus{
 			Required:  ToolsBashTimeoutSEnabled && false,
 			Enabled:   ToolsBashTimeoutSEnabled,
@@ -3620,6 +3646,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 	case "ToolsBashExecutor":
 		v := f.ToolsBashExecutor
 		return v != nil && *v != ""
+	case "ToolsBashPersistent":
+		return f.ToolsBashPersistent != nil
 	case "ToolsBashTimeoutS":
 		return f.ToolsBashTimeoutS != nil
 	case "ToolsBwrapNetwork":
@@ -4430,6 +4458,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 			explanations = append(explanations, "* "+*status.Reason)
 		}
 		explanations = append(explanations, "* check: tools.bash.executor must be the name of a linked executor")
+	case "ToolsBashPersistent", "tools.bash.persistent":
+		found = true
+		status = avail.ToolsBashPersistent
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "ToolsBashTimeoutS", "tools.bash.timeout_s":
 		found = true
 		status = avail.ToolsBashTimeoutS

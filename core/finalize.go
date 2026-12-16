@@ -1352,6 +1352,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 			errs = append(errs, err)
 		}
 	}
+	s.closeToolSessions(&errs)
 	for _, tr := range []ChatTransport{s.opts.Transport, s.opts.SideTransport} {
 		if closer, ok := tr.(SessionTransportCloser); ok {
 			if err := closer.CloseSession(s.opts.SessionID); err != nil {

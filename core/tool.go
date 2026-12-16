@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/poo/core/decide"
@@ -109,7 +110,12 @@ type ToolEnv struct {
 	PrepareEnv
 	// SessionID and RunID identify the run.
 	SessionID string
-	RunID     string
+	// SessionInstance distinguishes a live session from one restored or
+	// reopened with the same SessionID. A tool that owns per-session
+	// state keys it by both values, so resumed sessions never inherit a
+	// previous instance's state.
+	SessionInstance uint64
+	RunID           string
 	// Handle is this call's identifier, e.g. "r1".
 	Handle string
 	// Job is the identifier of the job this call runs as, e.g. "j3". It is
@@ -316,6 +322,21 @@ type PathLister interface {
 type TargetLister interface {
 	// Targets returns the absolute paths the call writes to.
 	Targets() []string
+}
+
+// sessionInstanceSeq hands out live-session instance identifiers.
+var sessionInstanceSeq atomic.Uint64
+
+// nextSessionInstance returns an identifier unique within this process.
+func nextSessionInstance() uint64 { return sessionInstanceSeq.Add(1) }
+
+// ToolSessionCloser is implemented by a tool that owns per-session
+// state and releases it when a session instance ends.
+type ToolSessionCloser interface {
+	// CloseToolSession releases the tool's state for one session
+	// instance. It runs during session close and on construction
+	// rollback.
+	CloseToolSession(sessionID string, instance uint64) error
 }
 
 // Tool is a tool the model can call.

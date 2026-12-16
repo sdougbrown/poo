@@ -51,6 +51,9 @@ type Env struct {
 	// A section that names them tells the model what it may ask for, and
 	// what each feed's scope means.
 	OptionalFeeds []Feed
+	// PersistentBash reports that Bash runs in one persistent shell per
+	// session instead of a fresh shell per call.
+	PersistentBash bool
 	// Variant is the name of the prompt variant the prompt renders in.
 	//
 	// A section that offers an alternative for that name renders the

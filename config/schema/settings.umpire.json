@@ -188,6 +188,9 @@
     "tools.bash.executor": {
       "isEmpty": "string"
     },
+    "tools.bash.persistent": {
+      "isEmpty": "boolean"
+    },
     "tools.bwrap.network": {
       "isEmpty": "boolean"
     },

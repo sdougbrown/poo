@@ -109,6 +109,12 @@ const (
 	// EnvelopeTruncated is the field that says the capture buffer
 	// dropped the end of the output. It is there only when it is true.
 	EnvelopeTruncated = "truncated"
+	// EnvelopeShellDir is the effective directory of a persistent shell.
+	EnvelopeShellDir = "shell_dir"
+	// EnvelopeShellGeneration is the persistent shell generation.
+	EnvelopeShellGeneration = "shell_generation"
+	// EnvelopeShellReset reports that persistent shell state was lost.
+	EnvelopeShellReset = "shell_reset"
 )
 
 // Tool is the bash tool.
@@ -123,6 +129,31 @@ type Tool struct {
 	Executor exec.Executor
 	// Scrub describes the environment the child gets.
 	Scrub Scrub
+	// Persistent runs foreground Bash calls in one isolated shell per
+	// session instead of a fresh shell per call. It is opt-in and requires
+	// the local executor.
+	Persistent bool
+	// PersistentIdle bounds how long an unused persistent shell lives.
+	// Zero means PersistentIdleTimeout.
+	PersistentIdle time.Duration
+	// shells holds the per-session persistent shell state. New builds it
+	// when persistent mode is on; a copied zero Tool without it refuses.
+	shells *shellManager
+}
+
+// WithPersistent turns on the opt-in stateful Bash mode.
+func WithPersistent(on bool) Option {
+	return func(t *Tool) {
+		t.Persistent = on
+		if on && t.shells == nil {
+			t.shells = newShellManager()
+		}
+	}
+}
+
+// WithPersistentIdle sets how long an unused persistent shell survives.
+func WithPersistentIdle(d time.Duration) Option {
+	return func(t *Tool) { t.PersistentIdle = d }
 }
 
 // Option configures a bash tool.
@@ -342,6 +373,17 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 	if cap <= 0 {
 		cap = ObservationCapMax
+	}
+
+	if t.Persistent && env.JobID == "" {
+		persistentExec := t.Executor == nil || t.Executor.Name() == "local"
+		if !persistentExec {
+			return core.ToolResult{Text: "bash: persistent mode requires the local executor", IsError: true}, nil
+		}
+		if env.SessionID == "" {
+			return core.ToolResult{Text: "bash: persistent mode requires a session", IsError: true}, nil
+		}
+		return t.callPersistent(ctx, p.command, env, timeout, cap)
 	}
 
 	res, err := t.run(ctx, p.command, env, timeout)

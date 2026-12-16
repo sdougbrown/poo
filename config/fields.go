@@ -80,6 +80,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.ToolsPatchAskOutsideWorkingDir = flag(s.Tools.Patch.AskOutsideWorkingDir)
 	f.ToolsBashTimeoutS = count(s.Tools.Bash.TimeoutS)
 	f.ToolsBashExecutor = pointer(s.Tools.Bash.Executor)
+	f.ToolsBashPersistent = flag(s.Tools.Bash.Persistent)
 	f.ToolsCodemodeEngine = pointer(s.Tools.Codemode.Engine)
 	f.ToolsCodemodeTimeoutS = count(s.Tools.Codemode.TimeoutS)
 	f.ToolsCodemodeScriptMaxBytes = count(s.Tools.Codemode.ScriptMaxBytes)

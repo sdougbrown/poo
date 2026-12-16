@@ -26,3 +26,22 @@ func TestThePromptSectionIsTheGuidance(t *testing.T) {
 		}
 	}
 }
+
+// TestThePersistentPromptDescribesTheShellContract covers the opt-in
+// mode: the prompt must not claim a fresh shell when one persists.
+func TestThePersistentPromptDescribesTheShellContract(t *testing.T) {
+	section := bash.New(bash.WithPersistent(true)).PromptSection(prompt.Env{PersistentBash: true})
+	for _, want := range []string{
+		"persistent shell per session",
+		"carries to the next foreground call",
+		"shell generation",
+		"Background jobs still run in fresh shells",
+	} {
+		if !strings.Contains(section, want) {
+			t.Errorf("the persistent section does not say %q:\n%s", want, section)
+		}
+	}
+	if strings.Contains(section, "Every bash call runs in a fresh shell") {
+		t.Errorf("the persistent section claims a fresh shell:\n%s", section)
+	}
+}
