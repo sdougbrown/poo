@@ -63,7 +63,7 @@ func RollingTailHint(tailBound int) string {
 // StderrRollingTailHint is RollingTailHint's stderr counterpart, used
 // when only stderr carries a rolling suffix.
 func StderrRollingTailHint(tailBound int) string {
-	return fmt.Sprintf("Output passed the capture limit of %d bytes. Stderr_head is the captured prefix and stderr_tail is up to %d characters from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, tailBound)
+	return fmt.Sprintf("Stderr passed the capture limit of %d bytes. Stderr_head is the captured prefix and stderr_tail is up to %d characters from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, tailBound)
 }
 
 // BothRollingTailHint tells the model when both streams passed the

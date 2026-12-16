@@ -465,7 +465,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 				text += "\n" + string(res.Stderr)
 			}
 			if res.Truncated {
-				text += "\ntruncated: " + bash.TruncationHint
+				text += "\n" + decodedTruncationHint(tails)
 			}
 			return core.ToolResult{Text: text, Structured: raw}, nil
 		}
@@ -494,6 +494,23 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 type streamTails struct {
 	stdout, stderr           string
 	stdoutTotal, stderrTotal int
+}
+
+// decodedTruncationHint names which captured stream was cut when a
+// decoded JSON result still fits the observation cap. The tail bound a
+// rolling suffix is reported against is the capture suffix itself: the
+// decoded path shows no head/tail pair, so the suffix is not included in
+// the text and the hint only says which stream overflowed.
+func decodedTruncationHint(tails streamTails) string {
+	switch {
+	case tails.stdout != "" && tails.stderr != "":
+		return "truncated: " + bash.BothRollingTailHint(bash.CaptureTailCap, bash.CaptureTailCap)
+	case tails.stdout != "":
+		return "truncated: " + bash.RollingTailHint(bash.CaptureTailCap)
+	case tails.stderr != "":
+		return "truncated: " + bash.StderrRollingTailHint(bash.CaptureTailCap)
+	}
+	return "truncated: " + bash.TruncationHint
 }
 
 // stoppedResult renders a call the run's context ended, and reports

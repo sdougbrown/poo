@@ -255,3 +255,24 @@ func TestACallCLIToolCarriesJSONBoundArgsToTheChild(t *testing.T) {
 		t.Errorf("the text is %q, want %q", res.Text, want)
 	}
 }
+
+// TestADecodedCLIWhoseStderrOverflowedNamesTheStderrStream covers the
+// decoded path: when the decoded JSON fits the cap but stderr overflowed
+// the capture, the truncation note names stderr and the rolling tail
+// hint rather than claiming the stream's rest was dropped.
+func TestADecodedCLIWhoseStderrOverflowedNamesTheStderrStream(t *testing.T) {
+	tool := cliregistry.NewCall(load(t, jsonTool(t, `head -c 1400000 /dev/zero | tr '\0' a >&2; printf '%s' '{"ok":true}'; cat > /dev/null`)))
+
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
+	})
+	if res.IsError {
+		t.Fatalf("the call is an error: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "Stderr passed the capture limit") {
+		t.Errorf("the text %q does not name stderr as the overflowed stream", res.Text)
+	}
+	if strings.Contains(res.Text, "and the rest was dropped") {
+		t.Errorf("the text %q claims the tail is gone", res.Text)
+	}
+}
