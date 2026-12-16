@@ -125,11 +125,12 @@ func (b *CappedBuffer) Tail() string {
 	return trimLeadingPartialRune(string(b.tail))
 }
 
-// trimLeadingPartialRune drops the continuation bytes of a multi-byte
-// rune whose lead byte a tail cut left behind.
+// trimLeadingPartialRune drops leading continuation bytes a tail cut
+// left behind, so the returned suffix starts at a rune boundary even
+// when the stream carried stray continuation bytes of its own.
 func trimLeadingPartialRune(s string) string {
 	i := 0
-	for i < len(s) && i < utf8.UTFMax-1 && !utf8.RuneStart(s[i]) {
+	for i < len(s) && !utf8.RuneStart(s[i]) {
 		i++
 	}
 	return s[i:]

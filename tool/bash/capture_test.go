@@ -158,3 +158,28 @@ func TestTheCaptureCountsInvalidBytesAsCharacters(t *testing.T) {
 		t.Errorf("TotalRunes is %d, want %d for %v", got, want, raw)
 	}
 }
+
+// TestTheCaptureTailDropsAllLeadingContinuationBytes covers invalid
+// input: a tail window that starts with four or more standalone
+// continuation bytes still returns a suffix that begins at a rune
+// boundary.
+func TestTheCaptureTailDropsAllLeadingContinuationBytes(t *testing.T) {
+	b := NewCappedBuffer(4)
+	b.tailLimit = 10
+	_, _ = b.Write([]byte("prefix"))
+	_, _ = b.Write([]byte{0x80, 0x80, 0x80, 0x80, 0x80, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'})
+	tail := b.Tail()
+	if !utf8.ValidString(tail) {
+		t.Errorf("the rolling tail is not valid UTF-8: %q", tail)
+	}
+	if !utf8.ValidString(tail) || tail == "" {
+		t.Errorf("the rolling tail is %q, want a non-empty valid suffix", tail)
+	}
+	first, _ := utf8.DecodeRuneInString(tail)
+	if !utf8.RuneStart(tail[0]) || first == utf8.RuneError {
+		t.Errorf("the rolling tail %q starts mid-rune or replacement", tail)
+	}
+	if !strings.HasSuffix(tail, "k") {
+		t.Errorf("the rolling tail is %q, want the stream's end", tail)
+	}
+}

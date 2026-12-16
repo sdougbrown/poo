@@ -547,7 +547,7 @@ func appendDecodedTails(text string, tails streamTails, remaining int) string {
 		if budget := remaining - caps.RuneCount(marker); budget > 0 {
 			keep := caps.RuneSuffix(tails.stdout, budget)
 			text += marker + keep
-			remaining -= len(marker) + caps.RuneCount(keep)
+			remaining -= caps.RuneCount(marker) + caps.RuneCount(keep)
 		}
 	}
 	if tails.stderr != "" {
@@ -555,7 +555,7 @@ func appendDecodedTails(text string, tails streamTails, remaining int) string {
 		if budget := remaining - caps.RuneCount(marker); budget > 0 {
 			keep := caps.RuneSuffix(tails.stderr, budget)
 			text += marker + keep
-			remaining -= len(marker) + caps.RuneCount(keep)
+			remaining -= caps.RuneCount(marker) + caps.RuneCount(keep)
 		}
 	}
 	return text
