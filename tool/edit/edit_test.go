@@ -951,6 +951,12 @@ func TestARestrictedReadWithholdsTheEditCandidate(t *testing.T) {
 	if strings.Contains(res.Text, "copy this exact old text") {
 		t.Errorf("the failure leaked a source candidate under a restricted read: %q", res.Text)
 	}
+	if strings.Contains(res.Text, "re-read the file") {
+		t.Errorf("the withheld failure directs a read the restriction denies: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "withheld because read cannot reach this file") {
+		t.Errorf("the failure does not explain why the candidate is withheld: %q", res.Text)
+	}
 	if !strings.Contains(res.Text, "whitespace or indentation differs") {
 		t.Errorf("the failure lost the fallback hint: %q", res.Text)
 	}

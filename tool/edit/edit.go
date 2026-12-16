@@ -480,7 +480,7 @@ func notFoundMessage(path, content, old string, expose bool, label string) strin
 			rangeText := lineRange(candidate.start, candidate.end)
 			msg := fmt.Sprintf("edit: the old text was not found in %s (whitespace or indentation differs; %s)", path, rangeText)
 			if !expose {
-				return msg + "; re-read the file and copy the exact lines"
+				return msg + "; the exact text is withheld because read cannot reach this file; re-type the text with the file's whitespace"
 			}
 			if candidate.oversized {
 				return fmt.Sprintf("%s; the candidate is longer than %d characters, so re-read those lines and copy the exact text", msg, maxCandidateChars)
