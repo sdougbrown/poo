@@ -25,6 +25,8 @@ const (
 	blockSteer
 	// blockAssistant is a reply, streamed or replayed.
 	blockAssistant
+	// blockReasoning is recorded model reasoning replayed above its reply.
+	blockReasoning
 	// blockTool is a tool call and its result.
 	blockTool
 	// blockNotice is a line the client drew: a settle, a recovery, a failure.
@@ -117,6 +119,12 @@ func (t *transcript) user(text string) {
 func (t *transcript) steer(text string) {
 	t.streaming = ""
 	t.blocks = append(t.blocks, block{kind: blockSteer, text: text})
+}
+
+// reasoning adds a replayed model reasoning block above its reply.
+func (t *transcript) reasoning(text string) {
+	t.streaming = ""
+	t.blocks = append(t.blocks, block{kind: blockReasoning, text: text})
 }
 
 // delta extends the reply the deltas belong to, starting it when the message
@@ -526,6 +534,8 @@ func wrapRow(row string, width, hang int) []string {
 // with it.
 func blockMarker(kind blockKind) string {
 	switch kind {
+	case blockReasoning:
+		return ""
 	case blockNotice:
 		return "· "
 	case blockSteer:
@@ -564,6 +574,12 @@ func blockPlain(block block) []string {
 			out[i] = blockMarker(blockNotice) + out[i]
 		}
 		return out
+	case blockReasoning:
+		text := sanitize.Text(block.text)
+		if text == "" {
+			return nil
+		}
+		return append([]string{"· thinking ·", ""}, strings.Split(text, "\n")...)
 	}
 	return nil
 }
@@ -573,6 +589,8 @@ func (t *transcript) blockStyle(kind blockKind) lipgloss.Style {
 	switch kind {
 	case blockUser, blockSteer:
 		return tokenStyle(t.md.tokens, "transcript_user")
+	case blockReasoning:
+		return tokenStyle(t.md.tokens, "muted")
 	case blockNotice:
 		return tokenStyle(t.md.tokens, "transcript_notice")
 	}

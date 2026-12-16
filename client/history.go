@@ -1,8 +1,18 @@
 package client
 
 import (
+	"errors"
+	"strings"
+
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+// HistoryOptions selects optional fields in a history page.
+type HistoryOptions struct {
+	// IncludeThinking asks for recorded reasoning in HistoryItem.Thinking.
+	// Older servers refuse the parameter; the page retries without it.
+	IncludeThinking bool
+}
 
 // PageHistory pages a resumed session's history, oldest first, below the
 // sequence the load stopped at.
@@ -19,15 +29,27 @@ import (
 // repl and the fullscreen interface treat as operational, since a store
 // hiccup is no reason a session is unreachable.
 func PageHistory(conn *Conn, sessionID string, beforeSeq int64, page, cap int) ([]protocol.HistoryItem, bool, error) {
+	return PageHistoryWithOptions(conn, sessionID, beforeSeq, page, cap, HistoryOptions{})
+}
+
+// PageHistoryWithOptions pages a resumed session's history with optional
+// response fields. Older servers that refuse include_thinking are retried
+// without it for every remaining page.
+func PageHistoryWithOptions(conn *Conn, sessionID string, beforeSeq int64, page, cap int, options HistoryOptions) ([]protocol.HistoryItem, bool, error) {
 	var items []protocol.HistoryItem
 	truncated := false
+	includeThinking := options.IncludeThinking
 	for {
-		params := protocol.HistoryParams{SessionID: sessionID, Limit: page, BeforeSeq: beforeSeq}
+		params := protocol.HistoryParams{SessionID: sessionID, Limit: page, BeforeSeq: beforeSeq, IncludeThinking: includeThinking}
 		if len(items) > 0 {
 			params.BeforeSeq = items[0].Seq
 		}
 		var result protocol.HistoryResult
 		if err := conn.Call(protocol.MethodSessionHistory, params, &result); err != nil {
+			if includeThinking && historyRefusedThinking(err) {
+				includeThinking = false
+				continue
+			}
 			// The caller names the failure its own way; the error here is
 			// the store's.
 			return items, truncated, err
@@ -49,4 +71,13 @@ func PageHistory(conn *Conn, sessionID string, beforeSeq int64, page, cap int) (
 		truncated = true
 	}
 	return items, truncated, nil
+}
+
+// historyRefusedThinking reports an older server's refusal of the optional
+// include_thinking field.
+func historyRefusedThinking(err error) bool {
+	var refused *protocol.Error
+	return errors.As(err, &refused) && refused.Data != nil &&
+		refused.Data.Code == protocol.DataUnknownField &&
+		strings.Contains(refused.Data.Detail, "include_thinking")
 }
