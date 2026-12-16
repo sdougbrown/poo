@@ -61,10 +61,12 @@ type fakeServer struct {
 	historyBeforeSeq int64
 	// historyFails makes every session/history call refuse, the way a
 	// store hiccup does.
-	historyFails   bool
-	toolInput      string
-	toolInputFails bool
-	toolInputAsks  []protocol.ToolInputParams
+	historyFails bool
+	// historyRejectsThinking refuses include_thinking like an older server.
+	historyRejectsThinking bool
+	toolInput              string
+	toolInputFails         bool
+	toolInputAsks          []protocol.ToolInputParams
 	// refuseRefresh makes every models/list refresh refuse, the way an
 	// unreachable endpoint registry does.
 	refuseRefresh bool
@@ -307,6 +309,11 @@ func (s *fakeServer) line(line string) {
 		if s.historyFails {
 			s.mu.Unlock()
 			s.fail(request.ID, "store_unavailable", "the store is not answering")
+			return
+		}
+		if params.IncludeThinking && s.historyRejectsThinking {
+			s.mu.Unlock()
+			s.fail(request.ID, "unknown_field", `json: unknown field "include_thinking"`)
 			return
 		}
 		s.mu.Unlock()

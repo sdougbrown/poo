@@ -948,8 +948,11 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if !strings.Contains(frame, "earlier question") || !strings.Contains(frame, "earlier answer") {
 		t.Fatalf("the replayed transcript is missing the prior conversation:\n%s", frame)
 	}
-	if strings.Contains(frame, "earlier reasoning") {
-		t.Errorf("the replayed transcript exposed thinking:\n%s", frame)
+	if !strings.Contains(frame, "· thinking ·") || !strings.Contains(frame, "earlier reasoning") {
+		t.Errorf("the replayed transcript is missing the recorded reasoning:\n%s", frame)
+	}
+	if strings.Index(frame, "earlier reasoning") > strings.Index(frame, "earlier answer") {
+		t.Errorf("the replayed reasoning drew after its answer:\n%s", frame)
 	}
 	if !strings.Contains(frame, "list the files · ⚑ ok") || strings.Contains(frame, "file one") {
 		t.Errorf("the replayed transcript did not collapse the tool result:\n%s", frame)
@@ -984,6 +987,9 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if pages[0].BeforeSeq != 12 {
 		t.Errorf("the first page starts before %d, want the load's bound 12", pages[0].BeforeSeq)
 	}
+	if !pages[0].IncludeThinking {
+		t.Error("the history page did not request thinking")
+	}
 
 	typeText(t, m, "next question")
 	runCmd(t, m, press(t, m, "enter"))
@@ -996,6 +1002,31 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	}
 	if m.sessionID != "s9" {
 		t.Errorf("the interface drives session %q, want s9", m.sessionID)
+	}
+}
+
+// TestResumeFallsBackForOlderServersWithoutThinking covers an older server that
+// refuses include_thinking: the page retries without it and the reply still
+// replays.
+func TestResumeFallsBackForOlderServersWithoutThinking(t *testing.T) {
+	server := &fakeServer{
+		t:                      t,
+		historyBeforeSeq:       12,
+		historyRejectsThinking: true,
+		history: []protocol.HistoryItem{
+			{Seq: 1, Type: "message", Role: "user", Origin: "user", Text: "earlier question"},
+			{Seq: 2, Type: "message", Role: "assistant", Text: "earlier answer"},
+		},
+	}
+	m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
+	size(t, m, 80, 24)
+	frame := screenText(m)
+	if !strings.Contains(frame, "earlier answer") {
+		t.Fatalf("the replayed transcript is missing the answer:\n%s", frame)
+	}
+	pages := server.historyPagesSent()
+	if len(pages) != 2 || !pages[0].IncludeThinking || pages[1].IncludeThinking {
+		t.Fatalf("history requests = %+v, want thinking then fallback", pages)
 	}
 }
 

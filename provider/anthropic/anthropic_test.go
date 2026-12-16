@@ -507,6 +507,54 @@ func TestTheThinkingBlockReturnsWithItsSignature(t *testing.T) {
 	}
 }
 
+func TestSignedThinkingStaysBesideAToolCallInTheNextRequest(t *testing.T) {
+	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
+	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()})
+	signature, err := json.Marshal("sig_abc")
+	if err != nil {
+		t.Fatalf("encoding the signature: %v", err)
+	}
+	msgs := []core.Message{
+		core.NewTextMessage(core.RoleUser, "weather?"),
+		{Role: core.RoleAssistant, Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "Let me consider", Provider: &core.ProviderBlock{
+				API: core.APIAnthropicMessages, Type: "thinking_signature", Data: signature, Required: true,
+			}},
+			{Kind: core.ContentToolCall, ToolCallID: "toolu_1", Name: "get_weather", Arguments: json.RawMessage(`{"city":"Paris"}`)},
+		}},
+		{Role: core.RoleTool, Content: []core.ContentBlock{{Kind: core.ContentToolResult, ToolCallID: "toolu_1", Text: "sunny"}}},
+	}
+	reader, _, err := tr.Stream(context.Background(), request("", msgs...))
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	read(t, reader)
+	_ = reader.Close()
+	wire, _ := srv.requests[0]["messages"].([]any)
+	if len(wire) != 3 {
+		t.Fatalf("request messages = %v, want three", wire)
+	}
+	assistant, _ := wire[1].(map[string]any)
+	blocks, _ := assistant["content"].([]any)
+	if len(blocks) != 2 {
+		t.Fatalf("assistant blocks = %v, want thinking and tool_use", blocks)
+	}
+	think, _ := blocks[0].(map[string]any)
+	call, _ := blocks[1].(map[string]any)
+	if think["type"] != "thinking" || think["thinking"] != "Let me consider" || think["signature"] != "sig_abc" || call["type"] != "tool_use" || call["id"] != "toolu_1" {
+		t.Fatalf("assistant blocks = %v, want signed thinking before the tool call", blocks)
+	}
+	result, _ := wire[2].(map[string]any)
+	resultBlocks, _ := result["content"].([]any)
+	if result["role"] != "user" || len(resultBlocks) != 1 {
+		t.Fatalf("tool result message = %v, want one result block", result)
+	}
+	block, _ := resultBlocks[0].(map[string]any)
+	if block["type"] != "tool_result" || block["tool_use_id"] != "toolu_1" {
+		t.Fatalf("tool result block = %v", block)
+	}
+}
+
 func TestAForkKeepsTheBodiesPrefixAndNamesTheSession(t *testing.T) {
 	body := frame(`{"type":"message_start","message":{"usage":{"input_tokens":8}}}`) +
 		frame(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`) +

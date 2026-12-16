@@ -35,6 +35,9 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 					t.user(item.Text)
 				}
 			case "assistant":
+				if item.Thinking != "" {
+					t.reasoning(item.Thinking)
+				}
 				t.delta(item.RunID, fmt.Sprintf("history:%d", item.Seq), item.Text)
 			}
 		case "tool_call", "tool_result":

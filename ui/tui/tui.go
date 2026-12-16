@@ -285,7 +285,7 @@ func (s *session) resume() {
 	if !s.resumed {
 		return
 	}
-	items, more, err := client.PageHistory(s.conn, s.info.SessionID, s.info.HistoryBeforeSeq, historyPage, historyCap)
+	items, more, err := client.PageHistoryWithOptions(s.conn, s.info.SessionID, s.info.HistoryBeforeSeq, historyPage, historyCap, client.HistoryOptions{IncludeThinking: true})
 	s.resumeItems, s.resumeMore = items, more
 	s.resumeErr = err
 }

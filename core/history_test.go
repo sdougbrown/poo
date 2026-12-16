@@ -37,6 +37,36 @@ func TestHistorySeparatesThinkingFromReply(t *testing.T) {
 	}
 }
 
+func TestHistoryProjectionLeavesThinkingAndProviderBlocksOnTheRecord(t *testing.T) {
+	signature := json.RawMessage(`"sig_abc"`)
+	record := &core.MessageRecord{
+		RecordMeta: core.RecordMeta{Seq: 1},
+		Role:       core.RoleAssistant,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "weighing", Provider: &core.ProviderBlock{
+				API: core.APIAnthropicMessages, Type: "thinking_signature", Data: signature, Required: true,
+			}},
+			{Kind: core.ContentToolCall, ToolCallID: "toolu_1", Name: "echo", Arguments: json.RawMessage(`{"text":"hi"}`)},
+			{Kind: core.ContentText, Text: "calling"},
+		},
+	}
+	before, err := json.Marshal(record.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := core.ProjectHistory([]core.Record{record}, 0, 0)
+	if len(page.Items) != 1 || page.Items[0].Thinking != "weighing" || page.Items[0].Text != "calling" {
+		t.Fatalf("projected item = %+v", page.Items)
+	}
+	after, err := json.Marshal(record.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("history projection changed the record:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
 // denyingPolicy refuses the calls it is asked about.
 type denyingPolicy struct {
 	// denied names the tool the policy refuses.

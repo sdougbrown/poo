@@ -142,3 +142,26 @@ func TestACopyOfAWrappedToolRowTakesItsLogicalLine(t *testing.T) {
 		t.Errorf("copied %q, want %q", got, want)
 	}
 }
+
+// TestReasoningDrawsMutedAboveItsReply covers the replayed reasoning block:
+// it is drawn separately above the reply, muted, and excluded from /copy.
+func TestReasoningDrawsMutedAboveItsReply(t *testing.T) {
+	var transcript transcript
+	transcript.setTheme(baseTheme())
+	transcript.reasoning("weighing the **route**")
+	transcript.delta("", "m1", "the answer")
+	lines := transcript.lines(80)
+	plain := laidText(&transcript, 80)
+	if !strings.Contains(plain, "· thinking ·") || !strings.Contains(plain, "weighing the **route**") || !strings.Contains(plain, "the answer") {
+		t.Fatalf("the transcript is missing its reasoning or reply:\n%s", plain)
+	}
+	if strings.Index(plain, "weighing") > strings.Index(plain, "the answer") {
+		t.Errorf("reasoning drew after its reply:\n%s", plain)
+	}
+	if !strings.Contains(lines[0], "\x1b[") {
+		t.Errorf("reasoning has no muted styling: %q", lines[0])
+	}
+	if reply, ok := transcript.lastReply(); !ok || reply != "the answer" {
+		t.Errorf("lastReply = %q, %t; want reply only", reply, ok)
+	}
+}
