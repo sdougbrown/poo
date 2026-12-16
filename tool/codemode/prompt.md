@@ -41,5 +41,8 @@ writes more than the call keeps, `truncated` is true and the rest is
 dropped. An output too long to show whole comes back as `output_head`
 and `output_tail` in place of `output`.
 
+- `args` and `input` are values the caller supplied: `args` is the argument object and `input` is the payload object; both are `None` when omitted.
+- Pass `saved` instead of `script` to run a named codemode script saved with the `scripts` tool; `args` and `input` work the same either way.
+
 The tools you can call are the ones this session offers; calling an
 unknown one is an error. Keep scripts short, each with a single job.

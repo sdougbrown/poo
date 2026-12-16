@@ -240,6 +240,10 @@ type Session struct {
 	// optionalFeeds are the feeds a subscription may start, by name. The
 	// map is written once, before the session takes runs, and read after.
 	optionalFeeds map[string]FeedSpec
+	// scripts holds this session's saved scripts, by name.
+	scripts map[string]*scriptDef
+	// scriptMu serializes script modifications with their record writes.
+	scriptMu chan struct{}
 	// feedOrder is the feed instances in start order, so a list is
 	// stable.
 	feedOrder []*feedState
@@ -565,6 +569,9 @@ type issuedCall struct {
 	// skip path or the finalization writes carries the same summary the
 	// live turn summary does.
 	summary string
+	// script is the saved script definition the call resolved to, when it
+	// used one.
+	script *ScriptRef
 	// parent is the handle of the call that made this one, for a nested
 	// call. It is empty for a call the model made.
 	parent string
@@ -967,6 +974,8 @@ func constructSession(opts Options) (*Session, error) {
 		messageIDs:          ids,
 		jobs:                map[string]*jobState{},
 		feeds:               map[string]*feedState{},
+		scripts:             map[string]*scriptDef{},
+		scriptMu:            make(chan struct{}, 1),
 		pendingFaultReports: map[Origin]pendingFaultReport{},
 		optionalFeeds:       map[string]FeedSpec{},
 		feedDelay:           feedRestartDelay,

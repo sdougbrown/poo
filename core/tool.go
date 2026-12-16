@@ -102,6 +102,8 @@ type PrepareEnv struct {
 	// run started are not on the list: they wake or hold the session but
 	// never concern this run. Nested calls leave the list empty.
 	RunningJobs []string
+	// Scripts resolves a saved script name for a tool preparing a call.
+	Scripts ScriptResolver
 }
 
 // ToolEnv is the environment a tool sees while running.

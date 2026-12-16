@@ -719,6 +719,7 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 				Summary:    call.summary,
 				Arguments:  recordArgs(call.arguments),
 				Parent:     call.parent,
+				Script:     call.script,
 			}); err != nil && !errors.Is(err, errCallRecordSealed) {
 				s.noteStoreError(&run.callOwner, err)
 			}

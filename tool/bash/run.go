@@ -24,11 +24,17 @@ type result struct {
 	cancelled bool
 	// output is the captured prefix, truncated to the capture cap.
 	output string
+	// stderr is the captured diagnostics prefix.
+	stderr string
 	// tail is the rolling suffix from the command's actual end when the
 	// capture overflowed, disjoint from output.
 	tail string
+	// stderrTail is the rolling diagnostics suffix when stderr overflowed.
+	stderrTail string
 	// totalChars is the whole stream's character count.
 	totalChars int
+	// stderrTotalChars is the whole diagnostics stream's character count.
+	stderrTotalChars int
 	// truncated reports that the capture cap dropped the middle of the
 	// output.
 	truncated bool
@@ -93,7 +99,7 @@ func (t *Tool) childEnv(base []string) []string {
 // A job runs under the session's own deadline, and the session's
 // deadline is the job's timeout: the per-call timeout does not apply to
 // a job, or a long command would never finish.
-func (t *Tool) run(ctx context.Context, command string, env core.ToolEnv, timeout time.Duration) (result, error) {
+func (t *Tool) run(ctx context.Context, command string, args []string, input *string, env core.ToolEnv, timeout time.Duration) (result, error) {
 	executor := t.Executor
 	if executor == nil {
 		executor = NewLocal()
@@ -107,6 +113,7 @@ func (t *Tool) run(ctx context.Context, command string, env core.ToolEnv, timeou
 	}
 
 	buf := NewCappedBuffer(CaptureCap)
+	errBuf := NewCappedBuffer(CaptureCap)
 	if env.SetProgress != nil {
 		env.SetProgress(buf.String)
 	}
@@ -115,10 +122,13 @@ func (t *Tool) run(ctx context.Context, command string, env core.ToolEnv, timeou
 	if err := runCtx.Err(); err != nil {
 		return stopped(err), nil
 	}
+	argv := append([]string{"/bin/bash", "-c", command, "poo"}, args...)
 	proc, err := executor.Start(runCtx, exec.Command{
-		Argv: []string{"/bin/bash", "-c", command},
-		Dir:  env.WorkingDir,
-		Env:  t.childEnv(env.Env),
+		Argv:   argv,
+		Dir:    env.WorkingDir,
+		Env:    t.childEnv(env.Env),
+		Stdin:  input,
+		Stderr: errBuf,
 	}, buf)
 	if err != nil {
 		return result{}, err
@@ -127,10 +137,13 @@ func (t *Tool) run(ctx context.Context, command string, env core.ToolEnv, timeou
 	code, _ := proc.Wait()
 
 	res := result{
-		output:     buf.String(),
-		tail:       buf.Tail(),
-		totalChars: buf.TotalRunes(),
-		truncated:  buf.Truncated(),
+		output:           buf.String(),
+		stderr:           errBuf.String(),
+		tail:             buf.Tail(),
+		stderrTail:       errBuf.Tail(),
+		totalChars:       buf.TotalRunes(),
+		stderrTotalChars: errBuf.TotalRunes(),
+		truncated:        buf.Truncated(),
 	}
 	// A command that was killed has no exit code, and the model has to
 	// see that it failed.

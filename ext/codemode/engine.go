@@ -33,6 +33,10 @@ type Engine interface {
 type RunOptions struct {
 	// Script is the program text.
 	Script string
+	// Args is the JSON value the script reads as args.
+	Args json.RawMessage
+	// Input is the JSON value the script reads as input.
+	Input json.RawMessage
 	// Nested makes the tool calls. The engine hands it the calls the
 	// script makes, in batches, and every call it makes is judged and
 	// recorded by the session.

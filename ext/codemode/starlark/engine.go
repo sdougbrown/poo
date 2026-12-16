@@ -97,13 +97,23 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 		thread.Cancel("codemode: the run's time is up or the run was interrupted")
 	}()
 
+	argsValue, err := starlarkFromJSON(thread, opts.Args)
+	if err != nil {
+		return codemode.RunResult{}, err
+	}
+	inputValue, err := starlarkFromJSON(thread, opts.Input)
+	if err != nil {
+		return codemode.RunResult{}, err
+	}
 	predeclared := starlark.StringDict{
 		"call":   starlark.NewBuiltin("call", st.callBuiltin),
 		"gather": starlark.NewBuiltin("gather", st.gatherBuiltin),
 		"exit":   starlark.NewBuiltin("exit", st.exitBuiltin),
 		// The json module is pure and deterministic, so a script can
 		// decode a result's structured payload with json.decode.
-		"json": jsonmod.Module,
+		"json":  jsonmod.Module,
+		"args":  argsValue,
+		"input": inputValue,
 	}
 	// The options are explicit, not syntax.LegacyFileOptions: a script's
 	// powers must not follow the process-global resolver flags a host may
@@ -133,6 +143,18 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 		return result, fmt.Errorf("the script failed: %w", err)
 	}
 	return result, nil
+}
+
+// starlarkFromJSON converts a JSON value to Starlark; absent input is None.
+func starlarkFromJSON(thread *starlark.Thread, raw json.RawMessage) (starlark.Value, error) {
+	if len(raw) == 0 {
+		return starlark.None, nil
+	}
+	out, err := starlark.Call(thread, jsonmod.Module.Members["decode"], starlark.Tuple{starlark.String(raw)}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("decoding the script's JSON input: %w", err)
+	}
+	return out, nil
 }
 
 // callBuiltin runs one tool call: `call("read", {"path": "..."})`.

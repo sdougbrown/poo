@@ -54,6 +54,7 @@ return files.map(r => !r.ok ? r.text : r.text.split("\n")[0]);
 - Use `await tools.bash({command: "git status --short"}).then(text)` to show readable output.
 - For large JSON results, select the data you need. Return it as JSON or pass its `JSON.stringify` output to `text`.
 - `print(value)` keeps a line. `return value` reports a JSON value.
+- `args` and `input` are the caller's argument and payload values; both are `null` when omitted. Pass `saved` instead of `script` to run a named codemode script saved with the `scripts` tool.
 - A bash payload holds the command's stdout in `output`. When the
   output is too long to show whole, `output_head` and `output_tail`
   stand in its place, and `truncated` is true.

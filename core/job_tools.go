@@ -15,6 +15,7 @@ var coreToolNames = map[string]struct{}{
 	JobsToolName:          {},
 	CancelJobToolName:     {},
 	SubscribeFeedToolName: {},
+	ScriptsToolName:       {},
 }
 
 // nestedRefusal reports why a codemode script may not call a tool by
@@ -81,6 +82,9 @@ func (s *Session) registerJobTools() error {
 		}
 	}
 	if !hasBackground && !s.hasModelFeeds() {
+		if err := s.registerScriptTool(); err != nil {
+			return err
+		}
 		return s.compileToolSchemas()
 	}
 	if _, taken := s.opts.Tools[JobsToolName]; taken {
@@ -96,6 +100,9 @@ func (s *Session) registerJobTools() error {
 	s.opts.Tools[CancelJobToolName] = &JobTool{session: s, name: CancelJobToolName}
 	s.opts.ToolOrder = append(s.opts.ToolOrder, JobsToolName, CancelJobToolName)
 	if err := s.registerSubscribeTool(); err != nil {
+		return err
+	}
+	if err := s.registerScriptTool(); err != nil {
 		return err
 	}
 

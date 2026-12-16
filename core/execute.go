@@ -85,6 +85,9 @@ type callPlan struct {
 	// continuation runs again is one the crashed run already wrote, so the
 	// batch that runs it writes no second tool.call.
 	replayed bool
+	// script is the saved script definition the call resolved to, when it
+	// used one.
+	script *ScriptRef
 }
 
 // executeBatch runs a turn's tool calls.
@@ -453,6 +456,9 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	} else {
 		plan.prepared = prepared
 		plan.summary = CapSummary(prepared.Summary())
+		if user, ok := prepared.(ScriptUser); ok {
+			plan.script = user.ScriptUse()
+		}
 	}
 	return plan
 }
@@ -675,6 +681,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 			Arguments:  recordArgs(call.Arguments),
 			Mode:       m,
 			Parent:     plan.parent,
+			Script:     plan.script,
 		}); err != nil {
 			if errors.Is(err, errCallRecordSealed) {
 				// The finalization stopped waiting for the write and
@@ -1096,6 +1103,7 @@ func (s *Session) prepareEnv() PrepareEnv {
 		RestrictEdit:   s.opts.RestrictEdit,
 		RestrictWrite:  s.opts.RestrictWrite,
 		RestrictPatch:  s.opts.RestrictPatch,
+		Scripts:        s,
 	}
 }
 
@@ -1464,6 +1472,7 @@ func (s *Session) claimBatch(owner *callOwner, turn int, plans []callPlan) {
 			arguments:  p.call.Arguments,
 			summary:    p.summary,
 			parent:     p.parent,
+			script:     p.script,
 		}
 		s.resultMeta[p.handle] = resultMeta{
 			tool:   p.call.Name,

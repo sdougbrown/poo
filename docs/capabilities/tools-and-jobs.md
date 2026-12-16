@@ -22,6 +22,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
 | `jobs` | `read_only` | — | No | List running jobs, held results, and feeds |
 | `cancel_job` | `read_only` | — | No | Stop a running job or feed |
+| `scripts` | `side_effecting` | — | No | Save, list, inspect and remove named scripts for this session |
 
 ## `bash`
 
@@ -29,12 +30,16 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 
 **Arguments:**
 
-- `command` (string, required): Shell command to execute.
+- `command` (string): Shell command to execute with `/bin/bash -c`. Supply either `command` or `saved`, not both.
+- `saved` (string): Name of a Bash script saved with the `scripts` tool. The saved source runs with the same arguments and stdin as an inline command.
+- `args` (string[], optional): Arguments bound to `$1`, `$2`, ... as data, never as source text.
+- `input` (string, optional): Text written to the command's stdin. Omitted reads the null device.
 - `timeout` (number, optional): Timeout in milliseconds. A foreground call is clamped to 10 minutes (`600000` ms), and can shorten — never exceed — `tools.bash.timeout_s`; it defaults to 120 seconds when unconfigured. A background call runs under `jobs.timeout_s`, and this value extends it up to 4 hours.
 - `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command`, never `description`.
 
 **Output & caps:**
 
+- stdout is the payload and stderr is diagnostics. Both streams are captured separately and share the observation cap, so diagnostics never corrupt the payload.
 - Captures up to **1 MiB** of the output prefix and keeps a rolling suffix of up to **64 KiB** from the command's actual end; excess output is drained and flagged with `truncated: true`.
 - Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`). Past the capture limit, `output_head` is the captured prefix and `output_tail` is the disjoint suffix from the command's actual end.
 - Returns a JSON envelope with `returncode` (`null` if killed or timed out), `timed_out`, and `signal` (such as `SIGKILL`) on signal death. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
@@ -250,6 +255,16 @@ finish:
 - Arguments are validated against the schema (`type`, `properties`, `required`, `enum`, `items`, `additionalProperties`).
 - Validation errors are returned as recoverable tool errors so the model can fix its payload and call `finish` again.
 - A valid call records the structured result and settles the run as finished.
+
+## `scripts`
+
+Automatically registered by the core whenever the session offers `bash` or `codemode` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
+
+- `action: "save"` binds `name` to `command` (engine `bash`) or `script` (engine `codemode`). Saving does not run the code. Saving a name again creates the next revision.
+- `action: "list"` lists live names, engines, revisions and source SHA-256 hashes.
+- `action: "inspect"` prints one definition's source and hash.
+- `action: "remove"` removes a name; a later save continues its revision numbering.
+- Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time, so a replaced definition affects only future calls, and permission checks and hook evidence see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
 
 ## `jobs` and `cancel_job`
 

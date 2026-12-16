@@ -76,9 +76,11 @@ func (t *Tool) Spec() core.ToolSpec {
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "script": {"type": "string", "description": ` + script + `}
-  },
-  "required": ["script"]
+    "script": {"type": "string", "description": ` + script + `},
+    "saved": {"type": "string", "description": "The name of a saved codemode script to run instead of an inline script. Supply either script or saved, not both."},
+    "args": {"type": "object", "additionalProperties": true, "description": "Optional object the script reads as args. Inline and saved calls share the same inputs."},
+    "input": {"type": "object", "additionalProperties": true, "description": "Optional object the script reads as input. Inline and saved calls share the same inputs."}
+  }
 ,"additionalProperties":false}`),
 		Class:      core.ClassSideEffecting,
 		Background: core.BackgroundAllowed,
@@ -88,12 +90,31 @@ func (t *Tool) Spec() core.ToolSpec {
 
 // args are the tool's arguments.
 type args struct {
-	Script string `json:"script"`
+	Script string          `json:"script"`
+	Saved  string          `json:"saved"`
+	Args   json.RawMessage `json:"args"`
+	Input  json.RawMessage `json:"input"`
 }
 
 // prepared is a validated script run.
 type prepared struct {
 	script string
+	argVal json.RawMessage
+	input  json.RawMessage
+	ref    *core.ScriptRef
+}
+
+// ScriptUse names the saved definition the call resolved to.
+func (p *prepared) ScriptUse() *core.ScriptRef { return p.ref }
+
+// ResolvedArguments returns the resolved script and its inputs.
+func (p *prepared) ResolvedArguments() json.RawMessage {
+	key, _ := json.Marshal(struct {
+		Script string          `json:"script"`
+		Args   json.RawMessage `json:"args,omitempty"`
+		Input  json.RawMessage `json:"input,omitempty"`
+	}{p.script, p.argVal, p.input})
+	return key
 }
 
 // Summary describes the call for a human reader.
@@ -107,10 +128,25 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, core.InvalidArgsf("the arguments: %v", err)
 	}
+	if (strings.TrimSpace(a.Script) == "") == (strings.TrimSpace(a.Saved) == "") {
+		return nil, core.InvalidArgsf("supply exactly one of script or saved")
+	}
+	var ref *core.ScriptRef
+	if a.Saved != "" {
+		if env.Scripts == nil {
+			return nil, core.InvalidArgsf("saved scripts are not available in this session")
+		}
+		def, err := env.Scripts.ResolveScript(core.ScriptEngineCodemode, a.Saved)
+		if err != nil {
+			return nil, core.InvalidArgsf("%v", err)
+		}
+		a.Script = def.Source
+		ref = &core.ScriptRef{Name: def.Name, Engine: def.Engine, Revision: def.Revision, Sha256: def.Sha256}
+	}
 	if strings.TrimSpace(a.Script) == "" {
 		return nil, core.InvalidArgsf("the script is empty")
 	}
-	return &prepared{script: a.Script}, nil
+	return &prepared{script: a.Script, argVal: a.Args, input: a.Input, ref: ref}, nil
 }
 
 // Call runs the script on the engine.
@@ -139,6 +175,8 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 
 	result, err := t.Engine.Run(ctx, codemode.RunOptions{
 		Script: p.script,
+		Args:   p.argVal,
+		Input:  p.input,
 		Nested: env.Nested,
 		Tools:  env.Tools,
 		Limits: limits,

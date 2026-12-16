@@ -600,7 +600,7 @@ func hasProfile(profiles []Profile, name string) bool {
 func toolDifferences(recorded []ToolInfo, current map[string]Tool) []string {
 	var diffs []string
 	for _, info := range recorded {
-		if info.Name == SubscribeFeedToolName {
+		if info.Name == SubscribeFeedToolName || info.Name == ScriptsToolName {
 			continue
 		}
 		tool, ok := current[info.Name]
@@ -819,6 +819,10 @@ func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, e
 		case *SessionNamedRecord:
 			// The latest record wins, and an empty name clears it.
 			s.name = r.Name
+		case *ScriptSavedRecord:
+			s.applyScriptRecord(rec)
+		case *ScriptRemovedRecord:
+			s.applyScriptRecord(rec)
 		}
 	}
 	// The turns that produced no message stand where the view stands
