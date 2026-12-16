@@ -663,6 +663,8 @@ type ToolOptions struct {
 	Inputs []poo.Modality
 	// CodemodeEngine is the engine selected for the codemode tool.
 	CodemodeEngine string
+	// PersistentBash selects the opt-in stateful Bash mode.
+	PersistentBash bool
 	// Embedder is the client the tools that embed share. It is nil when
 	// the settings name no embed role, and a tool that reads nil degrades
 	// to its no-embed behavior.
@@ -3289,6 +3291,13 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 				Message: fmt.Sprintf("the settings name a timeout for the %q tool, and this binary does not link it", ToolBash),
 			}
 		}
+		if settings.Tools.Bash.Persistent != nil {
+			return &Error{
+				Code:    CodeUnsupported,
+				Field:   "tools.bash.persistent",
+				Message: fmt.Sprintf("the settings turn on persistent bash for the %q tool, and this binary does not link it", ToolBash),
+			}
+		}
 	}
 
 	// A binary that links bash, or offers a tool that runs a command,
@@ -3345,6 +3354,16 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		}
 	}
 
+	if settings.Tools.Bash.Persistent != nil && *settings.Tools.Bash.Persistent {
+		if executorName != "local" {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   "tools.bash.persistent",
+				Message: "tools.bash.persistent requires tools.bash.executor to be local: a persistent shell cannot account for inherited functions and environment in a sandbox",
+			}
+		}
+	}
+
 	// The names the session offers are the build's, not the binary's:
 	// a profile, or a disabled setting, removes a tool the binary
 	// links, and a refusal that says "call it directly" has to be true
@@ -3366,6 +3385,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		// A file that names an engine keeps it; an unset one gets the
 		// default, the same engine the settings check judges limits by.
 		CodemodeEngine: DefaultCodemodeEngine,
+		PersistentBash: settings.Tools.Bash.Persistent != nil && *settings.Tools.Bash.Persistent,
 		Embedder:       r.Embedder(),
 		ToolNames:      offered,
 	}
@@ -4151,6 +4171,9 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	}
 	if settings.Tools.Bash.TimeoutS != nil {
 		r.Options.Settings.BashTimeoutS = *settings.Tools.Bash.TimeoutS
+	}
+	if settings.Tools.Bash.Persistent != nil {
+		r.Options.PersistentBash = *settings.Tools.Bash.Persistent
 	}
 	if settings.Tools.Codemode.TimeoutS != nil {
 		r.Options.Settings.CodemodeTimeoutS = *settings.Tools.Codemode.TimeoutS

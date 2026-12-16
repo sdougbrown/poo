@@ -318,6 +318,15 @@ func bashResult(text string) []inputField {
 	if result["truncated"] == true {
 		status += " · output truncated"
 	}
+	if dir, ok := result["shell_dir"].(string); ok && dir != "" {
+		status += " · cwd " + dir
+	}
+	if gen, ok := result["shell_generation"].(float64); ok && gen > 0 {
+		status += fmt.Sprintf(" · shell #%.0f", gen)
+	}
+	if result["shell_reset"] == true {
+		status += " · shell reset"
+	}
 	if result["timed_out"] == true {
 		status += " · timed out"
 		role = "error"

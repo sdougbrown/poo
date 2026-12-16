@@ -62,6 +62,11 @@ type Session struct {
 	// current run's: the compaction seam names a range of turns, and a
 	// range may cross a run boundary.
 	turns []TurnSummary
+	// instanceID identifies this live session instance to tools that keep
+	// per-session state. It is distinct from SessionID, which survives a
+	// restore, so a resumed session cannot inherit a previous process's
+	// state.
+	instanceID uint64
 	// results holds the tool results of the session, by handle.
 	//
 	// A handle names a call for the life of the session, so its result
@@ -695,6 +700,9 @@ type Options struct {
 	// the close it returns runs when the session ends. Nil means the
 	// session attaches nothing.
 	SessionAttach AttachFunc
+	// PersistentBash reports that the Bash tool is configured to keep
+	// one shell per session, so the prompt describes that contract.
+	PersistentBash bool
 	// PromptVariant names the prompt variant the prompt renders in.
 	//
 	// The variant picks the alternative text of the sections that
@@ -959,6 +967,7 @@ func constructSession(opts Options) (*Session, error) {
 
 	s := &Session{
 		opts:                opts,
+		instanceID:          nextSessionInstance(),
 		recordWriteBudget:   defaultRecordWriteBudget,
 		state:               StateIdle,
 		results:             map[string]ToolResult{},
@@ -1080,6 +1089,40 @@ func constructSession(opts Options) (*Session, error) {
 	return s, nil
 }
 
+// closeToolSessions releases per-session state that tools own, in offer
+// order, so a tool that owns a process or file shuts it down with the
+// session and on construction rollback.
+func (s *Session) closeToolSessions(errs *[]error) {
+	seen := map[string]bool{}
+	for _, name := range s.opts.ToolOrder {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		tool, ok := s.opts.Tools[name]
+		if !ok {
+			continue
+		}
+		closer, ok := tool.(ToolSessionCloser)
+		if !ok {
+			continue
+		}
+		if err := closer.CloseToolSession(s.opts.SessionID, s.instanceID); err != nil {
+			*errs = append(*errs, err)
+		}
+	}
+	for name, tool := range s.opts.Tools {
+		if seen[name] {
+			continue
+		}
+		if closer, ok := tool.(ToolSessionCloser); ok {
+			if err := closer.CloseToolSession(s.opts.SessionID, s.instanceID); err != nil {
+				*errs = append(*errs, err)
+			}
+		}
+	}
+}
+
 // rollbackConstruction tears down everything construction started without
 // publishing live state or flushing the store.
 func (s *Session) rollbackConstruction() {
@@ -1092,6 +1135,8 @@ func (s *Session) rollbackConstruction() {
 	if s.attachClose != nil {
 		_ = s.attachClose()
 	}
+	var errs []error
+	s.closeToolSessions(&errs)
 	if s.logs != nil {
 		s.logs.stop()
 	}

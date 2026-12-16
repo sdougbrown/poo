@@ -41,16 +41,19 @@ type resultPreview struct {
 // bashObservation is the envelope a bash result carries. Its text
 // fields stay raw so a null reads as malformed, not as an empty string.
 type bashObservation struct {
-	Output     json.RawMessage `json:"output"`
-	OutputHead json.RawMessage `json:"output_head"`
-	OutputTail json.RawMessage `json:"output_tail"`
-	Stderr     json.RawMessage `json:"stderr"`
-	StderrHead json.RawMessage `json:"stderr_head"`
-	StderrTail json.RawMessage `json:"stderr_tail"`
-	Hint       json.RawMessage `json:"hint"`
-	Elided     *int            `json:"elided_chars"`
-	Returncode json.RawMessage `json:"returncode"`
-	TimedOut   *bool           `json:"timed_out"`
+	Output          json.RawMessage `json:"output"`
+	OutputHead      json.RawMessage `json:"output_head"`
+	OutputTail      json.RawMessage `json:"output_tail"`
+	Stderr          json.RawMessage `json:"stderr"`
+	StderrHead      json.RawMessage `json:"stderr_head"`
+	StderrTail      json.RawMessage `json:"stderr_tail"`
+	Hint            json.RawMessage `json:"hint"`
+	Elided          *int            `json:"elided_chars"`
+	Returncode      json.RawMessage `json:"returncode"`
+	TimedOut        *bool           `json:"timed_out"`
+	ShellDir        json.RawMessage `json:"shell_dir"`
+	ShellGeneration *int            `json:"shell_generation"`
+	ShellReset      *bool           `json:"shell_reset"`
 
 	// code is the return code Returncode names, nil when the command was
 	// killed.
@@ -74,7 +77,7 @@ func previewResult(text string, elided, width, rows int) resultPreview {
 		body:        obs.body(width),
 		elidedChars: elided,
 		hint:        clipLine(sanitize.Line(obs.hintText()), width),
-		status:      obs.status(),
+		status:      joinStatus(obs.status(), obs.shellStatus()),
 	}
 	if obs.Elided != nil {
 		p.elidedChars += *obs.Elided
@@ -90,6 +93,16 @@ func previewResult(text string, elided, width, rows int) resultPreview {
 		}
 	}
 	return p
+}
+
+func joinStatus(parts ...string) string {
+	joined := []string{}
+	for _, part := range parts {
+		if part != "" {
+			joined = append(joined, part)
+		}
+	}
+	return strings.Join(joined, " · ")
 }
 
 // textPreview bounds a result the repl does not decode: its own lines,
@@ -125,7 +138,7 @@ func decodeBashObservation(text string) (bashObservation, bool) {
 	for _, raw := range []json.RawMessage{
 		obs.Output, obs.OutputHead, obs.OutputTail,
 		obs.Stderr, obs.StderrHead, obs.StderrTail,
-		obs.Hint,
+		obs.Hint, obs.ShellDir,
 	} {
 		if _, ok := observationText(raw); !ok {
 			return bashObservation{}, false
@@ -215,6 +228,22 @@ func (o bashObservation) status() string {
 		return fmt.Sprintf("exit %d", *o.code)
 	}
 	return ""
+}
+
+// shellStatus describes a persistent shell's effective directory and
+// generation, and reports a reset.
+func (o bashObservation) shellStatus() string {
+	parts := []string{}
+	if dir, _ := observationText(o.ShellDir); dir != "" {
+		parts = append(parts, "cwd "+dir)
+	}
+	if o.ShellGeneration != nil && *o.ShellGeneration > 0 {
+		parts = append(parts, fmt.Sprintf("shell #%d", *o.ShellGeneration))
+	}
+	if o.ShellReset != nil && *o.ShellReset {
+		parts = append(parts, "shell reset")
+	}
+	return strings.Join(parts, " · ")
 }
 
 func resultLines(text string) []string {

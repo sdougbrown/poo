@@ -1135,15 +1135,16 @@ func (s *Session) toolEnvFor(runID, handle string) ToolEnv {
 	model := s.opts.Model
 	s.mu.Unlock()
 	env := ToolEnv{
-		PrepareEnv: s.prepareEnv(),
-		Model:      model,
-		SessionID:  s.opts.SessionID,
-		RunID:      runID,
-		Handle:     handle,
-		Env:        s.opts.Env,
-		Tools:      s.toolInfos(),
-		Settings:   s.opts.Settings,
-		Decider:    s.Decider(),
+		PrepareEnv:      s.prepareEnv(),
+		Model:           model,
+		SessionID:       s.opts.SessionID,
+		SessionInstance: s.instanceID,
+		RunID:           runID,
+		Handle:          handle,
+		Env:             s.opts.Env,
+		Tools:           s.toolInfos(),
+		Settings:        s.opts.Settings,
+		Decider:         s.Decider(),
 	}
 	env.History = s.retainedHistory()
 	return env

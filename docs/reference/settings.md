@@ -361,6 +361,7 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.patch.ask_outside_working_dir` | `bool` | `false` | Route `patch` targets outside the working directory through the permission asker. |
 | `tools.bash.timeout_s` | `int` | `120` | Per-command wall-clock timeout, in seconds. |
 | `tools.bash.executor` | `string` | `local` | Command executor linked into the binary (e.g., `local`, `bwrap`). |
+| `tools.bash.persistent` | `bool` | `false` | Keep one persistent foreground shell per session instead of a fresh shell per call. Requires `tools.bash.executor: local`; background jobs still use fresh shells. |
 | `tools.codemode.engine` | `string` | `quickjs` | Script runtime for `codemode`: `quickjs` or `starlark`. |
 | `tools.codemode.timeout_s` | `int` | Engine default | Wall-clock timeout for one script run, in seconds. |
 | `tools.codemode.script_max_bytes` | `int` | Engine default | Maximum accepted script size, in bytes. |

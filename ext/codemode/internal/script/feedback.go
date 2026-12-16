@@ -28,18 +28,21 @@ func (f *Feedback) Record(r core.NestedResult) bool {
 func failure(r core.NestedResult) string {
 	if r.Outcome == core.OutcomeError || (r.Outcome == core.OutcomeOK && (r.IsError || r.Tool == "bash")) {
 		var status struct {
-			Returncode json.RawMessage `json:"returncode"`
-			TimedOut   *bool           `json:"timed_out"`
-			Signal     string          `json:"signal"`
-			Output     *string         `json:"output"`
-			OutputHead *string         `json:"output_head"`
-			OutputTail *string         `json:"output_tail"`
-			Stderr     *string         `json:"stderr"`
-			StderrHead *string         `json:"stderr_head"`
-			StderrTail *string         `json:"stderr_tail"`
-			Elided     *int            `json:"elided_chars"`
-			Hint       *string         `json:"hint"`
-			Truncated  *bool           `json:"truncated"`
+			Returncode      json.RawMessage `json:"returncode"`
+			TimedOut        *bool           `json:"timed_out"`
+			Signal          string          `json:"signal"`
+			Output          *string         `json:"output"`
+			OutputHead      *string         `json:"output_head"`
+			OutputTail      *string         `json:"output_tail"`
+			Stderr          *string         `json:"stderr"`
+			StderrHead      *string         `json:"stderr_head"`
+			StderrTail      *string         `json:"stderr_tail"`
+			Elided          *int            `json:"elided_chars"`
+			Hint            *string         `json:"hint"`
+			Truncated       *bool           `json:"truncated"`
+			ShellDir        *string         `json:"shell_dir"`
+			ShellGeneration *int            `json:"shell_generation"`
+			ShellReset      *bool           `json:"shell_reset"`
 		}
 		dec := json.NewDecoder(bytes.NewReader(r.Structured))
 		dec.DisallowUnknownFields()

@@ -58,7 +58,7 @@ func (stubEngine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.R
 func theTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
 		"bash": func(opts config.ToolOptions) core.Tool {
-			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
+			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub), bash.WithPersistent(opts.PersistentBash))
 		},
 		"read": func(opts config.ToolOptions) core.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
 		"codegraph": func(opts config.ToolOptions) core.Tool {
