@@ -2227,6 +2227,13 @@ A command filter runs an external command once per source record, transforming o
 - Caps: **1 MiB** per record on input and output, and at most **4 MiB** and **256 records** per filter invocation.
 - **Fails closed:** a nonzero exit, invalid JSON output, or exceeding any cap fails the attempt and **suspends** the feed (ignoring `restart`). `poo` writes filter diagnostics to a log file beside the session and wakes the session with a fault report (`<feed fault="..." log="...">`). Optional feeds can be restarted with `subscribe_feed`; always-on and MCP resource feeds remain suspended until session close or resume.
 
+To keep delivering when classification fails, have the filter write the
+original record and exit zero. Drop the record only when the classifier
+confirms that the entire batch can be ignored. See the
+[git-feedback command filter](https://github.com/sdougbrown/git-feedback/tree/b1af46a9b5dd481f816a5a891e1b4d8b8a482503/examples/poo#filter-marked-comments-without-a-decision-model)
+for a runnable example. This does not recover from a filter that fails to
+launch or writes invalid output.
+
 ## Profile feed declarations and `feeds.defaults`
 
 - **`feeds.defaults`** (default `true`): controls whether `$XDG_CONFIG_HOME/poo/feeds/` loads automatically alongside `feeds.paths`. A profile's `feeds_defaults` overrides `feeds.defaults` and is inherited from its `base` profile. See [Manifests Reference](/reference/manifests#defaults-and-profile-interaction).
