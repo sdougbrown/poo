@@ -103,8 +103,9 @@ type prepared struct {
 const batchMaxGrowth = 8
 
 // maxCandidateChars bounds the source excerpt a not-found failure may
-// show. It is the read tool's per-line limit, so a line read shows in
-// full is a line the candidate can offer.
+// show. It matches read's per-line limit, but applies to the candidate's
+// total size, not per line: a multi-line candidate is withheld even when
+// every line fits the line limit, keeping the error message short.
 const maxCandidateChars = readtool.MaxLineChars
 
 // AskSummary returns the call's permission-ask text.
@@ -636,9 +637,10 @@ func lineRange(start, end int) string {
 
 // canExposeSource reports whether the edit call may include a source
 // excerpt in a failure. Protected paths are refused in Prepare, so the
-// remaining gate is the read restriction: an edit may reach outside the
-// working directory while read cannot, and the excerpt must not widen
-// what read would show.
+// remaining gates mirror read's reachability (RestrictRead) and the
+// policy's read decision. It does not mirror read's binary-file refusal,
+// so a candidate may quote raw bytes from a binary file read would
+// refuse to open.
 type readPolicy interface {
 	ReadAllowed(path, workingDir string) bool
 }

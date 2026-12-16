@@ -348,6 +348,10 @@ func checkDoomLoop(loop DoomLoop) (DoomLoop, error) {
 // workingDir without consulting the asker chain. A tool uses it to avoid
 // exposing source text that a read call would not show. An ask is not an
 // allow: the caller withholds until the read itself is allowed.
+//
+// The read spec fabricated below mirrors tool/read's Spec() (name,
+// class, primary argument). depcheck keeps safety/perm from importing
+// tool/read, so keep the two in sync when read's spec changes.
 func (p *Policy) ReadAllowed(path, workingDir string) bool {
 	if path == "" {
 		return false
