@@ -286,3 +286,57 @@ func TestARetainedHistoryKeepsTheCutTurns(t *testing.T) {
 		t.Errorf("the cut turn 1 is not recoverable: text %q err %v", text, err)
 	}
 }
+
+func TestTheRetainedHistoryKeepsThinkingTurns(t *testing.T) {
+	records := []core.Record{
+		&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run_started"), RunID: "r1"},
+		msg("r1", 1, core.RoleUser, "do the thing"),
+		&core.MessageRecord{RecordMeta: core.NewRecordMeta("message"), RunID: "r1", Turn: 2, Role: core.RoleAssistant,
+			Content: []core.ContentBlock{{Kind: core.ContentThinking, Text: "pondering the answer"}}},
+		&core.MessageRecord{RecordMeta: core.NewRecordMeta("message"), RunID: "r1", Turn: 3, Role: core.RoleAssistant,
+			Content: []core.ContentBlock{
+				{Kind: core.ContentText, Text: "first part "},
+				{Kind: core.ContentThinking, Text: "the reasoning here "},
+				{Kind: core.ContentText, Text: "last part"},
+			}},
+		&core.RunSettledRecord{RecordMeta: core.NewRecordMeta("run_settled"), RunID: "r1", Turns: 3},
+	}
+	h := core.NewHistory(records)
+
+	turns, err := h.Turns(context.Background())
+	if err != nil {
+		t.Fatalf("reading the turns: %v", err)
+	}
+	if !slices.Equal(turns, []int{1, 2, 3}) {
+		t.Fatalf("the history holds the turns %v, want 1, 2, 3", turns)
+	}
+
+	text, err := h.Turn(context.Background(), 2)
+	if err != nil {
+		t.Fatalf("reading turn 2: %v", err)
+	}
+	if !strings.Contains(text, "pondering the answer") {
+		t.Errorf("turn 2 is %q, want it to carry the reasoning", text)
+	}
+
+	text, err = h.Turn(context.Background(), 3)
+	if err != nil {
+		t.Fatalf("reading turn 3: %v", err)
+	}
+	if !strings.Contains(text, "first part the reasoning here last part") {
+		t.Errorf("turn 3 is %q, want the blocks in their original order", text)
+	}
+
+	for _, want := range []struct {
+		pattern string
+		turn    int
+	}{{"pondering", 2}, {"reasoning", 3}} {
+		matches, err := h.Search(context.Background(), want.pattern)
+		if err != nil {
+			t.Fatalf("searching %q: %v", want.pattern, err)
+		}
+		if len(matches) != 1 || matches[0].Turn != want.turn {
+			t.Errorf("searching %q matched %+v, want the turn %d line", want.pattern, matches, want.turn)
+		}
+	}
+}

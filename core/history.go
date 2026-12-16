@@ -155,7 +155,7 @@ func ProjectHistoryBudgetSized(records []Record, beforeSeq int64, limit, budget 
 	if limit > MaxHistoryLimit {
 		limit = MaxHistoryLimit
 	}
-	items := historyItems(records)
+	items := historyItems(records, false)
 	older := make([]HistoryItem, 0, len(items))
 	for _, item := range items {
 		if beforeSeq > 0 && item.Seq >= beforeSeq {
@@ -188,10 +188,13 @@ func sizeOfItem(item HistoryItem) int {
 
 // historyItems computes the projection's entries from the records.
 //
+// Retained history sets foldThinking to preserve the original block
+// order for search. The display projection keeps Thinking separate.
+//
 // A tool result is one entry, not two: the record that holds the result
 // and the message that carries it say the same thing, and the result
 // says it with the handle.
-func historyItems(records []Record) []HistoryItem {
+func historyItems(records []Record, foldThinking bool) []HistoryItem {
 	items := make([]HistoryItem, 0, len(records))
 	for _, rec := range records {
 		meta := rec.Meta()
@@ -206,7 +209,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.RunID = r.RunID
 			item.Turn = r.Turn
 			item.Role = r.Role
-			item.Text, item.Thinking = messageText(r.Content)
+			item.Text, item.Thinking = messageText(r.Content, foldThinking)
 			item.Attachments = r.Attachments
 		case *ToolCallRecord:
 			item.Type = HistoryToolCall
@@ -268,16 +271,18 @@ func historyItems(records []Record) []HistoryItem {
 	return items
 }
 
-// messageText keeps visible text and thinking separate, in block order.
-// Tool calls have their own entries.
-func messageText(content []ContentBlock) (text, thinking string) {
+func messageText(content []ContentBlock, foldThinking bool) (text, thinking string) {
 	var reply, thoughts strings.Builder
 	for _, c := range content {
 		switch c.Kind {
 		case ContentText:
 			reply.WriteString(c.Text)
 		case ContentThinking:
-			thoughts.WriteString(c.Text)
+			if foldThinking {
+				reply.WriteString(c.Text)
+			} else {
+				thoughts.WriteString(c.Text)
+			}
 		}
 	}
 	return reply.String(), thoughts.String()
@@ -348,7 +353,7 @@ func NewHistory(records []Record) History {
 	sessionTurn := scanRunsOf(records).sessionTurns()
 	// The items are the projection's, with the turns renamed to the
 	// session's numbering.
-	items := historyItems(records)
+	items := historyItems(records, true)
 	for i, item := range items {
 		if turn, ok := sessionTurn[fmt.Sprintf("%s/%d", item.RunID, item.Turn)]; ok {
 			items[i].Turn = turn
