@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/tool/edit"
+	readtool "github.com/sdougbrown/poo/tool/read"
 )
 
 // call runs an edit through the tool and returns the result.
@@ -994,5 +996,83 @@ func TestASubstringDuplicateWhitespaceCandidateIsWithheld(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "re-read") {
 		t.Errorf("the error lost the fallback guidance: %q", res.Text)
+	}
+}
+
+// TestAPolicyReadDenialWithholdsTheEditCandidate covers the policy
+// gate: a permission policy that denies read while allowing edit does
+// not let a whitespace-miss failure show the file's exact contents.
+func TestAPolicyReadDenialWithholdsTheEditCandidate(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, ".env", "API_KEY=secret\n\tline\n")
+	policy, err := perm.New(perm.Options{
+		Rules: []perm.Rule{
+			{Tool: "read", Action: perm.ActionDeny},
+			{Tool: "edit", Action: perm.ActionAllow},
+		},
+		Unmatched: perm.ActionAllow,
+	})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"path": ".env",
+		"old":  "API_KEY=secret\n  line",
+		"new":  "API_KEY=rotated",
+	})
+	env := core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
+		Policy:     policy,
+	}
+	prepared, err := edit.New().Prepare(raw, env.PrepareEnv)
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	res, err := edit.New().Call(context.Background(), prepared, env)
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "copy this exact old text") {
+		t.Errorf("the failure showed the read-denied source: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "withheld because read cannot reach this file") {
+		t.Errorf("the failure does not explain the withheld candidate: %q", res.Text)
+	}
+
+	// A policy that allows read shows the candidate.
+	allow, err := perm.New(perm.Options{Unmatched: perm.ActionAllow})
+	if err != nil {
+		t.Fatalf("building the allowing policy: %v", err)
+	}
+	env.Policy = allow
+	res, err = edit.New().Call(context.Background(), prepared, env)
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	want, _ := json.Marshal("API_KEY=secret\n\tline")
+	if !strings.Contains(res.Text, string(want)) {
+		t.Errorf("the allowed failure is %q, want the candidate %s", res.Text, want)
+	}
+}
+
+// TestTheCandidateBoundMatchesTheReadLineLimit covers the shared cap:
+// the edit excerpt bound is read.MaxLineChars, so a candidate never
+// offers a line read would truncate.
+func TestTheCandidateBoundMatchesTheReadLineLimit(t *testing.T) {
+	line := strings.Repeat("a", readtool.MaxLineChars-1)
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "\t"+line+"\n")
+	old := "  " + line
+	// The requested whitespace differs, and the exact candidate is
+	// exactly read.MaxLineChars characters, so it is offered.
+	res := call(t, edit.New(), map[string]any{"path": "a.txt", "old": old, "new": "x"}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if strings.Contains(res.Text, "longer than") {
+		t.Errorf("a candidate of exactly read.MaxLineChars was refused: %q", res.Text)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/safety/protect"
+	readtool "github.com/sdougbrown/poo/tool/read"
 )
 
 // Tool is the edit tool.
@@ -102,9 +103,9 @@ type prepared struct {
 const batchMaxGrowth = 8
 
 // maxCandidateChars bounds the source excerpt a not-found failure may
-// show. It matches the read tool's per-line limit: long enough to copy a
-// normal block, short enough that one failed edit cannot flood context.
-const maxCandidateChars = 2000
+// show. It is the read tool's per-line limit, so a line read shows in
+// full is a line the candidate can offer.
+const maxCandidateChars = readtool.MaxLineChars
 
 // AskSummary returns the call's permission-ask text.
 //
@@ -346,7 +347,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if len(p.subs) > 1 {
-		return p.callBatch(ctx, content, mode, exists, canExposeSource(env, p.abs))
+		return p.callBatch(ctx, content, mode, exists, canExposeSource(env, p.path, p.abs))
 	}
 
 	s := p.subs[0]
@@ -369,7 +370,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		}, nil
 	}
 
-	replaced, count, refusal := applyMatch(p.path, content, s, canExposeSource(env, p.abs), "")
+	replaced, count, refusal := applyMatch(p.path, content, s, canExposeSource(env, p.path, p.abs), "")
 	if refusal != "" {
 		return core.ToolResult{Text: refusal, IsError: true}, nil
 	}
@@ -638,9 +639,18 @@ func lineRange(start, end int) string {
 // remaining gate is the read restriction: an edit may reach outside the
 // working directory while read cannot, and the excerpt must not widen
 // what read would show.
-func canExposeSource(env core.ToolEnv, abs string) bool {
+type readPolicy interface {
+	ReadAllowed(path, workingDir string) bool
+}
+
+func canExposeSource(env core.ToolEnv, path, abs string) bool {
 	if env.RestrictRead && !fileio.Reachable(env.PrepareEnv, abs) {
 		return false
+	}
+	if policy, ok := env.Policy.(readPolicy); ok {
+		if !policy.ReadAllowed(path, env.WorkingDir) {
+			return false
+		}
 	}
 	return true
 }

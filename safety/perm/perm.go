@@ -344,6 +344,29 @@ func checkDoomLoop(loop DoomLoop) (DoomLoop, error) {
 	return loop, nil
 }
 
+// ReadAllowed reports whether the policy would allow a read of path in
+// workingDir without consulting the asker chain. A tool uses it to avoid
+// exposing source text that a read call would not show. An ask is not an
+// allow: the caller withholds until the read itself is allowed.
+func (p *Policy) ReadAllowed(path, workingDir string) bool {
+	if path == "" {
+		return false
+	}
+	args, err := json.Marshal(struct {
+		Path string `json:"path"`
+	}{path})
+	if err != nil {
+		return false
+	}
+	info := core.ToolCallInfo{
+		Spec:       core.ToolSpec{Name: "read", Class: core.ClassReadOnly, PrimaryArg: "path"},
+		Arguments:  args,
+		WorkingDir: workingDir,
+	}
+	action, _, _ := p.decide(info)
+	return action == ActionAllow
+}
+
 // BeforeTool decides what a call may do.
 //
 // The doom loop is asked about first: a call the model keeps making is
