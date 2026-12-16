@@ -175,7 +175,8 @@ func TestCopySkipsAnEmptyAssistantHistoryItem(t *testing.T) {
 	t.Setenv("TMUX", "")
 	term := openTerminal(t)
 	m := &machine{r: newRenderer(term.slave)}
-	m.replayItem(protocol.HistoryItem{Type: "message", Role: "assistant", Text: "**Last** reply"})
+	m.replayItem(protocol.HistoryItem{Type: "message", Role: "assistant", Thinking: "planning", Text: "**Last** reply"})
+	m.replayItem(protocol.HistoryItem{Type: "message", Role: "assistant", Thinking: "still thinking"})
 	m.replayItem(protocol.HistoryItem{Type: "message", Role: "assistant"})
 	m.r.copyLastReply()
 	waitFor(t, term, ansi.SetSystemClipboard("**Last** reply"))

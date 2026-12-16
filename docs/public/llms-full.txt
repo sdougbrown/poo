@@ -364,6 +364,7 @@ When a session is reopened:
 
 - It keeps its working directory and profile. If you switched models with `/model`, it resumes with your last selection.
 - The REPL renders up to the **newest 500 history items** as scrollback before the first prompt. None of the replayed scrollback is re-sent to the model.
+- When the server [separates reasoning from replies](/extending/wire-protocol#assistant-message-history), the REPL shows recorded reasoning under `· thinking ·` before the reply. If there’s no reply, the reasoning appears on its own. `/copy` copies only the last reply. Older servers can combine both in one message.
 - If the previous process crashed, any recovery actions (such as a truncated tail or interrupted runs) are shown as a warning.
 - `--continue` skips sessions currently locked by another process.
 
