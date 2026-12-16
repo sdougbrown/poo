@@ -29,8 +29,9 @@ type Observation struct {
 	// Cap is the cap on the observation, in characters. Zero means
 	// ObservationCapMax.
 	Cap int
-	// Truncated reports that the capture dropped the end of the output,
-	// so Output is not all the command wrote.
+	// Truncated reports that the capture dropped the middle of the output,
+	// so Output is not all the command wrote; the end may ride in
+	// OutputTail.
 	Truncated bool
 	// OutputTail is a rolling suffix from the command's actual end,
 	// present only when Truncated is true and the capture kept one. It

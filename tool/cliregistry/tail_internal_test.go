@@ -38,21 +38,24 @@ func TestDecodedTruncationHintNamesTheOverflowedStreams(t *testing.T) {
 // non-empty tail follows its elision marker within the budget and no
 // marker appears for an empty tail or when the budget is already spent.
 func TestAppendDecodedTailsShowsEachKeptSuffix(t *testing.T) {
-	got := appendDecodedTails("body", streamTails{stdout: "OUT-END", stderr: "ERR-END"}, 1000)
+	got, appended := appendDecodedTails("body", streamTails{stdout: "OUT-END", stderr: "ERR-END"}, 1000)
+	if !appended {
+		t.Error("appendDecodedTails reported no append for roomy tails")
+	}
 	for _, want := range []string{"body", "… output elided …", "OUT-END", "… stderr elided …", "ERR-END"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("text %q lacks %q", got, want)
 		}
 	}
-	onlyErr := appendDecodedTails("body", streamTails{stderr: "ERR-END"}, 1000)
+	onlyErr, _ := appendDecodedTails("body", streamTails{stderr: "ERR-END"}, 1000)
 	if strings.Contains(onlyErr, "output elided") {
 		t.Errorf("text %q has an output elision marker with no stdout tail", onlyErr)
 	}
-	if got := appendDecodedTails("body", streamTails{}, 1000); got != "body" {
-		t.Errorf("text with no tails is %q, want body", got)
+	if got, appended := appendDecodedTails("body", streamTails{}, 1000); got != "body" || appended {
+		t.Errorf("text with no tails is %q appended=%v, want body and false", got, appended)
 	}
-	if got := appendDecodedTails("body", streamTails{stderr: "ERR-END"}, 2); got != "body" {
-		t.Errorf("text with no budget is %q, want body unchanged", got)
+	if got, appended := appendDecodedTails("body", streamTails{stderr: "ERR-END"}, 2); got != "body" || appended {
+		t.Errorf("text with no budget is %q appended=%v, want body unchanged and false", got, appended)
 	}
 }
 
@@ -65,12 +68,52 @@ func TestAppendDecodedTailsStaysWithinBudget(t *testing.T) {
 			stdout: strings.Repeat("€", 500),
 			stderr: strings.Repeat("a", 500),
 		}
-		got := appendDecodedTails("", tails, budget)
+		got, _ := appendDecodedTails("", tails, budget)
 		if n := utf8.RuneCountInString(got); n > budget {
 			t.Errorf("budget %d: appended %d characters", budget, n)
 		}
 		if !utf8.ValidString(got) {
 			t.Errorf("budget %d: appended text split a rune: %q", budget, got)
 		}
+	}
+}
+
+// TestDecodedTextMarksACutStderrWithoutOverflow covers the non-truncated
+// decoded path: when stderr is longer than the room the cap leaves, the
+// cut portion is marked as elided rather than silently dropped.
+func TestDecodedTextMarksACutStderrWithoutOverflow(t *testing.T) {
+	stderr := []byte(strings.Repeat("e", 500))
+	got := decodedText(`{"ok":true}`, stderr, false, streamTails{}, 120)
+	if n := utf8.RuneCountInString(got); n > 120 {
+		t.Errorf("text holds %d characters, over the cap", n)
+	}
+	if !strings.Contains(got, "… stderr elided …") {
+		t.Errorf("cut stderr has no elision marker: %q", got)
+	}
+	// When stderr fits, no marker appears.
+	fit := decodedText(`{"ok":true}`, []byte("diag\n"), false, streamTails{}, 120)
+	if strings.Contains(fit, "stderr elided") {
+		t.Errorf("stderr that fits has an elision marker: %q", fit)
+	}
+}
+
+// TestDecodedTextWithoutTailRoomHasNoMarkerClaim covers the no-append
+// case: when the cap leaves too little room for the tail and its marker,
+// the note does not claim a marker follows.
+func TestDecodedTextWithoutTailRoomHasNoMarkerClaim(t *testing.T) {
+	raw := `{"ok":true}`
+	tails := streamTails{stderr: "ERR-END"}
+	// Room for the JSON and the reserved note, but not for the tail
+	// marker plus a tail character.
+	cap := utf8.RuneCountInString(raw) + utf8.RuneCountInString("\ntruncated: "+decodedTruncationHint(tails, 1)) + 10
+	got := decodedText(raw, nil, true, tails, cap)
+	if strings.Contains(got, "follow the elision marker") || strings.Contains(got, "follows the elision marker") {
+		t.Errorf("note claims a marker that was not appended: %q", got)
+	}
+	if !strings.Contains(got, "capture limit") {
+		t.Errorf("note loses the truncation signal: %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n > cap {
+		t.Errorf("text holds %d characters, over the %d cap", n, cap)
 	}
 }

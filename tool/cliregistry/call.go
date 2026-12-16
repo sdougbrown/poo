@@ -517,21 +517,41 @@ func decodedText(raw string, stderr []byte, truncated bool, tails streamTails, c
 			tailBudget = max
 		}
 	}
-	if len(stderr) > 0 && remaining-tailBudget > 1 {
-		add := "\n" + caps.RunePrefix(string(stderr), remaining-tailBudget-1)
-		text += add
-		remaining -= caps.RuneCount(add)
+	if len(stderr) > 0 {
+		stderrText := string(stderr)
+		room := remaining - tailBudget - 1 // the leading newline
+		stderrRunes := caps.RuneCount(stderrText)
+		switch {
+		case room <= 0:
+		case stderrRunes <= room:
+			add := "\n" + stderrText
+			text += add
+			remaining -= caps.RuneCount(add)
+		default:
+			const marker = "\n… stderr elided …"
+			if markerRunes := caps.RuneCount(marker); room >= markerRunes {
+				add := "\n" + caps.RunePrefix(stderrText, room-markerRunes) + marker
+				text += add
+				remaining -= caps.RuneCount(add)
+			}
+		}
 	}
 	if !truncated {
 		return text
 	}
 	before := caps.RuneCount(text)
+	appended := false
 	if tailBudget > 0 {
-		text = appendDecodedTails(text, tails, tailBudget)
+		text, appended = appendDecodedTails(text, tails, tailBudget)
 		remaining -= caps.RuneCount(text) - before
 	}
 	if remaining <= 0 {
 		note = cutNote
+	}
+	if !appended {
+		// No elision marker or tail was appended, so the tail hint's
+		// marker claim would be false.
+		note = "\ntruncated: " + bash.TruncationHint
 	}
 	return text + note
 }
@@ -541,13 +561,15 @@ func decodedText(raw string, stderr []byte, truncated bool, tails streamTails, c
 // JSON result whose other stream overflowed still shows the command's
 // actual end without growing past the observation cap. It returns the
 // text extended and reports how many characters of each suffix fit.
-func appendDecodedTails(text string, tails streamTails, remaining int) string {
+func appendDecodedTails(text string, tails streamTails, remaining int) (string, bool) {
+	appended := false
 	if tails.stdout != "" {
 		const marker = "\n… output elided …\n"
 		if budget := remaining - caps.RuneCount(marker); budget > 0 {
 			keep := caps.RuneSuffix(tails.stdout, budget)
 			text += marker + keep
 			remaining -= caps.RuneCount(marker) + caps.RuneCount(keep)
+			appended = true
 		}
 	}
 	if tails.stderr != "" {
@@ -556,9 +578,10 @@ func appendDecodedTails(text string, tails streamTails, remaining int) string {
 			keep := caps.RuneSuffix(tails.stderr, budget)
 			text += marker + keep
 			remaining -= caps.RuneCount(marker) + caps.RuneCount(keep)
+			appended = true
 		}
 	}
-	return text
+	return text, appended
 }
 
 // decodedTruncationHint names which captured stream overflowed when a
