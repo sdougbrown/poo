@@ -524,3 +524,33 @@ func TestACaptureWithTailNeverJoinsDiscontinuousOutput(t *testing.T) {
 		t.Errorf("head and tail mixed disjoint bytes: %q / %q", head, tail)
 	}
 }
+
+// TestAStderrRollingTailCoversTheSeparatelyCapturedStream covers the
+// stderr branch: a long stderr with a rolling suffix reports its own
+// head and tail, the stderr hint, and the elided middle from the stderr
+// character count.
+func TestAStderrRollingTailCoversTheSeparatelyCapturedStream(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		Stderr:           "err-prefix-0123456789",
+		StderrTail:       "final-stderr-line\n",
+		StderrTotalChars: 500,
+		Truncated:        true,
+		Cap:              20,
+	})
+	obs := observation(t, structured)
+	if got := text(obs, bash.EnvelopeStderrHead); got != "err-prefix" {
+		t.Errorf("stderr_head is %q, want the captured stderr prefix half", got)
+	}
+	if got := text(obs, bash.EnvelopeStderrTail); got != "derr-line\n" {
+		t.Errorf("stderr_tail is %q, want the stderr rolling suffix", got)
+	}
+	if got := text(obs, bash.EnvelopeHint); got != bash.StderrRollingTailHint(10) {
+		t.Errorf("hint is %q, want StderrRollingTailHint(10)", got)
+	}
+	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 480 {
+		t.Errorf("elided_chars is %v, want 480 from StderrTotalChars", got)
+	}
+	if _, ok := obs[bash.EnvelopeStderr]; ok {
+		t.Errorf("the observation kept stderr whole beside a rolling tail: %v", obs)
+	}
+}

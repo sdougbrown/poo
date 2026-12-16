@@ -808,3 +808,54 @@ func TestACutCLICaptureKeepsTheActualTail(t *testing.T) {
 		t.Errorf("the observation has a continuous output field: %v", obs)
 	}
 }
+
+// TestATimedOutCLICaptureKeepsTheActualTail covers the stopped path: a
+// CLI command killed by its timeout keeps its captured prefix and the
+// disjoint rolling suffix from its actual end.
+func TestATimedOutCLICaptureKeepsTheActualTail(t *testing.T) {
+	tool := execTool(t, []string{"/bin/sh", "-c",
+		"head -c 1400000 /dev/zero | tr '\\0' a; printf '\\nCLI-TIMEOUT-TAIL-55d0\\n'; exec sleep 30"},
+		map[string]any{"timeout": "500ms"})
+	res, err := runCall(t, tool, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
+	})
+	if err != nil {
+		t.Fatalf("running the tool: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("a timed-out tool is not an error: %q", res.Text)
+	}
+	obs := observation(t, res)
+	tail, _ := obs[bash.EnvelopeOutputTail].(string)
+	if !strings.Contains(tail, "CLI-TIMEOUT-TAIL-55d0") {
+		t.Errorf("output_tail is %q, want the command's final diagnostic", tail)
+	}
+	if _, ok := obs[bash.EnvelopeOutput]; ok {
+		t.Errorf("the observation has a continuous output field: %v", obs)
+	}
+}
+
+// TestAFailedCLICaptureKeepsTheActualTail covers the failed-exit path:
+// a CLI command exiting outside its success codes still reports the
+// captured prefix and the disjoint rolling suffix.
+func TestAFailedCLICaptureKeepsTheActualTail(t *testing.T) {
+	tool := execTool(t, []string{"/bin/sh", "-c",
+		"head -c 1400000 /dev/zero | tr '\\0' a; printf '\\nCLI-FAIL-TAIL-3c11\\n'; exit 3"}, nil)
+	res, err := runCall(t, tool, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
+	})
+	if err != nil {
+		t.Fatalf("running the tool: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("an exit of 3 is not an error: %q", res.Text)
+	}
+	obs := observation(t, res)
+	tail, _ := obs[bash.EnvelopeOutputTail].(string)
+	if !strings.Contains(tail, "CLI-FAIL-TAIL-3c11") {
+		t.Errorf("output_tail is %q, want the command's final diagnostic", tail)
+	}
+	if _, ok := obs[bash.EnvelopeOutput]; ok {
+		t.Errorf("the observation has a continuous output field: %v", obs)
+	}
+}
