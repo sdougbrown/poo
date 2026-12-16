@@ -88,6 +88,33 @@ func ScrubEnv(base []string, scrub Scrub) []string {
 	return out
 }
 
+// editorDefaults are the variables a tool child gets unless the scrub
+// rule names them or a passthrough list claims the name: editors that
+// do nothing, so a command never waits on a terminal the child lacks.
+var editorDefaults = map[string]string{
+	"GIT_EDITOR": ":",
+	"EDITOR":     ":",
+	"VISUAL":     ":",
+}
+
+// ChildEnvironment builds a tool child's environment: the editor
+// defaults underneath the operator's set and passthrough rules.
+func ChildEnvironment(base []string, scrub Scrub) []string {
+	set := make(map[string]string, len(editorDefaults)+len(scrub.Set))
+	for name, value := range editorDefaults {
+		set[name] = value
+	}
+	for name, value := range scrub.Set {
+		set[name] = value
+	}
+	for _, name := range scrub.Passthrough {
+		delete(set, name)
+	}
+	rule := scrub
+	rule.Set = set
+	return ScrubEnv(base, rule)
+}
+
 // Lookup returns a lookup over an environment's NAME=value entries.
 //
 // A feed's or a tool's environment references are resolved through it,

@@ -1127,7 +1127,7 @@ func (r *Runtime) hasOptionalFeeds() bool {
 			return true
 		}
 	}
-	return false
+	return r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled
 }
 
 // resolveSkills loads the skills the settings name.
@@ -2878,6 +2878,10 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				optionalFeed = true
 			}
 		}
+		if r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled {
+			optionalFeed = true
+			feeds = true
+		}
 		// A selected server's resource feed is a feed the session runs, so
 		// it earns the job tools the way a manifest's feed does; it is
 		// never optional, so it earns no subscribe tool. A feed whose name
@@ -3746,6 +3750,47 @@ func onIdleOf(value string) (poo.OnIdle, error) {
 	return "", fmt.Errorf("the on_idle %q is neither %q nor %q", value, feed.OnIdleWake, feed.OnIdleHold)
 }
 
+// adHocFeedOptions maps the operator's ad-hoc feed policy and the
+// session's Bash runner into the core's options.
+func (r *Runtime) adHocFeedOptions() poo.AdHocFeedOptions {
+	opts := poo.AdHocFeedOptions{}
+	settings := r.Settings.Feeds.AdHoc
+	if settings.Enabled != nil {
+		opts.Enabled = *settings.Enabled
+	}
+	if settings.MaxDeliveries != nil {
+		opts.MaxDeliveries = *settings.MaxDeliveries
+	}
+	if settings.MaxWakes != nil {
+		opts.MaxWakes = *settings.MaxWakes
+	}
+	if settings.LifetimeS != nil {
+		opts.Lifetime = time.Duration(*settings.LifetimeS) * time.Second
+	}
+	if !opts.Enabled || r.executor == nil {
+		return opts
+	}
+	// The command runs through the same executor, sandbox and scrubbed
+	// environment as a Bash tool call.
+	scrub := r.toolOptions.Scrub
+	baseEnv := r.Env
+	executor := r.executor
+	opts.Runner = func(command string, args []string) poo.FeedRunner {
+		argv := append([]string{"/bin/bash", "-c", command, "poo"}, args...)
+		env := exec.ChildEnvironment(baseEnv, scrub)
+		run := feed.RunnerWithEnv(argv, env, executor)
+		return func(ctx context.Context, io poo.FeedIO) error {
+			return run(ctx, io.Dir, nil, func(from, text string, image *feed.Image, data json.RawMessage) error {
+				if image == nil {
+					return io.Emit(from, text, nil, data)
+				}
+				return io.Emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, data)
+			}, io.Log)
+		}
+	}
+	return opts
+}
+
 // resolvePolicy builds the permission policy and its asker chain.
 //
 // Rules come from the profile chain or the top-level settings. The
@@ -4180,6 +4225,7 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 		AutoBackground:     autoBackground,
 		MaxUnattendedWakes: settings.Jobs.MaxUnattendedWakes,
 	}
+	r.Options.AdHoc = r.adHocFeedOptions()
 	if settings.Jobs.OnIdle != nil {
 		r.Options.Jobs.OnIdle = poo.OnIdle(*settings.Jobs.OnIdle)
 	}

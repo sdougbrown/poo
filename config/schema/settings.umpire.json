@@ -296,6 +296,18 @@
     "feeds.filter.max_bytes": {
       "isEmpty": "number"
     },
+    "feeds.ad_hoc.enabled": {
+      "isEmpty": "boolean"
+    },
+    "feeds.ad_hoc.max_deliveries": {
+      "isEmpty": "number"
+    },
+    "feeds.ad_hoc.max_wakes": {
+      "isEmpty": "number"
+    },
+    "feeds.ad_hoc.lifetime_s": {
+      "isEmpty": "number"
+    },
     "mcp.paths": {
       "isEmpty": "array"
     },
@@ -693,6 +705,27 @@
       "op": "min",
       "value": 0,
       "reason": "jobs.max_unattended_wakes must not be negative"
+    },
+    {
+      "type": "check",
+      "field": "feeds.ad_hoc.max_deliveries",
+      "op": "min",
+      "value": 1,
+      "reason": "feeds.ad_hoc.max_deliveries must be at least 1"
+    },
+    {
+      "type": "check",
+      "field": "feeds.ad_hoc.max_wakes",
+      "op": "min",
+      "value": 1,
+      "reason": "feeds.ad_hoc.max_wakes must be at least 1"
+    },
+    {
+      "type": "check",
+      "field": "feeds.ad_hoc.lifetime_s",
+      "op": "min",
+      "value": 1,
+      "reason": "feeds.ad_hoc.lifetime_s must be at least 1 second"
     },
     {
       "type": "check",

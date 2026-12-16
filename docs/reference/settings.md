@@ -525,6 +525,10 @@ cli_registry:
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
+| `feeds.ad_hoc.enabled` | `bool` | `false` | Allow the model to subscribe to an agent-supplied Bash command. |
+| `feeds.ad_hoc.max_deliveries` | `int` (`>= 1`) | `256` | Session-wide delivery budget across ad-hoc feed sources. |
+| `feeds.ad_hoc.max_wakes` | `int` (`>= 1`) | `8` | Session-wide unattended wake budget across ad-hoc feed sources. |
+| `feeds.ad_hoc.lifetime_s` | `int` (`>= 1`) | `1800` | Per-instance lifetime ceiling, clamped to 1800 seconds. |
 
 ### `mcp`
 

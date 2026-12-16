@@ -353,6 +353,9 @@ type FeedEndedRecord struct {
 	RestartInMS int `json:"restart_in_ms,omitempty"`
 	// EndedAt is the RFC 3339 end time in UTC.
 	EndedAt string `json:"ended_at"`
+	// Reason distinguishes an ad-hoc feed's failure modes: expired,
+	// cancelled, command_failed, malformed_output, cutoff or wake_limit.
+	Reason string `json:"reason,omitempty"`
 }
 
 // FeedOutcome says how one attempt of a feed ended.
@@ -376,6 +379,10 @@ const (
 	// FeedInterrupted means the process stopped during the attempt. Only
 	// a recovery writes it.
 	FeedInterrupted FeedOutcome = "interrupted"
+	// FeedExpired means an ad-hoc feed reached its lifetime ceiling.
+	FeedExpired FeedOutcome = "expired"
+	// FeedCutoff means an ad-hoc feed reached its delivery budget.
+	FeedCutoff FeedOutcome = "cutoff"
 )
 
 // The statuses a feed is listed with.
@@ -629,6 +636,9 @@ type feedState struct {
 	// valueRev counts the state values this instance has published to live
 	// state, from 1.
 	valueRev int64
+	// adHoc is set for an agent-supplied feed command, and nil for a
+	// configured feed.
+	adHoc *adHocFeed
 }
 
 // listed reports that the feed is a job a list should carry.
@@ -787,6 +797,10 @@ func (s *Session) runFeed(f *feedState) {
 			delay = 0
 		}
 		restart := s.endFeedAttempt(f, outcome, err, delay)
+		s.flushAdHocCutoffNotice(f)
+		if f.adHoc != nil && outcome == FeedExpired && !errors.Is(context.Cause(f.ctx), errAdHocWakeLimit) {
+			s.notifyAdHoc(f, "The ad-hoc feed reached its lifetime ceiling and stopped.")
+		}
 		if outcome == FeedSuspended {
 			// A suspended feed runs no attempt and no restart: the report
 			// of the fault is the last thing its supervisor does.
@@ -939,6 +953,11 @@ func (s *Session) emitFeedInput(f *feedState, attempt int, from, text string, im
 	if f.spec.isStateView() {
 		return s.emitFeedValue(f, attempt, data)
 	}
+	if f.adHoc != nil {
+		if err := s.admitAdHocDelivery(f, attempt); err != nil {
+			return err
+		}
+	}
 	attachments, err := s.feedImageAttachments(f.name, image)
 	if err != nil {
 		return err
@@ -1068,6 +1087,12 @@ func (s *Session) feedOutcome(f *feedState, err error) FeedOutcome {
 	switch {
 	case closed:
 		return FeedSessionClosed
+	case errors.Is(context.Cause(f.ctx), errAdHocExpired):
+		return FeedExpired
+	case errors.Is(context.Cause(f.ctx), errAdHocCutoff):
+		return FeedCutoff
+	case errors.Is(context.Cause(f.ctx), errAdHocWakeLimit):
+		return FeedExpired
 	case f.ctx.Err() != nil:
 		return FeedCancelled
 	case err != nil:
@@ -1143,6 +1168,9 @@ func (s *Session) endFeedAttempt(f *feedState, outcome FeedOutcome, err error, d
 	}
 	if err != nil {
 		rec.Error = err.Error()
+	}
+	if f.adHoc != nil {
+		rec.Reason = adHocEndReason(f, outcome, err)
 	}
 	if restart {
 		// The wait is recorded in whole milliseconds, rounded up, so a
@@ -1662,6 +1690,15 @@ type feedSubscription struct {
 	hasMinNoProbability bool
 	// end is when the instance stops by itself.
 	end feedEnd
+	// adHoc reports an agent-supplied command subscription.
+	adHoc bool
+	// adHocSource is the resolved Bash source for an ad-hoc subscription.
+	adHocSource string
+	// adHocArgs and adHocInput are the resolved inputs for it.
+	adHocArgs  []string
+	adHocInput *string
+	// adHocRef names the saved script, when the source came from one.
+	adHocRef *ScriptRef
 }
 
 // subscribeFeed starts one instance of an optional feed, or reaches the
@@ -1698,13 +1735,25 @@ type feedSubscription struct {
 // The call reports the instance's origin and whether this call started
 // it.
 func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
-	spec, ok := s.optionalFeeds[sub.feed]
-	if !ok {
-		return "", false, InvalidArgsf("%s: the feed %q is not one this session starts on demand", SubscribeFeedToolName, sub.feed)
+	var spec FeedSpec
+	if sub.adHoc {
+		spec = s.adHocSpec(sub)
+	} else {
+		found, ok := s.optionalFeeds[sub.feed]
+		if !ok {
+			return "", false, InvalidArgsf("%s: the feed %q is not one this session starts on demand", SubscribeFeedToolName, sub.feed)
+		}
+		spec = found
 	}
-	values, err := checkFeedScope(spec, sub.scope)
-	if err != nil {
-		return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
+	var values map[string]string
+	if sub.adHoc {
+		values = adHocRefScope(sub.adHocSource, sub.adHocArgs, sub.adHocInput, sub.adHocRef, sub.end)
+	} else {
+		checked, err := checkFeedScope(spec, sub.scope)
+		if err != nil {
+			return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
+		}
+		values = checked
 	}
 	var change *FeedFilterPrompt
 	if sub.prompt != nil {
@@ -1771,6 +1820,14 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with cancel_job first", SubscribeFeedToolName, MaxFeedInstances)
 			}
 			f = s.newFeedState(spec, values, sub.end)
+			if sub.adHoc {
+				f.adHoc = &adHocFeed{
+					source:     sub.adHocSource,
+					args:       slices.Clone(sub.adHocArgs),
+					sourceHash: adHocSourceHash(sub.adHocSource),
+					ref:        sub.adHocRef,
+				}
+			}
 			// The instance is registered but not running: its record below is
 			// what makes it active. A stopped status keeps it out of the job
 			// list and out of the close's teardown while the write is in
@@ -1882,6 +1939,12 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 		close(starting)
 
 		if started {
+			if sub.adHoc {
+				s.mu.Lock()
+				f.adHoc.deadline = time.Now().Add(s.opts.AdHoc.lifetime())
+				s.mu.Unlock()
+				s.startAdHocDeadline(f)
+			}
 			go s.runFeed(f)
 		}
 		if stillbornErr != nil {
@@ -1915,6 +1978,10 @@ func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscr
 	for _, sub := range subs {
 		if ctx.Err() != nil {
 			return
+		}
+		if sub.Feed == AdHocFeedName {
+			// An ad-hoc feed is never restored on resume.
+			continue
 		}
 		spec, ok := s.optionalFeeds[sub.Feed]
 		if !ok {

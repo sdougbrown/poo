@@ -1618,6 +1618,7 @@ func (s *Session) handleIdleJobResults() {
 		s.holdJobResultsLocked(HeldOnIdle)
 		s.mu.Unlock()
 		s.writePendingHeld()
+		s.flushAdHocWakeNotice()
 		return
 	}
 	// The wake limit counts the woken runs that follow one another with
@@ -1692,6 +1693,7 @@ func (s *Session) handleIdleJobResults() {
 	s.releaseReservationLocked()
 	s.mu.Unlock()
 	s.handleIdleJobResults()
+	s.flushAdHocWakeNotice()
 }
 
 // wakesOnIdleLocked reports whether a queued result may start a run.
@@ -1699,13 +1701,19 @@ func (s *Session) handleIdleJobResults() {
 // The caller holds the session's lock, and the queue is not empty. A held
 // result never starts one: it waits for the run something else starts.
 func (s *Session) wakesOnIdleLocked() bool {
-	for _, item := range s.jobQueue {
+	for i := range s.jobQueue {
+		item := &s.jobQueue[i]
 		if item.held {
 			continue
 		}
-		if s.resultOnIdle(item.result) == OnIdleWake {
-			return true
+		if s.resultOnIdle(item.result) != OnIdleWake {
+			continue
 		}
+		if !s.admitAdHocWakeLocked(item.result) {
+			item.held = true
+			continue
+		}
+		return true
 	}
 	return false
 }

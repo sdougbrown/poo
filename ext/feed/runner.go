@@ -140,6 +140,21 @@ func RunnerWithData(spec Spec, ex exec.Executor, env func(string) (string, bool)
 	}
 }
 
+// RunnerWithEnv runs one attempt of a command with a prepared argv and
+// environment, streaming its stdout through the feed record protocol.
+//
+// It is RunnerWithData for a command the session built itself, such as an
+// ad-hoc subscribe command: the argv carries its own shell and arguments,
+// and env is the child environment already scrubbed.
+func RunnerWithEnv(argv []string, env []string, ex exec.Executor) RunWithData {
+	return func(ctx context.Context, dir string, _ func(scope, name string) (string, error), emit func(from, text string, image *Image, data json.RawMessage) error, log *slog.Logger) error {
+		spec := Spec{Name: "ad-hoc", Command: argv}
+		return runAttemptWithEnv(ctx, spec, ex, env, dir, log, func(cancel context.CancelFunc) *lineReader {
+			return &lineReader{emit: emit, cancel: cancel}
+		})
+	}
+}
+
 // StateRunner returns the run that runs one attempt of a state feed's command.
 //
 // Each non-blank line on stdout is one JSON object of the form {"data": <JSON>}.
@@ -167,6 +182,12 @@ func runAttempt(ctx context.Context, spec Spec, ex exec.Executor, env func(strin
 		// host's: an empty one says the manifest declared nothing.
 		resolved = []string{}
 	}
+	return runAttemptWithEnv(ctx, spec, ex, resolved, dir, log, newReader)
+}
+
+// runAttemptWithEnv starts the spec's command with an already resolved
+// environment, streams stdout, logs stderr, and reaps the child.
+func runAttemptWithEnv(ctx context.Context, spec Spec, ex exec.Executor, resolved []string, dir string, log *slog.Logger, newReader func(context.CancelFunc) *lineReader) error {
 	// The runner cancels its own context as well as the session's:
 	// a protocol failure has to stop the command, and the executor
 	// stops it when the context ends.
