@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
@@ -99,6 +100,11 @@ type prepared struct {
 // replace_all items can compound the content, and each item allocates
 // the full result before the next runs.
 const batchMaxGrowth = 8
+
+// maxCandidateChars bounds the source excerpt a not-found failure may
+// show. It matches the read tool's per-line limit: long enough to copy a
+// normal block, short enough that one failed edit cannot flood context.
+const maxCandidateChars = 2000
 
 // AskSummary returns the call's permission-ask text.
 //
@@ -298,11 +304,11 @@ func (p *prepared) Targets() []string { return []string{p.abs} }
 // replaced, or a refusal when it is missing or ambiguous. Both call
 // forms share the step, so the singular edit and the same edit as a
 // batch item follow one match contract.
-func applyMatch(path, content string, s sub) (string, int, string) {
+func applyMatch(path, content string, s sub, expose bool, label string) (string, int, string) {
 	found := strings.Count(content, s.Old)
 	switch {
 	case found == 0:
-		return content, 0, notFoundMessage(path, content, s.Old)
+		return content, 0, notFoundMessage(path, content, s.Old, expose, label)
 	case found > 1 && !s.ReplaceAll:
 		return content, 0, fmt.Sprintf(
 			"edit: the old text appears %d times in %s; set replace_all to replace all of them",
@@ -340,7 +346,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if len(p.subs) > 1 {
-		return p.callBatch(ctx, content, mode, exists)
+		return p.callBatch(ctx, content, mode, exists, canExposeSource(env, p.abs))
 	}
 
 	s := p.subs[0]
@@ -363,7 +369,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		}, nil
 	}
 
-	replaced, count, refusal := applyMatch(p.path, content, s)
+	replaced, count, refusal := applyMatch(p.path, content, s, canExposeSource(env, p.abs), "")
 	if refusal != "" {
 		return core.ToolResult{Text: refusal, IsError: true}, nil
 	}
@@ -389,7 +395,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 // Every replacement runs against the result of the one before it, in
 // memory. The file is written once, after all of them have matched, so
 // a failure partway through the batch leaves the file untouched.
-func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMode, exists bool) (core.ToolResult, error) {
+func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMode, exists bool, expose bool) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
@@ -407,7 +413,8 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 		}
 		// The match decides first, so a growth refusal never masks the
 		// miss or the ambiguity the model needs to fix.
-		replaced, count, refusal := applyMatch(p.path, content, s)
+		label := fmt.Sprintf("candidate for edits[%d] after earlier edits", i)
+		replaced, count, refusal := applyMatch(p.path, content, s, expose, label)
 		if refusal != "" {
 			return core.ToolResult{
 				Text:    fmt.Sprintf("edit: edits[%d] failed; the file is unchanged\n%s", i, refusal),
@@ -459,10 +466,34 @@ func read(path string) (string, os.FileMode, bool, error) {
 }
 
 // notFoundMessage explains why an exact replacement missed.
-func notFoundMessage(path, content, old string) string {
+//
+// When a unique whole-line span of content differs from old only in
+// whitespace, the message shows that exact span as a JSON-quoted
+// candidate, bounded and labelled. It never changes the file. The
+// candidate is withheld when the session's read restriction would keep
+// the model from reading the file, so an edit grant cannot leak source
+// text the read permission denies.
+func notFoundMessage(path, content, old string, expose bool, label string) string {
 	oldNorm := strings.Join(strings.Fields(old), " ")
-	if oldNorm != "" && strings.Contains(strings.Join(strings.Fields(content), " "), oldNorm) {
-		return fmt.Sprintf("edit: the old text was not found in %s (whitespace or indentation differs; re-read the file and copy the exact lines)", path)
+	if oldNorm != "" {
+		if candidate, ok := whitespaceCandidate(content, old); ok {
+			rangeText := lineRange(candidate.start, candidate.end)
+			msg := fmt.Sprintf("edit: the old text was not found in %s (whitespace or indentation differs; %s)", path, rangeText)
+			if !expose {
+				return msg + "; re-read the file and copy the exact lines"
+			}
+			if candidate.oversized {
+				return fmt.Sprintf("%s; the candidate is longer than %d characters, so re-read those lines and copy the exact text", msg, maxCandidateChars)
+			}
+			quoted, _ := json.Marshal(candidate.text)
+			if label != "" {
+				return fmt.Sprintf("%s; %s: copy this exact old text: %s", msg, label, quoted)
+			}
+			return fmt.Sprintf("%s; copy this exact old text: %s", msg, quoted)
+		}
+		if strings.Contains(strings.Join(strings.Fields(content), " "), oldNorm) {
+			return fmt.Sprintf("edit: the old text was not found in %s (whitespace or indentation differs; re-read the file and copy the exact lines)", path)
+		}
 	}
 	lines := 0
 	if content != "" {
@@ -472,4 +503,134 @@ func notFoundMessage(path, content, old string) string {
 		}
 	}
 	return fmt.Sprintf("edit: the old text was not found in %s (%d lines); re-read the relevant lines and match the exact text", path, lines)
+}
+
+// sourceLine is one line of a file, with the line ending it carried.
+type sourceLine struct {
+	text string
+	end  string
+}
+
+// splitSourceLines splits content into lines, keeping each line's ending.
+// A trailing newline creates a final empty segment; it is dropped so the
+// number of lines matches the file's visible lines.
+func splitSourceLines(s string) []sourceLine {
+	if s == "" {
+		return nil
+	}
+	var lines []sourceLine
+	for len(s) > 0 {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			lines = append(lines, sourceLine{text: s})
+			break
+		}
+		line := s[:i]
+		end := "\n"
+		if strings.HasSuffix(line, "\r") {
+			line = line[:len(line)-1]
+			end = "\r\n"
+		}
+		lines = append(lines, sourceLine{text: line, end: end})
+		s = s[i+1:]
+	}
+	return lines
+}
+
+// whitespaceCandidate finds a unique whole-line span of content whose
+// whitespace-normalized lines equal old's, and returns the exact source
+// span to copy. It refuses empty and ambiguous spans.
+type candidateSpan struct {
+	text      string
+	start     int
+	end       int
+	oversized bool
+}
+
+func whitespaceCandidate(content, old string) (candidateSpan, bool) {
+	oldLines := splitSourceLines(old)
+	if len(oldLines) == 0 {
+		return candidateSpan{}, false
+	}
+	oldTrailing := strings.HasSuffix(old, "\n")
+	oldNorm := make([]string, len(oldLines))
+	for i, line := range oldLines {
+		oldNorm[i] = normalizeWhitespace(line.text)
+	}
+	if allEmpty(oldNorm) {
+		return candidateSpan{}, false
+	}
+	contentLines := splitSourceLines(content)
+	matches := make([]int, 0, 1)
+	for start := 0; start+len(oldNorm) <= len(contentLines); start++ {
+		ok := true
+		for j := range oldNorm {
+			if normalizeWhitespace(contentLines[start+j].text) != oldNorm[j] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			matches = append(matches, start)
+			if len(matches) > 1 {
+				return candidateSpan{}, false
+			}
+		}
+	}
+	if len(matches) != 1 {
+		return candidateSpan{}, false
+	}
+	start := matches[0]
+	last := start + len(oldNorm) - 1
+	var b strings.Builder
+	for j := start; j <= last; j++ {
+		b.WriteString(contentLines[j].text)
+		if j < last || oldTrailing {
+			b.WriteString(contentLines[j].end)
+		}
+	}
+	// A trailing newline requested by old must be present in the file:
+	// otherwise the exact span would not match what the model copies.
+	if oldTrailing && contentLines[last].end == "" {
+		return candidateSpan{}, false
+	}
+	text := b.String()
+	return candidateSpan{
+		text:      text,
+		start:     start + 1,
+		end:       last + 1,
+		oversized: utf8.RuneCountInString(text) > maxCandidateChars,
+	}, true
+}
+
+func normalizeWhitespace(line string) string {
+	return strings.Join(strings.Fields(line), " ")
+}
+
+func allEmpty(lines []string) bool {
+	for _, line := range lines {
+		if line != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func lineRange(start, end int) string {
+	if start == end {
+		return fmt.Sprintf("line %d", start)
+	}
+	return fmt.Sprintf("lines %d–%d", start, end)
+}
+
+// canExposeSource reports whether the edit call may include a source
+// excerpt in a failure. Protected paths are refused in Prepare, so the
+// remaining gate is the read restriction: an edit may reach outside the
+// working directory while read cannot, and the excerpt must not widen
+// what read would show.
+func canExposeSource(env core.ToolEnv, abs string) bool {
+	if env.RestrictRead && !fileio.Reachable(env.PrepareEnv, abs) {
+		return false
+	}
+	return true
 }
