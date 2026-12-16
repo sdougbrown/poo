@@ -72,7 +72,8 @@ type HistoryItem struct {
 	// and "model", "tool" or "system" on a model's, a tool's or the
 	// system prompt's item. It is empty on a record that had none.
 	Origin Origin `json:"origin,omitempty"`
-	// Text is the item's visible text, excluding thinking.
+	// Text excludes thinking in the display projection. Retained history
+	// folds thinking into Text in the original block order.
 	Text string `json:"text,omitempty"`
 	// Thinking is the model's reasoning for a message.
 	Thinking string `json:"thinking,omitempty"`
