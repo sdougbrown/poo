@@ -638,9 +638,9 @@ func TestADescriptionIsTheSummaryAndNeverThePermissionAsk(t *testing.T) {
 func TestARunningBashReportsProgress(t *testing.T) {
 	dir := t.TempDir()
 	release := filepath.Join(dir, "release")
-	defer os.WriteFile(release, nil, 0o600)
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
 	tool := &bash.Tool{}
-	command := "printf 'first line\\n'; while [ ! -f " + strconv.Quote(release) + " ]; do sleep 0.01; done"
+	command := "printf 'first line\\n'; i=0; while [ ! -f " + strconv.Quote(release) + " ] && [ $i -lt 600 ]; do i=$((i+1)); sleep 0.01; done"
 	raw, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)

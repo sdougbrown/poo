@@ -733,10 +733,10 @@ func TestACutCaptureSaysSo(t *testing.T) {
 func TestARunningCLIReportsProgress(t *testing.T) {
 	dir := t.TempDir()
 	release := filepath.Join(dir, "release")
-	defer os.WriteFile(release, nil, 0o600)
+	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
 
 	tool := execTool(t, []string{"/bin/sh", "-c", fmt.Sprintf(
-		"printf 'first line\\n'; printf 'diagnostic\\n' >&2; while [ ! -f %q ]; do sleep 0.01; done", release,
+		"printf 'first line\\n'; printf 'diagnostic\\n' >&2; i=0; while [ ! -f %q ] && [ $i -lt 600 ]; do i=$((i+1)); sleep 0.01; done", release,
 	)}, nil)
 	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
 	if err != nil {

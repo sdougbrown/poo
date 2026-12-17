@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -73,6 +74,54 @@ func startDaemon(t *testing.T, args ...string) *daemonHandle {
 	return h
 }
 
+// feedShellPids returns the pids of the processes holding the needle in
+// their command line: the shell the daemon's feed started, once it has
+// started. The wait is event-driven on the shell's start, and the
+// budget only bounds the start that never comes.
+func feedShellPids(t *testing.T, needle string) []string {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		out, err := exec.Command("pgrep", "-f", needle).Output()
+		if err != nil && !isExitNotFound(err) {
+			t.Fatalf("looking for the feed shell: %v", err)
+		}
+		if pids := strings.Fields(string(out)); len(pids) > 0 {
+			return pids
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("the daemon's feed did not start its command in time")
+	return nil
+}
+
+// stopFeedShells proves the feed shell ended: no process holds the
+// needle in its command line. The wait is event-driven on the shell's
+// exit, and the budget only bounds the signal that never comes.
+func stopFeedShells(t *testing.T, needle string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		out, err := exec.Command("pgrep", "-f", needle).Output()
+		if err != nil && !isExitNotFound(err) {
+			t.Fatalf("looking for the feed shell: %v", err)
+		}
+		if len(strings.Fields(string(out))) == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	left, _ := exec.Command("pgrep", "-af", needle).CombinedOutput()
+	t.Errorf("the daemon's feed shell outlived it: %s", left)
+}
+
+// isExitNotFound reports whether a pgrep error is its "no process
+// matched" exit, the answer a clean teardown gives.
+func isExitNotFound(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
+}
+
 // waitLine waits for a line on the daemon's stderr.
 func (h *daemonHandle) waitLine(needle string) string {
 	h.t.Helper()
@@ -140,11 +189,17 @@ func daemonSettings(t *testing.T, dir, endpointURL, manifestDir string) string {
 }
 
 // feedManifest writes a feed manifest whose command waits for a trigger
-// file and then emits a line.
+// file and then emits a line. The wait is bounded. The test's cleanup
+// writes the trigger when the test ends. The poll's own deadline ends
+// the shell when no teardown runs at all. A budget that ran out emits
+// no feed line, so it wakes no run.
 func feedManifest(t *testing.T, dir, trigger string) string {
 	t.Helper()
+	t.Cleanup(func() {
+		_ = os.WriteFile(trigger, []byte("go"), 0o600)
+	})
 	path := filepath.Join(dir, "feed.json")
-	body := `{"version":1,"feeds":{"test-feed":{"description":"A test feed.","command":["sh","-c","while [ ! -f ` + trigger + ` ]; do sleep 0.1; done; echo '{\"text\":\"the feed line\"}'"],"on_idle":"wake"}}}`
+	body := `{"version":1,"feeds":{"test-feed":{"description":"A test feed.","command":["sh","-c","i=0; until [ -f ` + trigger + ` ] || [ $i -ge 100 ]; do i=$((i+1)); sleep 0.1; done; [ -f ` + trigger + ` ] && echo '{\"text\":\"the feed line\"}'"],"on_idle":"wake"}}}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("writing the feed manifest: %v", err)
 	}
@@ -639,4 +694,41 @@ func TestTheDaemonResumesADurableSqliteSession(t *testing.T) {
 	restart.waitLine("poo daemon: session " + sessionID)
 	_ = restart.cmd.Process.Kill()
 	restart.waitExit()
+}
+
+// TestAKilledDaemonsTestShellEndsOnItsOwnBound covers the test-fixture
+// hygiene these daemon tests rely on: the manifest's poll ends even
+// when no teardown runs. A test that dies without its cleanup leaves
+// no shell behind. The pass is the fixture's own bound, not a daemon
+// property. A production feed command the daemon started still runs
+// on after a SIGKILL, and nothing here claims otherwise.
+func TestAKilledDaemonsTestShellEndsOnItsOwnBound(t *testing.T) {
+	endpoint := newFakeEndpoint(t, doneAnswer())
+	dir := t.TempDir()
+	manifestDir := t.TempDir()
+	trigger := filepath.Join(dir, "trigger")
+	feedManifest(t, manifestDir, trigger)
+	settings := daemonSettings(t, dir, endpoint.URL, manifestDir)
+
+	daemon := startDaemon(t,
+		"daemon",
+		"--settings", settings,
+		"--working-dir", dir,
+		"--session-dir", filepath.Join(dir, "sessions"),
+	)
+	daemon.waitLine("poo daemon: started")
+	daemon.waitLine("poo daemon: session ")
+	// The feed's command started: a live process holds the trigger
+	// path in its command line. Without this check, a feed that never
+	// started would pass the end check below.
+	started := feedShellPids(t, trigger)
+	if len(started) == 0 {
+		t.Fatal("no feed shell was running before the kill")
+	}
+	// The daemon dies without a teardown, the crash the tests stage.
+	_ = daemon.cmd.Process.Kill()
+	daemon.waitExit()
+	// The orphaned shell ends on the fixture's own bound: no process
+	// holds the trigger path once the bound has passed.
+	stopFeedShells(t, trigger)
 }
