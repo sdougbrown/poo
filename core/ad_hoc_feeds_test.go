@@ -401,3 +401,35 @@ func TestDisablingAdHocLeavesConfiguredFeedSubscriptionsUnchanged(t *testing.T) 
 		return len(feedStarts(sink)) >= 1
 	})
 }
+
+type denyBashPrefixHook struct{}
+
+func (denyBashPrefixHook) BeforeTool(_ core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {
+	if info.Spec.Name == "bash" {
+		return core.Deny("Blocked: the before-tool hook denies bash"), nil
+	}
+	return core.Allow(), nil
+}
+
+func TestAdHocFeedRunsBeforeToolHooks(t *testing.T) {
+	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 1)}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"echo hi"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools["bash"] = &bash.Tool{}
+	opts.ToolOrder = append(opts.ToolOrder, "bash")
+	opts.BeforeTool = []core.BeforeToolHook{denyBashPrefixHook{}}
+	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: runner.runner}
+	s := newTestSession(t, opts)
+	runSession(t, s, "try hook-denied ad-hoc feed")
+	results := toolResults(sink, core.SubscribeFeedToolName)
+	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "before-tool hook denies bash") {
+		t.Fatalf("result = %+v, want hook refusal", results)
+	}
+	if starts := feedStarts(sink); len(starts) != 0 {
+		t.Errorf("feed started despite hook refusal: %+v", starts)
+	}
+}

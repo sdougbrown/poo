@@ -194,6 +194,25 @@ func (s *Session) checkAdHocSubscription(ctx context.Context, sub feedSubscripti
 			return errors.New(text)
 		}
 	}
+	// The consumer before-tool hooks gate every Bash tool call, so an
+	// ad-hoc subscription runs the same chain: a hook may refuse the
+	// command or answer it, and a refusal wins over everything.
+	for _, h := range s.opts.BeforeTool {
+		hookInfo := info
+		hookInfo.Arguments = cloneArguments(info.Arguments)
+		decision, err := h.BeforeTool(s.hookContext(ctx, 0, false), hookInfo)
+		if err != nil {
+			return fmt.Errorf("the %s hook: %w", hookName(h), err)
+		}
+		if decision.Denied {
+			text := decision.Detail
+			if text == "" {
+				text = "Blocked: a before-tool hook denied this ad-hoc feed."
+			}
+			return errors.New(text)
+		}
+
+	}
 	return nil
 }
 
