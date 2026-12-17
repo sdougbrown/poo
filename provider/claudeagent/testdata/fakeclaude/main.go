@@ -451,6 +451,18 @@ func main() {
 				if st.stateDir != "" {
 					_ = os.WriteFile(filepath.Join(st.stateDir, "probing"), []byte("1"), 0o644)
 				}
+				// A gate holds the probe open until the test lets it finish,
+				// so a test can prove what a reader may do while discovery
+				// is still running.
+				if gate := os.Getenv("FAKE_CLAUDE_PROBE_GATE"); gate != "" {
+					deadline := time.Now().Add(time.Minute)
+					for time.Now().Before(deadline) {
+						if _, err := os.Stat(gate); err == nil {
+							break
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+				}
 				if raw := os.Getenv("FAKE_CLAUDE_PROBE_DELAY"); raw != "" {
 					if d, err := time.ParseDuration(raw); err == nil {
 						time.Sleep(d)

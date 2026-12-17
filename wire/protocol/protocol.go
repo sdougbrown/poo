@@ -71,6 +71,8 @@ const (
 	MethodSessionLiveStateChanged = "session/live_state_changed"
 	// MethodModelsList returns the effective model catalog.
 	MethodModelsList = "models/list"
+	// MethodModelsChanged tells clients to reread models/list without refreshing.
+	MethodModelsChanged = "models/changed"
 	// MethodRunPrompt starts a run.
 	MethodRunPrompt = "run/prompt"
 	// MethodRunMessage sends a message to the active run.

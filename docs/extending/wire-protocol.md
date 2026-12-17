@@ -353,6 +353,10 @@ The host reaches the server through its `ViewConn`:
 
 ## Server notifications and requests
 
+### Catalog updates (`models/changed`)
+
+When background discovery changes the catalog, the server sends `models/changed` with empty params (`{}`). Call `models/list` without `refresh` to read the new catalog without starting another probe. If a list request is still in flight, read again after it finishes. This notification applies to the connection, not a session.
+
 ### Event notifications (`event`)
 
 The server pushes every session event as a JSON-RPC notification with `method: "event"`. `protocol.Event` marshals as a flat JSON object containing `session_id`, session-monotonic `seq`, `type`, `at`, and the event's own fields:

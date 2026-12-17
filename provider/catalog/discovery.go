@@ -443,24 +443,24 @@ func (c *Catalog) commandBacked(endpoint Endpoint) bool {
 	return false
 }
 
-// RefreshCommandBacked probes the command-backed endpoints the cache does
-// not hold a fresh answer for, and merges what they reported.
-//
-// A session build skips HTTP probes so it does not wait on unavailable servers.
-// Local CLI probes have their own deadline and let the first build resolve models
-// that only the CLI reports.
+// RefreshCommandBacked refreshes missing or stale CLI results.
 func (c *Catalog) RefreshCommandBacked(ctx context.Context) error {
-	var names []string
-	for _, name := range c.endpointNames() {
-		if c.commandBacked(c.endpoints[name]) {
-			names = append(names, name)
+	return c.RefreshCommandBackedEndpoints(ctx, c.endpointNames())
+}
+
+// RefreshCommandBackedEndpoints limits discovery to the named CLI endpoints.
+func (c *Catalog) RefreshCommandBackedEndpoints(ctx context.Context, names []string) error {
+	var asked []string
+	for _, name := range names {
+		if endpoint, ok := c.endpoints[name]; ok && !endpoint.SkipProbe && c.commandBacked(endpoint) {
+			asked = append(asked, name)
 		}
 	}
-	if len(names) == 0 {
+	if len(asked) == 0 {
 		c.applyCached()
 		return nil
 	}
-	return c.refresh(ctx, names, false, true)
+	return c.refresh(ctx, asked, false, true)
 }
 
 // probeIDs returns the model ids the Ollama probe asks about.

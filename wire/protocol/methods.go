@@ -59,6 +59,7 @@ var Methods = map[string]MethodShape{
 	MethodSessionLiveState:        {Params: LiveStateParams{}, Result: LiveStateResult{}},
 	MethodSessionLiveStateChanged: {Params: LiveStateChangedParams{}, Notification: true},
 	MethodModelsList:              {Params: ModelsParams{}, Result: ModelsResult{}},
+	MethodModelsChanged:           {Params: ModelsChangedParams{}, Notification: true},
 	MethodRunPrompt:               {Params: PromptParams{}, Result: PromptResult{}},
 	MethodRunMessage:              {Params: MessageParams{}, Result: MessageResult{}},
 	MethodRunInspect:              {Params: InspectParams{}, Result: InspectResult{}},

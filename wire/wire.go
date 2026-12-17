@@ -696,8 +696,12 @@ func (s *server) handleLine(line []byte) {
 	if req.Method == protocol.MethodInitialize {
 		// The handshake is answered in the reader's own goroutine, so
 		// that every later request sees a finished handshake.
+		first := !s.isInitialized()
 		result, rerr := s.initialize(req.Params)
 		s.respond(req, result, rerr)
+		if first && rerr == nil {
+			go s.refreshStartupModels()
+		}
 		return
 	}
 	if !s.isInitialized() {

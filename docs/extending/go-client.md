@@ -25,6 +25,8 @@ The handshake params must decode into `protocol.InitializeParams` on a live conn
 
 With `WithLiveState` on, the connection also exposes:
 
+- `conn.ModelsReady() <-chan struct{}` — signals a catalog change. Multiple changes can share one signal. The channel closes with the connection.
+- `conn.ReadModels(ctx)` — reads the current catalog without probing. Read once at startup and again on each signal.
 - `conn.LiveReady() <-chan string` — a wake per `session/live_state_changed` hint, naming the session that changed. Hints naming an opening the connection no longer holds are dropped: the opening is learned from each create and load answer, so a reload starts the state over.
 - `conn.LiveState(ctx, session)` — pulls the session's snapshot and returns it only when its revision is newer than the last one applied (`client.ErrNoNewState` otherwise), so a wake always produces a fresh state and a failed pull never loses the applied one. A pull for a session the connection never opened answers `client.ErrNoOpening` — a server without the live-state capability never registers one.
 

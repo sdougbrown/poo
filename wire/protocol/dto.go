@@ -576,6 +576,9 @@ type ConfigureResult struct {
 	Reasoning string `json:"reasoning,omitempty"`
 }
 
+// ModelsChangedParams carries no catalog data. Read models/list for the latest snapshot.
+type ModelsChangedParams struct{}
+
 // ModelsParams are the params of models/list.
 type ModelsParams struct {
 	// Refresh says the catalog re-probes the endpoints.
