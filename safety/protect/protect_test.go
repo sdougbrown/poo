@@ -201,6 +201,26 @@ func TestMatchProtectsBothSpellingsOfASymlinkedDirectory(t *testing.T) {
 	}
 }
 
+func TestEscapedSymlinkPrefixProtectsItsTarget(t *testing.T) {
+	dir := tempDir(t)
+	real := filepath.Join(dir, "real")
+	target := writeFile(t, real, "private.txt", "private")
+	if err := os.Symlink(real, filepath.Join(dir, "link[1]")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	set, err := protect.Compile([]string{filepath.Join(dir, `link\[1]`, "*.txt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !set.Match(target) {
+		t.Errorf("the set did not match %q", target)
+	}
+	masks, err := set.Expand(dir)
+	if err != nil || !slices.Equal(masks, []string{target}) {
+		t.Errorf("Expand returned %q, %v, want only %q", masks, err, target)
+	}
+}
+
 func TestMatchResolvesTheExistingPartOfAGlobPrefix(t *testing.T) {
 	dir := tempDir(t)
 	real := filepath.Join(dir, "real[1]")

@@ -79,7 +79,7 @@ func Compile(globs []string) (*Set, error) {
 			if _, err := path.Match(segment, ""); err != nil {
 				return nil, fmt.Errorf("protect: the glob %q is malformed: %w", glob, err)
 			}
-			if strings.ContainsAny(segment, "*?[") {
+			if _, literal := literalSegment(segment); !literal {
 				hasWildcard = true
 			}
 		}
@@ -338,15 +338,36 @@ func resolvePattern(pattern []string) []string {
 	return pattern
 }
 
-// fixedSegments returns the leading segments of a pattern that are
-// literal.
+// literalSegment removes path.Match escapes for filesystem lookups.
+func literalSegment(segment string) (string, bool) {
+	if !strings.ContainsRune(segment, '\\') {
+		return segment, !strings.ContainsAny(segment, "*?[")
+	}
+	var out strings.Builder
+	for i := 0; i < len(segment); i++ {
+		switch segment[i] {
+		case '*', '?', '[':
+			return "", false
+		case '\\':
+			i++
+			if i == len(segment) {
+				return "", false
+			}
+		}
+		out.WriteByte(segment[i])
+	}
+	return out.String(), true
+}
+
+// fixedSegments returns the leading literal segments in filesystem spelling.
 func fixedSegments(pattern []string) []string {
 	literal := make([]string, 0, len(pattern))
 	for _, segment := range pattern {
-		if strings.ContainsAny(segment, `*?[\`) {
+		name, ok := literalSegment(segment)
+		if !ok {
 			break
 		}
-		literal = append(literal, segment)
+		literal = append(literal, name)
 	}
 	return literal
 }
