@@ -1,6 +1,30 @@
 package outline
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestAnalyzedReportsMatchBudgetExhaustion(t *testing.T) {
+	grammar, err := LoadGrammar(".py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := Analyze(t.Context(), grammar, []byte(strings.Repeat("def f(): pass\n", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.Cursor.SetMatchWorkBudget(1)
+	for _, more := a.Cursor.NextMatch(); more; _, more = a.Cursor.NextMatch() {
+	}
+	if !a.Cursor.DidExceedMatchLimit() {
+		t.Fatal("fixture did not exhaust the work budget")
+	}
+	if !a.Partial() {
+		t.Fatal("analysis reported a truncated result as complete")
+	}
+}
 
 func TestGrammarTablesAgree(t *testing.T) {
 	for ext := range DeclarationQueries {
