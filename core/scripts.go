@@ -242,6 +242,7 @@ func (s *Session) saveScript(name, engine, source string) (Script, error) {
 		return Script{}, ErrSessionBroken
 	}
 	s.scripts[name] = &scriptDef{script: def}
+	s.scriptsNoticeQueued = true
 	s.mu.Unlock()
 	return def, nil
 }
@@ -293,6 +294,7 @@ func (s *Session) removeScript(name string) (Script, error) {
 		return Script{}, ErrSessionBroken
 	}
 	def.removed = true
+	s.scriptsNoticeQueued = true
 	s.mu.Unlock()
 	return prev, nil
 }
@@ -301,6 +303,10 @@ func (s *Session) removeScript(name string) (Script, error) {
 func (s *Session) listScripts() []Script {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.listScriptsLocked()
+}
+
+func (s *Session) listScriptsLocked() []Script {
 	out := make([]Script, 0, len(s.scripts))
 	for _, def := range s.scripts {
 		if !def.removed {
@@ -331,13 +337,45 @@ func (s *Session) applyScriptRecord(rec Record) {
 		s.scripts[r.Name] = &scriptDef{script: Script{
 			Name: r.Name, Engine: r.Engine, Source: r.Source, Revision: r.Revision, Sha256: r.Sha256,
 		}}
+		s.scriptsNoticeQueued = true
 	case *ScriptRemovedRecord:
 		if def, ok := s.scripts[r.Name]; ok {
 			def.removed = true
 		} else {
 			s.scripts[r.Name] = &scriptDef{script: Script{Name: r.Name, Revision: r.Revision}, removed: true}
 		}
+		s.scriptsNoticeQueued = true
 	}
+}
+
+// scriptLibraryNotice consumes a pending refresh and snapshots the library.
+func (s *Session) scriptLibraryNotice() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.scriptsNoticeQueued {
+		return "", false
+	}
+	s.scriptsNoticeQueued = false
+	if _, offered := s.opts.Tools[ScriptsToolName]; !offered || len(s.scripts) == 0 {
+		return "", false
+	}
+	defs := s.listScriptsLocked()
+	if len(defs) == 0 {
+		return "No saved scripts remain in this session.", true
+	}
+	var b strings.Builder
+	b.WriteString("Saved scripts in this session, callable by name with the tool that runs their engine. ")
+	b.WriteString("The scripts tool lists, inspects and removes them; call one with `saved` plus fresh args and input.\n")
+	for _, def := range defs {
+		fmt.Fprintf(&b, "- %s (%s, revision %d)\n", def.Name, def.Engine, def.Revision)
+	}
+	return strings.TrimRight(b.String(), "\n"), true
+}
+
+func (s *Session) queueScriptLibraryNotice() {
+	s.mu.Lock()
+	s.scriptsNoticeQueued = true
+	s.mu.Unlock()
 }
 
 // ScriptsTool is the core's own tool for managing saved scripts.

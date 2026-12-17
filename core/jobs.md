@@ -8,7 +8,8 @@ Background jobs:
 Waiting:
 - To wait, end your turn. Never wait with sleep, polling loops, watch commands, or no-op commands. A call that sleeps blocks the session and misses what happens meanwhile.
 - Ending your turn does not give up control. A job's result, a feed's input, or the user's message starts your next turn as soon as it arrives.
-{{if .Feeds}}
-Feeds this session runs, each listed by the jobs tool and stopped by cancel_job:
+{{if .AdHoc}}- For a one-shot condition, use a background command that exits when the condition occurs. For recurring events, use `subscribe_feed` with `command` and `"once": false`. An ad-hoc feed wakes you for each JSON record on stdout. The default `"once": true` stops after the first record. Ad-hoc feeds expire after 30 minutes.
+{{end}}{{if .Feeds}}
+Feeds this session runs. List them with jobs and stop them with cancel_job:
 {{range .Feeds}}- {{.Name}}{{with .Description}}: {{.}}{{end}}
 {{end}}{{end}}

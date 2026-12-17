@@ -232,6 +232,44 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		return runID, nil
 	}
 
+	// The saved-script library is announced before the hooks and the
+	// user's message, where the held results sit: a woken run's hooks see
+	// it, and the request the run builds carries it ahead of the input.
+	// It is a notice the session owns, so it neither starts a run nor
+	// displaces the input, and a library that did not change announces
+	// nothing.
+	if text, due := s.scriptLibraryNotice(); due {
+		if s.runWindingDown(&run.callOwner) {
+			s.queueScriptLibraryNotice()
+			return runID, nil
+		}
+		msg := NewTextMessage(RoleUser, text)
+		msg.Origin = OriginNotice
+		if err := s.writeRun(run, &MessageRecord{
+			RecordMeta: NewRecordMetaFrom("message", msg.Origin),
+			RunID:      runID,
+			Turn:       0,
+			Role:       msg.Role,
+			Content:   msg.Content,
+		}); err != nil {
+		// The notice never reached the history, so the library stays
+			// queued: the next run announces it instead. A refused store
+			// ends the run, the way a refused prompt record does.
+			s.queueScriptLibraryNotice()
+			if !s.runWindingDown(&run.callOwner) {
+				s.finalize(run, newCandidate(ReasonStoreError, SettleDetail{
+					Source: "store",
+					Text:   err.Error(),
+			}))
+			}
+			return runID, nil
+		}
+		s.appendMessages(msg)
+	}
+	if s.runWindingDown(&run.callOwner) {
+		return runID, nil
+	}
+
 	// The before-run hooks run at the start of every run, before the
 	// first request. The trigger says what started the run.
 	decisions, err := s.runBeforeRun(run, RunTrigger{

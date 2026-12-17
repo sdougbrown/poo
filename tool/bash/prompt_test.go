@@ -20,6 +20,7 @@ func TestThePromptSectionIsTheGuidance(t *testing.T) {
 		`"background": true`,
 		`"timeout" in milliseconds, capped at the configured bash timeout or 10 minutes`,
 		`extends it, up to 4 hours`,
+		"A command you have typed twice with different values belongs in a named script",
 	} {
 		if !strings.Contains(section, want) {
 			t.Errorf("the section does not say %q:\n%s", want, section)
