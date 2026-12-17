@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sdougbrown/poo/wire"
@@ -13,9 +14,13 @@ import (
 type discoveringFactory struct {
 	*testFactory
 	started, release chan struct{}
+	capture          chan struct{}
 }
 
 func (f *discoveringFactory) RefreshStartupModels() func(context.Context) (bool, error) {
+	if f.capture != nil {
+		<-f.capture
+	}
 	return f.refresh
 }
 
@@ -29,8 +34,25 @@ func (f *discoveringFactory) refresh(ctx context.Context) (bool, error) {
 	}
 }
 
+func TestInitializeWaitsForDiscoveryRegistration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := &discoveringFactory{&testFactory{}, make(chan struct{}), make(chan struct{}), make(chan struct{})}
+		h := newHarnessServed(t, f, f.testFactory, wire.Bounds{}, nil, nil, nil)
+		response := h.callAsync(protocol.MethodInitialize, protocol.InitializeParams{ProtocolVersions: []int{protocol.Version}})
+		synctest.Wait()
+		arrivals := h.arrivalOrder()
+		close(f.capture)
+		if len(arrivals) != 0 {
+			t.Fatal("client could read the catalog before registering for changes")
+		}
+		if r := <-response; r.Error != nil {
+			t.Fatal(r.Error)
+		}
+	})
+}
+
 func TestStartupDiscoveryLeavesCatalogReadable(t *testing.T) {
-	f := &discoveringFactory{&testFactory{}, make(chan struct{}), make(chan struct{})}
+	f := &discoveringFactory{&testFactory{}, make(chan struct{}), make(chan struct{}), nil}
 	host := newFakeHost()
 	h := newHarnessServed(t, f, f.testFactory, wire.Bounds{}, nil, nil, host.build)
 	defer h.stop()
