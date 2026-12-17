@@ -20,7 +20,7 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `ui` | `string` | Binary's default front door (`repl`) | Interface launched by a bare `poo` invocation. Must be linked into the binary. |
-| `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins the rows the width wrapped, so a paragraph copies as one line and a split url copies whole; `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
+| `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins wrapped rows, so each paragraph copies as one line and a split URL copies whole. `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
 
 ### `observe`
 
@@ -69,6 +69,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.prompt_file` | `string` | Empty | File whose text replaces the profile's prompt section. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append_file` | `string` | Empty | File whose text appends to the profile's prompt section. Mutually exclusive with `prompt_append`. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append` | `string` | Empty | Inline text appended to the profile's prompt section. Mutually exclusive with `prompt_append_file`. |
+| `profiles.<name>.system_prompt.sections` | `map[string]string` | Inherits base | Named prompt sections to replace or add. A child's entry wins over its base's entry; top-level `system_prompt` wins over profile entries. |
 | `profiles.<name>.hooks` | `string[]` | Inherits base | [Decision hook](/capabilities/decision-hooks) names this profile runs. Adds to the base's chain (deduplicated, first-appearance order); a name the settings do not declare fails the build. |
 | `profiles.<name>.hooks_disabled` | `string[]` | Empty | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
 | `profiles.<name>.model_family` | `bool` | `false` | When `true`, includes model-family guidance keyed by the active model's `prompt_variant`. |
@@ -376,7 +377,7 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.bwrap.rw_binds` | `string[]` | Working dir only | Additional host paths mounted read-write inside the `bwrap` sandbox. |
 | `tools.env.scrub` | `string[]` | Endpoint credential env vars | Environment variable names removed from child processes and session environment. |
 | `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. Two additions come after the filter: the variables `tools.env.set` names, and — in the bash tool — editor defaults for names the list does not claim. |
-| `tools.env.set` | `map` | Unset | Literal `NAME: value` variables added to every child process, replacing a same-named inherited entry. The bash tool also sets `GIT_EDITOR`, `EDITOR` and `VISUAL` to `:` (the shell's no-op builtin) unless this map names them, so a command that opens an editor never waits on one. |
+| `tools.env.set` | `map` | Unset | Literal `NAME: value` variables added to every child process, replacing a same-named inherited entry. The bash tool defaults `GIT_EDITOR`, `EDITOR`, and `VISUAL` to `:` (the shell's no-op builtin). This keeps commands from waiting for an editor unless this map overrides those defaults. |
 | `tools.protected_paths` | `string[]` | Empty | Glob patterns of paths tools must not read or modify (masked inside `bwrap`). |
 | `tools.disabled` | `string[]` | Empty | Tool names disabled regardless of profile. Naming an unlinked or core-required tool is an error. |
 

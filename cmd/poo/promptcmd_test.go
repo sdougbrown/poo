@@ -42,6 +42,37 @@ func TestPromptDoesNotProbeButModelsDoes(t *testing.T) {
 	}
 }
 
+func TestPromptRendersTheSelectedProfilePersona(t *testing.T) {
+	settings := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(settings, []byte(`version: 1
+profiles:
+  comma-colon:
+    base: base
+    system_prompt:
+      sections:
+        persona: "You are Colon."
+        base: "Profile base text."
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(filepath.Dir(settings), "base.md")
+	if err := os.WriteFile(base, []byte("CLI base text."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr, stdout := runCLIWithStdout(t, "prompt", "--profile", "comma-colon", "--settings", settings, "--system-prompt", base, "--append-system-prompt", "CLI append.")
+	if code != 0 {
+		t.Fatalf("poo prompt exited with %d: %s", code, stderr)
+	}
+	for _, want := range []string{"You are Colon.", "CLI base text.", "CLI append."} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("poo prompt missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "Profile base text.") {
+		t.Errorf("poo prompt rendered the profile's base instead of the CLI's:\n%s", stdout)
+	}
+}
+
 func TestPromptPrettyFormatsSectionsAndSkills(t *testing.T) {
 	dir := t.TempDir()
 	skillDir := filepath.Join(dir, "skills", "demo")

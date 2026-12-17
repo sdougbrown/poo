@@ -43,6 +43,80 @@ func renderedProfilePrompt(t *testing.T, settings *config.Settings, profile stri
 	return builder.Render()
 }
 
+func TestProfileSystemPromptSections(t *testing.T) {
+	dir := t.TempDir()
+	writeProfilesFixture(t, filepath.Join(dir, "profiles.yaml"), `profiles:
+  comma:
+    base: code
+    system_prompt:
+      sections:
+        persona: "Shared Comma persona."
+        environment: "Shared environment."
+        slack: "Reply in Slack threads."
+        hidden: "This section must be removed."
+    prompt_file: missing.md
+    prompt_append: "This append must not apply."
+`)
+	settings, err := loadSettingsWithExtra(t, dir, `
+profiles_files: [profiles.yaml]
+profiles:
+  comma-colon:
+    base: comma
+    system_prompt:
+      sections:
+        persona: "Colon persona."
+        profile: "Explicit profile section."
+  colon-child:
+    base: comma-colon
+    prompt_append: "This child append must not apply."
+system_prompt:
+  sections:
+    environment: "Settings environment."
+  remove: [hidden]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Profile = "colon-child"
+	got := theSessionPrompt(t, buildIn(t, settings, config.Overrides{}, dir, theExecutors()), dir)
+	for _, want := range []string{"Colon persona.", "Settings environment.", "Explicit profile section.", "Reply in Slack threads."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt missing %q:\n%s", want, got)
+		}
+	}
+	for _, unwanted := range []string{"Shared Comma persona.", "Shared environment.", "must be removed", "must not apply"} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("prompt contains %q:\n%s", unwanted, got)
+		}
+	}
+	if strings.Index(got, "Reply in Slack threads.") < strings.Index(got, "Settings environment.") {
+		t.Error("custom section should follow the environment section")
+	}
+}
+
+func TestProfileSystemPromptRejectsUnknownFieldsAtLoad(t *testing.T) {
+	const profiles = `
+profiles:
+  comma:
+    base: code
+    system_prompt:
+      replace: "Not supported in profiles."
+`
+	for _, source := range []string{"inline", "file"} {
+		t.Run(source, func(t *testing.T) {
+			dir := t.TempDir()
+			extra := profiles
+			if source == "file" {
+				writeProfilesFixture(t, filepath.Join(dir, "profiles.yaml"), profiles)
+				extra = "\nprofiles_files: [profiles.yaml]\n"
+			}
+			if _, err := loadSettingsWithExtra(t, dir, extra); err == nil || !strings.Contains(err.Error(), `unknown field "replace"`) {
+				t.Fatalf("load error = %v; want unknown field replace", err)
+			}
+		})
+	}
+}
+
 func TestProfilesFilesDeclareProfilesTheSettingsSelect(t *testing.T) {
 	dir := t.TempDir()
 	team := filepath.Join(dir, "team")

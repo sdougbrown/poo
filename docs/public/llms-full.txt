@@ -1728,8 +1728,9 @@ profiles:
 | `prompt_file` | string | Absolute path, `~/...`, or path relative to the settings file (or profiles file). Read when opening a new session, not when listing profiles. Replaces the `profile` prompt section without replacing `base` or tool sections. |
 | `prompt_append` | string | Inline text appended to the `profile` section after the base's prose (or after `prompt_file` if both are set). Mutually exclusive with `prompt_append_file`. |
 | `prompt_append_file` | string | File form of `prompt_append`, resolved against the same directory as `prompt_file`. Mutually exclusive with `prompt_append`. |
+| `system_prompt.sections` | map of strings | Replaces named prompt sections or adds custom sections. Each entry overrides the same key inherited from the base profile. |
 | `model_family` | bool | Off unless set to `true`. Enables the `family` prompt section keyed by the chat model's `prompt_variant` (ships `gpt-5.6`, `gpt-6`, and `gpt-6.2`). An unknown or unset variant leaves the prompt unchanged. |
-| `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning rather than failing the session; a loaded state/view feed does not answer it. |
+| `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning. A loaded state or view feed does not count. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `skills_defaults` | bool | Overrides the settings' own skills catalog (`skills.default` / `skills.user_path`) for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. Omitting it keeps the top-level setting. |
 | `user_prompt` | bool | Overrides the operator's instructions (`session.user_prompt` / `session.user_prompt_file`) for sessions under this profile: `false` drops the prompt's `user` section, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` still wins. Omitting it keeps the top-level setting. |
@@ -1768,8 +1769,6 @@ profiles:
 ```
 
 In the example, `reviewer` starts with its own two-field policy. It does not inherit the top-level read-only rule. The asker chain, fallback, doom loop, executor, and protected paths stay global; only the unmatched action and rules are profile-scoped. `--permission-unmatched` still overrides the profile's action.
-
-An explicit `system_prompt.replace`, or a `system_prompt` rule that sets or removes the `profile` section, takes precedence over `prompt_file`, `prompt_append`, and `prompt_append_file`. A resumed session keeps the prompt recorded in its log once it has run.
 
 ### Roles by profile
 
@@ -1837,7 +1836,7 @@ The system prompt is composed from named sections rendered in this order:
 8. `environment` — working directory, OS, and session date (`YYYY-MM-DD`)
 9. `user` — operator instructions (`session.user_prompt` / `session.user_prompt_file`; a profile's `user_prompt: false` drops it)
 10. `project` — project instructions (`session.project_prompt`)
-11. Custom sections added via `system_prompt.sections` (in insertion order)
+11. Custom sections added via `system_prompt.sections`
 
 Configure overrides under `system_prompt`:
 
@@ -1858,6 +1857,25 @@ system_prompt:
 | `append` | Appends text to the `base` section. CLI override: `--append-system-prompt` (prefix with `@` to read from a file). |
 | `sections` | Map of `name: text` entries that replace an existing section or append a new custom section. |
 | `remove` | List of section names to drop. Removing a section that is not present is a no-op. |
+
+### Sections by profile
+
+Use `system_prompt.sections` on a named profile to change its prompt without changing other profiles. For example, `comma-colon` inherits from `comma` and sets its own `persona` section:
+
+```yaml
+profiles:
+  comma:
+    base: code
+  comma-colon:
+    base: comma
+    system_prompt:
+      sections:
+        persona: "You are Colon, a Comma persona on Slack."
+```
+
+Profiles inherit sections by name. The child wins for any key it sets. Top-level `system_prompt` overrides profile sections, and CLI flags keep their existing precedence.
+
+Setting `sections.profile` on the profile or at the top level skips all inherited and local `prompt_file`, `prompt_append`, and `prompt_append_file` sources. Top-level `system_prompt.remove: [profile]` and `system_prompt.replace` also skip those sources. A resumed session keeps the prompt recorded in its log once it has run.
 
 For embedding-level prompt customization with Go `fs.FS`, see [Custom Tools & Prompts](/extending/custom-tools-and-prompts).
 
@@ -6770,7 +6788,7 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `ui` | `string` | Binary's default front door (`repl`) | Interface launched by a bare `poo` invocation. Must be linked into the binary. |
-| `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins the rows the width wrapped, so a paragraph copies as one line and a split url copies whole; `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
+| `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins wrapped rows, so each paragraph copies as one line and a split URL copies whole. `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
 
 ### `observe`
 
@@ -6819,6 +6837,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.prompt_file` | `string` | Empty | File whose text replaces the profile's prompt section. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append_file` | `string` | Empty | File whose text appends to the profile's prompt section. Mutually exclusive with `prompt_append`. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append` | `string` | Empty | Inline text appended to the profile's prompt section. Mutually exclusive with `prompt_append_file`. |
+| `profiles.<name>.system_prompt.sections` | `map[string]string` | Inherits base | Named prompt sections to replace or add. A child's entry wins over its base's entry; top-level `system_prompt` wins over profile entries. |
 | `profiles.<name>.hooks` | `string[]` | Inherits base | [Decision hook](/capabilities/decision-hooks) names this profile runs. Adds to the base's chain (deduplicated, first-appearance order); a name the settings do not declare fails the build. |
 | `profiles.<name>.hooks_disabled` | `string[]` | Empty | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
 | `profiles.<name>.model_family` | `bool` | `false` | When `true`, includes model-family guidance keyed by the active model's `prompt_variant`. |
@@ -7126,7 +7145,7 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.bwrap.rw_binds` | `string[]` | Working dir only | Additional host paths mounted read-write inside the `bwrap` sandbox. |
 | `tools.env.scrub` | `string[]` | Endpoint credential env vars | Environment variable names removed from child processes and session environment. |
 | `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. Two additions come after the filter: the variables `tools.env.set` names, and — in the bash tool — editor defaults for names the list does not claim. |
-| `tools.env.set` | `map` | Unset | Literal `NAME: value` variables added to every child process, replacing a same-named inherited entry. The bash tool also sets `GIT_EDITOR`, `EDITOR` and `VISUAL` to `:` (the shell's no-op builtin) unless this map names them, so a command that opens an editor never waits on one. |
+| `tools.env.set` | `map` | Unset | Literal `NAME: value` variables added to every child process, replacing a same-named inherited entry. The bash tool defaults `GIT_EDITOR`, `EDITOR`, and `VISUAL` to `:` (the shell's no-op builtin). This keeps commands from waiting for an editor unless this map overrides those defaults. |
 | `tools.protected_paths` | `string[]` | Empty | Glob patterns of paths tools must not read or modify (masked inside `bwrap`). |
 | `tools.disabled` | `string[]` | Empty | Tool names disabled regardless of profile. Naming an unlinked or core-required tool is an error. |
 

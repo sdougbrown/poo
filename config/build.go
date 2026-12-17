@@ -4397,8 +4397,7 @@ func (r *Runtime) checkNativeCompaction() error {
 // resolvePrompt builds the prompt the settings ask for.
 //
 // The base file and the replacement are mutually exclusive, and the
-// check has already refused the settings that hold both. The sections
-// are the settings' own, and the removed ones are taken away.
+// check has already refused the settings that hold both.
 func (r *Runtime) resolvePrompt(opts BuildOptions, workingDir string) error {
 	settings := r.Settings
 	baseFile := settings.SystemPrompt.BaseFile
@@ -4463,8 +4462,17 @@ func (r *Runtime) resolvePrompt(opts BuildOptions, workingDir string) error {
 	// own default leaves it out: the profile's word turns it on. Unlike
 	// the manifest defaults, absent means off — the family guidance is
 	// an opt-in.
-	if family := r.chosenProfile(opts).ModelFamily; family != nil && *family {
+	profile := r.chosenProfile(opts)
+	if family := profile.ModelFamily; family != nil && *family {
 		r.Options.ModelFamily = true
+	}
+	if settings.SystemPrompt.Replace == "" {
+		for _, name := range slices.Sorted(maps.Keys(profile.promptSections)) {
+			text := profile.promptSections[name]
+			r.Prompt = append(r.Prompt, func(b *prompt.Builder) {
+				b.Set(name, text)
+			})
+		}
 	}
 	if baseFile != "" {
 		text, err := os.ReadFile(baseFile)
