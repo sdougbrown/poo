@@ -914,26 +914,6 @@ func TestClaudeAgentPromptUsesTheHarnessPersona(t *testing.T) {
 	}
 }
 
-// launchMarkers returns the probe markers a fake CLI leaves when it is asked
-// for a model list, one per launch, in the directory the fake was pointed at.
-func launchMarkers(t *testing.T, state string) []string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(state, "launches.jsonl"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		t.Fatalf("reading the fake CLI's launches: %v", err)
-	}
-	var launches []string
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		if strings.TrimSpace(line) != "" {
-			launches = append(launches, line)
-		}
-	}
-	return launches
-}
-
 // cliLaunches returns the launches a fake CLI recorded in its state directory.
 func cliLaunches(t *testing.T, state string) []string {
 	t.Helper()
