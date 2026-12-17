@@ -185,7 +185,6 @@ func TestAdHocFeedDeliveryBudgetCutsOffAFlood(t *testing.T) {
 
 func TestAdHocFeedWakeBudgetStopsAndNoticeIsDelivered(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 4)}
-	runner.lines <- `{"text":"first"}`
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"watch","once":false}`)}}},
 		{text: "subscribed"},
@@ -201,7 +200,12 @@ func TestAdHocFeedWakeBudgetStopsAndNoticeIsDelivered(t *testing.T) {
 	s := newTestSession(t, opts)
 
 	runSession(t, s, "watch")
-	// The first input spends the one allowed wake.
+	waitFor(t, "the ad-hoc feed to start", func() bool {
+		return sink.count("feed.started") >= 1
+	})
+	// The first input arrives while the session is idle, so it spends the
+	// one allowed wake.
+	runner.lines <- `{"text":"first"}`
 	waitForSink(t, sink, "the first input to wake a run", func() bool {
 		return sink.count("run.started") >= 2 && sink.count("run.settled") >= 2
 	})
@@ -265,7 +269,6 @@ func TestAdHocFeedLifetimeCeilingStops(t *testing.T) {
 
 func TestAdHocFeedHeldWakeDoesNotSpendBudget(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 8)}
-	runner.lines <- `{"text":"first"}`
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"watch","once":false}`)}}},
 		{text: "subscribed"},
@@ -281,6 +284,10 @@ func TestAdHocFeedHeldWakeDoesNotSpendBudget(t *testing.T) {
 	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, MaxWakes: 2, MaxDeliveries: 100, Runner: runner.runner}
 	s := newTestSession(t, opts)
 	runSession(t, s, "watch")
+	waitFor(t, "the ad-hoc feed to start", func() bool {
+		return sink.count("feed.started") >= 1
+	})
+	runner.lines <- `{"text":"first"}`
 	waitForSink(t, sink, "the first input to wake a run", func() bool {
 		return sink.count("run.started") >= 2 && sink.count("run.settled") >= 2
 	})
