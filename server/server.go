@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/poo/config"
@@ -235,7 +236,7 @@ type Server struct {
 	qualified map[string]string
 	// Serialize discovery and explicit refreshes without blocking catalog readers.
 	refreshMu      sync.Mutex
-	startupDone    bool
+	startupDone    atomic.Bool
 	startupChanged bool
 }
 
@@ -980,11 +981,14 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 }
 
 // RefreshStartupModels shares one discovery result across connections.
-// Each connection must invalidate its own copy of the catalog.
+// Only connections that overlap discovery can have a stale snapshot.
 func (f *Server) RefreshStartupModels(ctx context.Context) (bool, error) {
+	if f.startupDone.Load() {
+		return false, nil
+	}
 	f.refreshMu.Lock()
 	defer f.refreshMu.Unlock()
-	if f.startupDone {
+	if f.startupDone.Load() {
 		return f.startupChanged, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -1001,7 +1005,7 @@ func (f *Server) RefreshStartupModels(ctx context.Context) (bool, error) {
 		}
 		f.startupChanged = true
 	}
-	f.startupDone = ctx.Err() == nil
+	f.startupDone.Store(ctx.Err() == nil)
 	return f.startupChanged, ctx.Err()
 }
 

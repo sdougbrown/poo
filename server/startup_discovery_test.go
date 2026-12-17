@@ -228,6 +228,9 @@ func TestStartupDiscoveryRunsOnceForEveryConnection(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+	if changed, err := srv.RefreshStartupModels(t.Context()); err != nil || changed {
+		t.Fatalf("late connection got changed=%v, err=%v; want no invalidation", changed, err)
+	}
 	for i, err := range errs {
 		if err != nil {
 			t.Fatalf("caller %d: %v", i, err)
