@@ -343,3 +343,43 @@ func TestTheScriptsSectionRendersWithAnEngine(t *testing.T) {
 		t.Errorf("the prompt with bash has no Saved scripts section:\n%s", got)
 	}
 }
+
+func TestScriptsInspectAndRemoveThroughTheTool(t *testing.T) {
+	s, sink, _ := scriptSession(t,
+		fakeResponse{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"x","command":"echo hi"}`)}}},
+		fakeResponse{calls: []core.ToolCall{{CallID: "c2", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"inspect","name":"x"}`)}}},
+		fakeResponse{calls: []core.ToolCall{{CallID: "c3", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"remove","name":"x"}`)}}},
+		fakeResponse{calls: []core.ToolCall{{CallID: "c4", Name: "bash", Arguments: json.RawMessage(`{"saved":"x"}`)}}},
+		fakeResponse{calls: []core.ToolCall{{CallID: "c5", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"inspect","name":"x"}`)}}},
+		fakeResponse{text: "done"},
+	)
+	runSession(t, s, "inspect and remove")
+	results := toolResults(sink, core.ScriptsToolName)
+	if len(results) != 4 {
+		t.Fatalf("scripts results = %d, want 4", len(results))
+	}
+	if results[1].IsError || !strings.Contains(results[1].Text, "echo hi") || !strings.Contains(results[1].Text, "revision 1") {
+		t.Errorf("inspect = %q, want the source and revision", results[1].Text)
+	}
+	if results[2].IsError || !strings.Contains(results[2].Text, "Removed") {
+		t.Errorf("remove = %q, want success", results[2].Text)
+	}
+	bashResults := toolResults(sink, "bash")
+	if len(bashResults) != 1 || !strings.Contains(bashResults[0].Text, "unknown saved script") {
+		t.Errorf("bash after remove = %+v, want the unknown-name refusal", bashResults)
+	}
+	if !results[3].IsError || !strings.Contains(results[3].Text, "unknown saved script") {
+		t.Errorf("inspect after remove = %q, want unknown", results[3].Text)
+	}
+	removed := 0
+	var removedRec *core.ScriptRemovedRecord
+	for _, rec := range sink.allRecords() {
+		if r, ok := rec.(*core.ScriptRemovedRecord); ok {
+			removed++
+			removedRec = r
+		}
+	}
+	if removed != 1 || removedRec.Name != "x" || removedRec.Revision != 1 {
+		t.Errorf("script.removed records = %d (%+v), want one at revision 1", removed, removedRec)
+	}
+}

@@ -108,6 +108,17 @@ type prepared struct {
 // ScriptUse names the saved definition the call resolved to.
 func (p *prepared) ScriptUse() *core.ScriptRef { return p.ref }
 
+// CanonicalKey returns the call's prepared input: the resolved script
+// and its inputs, so the doom loop and duplicate-job keys match bash's.
+func (p *prepared) CanonicalKey() json.RawMessage {
+	key, _ := json.Marshal(struct {
+		Script string          `json:"script"`
+		Args   json.RawMessage `json:"args,omitempty"`
+		Input  json.RawMessage `json:"input,omitempty"`
+	}{p.script, p.argVal, p.input})
+	return key
+}
+
 // ResolvedArguments returns the resolved script and its inputs.
 func (p *prepared) ResolvedArguments() json.RawMessage {
 	key, _ := json.Marshal(struct {
