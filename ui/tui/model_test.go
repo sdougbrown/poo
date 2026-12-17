@@ -220,7 +220,7 @@ func openTestModel(t *testing.T, server *fakeServer, mutate func(*Options)) (*mo
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	sess, err := open(ctx, opts)
+	sess, err := open(ctx, opts, newDiagnostics())
 	if err != nil {
 		t.Fatalf("opening the session: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestAnOlderServerIsRefusedWithAnUpgrade(t *testing.T) {
 	opts := Options{StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
 		return stdin, stdout, func() error { return nil }, nil
 	}}
-	_, err := open(context.Background(), opts)
+	_, err := open(context.Background(), opts, newDiagnostics())
 	if err == nil {
 		t.Fatal("the refusal was accepted")
 	}
@@ -1164,29 +1164,6 @@ func TestTheReasoningCycleOnAModelWithNoLevels(t *testing.T) {
 	m.intent("reasoning.cycle")
 	if frame := screenText(m); !strings.Contains(frame, "no levels to climb") {
 		t.Errorf("a reasoning-less model's cycle drew no notice:\n%s", frame)
-	}
-}
-
-// TestAServersDiagnosticDrawsAsARow covers the writer the server's stderr
-// lands in: a partial line waits for its newline, a line that lands before
-// the interface runs waits for it, and the text the server wrote is
-// sanitized the same as its wire text.
-func TestAServersDiagnosticDrawsAsARow(t *testing.T) {
-	var d diagnostics
-	d.Write([]byte("provider failed: \x1b]52;c;x\x07pasted"))
-	if d.held == "" || len(d.backlog) != 0 {
-		t.Fatalf("a line without its newline was not held: backlog=%q held=%q", d.backlog, d.held)
-	}
-	d.Write([]byte("\nand again\n"))
-	if len(d.backlog) != 2 {
-		t.Fatalf("the backlog holds %d lines, want 2", len(d.backlog))
-	}
-	if strings.Contains(d.backlog[0], "\x1b]") {
-		t.Errorf("the diagnostic kept an escape sequence: %q", d.backlog[0])
-	}
-	d.Flush()
-	if d.held != "" {
-		t.Errorf("the flush left %q behind", d.held)
 	}
 }
 

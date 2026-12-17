@@ -93,10 +93,14 @@ func Run(opts Options) int {
 	// The probe must finish before the tea program starts: both read the
 	// same stdin, and bytes the two readers steal from each other would
 	// eat typed keys or query answers.
-	sess, err := open(ctx, opts)
+	diags := newDiagnostics()
+	sess, err := open(ctx, opts, diags)
 	term := <-probed
 	if err != nil {
+		// The server may have said why on its stderr before the handshake
+		// was refused; that is the part a person can act on.
 		fmt.Fprintf(out, "poo tui: %v\n", err)
+		printDiagnostics(out, diags.finish())
 		return 1
 	}
 	defer sess.close()
@@ -104,8 +108,13 @@ func Run(opts Options) int {
 	m := newModel(ctx, sess, term)
 	m.copyScreen = opts.CopyScreen
 	program := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx))
-	sess.diags.setProgram(program)
 	_, err = program.Run()
+	// The session closes before its writer is read: closing it sets the copy
+	// of the server's stderr going one last time, and those last lines are
+	// the ones a crash is most likely to have left.
+	sess.close()
+	printDiagnostics(out, diags.finish())
+	printDiagnostics(out, m.heldDiagnostics())
 	// The title is cleared on the way out, the way the renderer clears one
 	// a view set.
 	_, _ = io.WriteString(out, term.title(""))
@@ -173,6 +182,10 @@ type session struct {
 	// interface draws it, so a diagnostic reads as a row and not as raw
 	// bytes inside the frame.
 	diags *diagnostics
+	// closed says the session and its server have been ended, so the close
+	// before the last of the stderr is read and the deferred one after it
+	// end them once.
+	closed sync.Once
 }
 
 // open starts the server and opens the session on it.
@@ -181,8 +194,7 @@ type session struct {
 // answers, live state and the view surface — and a server that refuses one is a
 // server to upgrade, not a server to work around: every state the interface
 // renders exists only in the live-state contract.
-func open(ctx context.Context, opts Options) (*session, error) {
-	diags := &diagnostics{}
+func open(ctx context.Context, opts Options, diags *diagnostics) (*session, error) {
 	stdin, stdout, wait, err := spawn(opts, diags)
 	if err != nil {
 		return nil, err
@@ -295,17 +307,27 @@ func (s *session) resume() {
 	s.resumeErr = err
 }
 
+// printDiagnostics puts the server's lines on the terminal, for the ones the
+// interface ended before it could draw.
+func printDiagnostics(out io.Writer, lines []string) {
+	for _, line := range lines {
+		fmt.Fprintln(out, line)
+	}
+}
+
 // close ends the session and the server it runs on.
 func (s *session) close() {
-	if s.conn != nil && s.info.SessionID != "" {
-		_ = s.conn.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: s.info.SessionID}, nil)
-	}
-	if s.stdin != nil {
-		_ = s.stdin.Close()
-	}
-	if s.wait != nil {
-		_ = s.wait()
-	}
+	s.closed.Do(func() {
+		if s.conn != nil && s.info.SessionID != "" {
+			_ = s.conn.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: s.info.SessionID}, nil)
+		}
+		if s.stdin != nil {
+			_ = s.stdin.Close()
+		}
+		if s.wait != nil {
+			_ = s.wait()
+		}
+	})
 }
 
 // tuiIdentity assembles the exit hint's identity: the opened session's
@@ -363,27 +385,36 @@ func spawn(opts Options, diags *diagnostics) (io.WriteCloser, io.ReadCloser, fun
 // diagnostics writes the server's stderr into the running interface: a
 // writer outside the run loop, holding a pipe's partial line until its
 // newline lands, so one diagnostic reads as one row above the frame
-// instead of raw bytes inside it. Lines that land before the interface
-// runs wait in a backlog and go up with the rest.
+// instead of raw bytes inside it. Lines that land before the interface runs
+// wait in a backlog and go up with the rest.
+//
+// Nothing here waits for the run loop. The server is spawned, and it can write
+// its first diagnostic before the session opens. The loop does not read until
+// the session has opened.
+//
+// So a write must not hand its line to a program: it would block the copy
+// goroutine, and the process with it, at the moment startup had the most to
+// say. The writer only queues. The interface drains the queue from the loop it
+// runs, so a line goes up in the order the server wrote it.
 type diagnostics struct {
 	mu      sync.Mutex
 	held    string
 	backlog []string
-	program *tea.Program
+	// queued says a line is waiting, so the drain in flight wakes for it.
+	queued chan struct{}
+	// done says the interface has ended, so a drain waiting for a line
+	// that will never come leaves.
+	done chan struct{}
+	// stopped says the interface has ended and no reader is left.
+	stopped bool
 }
 
-// setProgram hands the writer the running interface, and delivers what
-// arrived before it did.
-func (d *diagnostics) setProgram(program *tea.Program) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.program = program
-	for _, line := range d.backlog {
-		program.Send(tea.Println(line))
-	}
-	d.backlog = nil
+func newDiagnostics() *diagnostics {
+	return &diagnostics{queued: make(chan struct{}, 1), done: make(chan struct{})}
 }
 
+// Write holds the partial line a pipe's chunk ended in and queues the lines
+// it completed. It never waits for the interface to draw them.
 func (d *diagnostics) Write(p []byte) (int, error) {
 	d.mu.Lock()
 	d.held += string(p)
@@ -393,24 +424,11 @@ func (d *diagnostics) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		lines = append(lines, d.held[:i+1])
+		lines = append(lines, d.held[:i])
 		d.held = d.held[i+1:]
 	}
+	d.add(lines)
 	d.mu.Unlock()
-	for _, line := range lines {
-		// The server's stderr is as untrusted as its wire text.
-		line = sanitize.Line(line)
-		d.mu.Lock()
-		program := d.program
-		d.mu.Unlock()
-		if program == nil {
-			d.mu.Lock()
-			d.backlog = append(d.backlog, line)
-			d.mu.Unlock()
-			continue
-		}
-		program.Send(tea.Println(line))
-	}
 	return len(p), nil
 }
 
@@ -419,17 +437,93 @@ func (d *diagnostics) Write(p []byte) (int, error) {
 // goroutine is done, so no write races the hold.
 func (d *diagnostics) Flush() {
 	d.mu.Lock()
-	program, held := d.program, d.held
+	held := d.held
+	d.held = ""
+	d.add([]string{held})
+	d.mu.Unlock()
+}
+
+// add queues the lines a write completed and wakes the drain. The caller
+// holds mu.
+func (d *diagnostics) add(lines []string) {
+	if d.stopped {
+		return
+	}
+	added := false
+	for _, line := range lines {
+		// The server's stderr is as untrusted as its wire text.
+		if line = sanitize.Line(strings.TrimSuffix(line, "\r")); line == "" {
+			continue
+		}
+		d.backlog = append(d.backlog, line)
+		added = true
+	}
+	if !added {
+		return
+	}
+	select {
+	case d.queued <- struct{}{}:
+	default:
+	}
+}
+
+// take takes the queued lines, in the order the server wrote them. The
+// caller holds mu, so the lines and the wake that announced them leave
+// together.
+func (d *diagnostics) take() []string {
+	lines := d.backlog
+	d.backlog = nil
+	return lines
+}
+
+// finish ends the writer and returns the lines nothing drew: the interface
+// is gone, so the queue has no reader left. The lines come back rather than
+// being dropped, and the caller puts them on the terminal the interface has
+// stopped painting.
+//
+// The signal is the writer's own, so a drain waiting on an empty queue leaves
+// without waiting for the context.
+func (d *diagnostics) finish() []string {
+	d.mu.Lock()
+	if d.stopped {
+		d.mu.Unlock()
+		return nil
+	}
+	d.stopped = true
+	lines := d.take()
+	if held := sanitize.Line(strings.TrimSuffix(d.held, "\r")); held != "" {
+		lines = append(lines, held)
+	}
 	d.held = ""
 	d.mu.Unlock()
-	if held == "" {
-		return
+	close(d.done)
+	return lines
+}
+
+// drain carries the queued lines, and waits for one when the queue is empty.
+//
+// The wait ends on a queued line, on the writer stopping, and on the context.
+// An empty wake is answered by waiting again rather than by returning empty:
+// the wake carries no line of its own, so a batch taken by one drain can
+// leave the next wake stale, and a drain that gave up there would stop the
+// chain and lose every line after it.
+func (d *diagnostics) drain(ctx context.Context) tea.Cmd {
+	return func() tea.Msg {
+		for {
+			d.mu.Lock()
+			lines := d.take()
+			done := d.done
+			d.mu.Unlock()
+			if len(lines) > 0 {
+				return diagnosticsMsg{lines: lines}
+			}
+			select {
+			case <-d.queued:
+			case <-done:
+				return nil
+			case <-ctx.Done():
+				return nil
+			}
+		}
 	}
-	if program == nil {
-		d.mu.Lock()
-		d.backlog = append(d.backlog, held)
-		d.mu.Unlock()
-		return
-	}
-	program.Send(tea.Println(sanitize.Line(held)))
 }

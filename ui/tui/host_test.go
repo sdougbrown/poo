@@ -298,7 +298,7 @@ func openHostLoop(t *testing.T, factory *hostFactory, workingDir string, width, 
 	sess, err := open(ctx, Options{WorkingDir: workingDir,
 		StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
 			return clientOut, clientIn, func() error { return nil }, nil
-		}})
+		}}, newDiagnostics())
 	if err != nil {
 		t.Fatalf("opening the session: %v", err)
 	}
