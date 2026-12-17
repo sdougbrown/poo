@@ -145,6 +145,9 @@ type model struct {
 	// diags is the writer the server's stderr lands in, whose queue the
 	// interface drains from its own loop.
 	diags *diagnostics
+	// pendingDiagnostics are the server's lines drawn once no reply is
+	// streaming: a notice in the middle of one would split it in two.
+	pendingDiagnostics []string
 	// term is the terminal adapter: what the terminal confirmed, and the
 	// writer of the title and the clipboard.
 	term *adapter
@@ -275,16 +278,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.scrolled()
 		return m, nil
 	case diagnosticsMsg:
-		// The server's stderr reads as a row above the frame, in the order
-		// it wrote it: the next drain is issued only after these lines are
-		// in the transcript.
-		for _, line := range msg.lines {
-			m.transcript.notice("%s", line)
-		}
-		m.refreshViewport()
+		// The server's stderr reads as a transcript row, so the lines go up
+		// in the order it wrote them: the next drain is issued only after
+		// these are held or drawn.
+		m.pendingDiagnostics = append(m.pendingDiagnostics, msg.lines...)
+		m.drawDiagnostics()
 		return m, m.diags.drain(m.ctx)
 	case eventMsg:
 		m.event(msg.event)
+		m.drawDiagnostics()
 		return m, m.waitCmd()
 	case askMsg:
 		m.asks = append(m.asks, msg.ask)
@@ -1006,6 +1008,32 @@ func (m *model) applyViewState(raw json.RawMessage) {
 	// The room the draft takes follows the state: once the view's transcript
 	// carries the first turn, the editor holds its compact height again.
 	m.fitDraftRoom()
+}
+
+// drawDiagnostics puts the server's queued lines in the transcript, once no
+// reply is streaming.
+//
+// A notice ends the stream the transcript is writing, and the deltas after it
+// open a new block, so a line drawn mid-reply would cut that reply in two and
+// render each half on its own. The lines wait for the reply to settle instead;
+// they keep their order among themselves, and none is dropped.
+func (m *model) drawDiagnostics() {
+	if len(m.pendingDiagnostics) == 0 || m.transcript.streaming != "" {
+		return
+	}
+	for _, line := range m.pendingDiagnostics {
+		m.transcript.notice("%s", line)
+	}
+	m.pendingDiagnostics = nil
+	m.refreshViewport()
+}
+
+// heldDiagnostics are the lines a reply still streaming kept out of the
+// transcript: the interface is ending, so they go to the terminal instead.
+func (m *model) heldDiagnostics() []string {
+	held := m.pendingDiagnostics
+	m.pendingDiagnostics = nil
+	return held
 }
 
 // takeView takes the pending update a host pushed.

@@ -220,7 +220,7 @@ func openTestModel(t *testing.T, server *fakeServer, mutate func(*Options)) (*mo
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	sess, err := open(ctx, opts)
+	sess, err := open(ctx, opts, newDiagnostics())
 	if err != nil {
 		t.Fatalf("opening the session: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestAnOlderServerIsRefusedWithAnUpgrade(t *testing.T) {
 	opts := Options{StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
 		return stdin, stdout, func() error { return nil }, nil
 	}}
-	_, err := open(context.Background(), opts)
+	_, err := open(context.Background(), opts, newDiagnostics())
 	if err == nil {
 		t.Fatal("the refusal was accepted")
 	}
