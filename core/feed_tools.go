@@ -273,7 +273,7 @@ func (p *subscribeFeedPrepared) Summary() string {
 // A session with no optional feed offers no way to start one: the tool
 // would list nothing and every call would refuse.
 func (s *Session) registerSubscribeTool() error {
-	if len(s.optionalFeeds) == 0 && !(s.opts.AdHoc.Enabled && s.opts.AdHoc.Runner != nil) {
+	if len(s.optionalFeeds) == 0 && !s.adHocFeedsAvailable() {
 		return nil
 	}
 	if _, taken := s.opts.Tools[SubscribeFeedToolName]; taken {

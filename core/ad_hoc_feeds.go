@@ -101,6 +101,13 @@ func (o AdHocFeedOptions) maxWakes() int {
 	return o.MaxWakes
 }
 
+// adHocFeedsAvailable reports whether this session offers agent-supplied
+// feed commands. The subscribe tool and the job tools share one gate, so
+// the model cannot start feed instances it cannot list or stop.
+func (s *Session) adHocFeedsAvailable() bool {
+	return s.opts.AdHoc.Enabled && s.opts.AdHoc.Runner != nil
+}
+
 // adHocFeed is the per-instance metadata of an agent-supplied feed.
 type adHocFeed struct {
 	// deadline is when the instance stops on its own.
