@@ -67,7 +67,18 @@ func TestAHostIgnoresTheModelsChangedWake(t *testing.T) {
 	server.mu.Lock()
 	before := server.modelAsks
 	server.mu.Unlock()
-	feed(m, modelsWakeMsg{})
+	cmd := feed(m, modelsWakeMsg{})
+	server.notifyModelsChanged()
+	next := make(chan tea.Msg, 1)
+	go func() { next <- cmd() }()
+	select {
+	case msg := <-next:
+		if _, ok := msg.(modelsWakeMsg); !ok {
+			t.Fatalf("host command returned %T instead of waiting for the next notification", msg)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host missed the next notification")
+	}
 
 	server.mu.Lock()
 	defer server.mu.Unlock()
