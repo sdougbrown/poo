@@ -149,7 +149,7 @@ func TestReasoningDrawsMutedAboveItsReply(t *testing.T) {
 	var transcript transcript
 	transcript.setTheme(baseTheme())
 	transcript.delta("", "m1", "the ")
-	transcript.reasoning("m1", "weighing the **route**")
+	transcript.reasoning("m1", "weighing the **route** carefully, the path turns out narrow but the continuation rows must still hang")
 	transcript.delta("", "m1", "answer")
 	lines := transcript.lines(80)
 	plain := laidText(&transcript, 80)
@@ -162,15 +162,19 @@ func TestReasoningDrawsMutedAboveItsReply(t *testing.T) {
 	// The body and its wrapped continuation hang in the marker gutter the
 	// heading starts in, like a reply hangs under its ❯.
 	const gutter = "  "
+	rows := 0
 	for _, row := range lines {
 		text := ansi.Strip(row)
-		trimmed := strings.TrimSpace(text)
-		if !strings.HasPrefix(trimmed, "weighing") && !strings.HasPrefix(trimmed, "around here") {
+		if !strings.Contains(text, "weighing") && !strings.Contains(text, "continuation") {
 			continue
 		}
-		if text != gutter+trimmed {
+		rows++
+		if !strings.HasPrefix(text, gutter) {
 			t.Errorf("reasoning row drew without the marker gutter: %q", text)
 		}
+	}
+	if rows < 2 {
+		t.Fatalf("the reasoning body drew %d gutter rows, want the wrapped pair the fixture holds", rows)
 	}
 	if !strings.Contains(lines[0], "\x1b[") {
 		t.Errorf("reasoning has no muted styling: %q", lines[0])
