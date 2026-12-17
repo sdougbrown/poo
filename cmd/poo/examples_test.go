@@ -3,11 +3,13 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
 )
 
 // TestTheExamplesBuild covers the examples: every settings file the
@@ -41,6 +43,10 @@ func TestTheExamplesBuild(t *testing.T) {
 			// directory; the build works in a scratch one, the way a
 			// run in a fresh checkout would.
 			if _, err := config.Build(pooOptions(settings, config.Overrides{}, workDir).BuildOptions()); err != nil {
+				var unavailable *bwrap.UnavailableError
+				if runtime.GOOS != "linux" && errors.As(err, &unavailable) {
+					t.Skipf("the example requires Linux bubblewrap: %v", unavailable)
+				}
 				// A built-in provider's endpoint arrives through the
 				// built-in layer, and the layer's key-read endpoints
 				// are offered only when the key is there. An unresolved
