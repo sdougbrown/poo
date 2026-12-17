@@ -1,6 +1,5 @@
 // Package codegraph answers symbol questions across files: where a name is
-// declared, referenced, and called. It parses on call and holds no index, so
-// an answer is always as fresh as the tree.
+// declared, referenced, and called.
 package codegraph
 
 import (
@@ -51,9 +50,20 @@ type Tool struct {
 	// inert locator with no manifest behind it answers nothing and
 	// leaves the walk standing the same way.
 	locator Locator
+	frozen  *frozenIndex
 }
 
 func New() *Tool { return &Tool{} }
+
+// WithFrozen enables reuse of parsed worktree files. Set it before the first
+// call, and use a new Tool for each session. The worktree must stay immutable.
+func (t *Tool) WithFrozen(frozen bool) *Tool {
+	t.frozen = nil
+	if frozen {
+		t.frozen = &frozenIndex{}
+	}
+	return t
+}
 
 // WithEmbedder gives the tool the session's embedder, for the semantic
 // verb. A nil client leaves the verb unavailable.
@@ -329,7 +339,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if lspAnswered && len(lspRows) > 0 {
 		skipExts = t.locator.AnsweredExtensions()
 	}
-	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, protectedSet, env.RestrictRead, env.ReadRoots, skipExts)
+	rows, scanned, skipped, failed, err := t.search(ctx, p, env.PrepareEnv, protectedSet, skipExts)
 	if err != nil {
 		return failure(err)
 	}
@@ -435,8 +445,6 @@ func symbolKindName(kind int) string {
 	return fmt.Sprintf("kind %d", kind)
 }
 
-// search walks the prepared root and answers the verb's question per file.
-// base is the directory row paths display against.
 // readGates resolves the read's symlinks and holds the gates every
 // reported row passes: reachable under the session's read roots when
 // reads are restricted, and never through a protected path. The
@@ -465,7 +473,12 @@ func sourceExt(path string) string {
 	return strings.ToLower(ext)
 }
 
-func search(ctx context.Context, p prepared, base string, protected *protect.Set, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
+func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, protected *protect.Set, skipExts map[string]bool) ([]row, int, int, int, error) {
+	base := env.WorkingDir
+	var frozenRoot string
+	if t.frozen != nil && base != "" {
+		frozenRoot = protect.Resolve(base)
+	}
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
@@ -476,9 +489,7 @@ func search(ctx context.Context, p prepared, base string, protected *protect.Set
 		// The gates match the spelling the call reached and its resolved
 		// target, the way the lsp rows' do — one sequence, shared, so the
 		// tiers agree on every file.
-		resolved, reachable, guarded := readGates(core.PrepareEnv{
-			WorkingDir: base, ReadRoots: readRoots, RestrictRead: restrictRead,
-		}, protected, p.reached(path))
+		resolved, reachable, guarded := readGates(env, protected, p.reached(path))
 		if !reachable {
 			return nil, false, false, nil
 		}
@@ -495,15 +506,17 @@ func search(ctx context.Context, p prepared, base string, protected *protect.Set
 			// does not second-guess the server's resolution.
 			return nil, false, false, nil
 		}
-		if ext == ".go" {
-			found, err := goSearch(path, p.symbol, p.verb, base)
-			return found, true, false, err
+		var rows2 []row
+		var err error
+		if frozenRoot != "" && protect.Within(frozenRoot, path) {
+			rows2, err = t.frozen.search(ctx, path, ext, p.symbol, p.verb, base)
+		} else {
+			rows2, err = fileRows(ctx, path, ext, p.symbol, p.verb, base)
 		}
-		rows2, err := treeRows(ctx, path, ext, p.symbol, p.verb, base)
 		for i := range rows2 {
 			// The tree languages' rows come from name-based walks, not the
 			// Go parser: the header summarizes exactly these rows.
-			rows2[i].candidate = true
+			rows2[i].candidate = ext != ".go"
 		}
 		return rows2, true, false, err
 	}
@@ -561,39 +574,55 @@ func skipDir(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
 }
 
-// treeRows answers the verb for one tree-language file: declaration
-// queries for defs, the name-based walk for refs and callers.
-func treeRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row, error) {
-	switch verb {
-	case "defs":
-		return treeDefs(ctx, path, ext, symbol, base)
-	default:
-		return treeRefs(path, ext, symbol, verb, base)
-	}
-}
-
-func goSearch(path, symbol, verb, base string) ([]row, error) {
-	data, err := os.ReadFile(path)
+func fileRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row, error) {
+	data, err := readSource(path, base)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > outline.MaxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
+	switch {
+	case ext == ".go":
+		return goSearchData(path, symbol, verb, base, data)
+	case verb == "defs":
+		return treeDefsData(ctx, path, ext, symbol, base, data)
+	default:
+		return treeRefsData(path, ext, symbol, verb, base, data)
 	}
-	return goSearchData(path, symbol, verb, base, data)
 }
 
-func goSearchData(path, symbol, verb, base string, data []byte) (found []row, errOut error) {
-	fset := token.NewFileSet()
-	file, perr := parser.ParseFile(fset, path, data, parser.ParseComments)
-	if file == nil {
-		return nil, fmt.Errorf("parse failed: %w", perr)
+func readSource(path, base string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err == nil && len(data) > outline.MaxFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
 	}
-	// A tolerant parse still yields declarations, so the rows go out and
-	// the error rides along: the caller counts the file as failed and
-	// discloses it, without losing the partial answer.
-	errOut = perr
-	rel := displayPath(path, base)
+	return data, err
+}
+
+func goSearchData(path, symbol, verb, base string, data []byte) ([]row, error) {
+	parsed, err := parseGo(path, data)
+	if parsed == nil {
+		return nil, err
+	}
+	// Tolerant parsing can return both useful rows and an error to disclose.
+	return parsed.search(symbol, verb, displayPath(path, base)), err
+}
+
+type goFile struct {
+	fset *token.FileSet
+	file *ast.File
+	data []byte
+}
+
+func parseGo(path string, data []byte) (*goFile, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, data, parser.ParseComments)
+	if file == nil {
+		return nil, fmt.Errorf("parse failed: %w", err)
+	}
+	return &goFile{fset: fset, file: file, data: data}, err
+}
+
+func (g *goFile) search(symbol, verb, rel string) []row {
+	file, fset := g.file, g.fset
 
 	// Declaration sites, so refs skip the defining ident; and call targets,
 	// so an ident in call position reads as a call. go/ast offers no parent
@@ -698,9 +727,9 @@ func goSearchData(path, symbol, verb, base string, data []byte) (found []row, er
 		return true
 	})
 	if verb == "refs" {
-		rows = append(rows, stringMentions(file, fset, data, symbol, rel)...)
+		rows = append(rows, stringMentions(file, fset, g.data, symbol, rel)...)
 	}
-	return dedup(rows), perr
+	return dedup(rows)
 }
 
 // identCase answers refs and callers for one identifier use. It is a method
@@ -873,17 +902,6 @@ func dedup(rows []row) []row {
 // declaration queries, then keeping the rows the symbol names.
 // treeDefs answers defs for one tree-sitter language file by reusing the
 // declaration queries, then keeping the rows the symbol names.
-func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > outline.MaxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
-	}
-	return treeDefsData(ctx, path, ext, symbol, base, data)
-}
-
 func treeDefsData(ctx context.Context, path, ext, symbol, base string, data []byte) ([]row, error) {
 	g, err := outline.LoadGrammar(ext)
 	if err != nil {

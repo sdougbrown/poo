@@ -20,8 +20,10 @@ type Analyzed struct {
 
 // Partial reports whether the analysis is incomplete: the source did not
 // parse cleanly, the tree holds error nodes, or the match budget ran out.
-// A caller that reads the cursor judges every row against this.
-func (a Analyzed) Partial() bool { return a.partial }
+// Check after consuming the cursor to include match budget exhaustion.
+func (a Analyzed) Partial() bool {
+	return a.partial || (a.Cursor != nil && a.Cursor.DidExceedMatchLimit())
+}
 
 // Close releases the tree. The cursor and root are dead after it.
 func (a Analyzed) Close() {
@@ -62,7 +64,7 @@ func Analyze(ctx context.Context, g Grammar, src []byte) (Analyzed, error) {
 		cursor = g.Query.Exec(root, g.Language, src)
 		cursor.SetMatchWorkBudget(100000)
 	}
-	partial := parseErr != nil || root.HasErrorOrMissing() || cursor != nil && cursor.DidExceedMatchLimit()
+	partial := parseErr != nil || root.HasErrorOrMissing()
 	return Analyzed{
 		Root:    root,
 		Cursor:  cursor,

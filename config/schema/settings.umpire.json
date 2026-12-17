@@ -224,6 +224,9 @@
     "tools.codemode.exec_steps": {
       "isEmpty": "number"
     },
+    "tools.codegraph.frozen": {
+      "isEmpty": "boolean"
+    },
     "tools.fetch.timeout_s": {
       "isEmpty": "number"
     },

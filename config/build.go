@@ -663,6 +663,8 @@ type ToolOptions struct {
 	Inputs []poo.Modality
 	// CodemodeEngine is the engine selected for the codemode tool.
 	CodemodeEngine string
+	// CodegraphFrozen enables per-session parser reuse for codegraph.
+	CodegraphFrozen bool
 	// Embedder is the client the tools that embed share. It is nil when
 	// the settings name no embed role, and a tool that reads nil degrades
 	// to its no-embed behavior.
@@ -1949,19 +1951,13 @@ func (r *Runtime) mcpAttach(ctx context.Context, a *poo.Attach) (func() error, e
 	return running.Close, nil
 }
 
-// lspAttach builds the locator a live session resolves through, and
-// rebuilds the codegraph tool over it. It runs inside the session's
-// construction, under the session's lifetime, and the close it returns
-// stops the servers the session started — the seam the MCP servers
-// hang off, so a language server outlives no session.
-//
-// The locator is the session's own: its answers resolve in the
-// session's working directory, for the session's id, and no other
-// session reads it. A session whose profile names no server changes
-// nothing — the attach returns nil, and the build's own locator (nil
-// when nothing was declared) stands.
+// lspAttach gives codegraph its session-local locator and frozen index.
+// The close it returns stops any language servers the session started.
 func (r *Runtime) lspAttach(ctx context.Context, a *poo.Attach) (func() error, error) {
 	if len(r.LSPServers) == 0 {
+		if r.toolOptions.CodegraphFrozen {
+			r.attachCodegraph(a, nil)
+		}
 		return nil, nil
 	}
 	if r.lspLauncher == nil {
@@ -1987,9 +1983,14 @@ func (r *Runtime) lspAttach(ctx context.Context, a *poo.Attach) (func() error, e
 			Message: err.Error(),
 		}
 	}
-	// The attach rebuilds the codegraph tool only where a session
-	// already offers it, the way the MCP attach rebuilds its tools: a
-	// session without codegraph resolves through nothing.
+	r.attachCodegraph(a, locator)
+	return func() error {
+		locator.Stop()
+		return nil
+	}, nil
+}
+
+func (r *Runtime) attachCodegraph(a *poo.Attach, locator LSPLocator) {
 	if _, offered := a.Options.Tools[ToolCodegraph]; offered {
 		sessionOptions := r.toolOptions
 		sessionOptions.LSP = locator
@@ -1998,15 +1999,12 @@ func (r *Runtime) lspAttach(ctx context.Context, a *poo.Attach) (func() error, e
 			a.Options.Tools[ToolCodegraph] = factory(sessionOptions)
 		}
 	}
-	return func() error {
-		locator.Stop()
-		return nil
-	}, nil
 }
 
 // LSPAttachOption returns the option that builds the language-server
 // locator the chosen profile selected for a live session, and stops
-// its servers when the session ends.
+// its servers when the session ends. It also gives frozen codegraph calls
+// a session-local index, including when the profile selects no server.
 //
 // The option composes with any attach already in the options, the way
 // the MCP attach does: this one runs first, the attach it wrapped runs
@@ -3420,6 +3418,10 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	// second one written beside it.
 	r.toolFactories = opts.Tools
 	r.toolOptions = toolOptions
+	// Runtime.Options is a shared template; only session attach enables caching.
+	if settings.Tools.Codegraph.Frozen != nil {
+		r.toolOptions.CodegraphFrozen = *settings.Tools.Codegraph.Frozen
+	}
 	r.Options.Tools = tools
 	r.Options.ToolOrder = order
 	return nil

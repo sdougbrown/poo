@@ -101,7 +101,7 @@ func linkedTools() map[string]config.ToolFactory {
 		"read": func(opts config.ToolOptions) core.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
 		"grep": func(config.ToolOptions) core.Tool { return grep.New() },
 		"codegraph": func(opts config.ToolOptions) core.Tool {
-			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
+			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP).WithFrozen(opts.CodegraphFrozen)
 		},
 		"history": func(config.ToolOptions) core.Tool { return history.New() },
 		"edit":    func(opts config.ToolOptions) core.Tool { return edit.New() },
