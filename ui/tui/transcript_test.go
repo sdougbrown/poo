@@ -159,12 +159,17 @@ func TestReasoningDrawsMutedAboveItsReply(t *testing.T) {
 	if strings.Index(plain, "weighing") > strings.Index(plain, "the answer") {
 		t.Errorf("reasoning drew after its reply:\n%s", plain)
 	}
-	// The body hangs in the marker gutter the heading starts in, like a
-	// reply hangs under its ❯.
+	// The body and its wrapped continuation hang in the marker gutter the
+	// heading starts in, like a reply hangs under its ❯.
 	const gutter = "  "
 	for _, row := range lines {
-		if text := ansi.Strip(row); strings.HasPrefix(strings.TrimSpace(text), "weighing") && text != gutter+"weighing the **route**" {
-			t.Errorf("reasoning body drew without the marker gutter: %q", text)
+		text := ansi.Strip(row)
+		trimmed := strings.TrimSpace(text)
+		if !strings.HasPrefix(trimmed, "weighing") && !strings.HasPrefix(trimmed, "around here") {
+			continue
+		}
+		if text != gutter+trimmed {
+			t.Errorf("reasoning row drew without the marker gutter: %q", text)
 		}
 	}
 	if !strings.Contains(lines[0], "\x1b[") {
