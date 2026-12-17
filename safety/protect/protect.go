@@ -312,9 +312,6 @@ var quoteGlobPrefix = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, 
 
 func resolveAlias(pattern []string) []string {
 	literal := fixedSegments(pattern)
-	if i := slices.IndexFunc(literal, func(segment string) bool { return strings.ContainsRune(segment, '\\') }); i >= 0 {
-		literal = literal[:i]
-	}
 	for end := len(literal); end > 1; end-- {
 		prefix := filepath.FromSlash(strings.Join(literal[:end], "/"))
 		resolved, err := filepath.EvalSymlinks(prefix)
@@ -335,15 +332,10 @@ func resolveAlias(pattern []string) []string {
 // A pattern is matched against the paths a walk sees, and those are
 // resolved: a glob written through a symlink names the path it reaches.
 func resolvePattern(pattern []string) []string {
-	prefix := fixedPrefix(pattern)
-	if prefix == "/" {
-		// Nothing before the first wildcard, so there is no spelling
-		// to resolve.
-		return pattern
+	if alias := resolveAlias(pattern); alias != nil {
+		return alias
 	}
-	literal := fixedSegments(pattern)
-	out := splitPath(resolvePath(prefix))
-	return append(out, pattern[len(literal):]...)
+	return pattern
 }
 
 // fixedSegments returns the leading segments of a pattern that are
@@ -351,7 +343,7 @@ func resolvePattern(pattern []string) []string {
 func fixedSegments(pattern []string) []string {
 	literal := make([]string, 0, len(pattern))
 	for _, segment := range pattern {
-		if segment == "**" || strings.ContainsAny(segment, "*?[") {
+		if strings.ContainsAny(segment, `*?[\`) {
 			break
 		}
 		literal = append(literal, segment)

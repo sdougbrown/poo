@@ -227,6 +227,13 @@ func TestMatchResolvesTheExistingPartOfAGlobPrefix(t *testing.T) {
 			t.Errorf("the set matched %q", other)
 		}
 	}
+	masks, err := set.Expand(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(masks, []string{target}) {
+		t.Errorf("Expand returned %q, want only %q", masks, target)
+	}
 }
 
 // TestExpandReturnsTheProtectedPathsUnderTheRoot covers the expansion:
