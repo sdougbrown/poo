@@ -14,20 +14,40 @@ import (
 //go:embed subscribe_feed.md
 var subscribeFeedSectionText string
 
-// subscribeFeedSection is the model's guidance about the feeds it may
-// start.
+// subscribeFeedSectionData is what the subscribe_feed section renders
+// with.
 //
 // The section names the feeds the session loads and does not start: they
 // run only once the model subscribes to one, so the model has to know what
-// it may ask for and what each feed's scope means. Its data carries the
-// instance cap beside the feeds, so the prose names the cap the
-// refusal renders.
-var subscribeFeedSection = prompt.MustCompile(SubscribeFeedToolName, subscribeFeedSectionText, func(e prompt.Env) any {
-	return struct {
-		MaxInstances  int
-		OptionalFeeds []prompt.Feed
-	}{MaxFeedInstances, e.OptionalFeeds}
-})
+// it may ask for and what each feed's scope means. The instance cap sits
+// beside the feeds, so the prose names the cap the refusal renders, and
+// AdHoc says whether the session offers agent-supplied feed commands, so
+// the prose names only what the session can actually start.
+type subscribeFeedSectionData struct {
+	MaxInstances  int
+	OptionalFeeds []prompt.Feed
+	// AdHoc reports that the session offers agent-supplied feed commands.
+	AdHoc bool
+}
+
+// compileSubscribeFeedSection renders the section for a session with or
+// without ad-hoc feeds.
+func compileSubscribeFeedSection(adHoc bool) *prompt.Template {
+	return prompt.MustCompile(SubscribeFeedToolName, subscribeFeedSectionText, func(e prompt.Env) any {
+		return subscribeFeedSectionData{
+			MaxInstances:  MaxFeedInstances,
+			OptionalFeeds: e.OptionalFeeds,
+			AdHoc:         adHoc,
+		}
+	})
+}
+
+// subscribeFeedSection and subscribeFeedSectionAdHoc are the two forms of
+// the section: the session's tool picks the one matching its options.
+var (
+	subscribeFeedSection      = compileSubscribeFeedSection(false)
+	subscribeFeedSectionAdHoc = compileSubscribeFeedSection(true)
+)
 
 // SubscribeFeedToolName is the name of the core's tool for starting a feed
 // the session does not start itself.
@@ -245,8 +265,11 @@ func (t *SubscribeFeedTool) Call(ctx context.Context, in Prepared, env ToolEnv) 
 }
 
 // PromptSection renders the section that lists the feeds the model may
-// start.
+// start, and names ad-hoc sources only when this session offers them.
 func (t *SubscribeFeedTool) PromptSection(env prompt.Env) string {
+	if t.session != nil && t.session.adHocFeedsAvailable() {
+		return subscribeFeedSectionAdHoc.Render(env)
+	}
 	return subscribeFeedSection.Render(env)
 }
 

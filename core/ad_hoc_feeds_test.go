@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -431,5 +432,30 @@ func TestAdHocFeedRunsBeforeToolHooks(t *testing.T) {
 	}
 	if starts := feedStarts(sink); len(starts) != 0 {
 		t.Errorf("feed started despite hook refusal: %+v", starts)
+	}
+}
+
+func TestThePromptNamesAdHocFeedsOnlyWhenEnabled(t *testing.T) {
+	responses := func() *pootest.Transport {
+		return scripted([]fakeResponse{{text: "done"}})
+	}
+	build := func(enabled bool) string {
+		tr := responses()
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.SystemPrompt = ""
+		opts.Tools["bash"] = &bash.Tool{}
+		opts.ToolOrder = append(opts.ToolOrder, "bash")
+		opts.AdHoc = core.AdHocFeedOptions{Enabled: enabled, Runner: (&adHocRunner{}).runner}
+		s := newTestSession(t, opts, core.WithFeeds(core.TimerFeed()))
+		runSession(t, s, "hello")
+		return systemPromptOf(t, tr.Requests()[0])
+	}
+	const phrase = "subscribe_feed also takes a `command` or `saved` Bash source"
+	if got := build(false); strings.Contains(got, phrase) {
+		t.Errorf("the prompt names ad-hoc sources with ad-hoc feeds disabled:\n%s", got)
+	}
+	if got := build(true); !strings.Contains(got, phrase) {
+		t.Errorf("the prompt omits ad-hoc sources with ad-hoc feeds enabled:\n%s", got)
 	}
 }

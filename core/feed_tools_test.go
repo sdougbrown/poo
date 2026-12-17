@@ -30,3 +30,14 @@ func TestTheSubscribeFeedSectionNamesTheInstanceCap(t *testing.T) {
 		t.Errorf("the section is %q, want it to list the feed the environment offers", section)
 	}
 }
+
+// TestTheSubscribeFeedSectionNamesAdHocOnlyWhenTheSessionOffersIt covers
+// the conditional prose: a session with ad-hoc feeds disabled is never
+// told about a command or saved source it cannot use.
+func TestTheSubscribeFeedSectionNamesAdHocOnlyWhenTheSessionOffersIt(t *testing.T) {
+	env := prompt.Env{OptionalFeeds: []prompt.Feed{{Name: "timer", Description: "Wake on a schedule."}}}
+	disabled := (&core.SubscribeFeedTool{}).PromptSection(env)
+	if strings.Contains(disabled, "ad-hoc") || strings.Contains(disabled, "command` or `saved` Bash source") {
+		t.Errorf("the section names ad-hoc sources without the session enabling them:\n%s", disabled)
+	}
+}
