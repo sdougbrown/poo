@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package repl
 
@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
+	"github.com/creack/pty"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -607,9 +607,8 @@ func TestATooSmallTerminalHasNoLayout(t *testing.T) {
 // would.
 func setSize(t *testing.T, f *os.File, cols, rows int) {
 	t.Helper()
-	ws := struct{ row, col, x, y uint16 }{uint16(rows), uint16(cols), 0, 0}
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), ioctlWinsize, uintptr(unsafe.Pointer(&ws))); errno != 0 {
-		t.Fatalf("sizing the pty: %v", errno)
+	if err := pty.Setsize(f, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)}); err != nil {
+		t.Fatalf("sizing the pty: %v", err)
 	}
 }
 

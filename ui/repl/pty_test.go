@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package repl
 
@@ -10,24 +10,16 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/chubin/vt10x"
+	"github.com/creack/pty"
 	"github.com/reeflective/readline"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/wire/protocol"
-)
-
-// The pty ioctls a terminal pair needs. Linux's syscall package names
-// neither, so they are here.
-const (
-	ioctlPtyUnlock = 0x40045431 // TIOCSPTLCK: 0 unlocks the slave
-	ioctlWinsize   = 0x5414     // TIOCSWINSZ: 0 sets the pty's size
-	ioctlPtyNumber = 0x80045430 // TIOCGPTN: the slave's number
+	"golang.org/x/sys/unix"
 )
 
 // terminal is a real pty. The repl holds the slave, the way a program
@@ -54,32 +46,16 @@ type terminal struct {
 // openTerminal opens a terminal pair and drains what is drawn on it.
 func openTerminal(t *testing.T) *terminal {
 	t.Helper()
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatalf("opening a pty: %v", err)
 	}
-	unlock := int32(0)
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), ioctlPtyUnlock, uintptr(unsafe.Pointer(&unlock))); errno != 0 {
-		master.Close()
-		t.Fatalf("unlocking the pty: %v", errno)
-	}
-	var number uint32
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), ioctlPtyNumber, uintptr(unsafe.Pointer(&number))); errno != 0 {
-		master.Close()
-		t.Fatalf("naming the pty: %v", errno)
-	}
-	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		master.Close()
-		t.Fatalf("opening the pty's slave: %v", err)
-	}
-
 	term := &terminal{t: t, master: master, slave: slave}
-	term.resize(40, 12)
 	t.Cleanup(func() {
 		master.Close()
 		slave.Close()
 	})
+	term.resize(40, 12)
 	term.vt = vt10x.New(vt10x.WithSize(40, 12))
 	go term.drain()
 	return term
@@ -96,12 +72,7 @@ func (term *terminal) resize(cols, rows int) {
 		term.vt.Resize(cols, rows)
 		term.signalChanged()
 	}
-	ws := struct {
-		Row, Col, Xpixel, Ypixel uint16
-	}{Row: uint16(rows), Col: uint16(cols)}
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, term.master.Fd(), syscall.TIOCSWINSZ, uintptr(unsafe.Pointer(&ws))); errno != 0 {
-		term.t.Fatalf("sizing the pty: %v", errno)
-	}
+	setSize(term.t, term.master, cols, rows)
 }
 
 // frameQuiet is how long the drawn bytes must go quiet before the draw
@@ -252,24 +223,24 @@ func (term *terminal) press(keys string) {
 // terminal the test owns.
 func takeOverStdio(t *testing.T, slave *os.File) (restore func()) {
 	t.Helper()
-	savedIn, err := syscall.Dup(0)
+	savedIn, err := unix.Dup(0)
 	if err != nil {
 		t.Fatalf("duping stdin: %v", err)
 	}
-	savedOut, err := syscall.Dup(1)
+	savedOut, err := unix.Dup(1)
 	if err != nil {
-		syscall.Close(savedIn)
+		unix.Close(savedIn)
 		t.Fatalf("duping stdout: %v", err)
 	}
-	if err := syscall.Dup2(int(slave.Fd()), 0); err != nil {
-		syscall.Close(savedIn)
-		syscall.Close(savedOut)
+	if err := unix.Dup2(int(slave.Fd()), 0); err != nil {
+		unix.Close(savedIn)
+		unix.Close(savedOut)
 		t.Fatalf("duping the terminal over stdin: %v", err)
 	}
-	if err := syscall.Dup2(int(slave.Fd()), 1); err != nil {
-		syscall.Dup2(savedIn, 0)
-		syscall.Close(savedIn)
-		syscall.Close(savedOut)
+	if err := unix.Dup2(int(slave.Fd()), 1); err != nil {
+		unix.Dup2(savedIn, 0)
+		unix.Close(savedIn)
+		unix.Close(savedOut)
 		t.Fatalf("duping the terminal over stdout: %v", err)
 	}
 	// The editor's terminal queries read stderr by default, which is
@@ -278,10 +249,10 @@ func takeOverStdio(t *testing.T, slave *os.File) (restore func()) {
 	// the same terminal its frames render on.
 	readline.SetQueryFile(slave)
 	return func() {
-		syscall.Dup2(savedIn, 0)
-		syscall.Dup2(savedOut, 1)
-		syscall.Close(savedIn)
-		syscall.Close(savedOut)
+		unix.Dup2(savedIn, 0)
+		unix.Dup2(savedOut, 1)
+		unix.Close(savedIn)
+		unix.Close(savedOut)
 		readline.SetQueryFile(nil)
 	}
 }

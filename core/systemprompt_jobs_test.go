@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -48,6 +50,7 @@ func TestTheDefaultCodePromptIsTheRecordedOne(t *testing.T) {
 	}
 	date := regexp.MustCompile(`(?m)^- Date: .*$`)
 	want := date.ReplaceAllString(string(wantBytes), "- Date: <DATE>")
+	want = strings.Replace(want, "\n- Operating system: linux\n", "\n- Operating system: "+runtime.GOOS+"\n", 1)
 	got = date.ReplaceAllString(got, "- Date: <DATE>")
 	if got != want {
 		t.Errorf("the prompt is not the recorded one:\nfirst difference at byte %d\n got %q\nwant %q",
