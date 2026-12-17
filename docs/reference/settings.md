@@ -366,7 +366,7 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.codemode.script_max_bytes` | `int` | Engine default | Maximum accepted script size, in bytes. |
 | `tools.codemode.output_cap_chars` | `int` | Engine default | Maximum printed output characters retained per run. |
 | `tools.codemode.exec_steps` | `int` | Engine default | Starlark execution step budget. Rejected if non-zero when `engine` is `quickjs`. |
-| `tools.codegraph.frozen` | `bool` | `false` | Reuse local parser results for an immutable working directory. See [Frozen mode](/capabilities/tools-and-jobs#frozen-mode). |
+| `tools.codegraph.frozen` | `bool` | `false` | Reuse local parses across queries. Enable only for an immutable working directory. See [Frozen mode](/capabilities/tools-and-jobs#frozen-mode). |
 | `tools.fetch.timeout_s` | `int` | `30` | Timeout per HTTP fetch, in seconds. |
 | `tools.fetch.max_bytes` | `int` | Tool default | Maximum response body size read, in bytes. |
 | `tools.fetch.user_agent` | `string` | Tool default | Custom `User-Agent` header sent by `fetch`. |

@@ -203,7 +203,7 @@ tools:
     frozen: true
 ```
 
-`defs`, `refs`, and `callers` reuse local parser data across queries. The tool fills a per-session index as it encounters files. If an entry would exceed the 64 MiB estimated memory budget, the tool stops adding entries. It still checks which files each call can read and parses uncached files normally. `semantic`, language-server queries, and files outside the working directory are unaffected. Start a new session after changing the tree, or leave frozen mode off.
+`defs`, `refs`, and `callers` reuse Go syntax trees and tree-sitter symbol data across queries. The tool adds entries per file and keeps them for the session. If an entry would exceed the 64 MiB estimated memory budget, the tool stops adding entries. The tool checks which files each call can read and parses uncached files normally. `semantic`, language-server queries, and files outside the working directory are unaffected. Start a new session after changing the tree, or leave frozen mode off.
 
 ## `fetch`
 
