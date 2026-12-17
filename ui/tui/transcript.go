@@ -123,24 +123,26 @@ func (t *transcript) steer(text string) {
 
 func (t *transcript) reasoning(messageID, text string) {
 	if text != "" {
-		last := t.streamBlock(messageID, blockReasoning)
-		last.text += text
+		reasoning, _ := t.streamBlocks(messageID)
+		reasoning.text += text
 	}
 }
 
-func (t *transcript) streamBlock(messageID string, kind blockKind) *block {
-	if t.streaming != messageID || len(t.blocks) == 0 || t.blocks[len(t.blocks)-1].kind != kind {
-		t.blocks = append(t.blocks, block{kind: kind})
+// Providers can interleave reasoning and text. Reserve both positions so
+// the reply stays in one Markdown block. Empty blocks draw no rows.
+func (t *transcript) streamBlocks(messageID string) (reasoning, reply *block) {
+	if t.streaming != messageID || len(t.blocks) == 0 || t.blocks[len(t.blocks)-1].kind != blockAssistant {
+		t.blocks = append(t.blocks, block{kind: blockReasoning}, block{kind: blockAssistant})
 		t.streaming = messageID
 	}
-	return &t.blocks[len(t.blocks)-1]
+	return &t.blocks[len(t.blocks)-2], &t.blocks[len(t.blocks)-1]
 }
 
 func (t *transcript) delta(runID, messageID, text string) {
 	if text == "" {
 		return
 	}
-	last := t.streamBlock(messageID, blockAssistant)
+	_, last := t.streamBlocks(messageID)
 	reply := &t.replySource
 	if reply.block == 0 || reply.runID != runID || reply.messageID != messageID {
 		reply.runID, reply.messageID = runID, messageID
