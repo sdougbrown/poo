@@ -3370,9 +3370,6 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	if settings.Tools.Codemode.Engine != nil {
 		toolOptions.CodemodeEngine = *settings.Tools.Codemode.Engine
 	}
-	if settings.Tools.Codegraph.Frozen != nil {
-		toolOptions.CodegraphFrozen = *settings.Tools.Codegraph.Frozen
-	}
 	if r.needsExecutor() {
 		executor, err := newExecutor(opts.Executors, executorName, protected, settings.Tools.Bwrap)
 		if err != nil {
@@ -3421,6 +3418,10 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	// second one written beside it.
 	r.toolFactories = opts.Tools
 	r.toolOptions = toolOptions
+	// Runtime.Options is a shared template; only session attach enables caching.
+	if settings.Tools.Codegraph.Frozen != nil {
+		r.toolOptions.CodegraphFrozen = *settings.Tools.Codegraph.Frozen
+	}
 	r.Options.Tools = tools
 	r.Options.ToolOrder = order
 	return nil

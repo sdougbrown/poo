@@ -80,9 +80,12 @@ roles:
 				}
 			}
 			write("Before")
+			template := runtime.Options.Tools[codegraph.Name]
+			check(template, "Before")
 			first := attach("first")
 			check(first, "Before")
 			write("After")
+			check(template, "After")
 			check(first, tc.wantAfterWrite)
 			check(attach("second"), "After")
 		})
