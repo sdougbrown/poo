@@ -70,12 +70,20 @@ func TestReplacingASavedScriptChangesOnlyFutureCalls(t *testing.T) {
 }
 
 func TestScriptsRefuseUnknownAndMismatchedNames(t *testing.T) {
-	s, sink, _ := scriptSession(t,
-		fakeResponse{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"js","script":"return 1"}`)}}},
-		fakeResponse{calls: []core.ToolCall{{CallID: "c2", Name: "bash", Arguments: json.RawMessage(`{"saved":"js"}`)}}},
-		fakeResponse{calls: []core.ToolCall{{CallID: "c3", Name: "bash", Arguments: json.RawMessage(`{"saved":"missing"}`)}}},
-		fakeResponse{text: "done"},
-	)
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"js","script":"return 1"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c2", Name: "bash", Arguments: json.RawMessage(`{"saved":"js"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c3", Name: "bash", Arguments: json.RawMessage(`{"saved":"missing"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{
+		"bash":     bash.New(),
+		"codemode": &namedTool{echoTool: echoTool{}, name: "codemode"},
+	}
+	opts.ToolOrder = []string{"bash", "codemode"}
+	s := newTestSession(t, opts)
 	runSession(t, s, "refusals")
 	results := toolResults(sink, "bash")
 	if len(results) != 2 {
