@@ -2856,6 +2856,31 @@
       },
       "type": "object"
     },
+    "ModelsChangedNotification": {
+      "additionalProperties": false,
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "models/changed"
+        },
+        "params": {
+          "$ref": "#/$defs/ModelsChangedParams"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    "ModelsChangedParams": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
     "ModelsListRequest": {
       "additionalProperties": false,
       "properties": {
@@ -5443,6 +5468,11 @@
           "type": "object"
         }
       },
+      "models/changed": {
+        "params": {
+          "$ref": "#/$defs/ModelsChangedParams"
+        }
+      },
       "models/list": {
         "params": {
           "$ref": "#/$defs/ModelsParams"
@@ -5727,6 +5757,9 @@
     },
     {
       "$ref": "#/$defs/JobCancelRequest"
+    },
+    {
+      "$ref": "#/$defs/ModelsChangedNotification"
     },
     {
       "$ref": "#/$defs/ModelsListRequest"
