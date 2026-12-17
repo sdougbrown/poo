@@ -38,6 +38,14 @@ type fakeServer struct {
 	// noNewState makes the session's live-state pulls answer nothing
 	// newer, the way a connection that already holds the revision sees.
 	noNewState bool
+	// settleGate is the pull handshake: armSettleGate creates it, the
+	// first live-state pull after the arm closes it, and the run holds
+	// its settle on it — so the footer's fill is drawn before the
+	// settle can redraw the frame under a reading test.
+	settleGate chan struct{}
+	// holdSettle makes the run's settle wait for the handshake, so a
+	// test reads the pull-drawn fill before the settle repaints.
+	holdSettle bool
 	// beforeClose runs before the server answers session/close.
 	beforeClose func()
 	// methods are the request methods the client sent, in order.
@@ -463,8 +471,15 @@ func (s *fakeServer) line(line []byte) {
 		state := s.state
 		state.Rev = s.rev
 		opening := s.openingNum()
+		gate := s.settleGate
+		s.settleGate = nil
 		s.mu.Unlock()
 		s.reply(req.ID, map[string]any{"opening": opening, "state": state})
+		// The gate closes after the reply is on the wire: the settle
+		// it releases must not pass the fill's reply.
+		if gate != nil {
+			close(gate)
+		}
 	case protocol.MethodRunPrompt:
 		var params protocol.PromptParams
 		json.Unmarshal(req.Params, &params)
@@ -664,10 +679,23 @@ func (s *fakeServer) run() {
 	// sum of both requests. A statusline that read the sum for the
 	// snapshot would end the run at 20.3k when the last request's
 	// window held 12.3k.
+	//
+	// The gate arms before the usage: the usage's publish wakes the
+	// client's live-state pull, the pull's reply closes the gate, and
+	// only then does the settle go out — so the settle's repaint draws
+	// the pulled fill, never a stale one.
+	gate := s.armSettleGate()
 	s.event("usage", map[string]any{
 		"run_id": "r1", "turn": 2, "request": 2,
 		"input_tokens": 12300, "output_tokens": 600,
 	})
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-time.After(10 * time.Second):
+			s.t.Error("the settle waited 10s with no live-state pull")
+		}
+	}
 	s.event("run.settled", map[string]any{
 		"run_id": "r1", "reason": "end_turn", "turns": 2,
 		"detail": map[string]any{
@@ -720,6 +748,14 @@ func quietRun(hold chan struct{}) func(*fakeServer) {
 			"run_id": "r1", "turn": 2, "request": 2,
 			"input_tokens": 12300, "output_tokens": 600,
 		})
+		gate := s.armSettleGate()
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-time.After(10 * time.Second):
+				s.t.Error("the settle waited 10s with no live-state pull")
+			}
+		}
 		s.event("run.settled", map[string]any{
 			"run_id": "r1", "reason": "end_turn", "turns": 2,
 			"detail": map[string]any{
@@ -801,6 +837,17 @@ func (s *fakeServer) waitDecision(askID json.RawMessage) {
 			return
 		}
 	}
+}
+
+func (s *fakeServer) armSettleGate() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.holdSettle {
+		gate := make(chan struct{})
+		s.settleGate = gate
+		return gate
+	}
+	return nil
 }
 
 // reply writes one response.
