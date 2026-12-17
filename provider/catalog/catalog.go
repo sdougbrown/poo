@@ -163,10 +163,11 @@ type entry struct {
 	// notes are the curated notes about the model's family.
 	notes []string
 	// curated, discovery, file and settings hold the fields each layer set.
-	curated   core.ModelInfo
-	discovery core.ModelInfo
-	file      core.ModelInfo
-	settings  core.ModelInfo
+	curated       core.ModelInfo
+	discovery     core.ModelInfo
+	discoveryOnly bool
+	file          core.ModelInfo
+	settings      core.ModelInfo
 }
 
 // New returns a catalog with the curated and the settings layers

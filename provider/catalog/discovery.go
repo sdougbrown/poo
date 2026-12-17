@@ -170,7 +170,7 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 				updated[name] = cacheEndpoint{FetchedAt: now, Shape: shape, Models: models}
 			}
 		}
-		if len(models) == 0 {
+		if len(models) == 0 && shape != shapeCLI {
 			continue
 		}
 		found.models[name] = models
@@ -215,6 +215,23 @@ func (c *Catalog) applyDiscovery(found *discovery) {
 	defer c.mu.Unlock()
 	for _, endpoint := range sortedKeys(found.models) {
 		models := found.models[endpoint]
+		// A CLI returns its complete list. Keep declarations, but retire
+		// discovery-only entries missing from the replacement snapshot.
+		if found.shapes[endpoint] == shapeCLI {
+			for name, e := range c.entries {
+				if e.endpoint != endpoint {
+					continue
+				}
+				if _, ok := models[e.modelID]; ok {
+					continue
+				}
+				e.discovery = core.ModelInfo{}
+				if e.discoveryOnly {
+					delete(c.entries, name)
+					delete(c.modelIndex, modelRef{endpoint: endpoint, modelID: e.modelID})
+				}
+			}
+		}
 		for _, id := range sortedModelIDs(models) {
 			model := models[id]
 			e := c.entryForModel(endpoint, id)
@@ -227,9 +244,10 @@ func (c *Catalog) applyDiscovery(found *discovery) {
 					continue
 				}
 				e = &entry{
-					name:     name,
-					endpoint: endpoint,
-					modelID:  id,
+					discoveryOnly: true,
+					name:          name,
+					endpoint:      endpoint,
+					modelID:       id,
 				}
 				// A discovered model is dressed by the family rule its id
 				// matches, the way a declared one is: the list says which

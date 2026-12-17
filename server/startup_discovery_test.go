@@ -34,7 +34,15 @@ func startupDiscoveryServer(t *testing.T, gate string) (*server.Server, string) 
 	state := t.TempDir()
 	t.Setenv("FAKE_CLAUDE_STATE", state)
 	t.Setenv("FAKE_CLAUDE_PROBE_GATE", gate)
-	t.Setenv(catalog.StateRootEnv, t.TempDir())
+	root := t.TempDir()
+	t.Setenv(catalog.StateRootEnv, root)
+	if err := os.Mkdir(filepath.Join(root, "poo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const stale = `{"version":1,"endpoints":{"claude-agent":{"fetched_at":"2000-01-01T00:00:00Z","shape":"cli","models":{"retired":{"model_id":"retired","context_limit":1024}}}}}`
+	if err := os.WriteFile(filepath.Join(root, "poo", "discovery.json"), []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	document := `{
   "version": 1,
   "profile": "` + search.Name + `",
@@ -109,6 +117,9 @@ func TestStartupDiscoveryDoesNotBlockTheCatalog(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a catalog read waited for the probe")
 	}
+	if !hasModel(before, "claude-agent/retired") {
+		t.Fatal("missing cached model while discovery is pending")
+	}
 	for _, model := range before {
 		if model.Name == "claude-agent/opus" {
 			t.Fatalf("the catalog held the probed model before the probe finished: %v", before)
@@ -133,6 +144,9 @@ func TestStartupDiscoveryDoesNotBlockTheCatalog(t *testing.T) {
 	models, err := srv.Models(context.Background(), false)
 	if err != nil {
 		t.Fatalf("listing the adopted catalog: %v", err)
+	}
+	if hasModel(models, "claude-agent/retired") {
+		t.Fatal("a retired CLI model survived discovery")
 	}
 	if !hasModel(models, "claude-agent/opus") {
 		t.Fatalf("the adopted catalog holds %v, want the probed model", names(models))
