@@ -92,8 +92,10 @@ type callPlan struct {
 	// longer covers the call's resolved definition. The call is recorded
 	// interrupted and never reuses the approval.
 	staleApprovalText string
-	// resumedAskID is the ask id a stale approval would have reused.
-	resumedAskID string
+	// resumedAskID is the ask id a stale approval would have reused, and
+	// resumedAskReason is the reason the original ask recorded.
+	resumedAskID     string
+	resumedAskReason AskReason
 }
 
 // executeBatch runs a turn's tool calls.
@@ -561,6 +563,7 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 		if !sameScriptRef(ask.Script, plan.script) {
 			plan.staleApprovalText = "the saved script changed since the permission ask; the call was not run"
 			plan.resumedAskID = ask.AskID
+			plan.resumedAskReason = ask.Reason
 		}
 		plans = append(plans, plan)
 	}
@@ -788,7 +791,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				Decision:   "deny",
 				AnsweredBy: "saved_script_changed",
 				Provenance: ProvenanceInterrupted,
-				Reason:     AskReasonPolicy,
+				Reason:     plan.resumedAskReason,
 				Message:    plan.staleApprovalText,
 			})
 			s.clearAwaiting(plan.resumedAskID)

@@ -277,7 +277,6 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				CallID:     call.CallID,
 				Tool:       call.Tool,
 				Arguments:  call.Arguments,
-				Script:     call.Script,
 				Class:      info.Class,
 				Idempotent: info.Idempotent,
 				Reason:     reason,

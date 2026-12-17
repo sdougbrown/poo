@@ -543,7 +543,7 @@ func TestQuickJSParsesArgsAndInputAsJSON(t *testing.T) {
 	// meanings differ, and "__proto__" is a JSON key that an object
 	// literal cannot set as an own property.
 	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
-		Script: `return {n: args.n, neg: args.neg, own: Object.prototype.hasOwnProperty.call(args, "__proto__"), polluted: ({}).polluted === true, list: input.list};`,
+		Script: `return {n: args.n, negZero: Object.is(args.neg, -0), own: Object.prototype.hasOwnProperty.call(args, "__proto__"), polluted: ({}).polluted === true, list: input.list};`,
 		Args:   json.RawMessage(`{"n":1e3,"neg":-0,"__proto__":{"polluted":true}}`),
 		Input:  json.RawMessage(`{"list":[1,2]}`),
 		Nested: nested(noCalls),
@@ -553,7 +553,7 @@ func TestQuickJSParsesArgsAndInputAsJSON(t *testing.T) {
 	}
 	var got struct {
 		N        float64 `json:"n"`
-		Neg      float64 `json:"neg"`
+		NegZero  bool    `json:"negZero"`
 		Own      bool    `json:"own"`
 		Polluted bool    `json:"polluted"`
 		List     []int   `json:"list"`
@@ -561,7 +561,7 @@ func TestQuickJSParsesArgsAndInputAsJSON(t *testing.T) {
 	if err := json.Unmarshal(res.Value, &got); err != nil {
 		t.Fatalf("decoding %s: %v", res.Value, err)
 	}
-	if got.N != 1000 || got.List[1] != 2 || !got.Own || got.Polluted {
+	if got.N != 1000 || !got.NegZero || got.List[1] != 2 || !got.Own || got.Polluted {
 		t.Errorf("JSON payload decoded wrong: %s", res.Value)
 	}
 }

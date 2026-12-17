@@ -131,7 +131,7 @@ func TestBashReportsStderrOverflowWithItsTail(t *testing.T) {
 	tool := &bash.Tool{Timeout: 5 * time.Second, ObservationCap: 200}
 	// Write more than the 1 MiB capture cap to stderr only, ending with a
 	// marker that must survive as the rolling tail.
-	command := `i=0; while [ $i -lt 50000 ]; do printf 'err-line-%05d-xxxxxxxxxx\n' $i >&2; i=$((i+1)); done; echo STDERR-TAIL-END >&2`
+	command := `head -c 1400000 /dev/zero | tr '\0' 'x' >&2; echo STDERR-TAIL-END >&2`
 	prepared, err := tool.Prepare([]byte(mustJSON(map[string]any{"command": command})), core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
@@ -149,7 +149,7 @@ func TestBashReportsStderrOverflowWithItsTail(t *testing.T) {
 	}
 	head, _ := obs[bash.EnvelopeStderrHead].(string)
 	tail, _ := obs[bash.EnvelopeStderrTail].(string)
-	if !strings.Contains(head, "err-line-00000") {
+	if !strings.HasPrefix(head, "xxxx") {
 		t.Errorf("stderr_head = %q, want the captured prefix", head)
 	}
 	if !strings.Contains(tail, "STDERR-TAIL-END") {

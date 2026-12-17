@@ -163,9 +163,6 @@ type PendingCall struct {
 	// Started reports that the log holds a tool.started record for the
 	// call, so the effect may have begun.
 	Started bool
-	// Script is the saved script definition the call resolved to, from
-	// its tool.call record, when it used one.
-	Script *core.ScriptRef
 	// Arguments are the call's arguments, as the model gave them: the
 	// record's, or the message block's when the record was never
 	// written.
@@ -590,7 +587,6 @@ func PendingOf(id string, recs []core.Record) *Pending {
 			call.Nested = r.Parent != ""
 			call.Recorded = true
 			call.Arguments = r.Arguments
-			call.Script = r.Script
 			state.lastCalls[callToolKey(r.RunID, r.Tool)] = callRef{handle: r.Handle, callID: id}
 			state.factsOf(r.RunID).ran(r.Turn)
 		case *core.ToolStartedRecord:
