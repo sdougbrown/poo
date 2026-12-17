@@ -1121,10 +1121,31 @@ func TestAModelSwitchTakesTheNewModelAndItsWindow(t *testing.T) {
 func TestTheStatuslineBoundsTheFillByTheInputCap(t *testing.T) {
 	server := &fakeServer{t: t, models: []fakeModel{
 		{name: "gemma4", modelID: "gemma4", window: 400000, input: 272000, levels: []string{"off", "low"}},
-	}}
-	out, _ := startReplServer(t, "say hi\n/quit\n", server)
+	}, holdSettle: true}
+	out, typeLine, code := startTypedRepl(t, server)
+	typeLine("say hi\n")
+	// The tool call the server's script makes asks for permission; the
+	// old piped script's /quit doubled as its denial. Answer it, then
+	// wait for the fill the reply's usage drew and the settle that
+	// made it final, so /quit cannot land on a run that still reads.
+	waitFor(t, out, "allow bash?")
+	typeLine("y\n")
+	// The held settle fires only after the fill's snapshot reply is on
+	// the wire, so the settle's repaint draws the pulled fill: wait for
+	// the settle first, then the frame it drew.
+	waitFor(t, out, "end_turn")
+	waitFor(t, out, "ctx 12k/272k")
+	typeLine("/quit\n")
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Errorf("the repl exited %d, want 0", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the repl did not exit after /quit")
+	}
 
-	if line := ansi.Strip(out); !strings.Contains(line, "ctx 12k/272k") {
+	if line := ansi.Strip(out.String()); !strings.Contains(line, "ctx 12k/272k") {
 		t.Errorf("the statusline does not bound the fill by the 272000-token input cap:\n%s", out)
 	}
 }
