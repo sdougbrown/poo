@@ -311,12 +311,9 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 				merged.DisabledTools = append(merged.DisabledTools, canonical)
 			}
 		}
-		merged.promptSections = parent.promptSections
-		if len(definition.SystemPrompt.Sections) != 0 {
-			merged.promptSections = make(map[string]string, len(parent.promptSections)+len(definition.SystemPrompt.Sections))
-			maps.Copy(merged.promptSections, parent.promptSections)
-			maps.Copy(merged.promptSections, definition.SystemPrompt.Sections)
-		}
+		merged.promptSections = make(map[string]string, len(parent.promptSections)+len(definition.SystemPrompt.Sections))
+		maps.Copy(merged.promptSections, parent.promptSections)
+		maps.Copy(merged.promptSections, definition.SystemPrompt.Sections)
 		if definition.PromptFile != "" {
 			// A prompt file replaces the profile section wholesale, so
 			// ancestor prompt files and appends no longer apply.
