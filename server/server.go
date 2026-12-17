@@ -980,6 +980,8 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 	return protocol.ConfigureResult{Models: roles, Reasoning: res.Reasoning}, nil
 }
 
+var _ wire.StartupDiscovery = (*Server)(nil)
+
 // RefreshStartupModels captures a connection's need for discovery before it
 // can read the catalog. The returned work can run after the handshake.
 func (f *Server) RefreshStartupModels() func(context.Context) (bool, error) {
