@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -47,22 +48,33 @@ type executorCase struct {
 	name string
 	// executor runs the attempt.
 	executor exec.Executor
+	// unavailable is set for the sandbox on platforms without bubblewrap.
+	unavailable error
 	// local reports that the executor's pids are the host's, so a test
 	// may look a process up by the pid the command recorded.
 	local bool
 }
 
+func (c executorCase) require(t *testing.T) exec.Executor {
+	t.Helper()
+	if c.unavailable != nil {
+		t.Skipf("skipping the bwrap executor: %v", c.unavailable)
+	}
+	return c.executor
+}
+
 // executorCases returns the executors the tests run against.
 //
-// The sandbox is required, not skipped: CI runs this package in the job
-// that installs bubblewrap, and a case that quietly disappears there
-// proves nothing about the sandbox. A host that cannot create one fails
-// here, the way the cli-registry sandbox tests do.
+// Linux CI requires the sandbox. Other platforms still run the local
+// subtest and skip only the unavailable sandbox subtest.
 func executorCases(t *testing.T) []executorCase {
 	t.Helper()
 	cases, err := executorCasesFor(fixtureDir(t), newSandbox)
 	if err != nil {
-		t.Fatalf("the bwrap executor is unavailable: %v", err)
+		if runtime.GOOS == "linux" {
+			t.Fatalf("the bwrap executor is unavailable: %v", err)
+		}
+		cases = append(cases, executorCase{name: "bwrap", unavailable: err})
 	}
 	return cases
 }

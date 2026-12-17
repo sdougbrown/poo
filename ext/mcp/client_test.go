@@ -84,7 +84,10 @@ func TestLaunchStartsTheSelectedServersWithTheSessionValues(t *testing.T) {
 	// place: the server must see the declared value, not the base's.
 	t.Setenv("POO_ENV_SENTINEL", "present")
 	binary := buildFixture(t, "server")
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	pidfile := filepath.Join(dir, "fixture.pid")
 
 	hostEnv := exec.Lookup(os.Environ())

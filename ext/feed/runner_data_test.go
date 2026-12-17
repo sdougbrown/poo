@@ -13,6 +13,7 @@ import (
 	"github.com/sdougbrown/cli-registry"
 	"github.com/sdougbrown/poo/ext/feed"
 	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 // dataInput is one input a data-carrying runner emitted: who sent it, what
@@ -65,7 +66,7 @@ func (e *dataEmitted) len() int {
 // channel the attempt's result arrives on.
 func runWithData(t *testing.T, c executorCase, spec feed.Spec) (*dataEmitted, context.CancelFunc, chan error) {
 	t.Helper()
-	return startDataRun(t, feed.RunnerWithData(spec, c.executor, envLookup()), t.TempDir())
+	return startDataRun(t, feed.RunnerWithData(spec, c.require(t), envLookup()), t.TempDir())
 }
 
 // startDataRun starts a data-carrying runner in the directory it is given.
@@ -204,7 +205,7 @@ func TestTheOldRunnerDropsTheRecordsData(t *testing.T) {
 	}
 	// The old seam refuses a bad data too: the record's shape is the same.
 	got := &emitted{refuse: nil}
-	run := feed.Runner(feed.Spec{Name: "baddata", Command: []string{script(t, "bad-data")}}, executorCases(t)[0].executor, envLookup())
+	run := feed.Runner(feed.Spec{Name: "baddata", Command: []string{script(t, "bad-data")}}, bash.NewLocal(), envLookup())
 	err := run(context.Background(), t.TempDir(), exec.SessionScope("sess-fixture"), got.emit, silent())
 	if err == nil || !strings.Contains(err.Error(), "data that is not an object") {
 		t.Fatalf("the old runner's attempt returned %v, want the data's refusal", err)
@@ -220,7 +221,7 @@ func TestTheOldRunnerDropsTheRecordsData(t *testing.T) {
 func TestTheRunnerCarriesDataWithAnImage(t *testing.T) {
 	dir := t.TempDir()
 	spec := recordFeed(t, dir, `{"text": "the look", "from": "alice", "image": {"path": "shot.png", "media": "image/png"}, "data": {"kind": "note"}}`)
-	got, cancel, done := runWithData(t, executorCases(t)[0], spec)
+	got, cancel, done := runWithData(t, executorCase{executor: bash.NewLocal()}, spec)
 	waitFor(t, "the message with its picture and data", func() bool { return got.len() == 1 })
 	cancel()
 	_ = result(t, done)

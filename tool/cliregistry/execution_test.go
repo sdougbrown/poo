@@ -9,6 +9,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -50,13 +51,14 @@ func execTool(t *testing.T, command []string, extra map[string]any) *cliregistry
 
 // sandbox returns the bwrap executor.
 //
-// The tests that name it are about the sandbox, so a host that cannot
-// create one fails rather than skipping: a skipped sandbox test proves
-// nothing about the sandbox.
+// Linux CI requires the sandbox. Other platforms skip only this executor.
 func sandbox(t *testing.T) *bwrap.Executor {
 	t.Helper()
 	executor, err := bwrap.New(bwrap.Options{})
 	if err != nil {
+		if runtime.GOOS != "linux" {
+			t.Skipf("skipping the bwrap executor: this host cannot create its sandbox: %v", err)
+		}
 		t.Fatalf("the bwrap executor is unavailable: %v", err)
 	}
 	return executor
@@ -96,7 +98,7 @@ func gone(pid int) bool { return syscall.Kill(pid, 0) != nil }
 // tool runs where every other tool runs, not wherever poo's own process
 // happens to be.
 func TestTheCLIRunsInTheSessionDirectory(t *testing.T) {
-	dir := t.TempDir()
+	dir := canonicalTempDir(t)
 	tool := execTool(t, []string{"/bin/pwd"}, nil)
 
 	res, err := runCall(t, tool, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
@@ -113,7 +115,7 @@ func TestTheCLIRunsInTheSessionDirectory(t *testing.T) {
 // rule: a manifest that fixes its working directory runs there, because
 // that is the directory the manifest validated.
 func TestTheManifestDirectoryWins(t *testing.T) {
-	dir := t.TempDir()
+	dir := canonicalTempDir(t)
 	tool := execTool(t, []string{"/bin/pwd"}, map[string]any{
 		"cwd": map[string]any{"mode": "allow", "roots": []string{dir}},
 	})
@@ -210,25 +212,31 @@ func TestASessionReferenceResolvesAtTheCall(t *testing.T) {
 	}
 }
 
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // TestTheCLIRunsUnderBothExecutors covers the two executors: a tool runs
 // through whichever one the session was built with, with the session's
 // directory, and sees only the environment its manifest resolved.
 func TestTheCLIRunsUnderBothExecutors(t *testing.T) {
 	const name = "POO_CLI_BOTH_KEY"
 	t.Setenv(name, "not-a-secret")
-	dir := t.TempDir()
+	dir := canonicalTempDir(t)
 	command := []string{"/bin/sh", "-c", `printf 'cwd=%s\n' "$(pwd)"; printf 'key=%s\n' "$` + name + `"`}
 
-	cases := []struct {
-		name     string
-		executor exec.Executor
-	}{
-		{"local", bash.NewLocal()},
-		{"bwrap", sandbox(t)},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			tool := execTool(t, command, nil).WithExecutor(c.executor)
+	for _, name := range []string{"local", "bwrap"} {
+		t.Run(name, func(t *testing.T) {
+			var executor exec.Executor = bash.NewLocal()
+			if name == "bwrap" {
+				executor = sandbox(t)
+			}
+			tool := execTool(t, command, nil).WithExecutor(executor)
 			res, err := runCall(t, tool, core.ToolEnv{
 				PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 				Env:        bash.ScrubEnv(os.Environ(), bash.Scrub{Names: []string{name}}),
@@ -252,6 +260,9 @@ func TestTheCLIRunsUnderBothExecutors(t *testing.T) {
 // the environment of the process that started it is poo's, which /proc
 // still shows.
 func TestALocalCLIReadsTheHostEnvironmentThroughProcfs(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux /proc/<pid>/environ")
+	}
 	assertProcfsSecret(t, bash.NewLocal(), true)
 }
 

@@ -35,29 +35,23 @@ func runLocal(t *testing.T, c pooexec.Command) (int, string, error) {
 // TestLocalNilStdinIsTheNullDevice covers the absent input: a command with no
 // bound stdin reads the null device, not an open pipe.
 func TestLocalNilStdinIsTheNullDevice(t *testing.T) {
-	code, out, err := runLocal(t, pooexec.Command{
-		Argv: []string{"/bin/sh", "-c", "readlink /proc/self/fd/0"},
+	code, _, err := runLocal(t, pooexec.Command{
+		Argv: []string{"/bin/sh", "-c", "test /dev/stdin -ef /dev/null"},
 	})
 	if err != nil || code != 0 {
-		t.Fatalf("the command exited %d: %v", code, err)
-	}
-	if got := strings.TrimSpace(out); got != "/dev/null" {
-		t.Errorf("stdin is %q, want the null device", got)
+		t.Fatalf("stdin is not the null device: exit %d: %v", code, err)
 	}
 }
 
 // TestLocalEmptyStdinIsAnOpenPipe covers present-but-empty input: the command
 // gets a pipe that reaches EOF at once, not the null device.
 func TestLocalEmptyStdinIsAnOpenPipe(t *testing.T) {
-	code, out, err := runLocal(t, pooexec.Command{
-		Argv:  []string{"/bin/sh", "-c", "readlink /proc/self/fd/0"},
+	code, _, err := runLocal(t, pooexec.Command{
+		Argv:  []string{"/bin/sh", "-c", "test -p /dev/stdin"},
 		Stdin: stdinPtr(""),
 	})
 	if err != nil || code != 0 {
-		t.Fatalf("the command exited %d: %v", code, err)
-	}
-	if got := strings.TrimSpace(out); !strings.HasPrefix(got, "pipe:") {
-		t.Errorf("stdin is %q, want a pipe", got)
+		t.Fatalf("stdin is not a pipe: exit %d: %v", code, err)
 	}
 }
 
