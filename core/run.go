@@ -250,9 +250,9 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 			RunID:      runID,
 			Turn:       0,
 			Role:       msg.Role,
-			Content:   msg.Content,
+			Content:    msg.Content,
 		}); err != nil {
-		// The notice never reached the history, so the library stays
+			// The notice never reached the history, so the library stays
 			// queued: the next run announces it instead. A refused store
 			// ends the run, the way a refused prompt record does.
 			s.queueScriptLibraryNotice()
@@ -260,7 +260,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 				s.finalize(run, newCandidate(ReasonStoreError, SettleDetail{
 					Source: "store",
 					Text:   err.Error(),
-			}))
+				}))
 			}
 			return runID, nil
 		}
