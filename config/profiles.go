@@ -83,8 +83,9 @@ type resolvedProfile struct {
 	// hooks are the hooks the profile runs: its base chain's hooks
 	// followed by its own, each name once, in the order of first
 	// appearance, with the names the profile turned off removed.
-	hooks       []string
-	promptSteps []profilePromptStep
+	hooks          []string
+	promptSteps    []profilePromptStep
+	promptSections map[string]string
 	// permissionUnmatched is the profile chain's unmatched action, or
 	// nil when no profile in it sets one. A nil value inherits the
 	// top-level permission.unmatched, then the linked profile's default.
@@ -310,6 +311,12 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 				merged.DisabledTools = append(merged.DisabledTools, canonical)
 			}
 		}
+		merged.promptSections = parent.promptSections
+		if len(definition.SystemPrompt.Sections) != 0 {
+			merged.promptSections = make(map[string]string, len(parent.promptSections)+len(definition.SystemPrompt.Sections))
+			maps.Copy(merged.promptSections, parent.promptSections)
+			maps.Copy(merged.promptSections, definition.SystemPrompt.Sections)
+		}
 		if definition.PromptFile != "" {
 			// A prompt file replaces the profile section wholesale, so
 			// ancestor prompt files and appends no longer apply.
@@ -435,17 +442,11 @@ func (r *Runtime) disabledTools(name string) []string {
 	return out
 }
 
-// profileSectionOwned reports whether an explicit system_prompt setting
-// owns the profile section: a replacement, a section the settings set
-// themselves, or one they removed. A section the settings own is not
-// one a profile's file or append may touch.
 func (r *Runtime) profileSectionOwned() bool {
 	settings := r.Settings.SystemPrompt
-	if _, overridden := settings.Sections[prompt.ProfileSection]; overridden ||
-		settings.Replace != "" || slices.Contains(settings.Remove, prompt.ProfileSection) {
-		return true
-	}
-	return false
+	_, global := settings.Sections[prompt.ProfileSection]
+	_, local := r.resolvedProfiles[r.Profile.Name].promptSections[prompt.ProfileSection]
+	return global || local || settings.Replace != "" || slices.Contains(settings.Remove, prompt.ProfileSection)
 }
 
 // profilePrompt returns the prompt edits for a new session's profile

@@ -435,7 +435,8 @@ type ProfileSettings struct {
 	// the file's when the profile also names a prompt file. The section
 	// an explicit system_prompt setting owns is left alone, the way the
 	// prompt file is.
-	PromptAppend string `json:"prompt_append,omitempty"`
+	PromptAppend string                `json:"prompt_append,omitempty"`
+	SystemPrompt ProfilePromptSettings `json:"system_prompt,omitzero"`
 	// ModelFamily says whether the session's prompt carries the model
 	// family's guidance: a text per family, keyed by the model's prompt
 	// variant. It is off unless the profile names true, and a family the
@@ -456,6 +457,10 @@ type ProfileSettings struct {
 
 type ProfileTools struct {
 	Disabled []string `json:"disabled,omitempty"`
+}
+
+type ProfilePromptSettings struct {
+	Sections map[string]string `json:"sections,omitempty"`
 }
 
 // ProfilePermission holds the permission settings a named profile may override.
