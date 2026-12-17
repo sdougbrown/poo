@@ -170,7 +170,7 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 				updated[name] = cacheEndpoint{FetchedAt: now, Shape: shape, Models: models}
 			}
 		}
-		if len(models) == 0 {
+		if len(models) == 0 && shape != shapeCLI {
 			continue
 		}
 		found.models[name] = models
@@ -215,6 +215,23 @@ func (c *Catalog) applyDiscovery(found *discovery) {
 	defer c.mu.Unlock()
 	for _, endpoint := range sortedKeys(found.models) {
 		models := found.models[endpoint]
+		// A CLI returns its complete list. Keep declarations, but retire
+		// discovery-only entries missing from the replacement snapshot.
+		if found.shapes[endpoint] == shapeCLI {
+			for name, e := range c.entries {
+				if e.endpoint != endpoint {
+					continue
+				}
+				if _, ok := models[e.modelID]; ok {
+					continue
+				}
+				e.discovery = core.ModelInfo{}
+				if e.discoveryOnly {
+					delete(c.entries, name)
+					delete(c.modelIndex, modelRef{endpoint: endpoint, modelID: e.modelID})
+				}
+			}
+		}
 		for _, id := range sortedModelIDs(models) {
 			model := models[id]
 			e := c.entryForModel(endpoint, id)
@@ -227,9 +244,10 @@ func (c *Catalog) applyDiscovery(found *discovery) {
 					continue
 				}
 				e = &entry{
-					name:     name,
-					endpoint: endpoint,
-					modelID:  id,
+					discoveryOnly: true,
+					name:          name,
+					endpoint:      endpoint,
+					modelID:       id,
 				}
 				// A discovered model is dressed by the family rule its id
 				// matches, the way a declared one is: the list says which
@@ -443,24 +461,24 @@ func (c *Catalog) commandBacked(endpoint Endpoint) bool {
 	return false
 }
 
-// RefreshCommandBacked probes the command-backed endpoints the cache does
-// not hold a fresh answer for, and merges what they reported.
-//
-// A session build skips HTTP probes so it does not wait on unavailable servers.
-// Local CLI probes have their own deadline and let the first build resolve models
-// that only the CLI reports.
+// RefreshCommandBacked refreshes missing or stale CLI results.
 func (c *Catalog) RefreshCommandBacked(ctx context.Context) error {
-	var names []string
-	for _, name := range c.endpointNames() {
-		if c.commandBacked(c.endpoints[name]) {
-			names = append(names, name)
+	return c.RefreshCommandBackedEndpoints(ctx, c.endpointNames())
+}
+
+// RefreshCommandBackedEndpoints limits discovery to the named CLI endpoints.
+func (c *Catalog) RefreshCommandBackedEndpoints(ctx context.Context, names []string) error {
+	var asked []string
+	for _, name := range names {
+		if endpoint, ok := c.endpoints[name]; ok && !endpoint.SkipProbe && c.commandBacked(endpoint) {
+			asked = append(asked, name)
 		}
 	}
-	if len(names) == 0 {
+	if len(asked) == 0 {
 		c.applyCached()
 		return nil
 	}
-	return c.refresh(ctx, names, false, true)
+	return c.refresh(ctx, asked, false, true)
 }
 
 // probeIDs returns the model ids the Ollama probe asks about.

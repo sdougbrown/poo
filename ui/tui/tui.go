@@ -245,10 +245,15 @@ func open(ctx context.Context, opts Options) (*session, error) {
 	// them beside the facts only this machine knows.
 	sess.roles = sess.info.Models
 
-	if err := conn.Call(protocol.MethodModelsList, protocol.ModelsParams{}, &sess.catalog); err != nil {
+	// The read spends any catalog change the server sent before it: the server
+	// answers with the catalog it holds now, so a notification that arrived
+	// while the session was opening does not cost a second read.
+	catalog, err := conn.ReadModels(ctx)
+	if err != nil {
 		sess.close()
 		return nil, err
 	}
+	sess.catalog = catalog
 
 	// A host renders from the state it assembles, so the client's own pulls and
 	// its own assembly are the hostless mode's: with a host they would be a

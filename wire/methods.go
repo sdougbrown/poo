@@ -740,11 +740,32 @@ func (s *server) sessionLiveState(req protocol.Request) (any, *protocol.Error) {
 	return protocol.LiveStateResult{Opening: entry.opening, State: state}, nil
 }
 
+// refreshStartupModels runs after the handshake response is queued. A client
+// that already listed the cached catalog can then invalidate its snapshot.
+func (s *server) refreshStartupModels(refresh func(context.Context) (bool, error)) {
+	changed, err := refresh(s.lookupCtx)
+	if err != nil || !changed || s.lookupCtx.Err() != nil {
+		return
+	}
+	if s.viewEnabled() {
+		s.catalogMu.Lock()
+		if models, err := s.factory.Models(s.lookupCtx, false); err == nil {
+			s.host.CatalogRefreshed(protocol.ModelsResult{Models: models})
+		}
+		s.catalogMu.Unlock()
+	}
+	_ = s.sendNotification(protocol.MethodModelsChanged, protocol.ModelsChangedParams{})
+}
+
 // modelsList returns the effective model catalog.
 func (s *server) modelsList(raw json.RawMessage) (any, *protocol.Error) {
 	var params protocol.ModelsParams
 	if err := protocol.DecodeParams(raw, &params); err != nil {
 		return nil, paramsFailure(err)
+	}
+	if params.Refresh {
+		s.catalogMu.Lock()
+		defer s.catalogMu.Unlock()
 	}
 	models, err := s.factory.Models(context.Background(), params.Refresh)
 	if err != nil {

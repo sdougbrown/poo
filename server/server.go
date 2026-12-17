@@ -15,8 +15,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"reflect"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/poo/config"
@@ -114,6 +116,7 @@ func New(opts Options) (*Server, error) {
 	// model.
 	build.Askers = []string{"wire"}
 	build.Wire = unattachedClient{}
+	build.DeferCommandDiscovery = true
 	runtime, err := config.Build(build)
 	if err != nil {
 		return nil, err
@@ -231,6 +234,10 @@ type Server struct {
 	// the catalog holds. The models file's spelling reaches a settings
 	// model through it.
 	qualified map[string]string
+	// Serialize discovery and explicit refreshes without blocking catalog readers.
+	refreshMu      sync.Mutex
+	startupDone    atomic.Bool
+	startupChanged bool
 }
 
 // servesModel reports whether a model name is one a session can name.
@@ -973,6 +980,41 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 	return protocol.ConfigureResult{Models: roles, Reasoning: res.Reasoning}, nil
 }
 
+var _ wire.StartupDiscovery = (*Server)(nil)
+
+// RefreshStartupModels captures a connection's need for discovery before it
+// can read the catalog. The returned work can run after the handshake.
+func (f *Server) RefreshStartupModels() func(context.Context) (bool, error) {
+	if f.startupDone.Load() {
+		return nil
+	}
+	return f.refreshStartupModels
+}
+
+func (f *Server) refreshStartupModels(ctx context.Context) (bool, error) {
+	f.refreshMu.Lock()
+	defer f.refreshMu.Unlock()
+	if f.startupDone.Load() {
+		return f.startupChanged, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	cat := f.runtime.Catalog
+	before := cat.List()
+	if err := cat.RefreshCommandBacked(ctx); err != nil {
+		return false, err
+	}
+	if !reflect.DeepEqual(before, cat.List()) {
+		if err := f.adoptCatalog(f.runtime); err != nil {
+			return false, err
+		}
+		f.startupChanged = true
+	}
+	f.startupDone.Store(ctx.Err() == nil)
+	return f.startupChanged, ctx.Err()
+}
+
 // Models returns the effective model catalog.
 func (f *Server) Models(ctx context.Context, refresh bool) ([]protocol.ModelInfo, error) {
 	runtime, err := f.runtimeFor("", "")
@@ -980,6 +1022,8 @@ func (f *Server) Models(ctx context.Context, refresh bool) ([]protocol.ModelInfo
 		return nil, err
 	}
 	if refresh {
+		f.refreshMu.Lock()
+		defer f.refreshMu.Unlock()
 		if err := runtime.Catalog.Reprobe(ctx); err != nil {
 			return nil, err
 		}

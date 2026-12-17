@@ -135,6 +135,13 @@ type fakeServer struct {
 	// refuseRefresh makes a models/list that asks for a reprobe refuse, for the
 	// tests of a refresh that fails: the session's opening list still answers.
 	refuseRefresh bool
+	// changedAtStartup, when set, is the catalog the server's own startup
+	// probe replaced the one it cached with: the handshake answer is followed
+	// at once by a models/changed, as the wire sends it.
+	changedAtStartup []fakeModel
+	// modelsAsks counts every models/list the client made, refresh or not,
+	// so a test can tell a reread from the opening's one read.
+	modelsAsks int
 	// models is the catalog the server lists. A test sets it before
 	// pipeUp to put more names in front of the client; a nil catalog is
 	// the shared one, fakeModels.
@@ -216,6 +223,15 @@ func (s *fakeServer) line(line []byte) {
 			"models":           map[string]any{},
 			"capabilities":     map[string]any{"live_state": true},
 		})
+		if s.changedAtStartup != nil {
+			// Queued right behind the handshake's answer, the way the
+			// server's own startup discovery sends it: the client has not
+			// read its cached listing yet.
+			s.mu.Lock()
+			s.models = s.changedAtStartup
+			s.mu.Unlock()
+			s.notify(protocol.MethodModelsChanged, protocol.ModelsChangedParams{})
+		}
 	case protocol.MethodSessionCreate:
 		s.mu.Lock()
 		s.closed = false
@@ -360,14 +376,18 @@ func (s *fakeServer) line(line []byte) {
 		if params.Refresh {
 			s.refreshes++
 		}
+		s.modelsAsks++
 		refuse := s.refuseRefresh && params.Refresh
+		listed := s.catalog()
 		s.mu.Unlock()
+		// The wait ends on the request's arrival instead of a poll.
+		s.signal()
 		if refuse {
 			s.fail(req.ID, "no_models", "the model list is not readable")
 			return
 		}
-		models := make([]map[string]any, 0, len(s.catalog()))
-		for _, model := range s.catalog() {
+		models := make([]map[string]any, 0, len(listed))
+		for _, model := range listed {
 			models = append(models, map[string]any{
 				"name":             model.name,
 				"model_id":         model.modelID,
@@ -763,6 +783,20 @@ func quietRun(hold chan struct{}) func(*fakeServer) {
 			},
 		})
 	}
+}
+
+// notifyModelsChanged replaces the catalog and tells the client, the way the
+// server does when a probe it ran itself finds a different one.
+func (s *fakeServer) notifyModelsChanged(models []fakeModel) {
+	s.mu.Lock()
+	s.models = models
+	s.mu.Unlock()
+	s.notify(protocol.MethodModelsChanged, protocol.ModelsChangedParams{})
+}
+
+// notify writes one server notification.
+func (s *fakeServer) notify(method string, params any) {
+	s.write(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 }
 
 // changed hands out the server's signal.

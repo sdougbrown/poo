@@ -258,6 +258,8 @@ type BuildOptions struct {
 	// A command that only shows the prompt does not need a model: the
 	// prompt names the model, and a name may be empty. Discovery is cache-only.
 	NoChatModel bool
+	// DeferCommandDiscovery limits startup probes to endpoints used by launch roles.
+	DeferCommandDiscovery bool
 	// UserPromptFile is the file the binary reads the user's
 	// instructions from when the settings name none. An empty value
 	// leaves the feature with no default path.
@@ -3071,6 +3073,37 @@ func (r *Runtime) ReloadModels() {
 	r.Models = models
 }
 
+func (r *Runtime) launchModelEndpoints() []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, model := range r.LaunchRoles.Roles {
+		endpoint, ok := r.modelEndpoint(model)
+		if !ok || seen[endpoint] {
+			continue
+		}
+		seen[endpoint] = true
+		names = append(names, endpoint)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// modelEndpoint returns the endpoint a role's model is declared at, by name or
+// by the endpoint-qualified spelling a discovered model takes.
+func (r *Runtime) modelEndpoint(name string) (string, bool) {
+	if name == "" {
+		return "", false
+	}
+	if model, ok := r.Settings.Models[name]; ok {
+		return model.Endpoint, model.Endpoint != ""
+	}
+	if model, ok := r.Settings.modelsFileLayer.Models[name]; ok {
+		return model.Endpoint, model.Endpoint != ""
+	}
+	endpoint, _, found := strings.Cut(name, "/")
+	return endpoint, found
+}
+
 // resolveModels builds the catalog and resolves the roles.
 //
 // The catalog is built from the settings and the models file, as the settings
@@ -3081,15 +3114,24 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	catalogOptions.Logger = opts.Logger
 	catalogOptions.HTTPClient = opts.HTTPClient
 	catalogOptions.UserAgent = r.Build.UserAgent()
+	// The cached layer is what a build that does not probe reads, and a probe
+	// reads the cache itself through the refresh. Both together would apply the
+	// layer twice and warn twice when the cache is unreadable. A deferred build
+	// probes, so its layer comes from the probe's own read of the cache.
 	catalogOptions.Cached = opts.NoChatModel
 	cat := catalog.New(catalogOptions)
-	// A command-backed endpoint's models live behind its CLI: the build
-	// asks the local CLIs the settings declare, so a session runs on its
-	// first start rather than after something else has probed. The ask
-	// is scoped and cache-gated, so an HTTP endpoint is never reached
-	// and a warm cache is a no-op.
+	// A command-backed endpoint's models live behind its CLI, and the probe
+	// that asks costs a CLI launch. A deferred build asks only the endpoints a
+	// launch role's model is served by: the cache can name a model the CLI has
+	// retired, and the role has to be checked against what the CLI says now.
+	// Every other build asks every command-backed endpoint, which is what a
+	// command line does — an HTTP endpoint is never reached either way.
 	if !opts.NoChatModel {
-		if err := cat.RefreshCommandBacked(context.Background()); err != nil {
+		if opts.DeferCommandDiscovery {
+			if err := cat.RefreshCommandBackedEndpoints(context.Background(), r.launchModelEndpoints()); err != nil {
+				return fmt.Errorf("config: %w", err)
+			}
+		} else if err := cat.RefreshCommandBacked(context.Background()); err != nil {
 			return fmt.Errorf("config: %w", err)
 		}
 	}

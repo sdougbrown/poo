@@ -31,8 +31,17 @@ type (
 	askMsg struct{ ask client.Ask }
 	// liveWakeMsg says a session's live state changed.
 	liveWakeMsg struct{}
+	// modelsWakeMsg says the server replaced the catalog, so the listing the
+	// interface holds is stale.
+	modelsWakeMsg struct{}
 	// viewWakeMsg says a session's view accumulator has something to take.
 	viewWakeMsg struct{}
+	// catalogReadMsg carries a catalog the connection reread, or the failure
+	// that stopped it.
+	catalogReadMsg struct {
+		catalog protocol.ModelsResult
+		err     error
+	}
 	// stateMsg carries a pulled live state, or the failure that stopped it.
 	stateMsg struct {
 		state protocol.LiveState
@@ -273,6 +282,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.waitCmd()
 		}
 		return m, tea.Batch(m.waitCmd(), m.pullCmd())
+	case modelsWakeMsg:
+		// The view host already applies the new catalog to its projection.
+		if m.host {
+			return m, m.waitCmd()
+		}
+		return m, tea.Batch(m.waitCmd(), m.readModelsCmd())
+	case catalogReadMsg:
+		if msg.err != nil {
+			m.fail("the models could not be read: " + msg.err.Error())
+			return m, nil
+		}
+		m.state.ApplyCatalog(msg.catalog)
+		m.refresh()
+		return m, nil
 	case viewWakeMsg:
 		m.takeView()
 		return m, tea.Batch(m.waitCmd(), m.animate())
@@ -1317,6 +1340,15 @@ func (m *model) pullCmd() tea.Cmd {
 	}
 }
 
+// readModelsCmd reads the catalog the connection announced a change to.
+func (m *model) readModelsCmd() tea.Cmd {
+	conn, ctx := m.conn, m.ctx
+	return func() tea.Msg {
+		catalog, err := conn.ReadModels(ctx)
+		return catalogReadMsg{catalog: catalog, err: err}
+	}
+}
+
 // formCmd sends the request a form's opening routes to, and reads the form
 // it answers with.
 func (m *model) formCmd(method string, params any) tea.Cmd {
@@ -1345,7 +1377,7 @@ func (m *model) callCmd(method string, params any) tea.Cmd {
 func (m *model) waitCmd() tea.Cmd {
 	conn, ctx := m.conn, m.ctx
 	events, asks := conn.Events(), conn.Asks()
-	live, views := conn.LiveReady(), conn.ViewReady()
+	live, views, models := conn.LiveReady(), conn.ViewReady(), conn.ModelsReady()
 	return func() tea.Msg {
 		select {
 		case event, ok := <-events:
@@ -1368,6 +1400,11 @@ func (m *model) waitCmd() tea.Cmd {
 				return closedMsg{}
 			}
 			return viewWakeMsg{}
+		case _, ok := <-models:
+			if !ok {
+				return closedMsg{}
+			}
+			return modelsWakeMsg{}
 		case <-ctx.Done():
 			return closedMsg{}
 		}

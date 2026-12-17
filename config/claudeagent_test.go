@@ -913,3 +913,118 @@ func TestClaudeAgentPromptUsesTheHarnessPersona(t *testing.T) {
 		t.Errorf("HTTP prompt = %q", httpPrompt[:min(len(httpPrompt), 160)])
 	}
 }
+
+// cliLaunches returns the launches a fake CLI recorded in its state directory.
+func cliLaunches(t *testing.T, state string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(state, "launches.jsonl"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatalf("reading the fake CLI's launches: %v", err)
+	}
+	var launches []string
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if strings.TrimSpace(line) != "" {
+			launches = append(launches, line)
+		}
+	}
+	return launches
+}
+
+// TestADeferredBuildLeavesAnUnrelatedCLIEndpointAlone covers the deferral's
+// whole point: a CLI endpoint no launch role names is not asked before the
+// build returns, and a standalone build is unchanged — it asks, because a
+// command line has always made its own catalog.
+//
+// The settings name a declared chat model on an HTTP endpoint beside a
+// command-backed endpoint that serves no role model, which is the shape a
+// person runs when they have signed in to the Claude CLI and also configured a
+// hosted model.
+func TestADeferredBuildLeavesAnUnrelatedCLIEndpointAlone(t *testing.T) {
+	fake := buildFakeCLI(t)
+	t.Setenv(catalog.StateRootEnv, t.TempDir())
+	probeState := t.TempDir()
+	t.Setenv("FAKE_CLAUDE_STATE", probeState)
+	settingsYAML := "version: 1\n" +
+		"endpoints:\n" +
+		"  hosted:\n" +
+		"    endpoint: http://127.0.0.1:1/v1\n" +
+		"    skip_probe: true\n" +
+		"  claude-agent:\n" +
+		"    command: " + fake + "\n" +
+		"models:\n" +
+		"  chat-model:\n" +
+		"    endpoint: hosted\n" +
+		"    model_id: chat-model\n" +
+		"    ops: [chat]\n" +
+		"    context_limit: 32768\n" +
+		"roles:\n" +
+		"  chat: chat-model\n"
+	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	build := func(deferDiscovery bool) *config.Runtime {
+		t.Helper()
+		return buildWith(t, config.BuildOptions{
+			Settings:              settings,
+			WorkingDir:            t.TempDir(),
+			DeferCommandDiscovery: deferDiscovery,
+		})
+	}
+
+	deferred := build(true)
+	if _, err := deferred.ChatModel(); err != nil {
+		t.Fatalf("the deferred build lost the declared chat model: %v", err)
+	}
+	if launches := cliLaunches(t, probeState); len(launches) != 0 {
+		t.Fatalf("the deferred build launched the unrelated CLI %d times, want none", len(launches))
+	}
+
+	// The same settings through a standalone build: the endpoint is asked, so
+	// a command line still resolves a CLI model it never names in a role.
+	build(false)
+	if launches := cliLaunches(t, probeState); len(launches) == 0 {
+		t.Fatal("the standalone build launched no CLI, want the command-backed endpoint asked")
+	}
+}
+
+func TestADeferredBuildRejectsARoleTheCLIRetired(t *testing.T) {
+	fake := buildFakeCLI(t)
+	state := t.TempDir()
+	t.Setenv(catalog.StateRootEnv, state)
+	t.Setenv("FAKE_CLAUDE_STATE", t.TempDir())
+	cacheDir := filepath.Join(state, "poo")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const stale = "2000-01-01T00:00:00Z"
+	cached := `{"version":1,"endpoints":{"claude-agent":{"fetched_at":"` + stale + `","shape":"cli","models":{"retired":{"model_id":"retired","context_limit":1024}}}}}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(cached), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settingsYAML := "version: 1\nendpoints:\n  claude-agent:\n    command: " + fake + "\nroles:\n  chat: claude-agent/retired\n"
+	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	_, err = config.Build(config.BuildOptions{
+		Settings:              settings,
+		WorkingDir:            t.TempDir(),
+		DeferCommandDiscovery: true,
+		Profiles:              theProfiles(),
+		Tools:                 theTools(),
+		Executors:             theExecutors(),
+		MCPLauncher:           theStubMCPLauncher(),
+		LSPLauncher:           theStubLSPLauncher(),
+	})
+	var unresolved *catalog.UnresolvedError
+	if !errors.As(err, &unresolved) || unresolved.Name != "claude-agent/retired" {
+		t.Fatalf("the deferred build's error = %v, want unresolved claude-agent/retired", err)
+	}
+	if launches := cliLaunches(t, os.Getenv("FAKE_CLAUDE_STATE")); len(launches) == 0 {
+		t.Fatal("the deferred build rejected the role without asking the CLI")
+	}
+}

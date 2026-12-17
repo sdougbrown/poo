@@ -139,6 +139,8 @@ type Conn struct {
 	// view holds the view updates not yet taken, nil when the connection
 	// did not declare the view surface.
 	view *views
+	// models carries one wake per catalog change the server reported.
+	models chan struct{}
 }
 
 // Ask is one permission request from the server.
@@ -185,6 +187,7 @@ func Start(stdout io.Reader, stdin io.Writer, opts ...Option) *Conn {
 	if options.View != nil {
 		c.view = newViews(*options.View)
 	}
+	c.models = make(chan struct{}, 1)
 	go c.read(stdout)
 	return c
 }
@@ -268,6 +271,7 @@ func (c *Conn) read(r io.Reader) {
 	if c.view != nil {
 		c.view.close()
 	}
+	close(c.models)
 	close(c.done)
 }
 
@@ -297,6 +301,10 @@ func (c *Conn) line(line []byte) bool {
 		default:
 			return false
 		}
+	case msg.Method == protocol.MethodModelsChanged && !hasID:
+		// The notification carries no catalog, and no params at all is the
+		// same message: the client rereads its own listing.
+		c.changedModels()
 	case msg.Method == protocol.MethodSessionLiveStateChanged && !hasID:
 		var hint protocol.LiveStateChangedParams
 		if err := json.Unmarshal(msg.Params, &hint); err != nil {

@@ -245,6 +245,14 @@ type Factory interface {
 	Settings(ctx context.Context) (map[string]any, error)
 }
 
+// StartupDiscovery optionally registers a connection for catalog changes
+// before its first successful handshake reply. Registration must not block.
+// The server runs non-nil work after queuing the reply and sends models/changed
+// if the work reports a change. Other factories need no startup work.
+type StartupDiscovery interface {
+	RefreshStartupModels() func(context.Context) (bool, error)
+}
+
 // SessionLister is what a factory implements to serve session/list.
 //
 // It is optional: a Factory that does not implement it answers
@@ -363,6 +371,8 @@ type server struct {
 	bounds Bounds
 	// factory builds the sessions.
 	factory Factory
+	// Order catalog snapshots and view publication without locking plain reads.
+	catalogMu sync.Mutex
 	// lookupCtx ends before teardown closes the sessions.
 	lookupCtx     context.Context
 	cancelLookups context.CancelFunc
@@ -696,8 +706,16 @@ func (s *server) handleLine(line []byte) {
 	if req.Method == protocol.MethodInitialize {
 		// The handshake is answered in the reader's own goroutine, so
 		// that every later request sees a finished handshake.
+		first := !s.isInitialized()
 		result, rerr := s.initialize(req.Params)
+		var refresh func(context.Context) (bool, error)
+		if f, ok := s.factory.(StartupDiscovery); ok && first && rerr == nil {
+			refresh = f.RefreshStartupModels()
+		}
 		s.respond(req, result, rerr)
+		if refresh != nil {
+			go s.refreshStartupModels(refresh)
+		}
 		return
 	}
 	if !s.isInitialized() {

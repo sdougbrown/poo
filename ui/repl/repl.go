@@ -321,6 +321,13 @@ func (m *machine) run() int {
 				m.live.pull(m.ctx, m.conn, m.sessionID)
 				m.repaintFooter()
 			}
+		case _, ok := <-m.conn.ModelsReady():
+			if !ok {
+				return m.gone()
+			}
+			if err := m.readCatalog(); err != nil {
+				m.r.failure(fmt.Sprintf("the models could not be read: %v", err))
+			}
 		case evt, ok := <-m.conn.Events():
 			if !ok {
 				return m.gone()
@@ -598,11 +605,9 @@ func (m *machine) start() error {
 	// the chat model's entry carries the window and the input cap the
 	// statusline bounds the fill by, and the reasoning levels /thinking
 	// cycles.
-	var catalog protocol.ModelsResult
-	if err := m.conn.Call(protocol.MethodModelsList, protocol.ModelsParams{}, &catalog); err != nil {
+	if err := m.readCatalog(); err != nil {
 		return err
 	}
-	m.installCatalog(catalog.Models, session.Models.Chat)
 
 	if m.opts.ResumeID != "" {
 		m.replay()
@@ -1271,6 +1276,15 @@ func (m *machine) refreshCatalog() {
 		return
 	}
 	m.installCatalog(catalog.Models, m.live.chatModel())
+}
+
+func (m *machine) readCatalog() error {
+	catalog, err := m.conn.ReadModels(m.ctx)
+	if err != nil {
+		return err
+	}
+	m.installCatalog(catalog.Models, m.live.chatModel())
+	return nil
 }
 
 // installCatalog holds the models a session may switch to. The

@@ -50,6 +50,10 @@ type fakeServer struct {
 	// models is the catalog the server lists.
 	models          []protocol.ModelInfo
 	refreshedModels []protocol.ModelInfo
+	// changedAtStartup, when set, is the catalog the server's own startup
+	// probe replaced the one it cached with: the handshake answer is
+	// followed at once by a models/changed, as the wire sends it.
+	changedAtStartup []protocol.ModelInfo
 	// focuses are the session/focus requests the client made, in order.
 	focuses []protocol.FocusParams
 	// focusRoots are the roots the session has written to, as its focus
@@ -101,10 +105,14 @@ type fakeServer struct {
 	jobs        []string
 	configures  []protocol.ConfigureParams
 	// liveAsks counts the session/live_state pulls the client made.
-	liveAsks    int
-	intents     []recordedIntent
-	resizes     []protocol.ViewResizeParams
-	historyAsks []protocol.HistoryParams
+	liveAsks int
+	// modelAsks counts every models/list the client made, and
+	// modelRefreshes the ones that asked for a reprobe.
+	modelAsks      int
+	modelRefreshes int
+	intents        []recordedIntent
+	resizes        []protocol.ViewResizeParams
+	historyAsks    []protocol.HistoryParams
 	// answers are the client's answers to permission asks, in order.
 	answers []recordedAnswer
 	// submits are the forms the client submitted.
@@ -274,6 +282,12 @@ func (s *fakeServer) line(line string) {
 			"models":           map[string]any{},
 			"capabilities":     capabilities,
 		})
+		if s.changedAtStartup != nil {
+			// Queued right behind the handshake's answer, the way the
+			// server's own startup discovery sends it.
+			s.setModels(s.changedAtStartup)
+			s.notifyModelsChanged()
+		}
 	case protocol.MethodSessionCreate:
 		s.mu.Lock()
 		s.closed = false
@@ -348,14 +362,22 @@ func (s *fakeServer) line(line string) {
 	case protocol.MethodModelsList:
 		var params protocol.ModelsParams
 		_ = json.Unmarshal(request.Params, &params)
-		if params.Refresh && s.refuseRefresh {
-			s.fail(request.ID, "endpoints_unavailable", "the endpoints are not answering")
-			return
+		s.mu.Lock()
+		s.modelAsks++
+		if params.Refresh {
+			s.modelRefreshes++
 		}
+		refuse := params.Refresh && s.refuseRefresh
 		if params.Refresh && s.refreshedModels != nil {
 			s.models = s.refreshedModels
 		}
-		s.reply(request.ID, protocol.ModelsResult{Models: s.models})
+		models := s.models
+		s.mu.Unlock()
+		if refuse {
+			s.fail(request.ID, "endpoints_unavailable", "the endpoints are not answering")
+			return
+		}
+		s.reply(request.ID, protocol.ModelsResult{Models: models})
 	case protocol.MethodSessionLiveState:
 		s.mu.Lock()
 		s.liveAsks++
@@ -579,7 +601,20 @@ func (s *fakeServer) pushView(update protocol.ViewUpdate) {
 	s.notify(protocol.MethodViewUpdate, update)
 }
 
-// notify writes one notification.
+// setModels replaces the catalog the server lists.
+func (s *fakeServer) setModels(models []protocol.ModelInfo) {
+	s.mu.Lock()
+	s.models = models
+	s.mu.Unlock()
+}
+
+// notifyModelsChanged sends the catalog change notification, the way the
+// server does when a probe it ran itself finds a different catalog.
+func (s *fakeServer) notifyModelsChanged() {
+	s.notify(protocol.MethodModelsChanged, protocol.ModelsChangedParams{})
+}
+
+// notify sends one server notification.
 func (s *fakeServer) notify(method string, params any) {
 	s.write(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 }

@@ -241,6 +241,7 @@ func TestEveryMethodHasAShape(t *testing.T) {
 		protocol.MethodSessionLiveStateChanged,
 		protocol.MethodPermissionResolved,
 		protocol.MethodModelsList,
+		protocol.MethodModelsChanged,
 		protocol.MethodRunPrompt,
 		protocol.MethodRunMessage,
 		protocol.MethodRunInspect,

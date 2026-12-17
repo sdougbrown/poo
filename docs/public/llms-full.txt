@@ -867,7 +867,7 @@ Each model in the catalog is assembled from four layers merged in order. Later l
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
-Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`). A session's build asks them too when its cached answer is stale, so a first start needs no out-of-band probe.
+For endpoints with a `command`, `poo models` asks the CLI for models and context windows (for example `claude-agent/opus`). The REPL, TUI and `poo serve` open with the cached catalog and refresh missing or stale CLI results in the background. Startup waits when a launch role needs the CLI to resolve its model.
 
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 
@@ -5494,6 +5494,8 @@ The handshake params must decode into `protocol.InitializeParams` on a live conn
 
 With `WithLiveState` on, the connection also exposes:
 
+- `conn.ModelsReady() <-chan struct{}` — signals a catalog change. Multiple changes can share one signal. The channel closes with the connection.
+- `conn.ReadModels(ctx)` — reads the current catalog without probing. Read once at startup and again on each signal.
 - `conn.LiveReady() <-chan string` — a wake per `session/live_state_changed` hint, naming the session that changed. Hints naming an opening the connection no longer holds are dropped: the opening is learned from each create and load answer, so a reload starts the state over.
 - `conn.LiveState(ctx, session)` — pulls the session's snapshot and returns it only when its revision is newer than the last one applied (`client.ErrNoNewState` otherwise), so a wake always produces a fresh state and a failed pull never loses the applied one. A pull for a session the connection never opened answers `client.ErrNoOpening` — a server without the live-state capability never registers one.
 
@@ -6072,6 +6074,10 @@ The host reaches the server through its `ViewConn`:
 - **Delivery:** updates are coalesced to one per 33 ms per view. A slot over 16 KiB is left empty and named in `diagnostics`. An update over 256 KiB carries the state's fitted summary form and a diagnostic.
 
 ## Server notifications and requests
+
+### Catalog updates (`models/changed`)
+
+When background discovery changes the catalog, the server sends `models/changed` with empty params (`{}`). Call `models/list` without `refresh` to read the new catalog without starting another probe. If a list request is still in flight, read again after it finishes. This notification applies to the connection, not a session.
 
 ### Event notifications (`event`)
 
