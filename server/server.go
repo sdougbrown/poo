@@ -314,6 +314,9 @@ type runtimeKey struct{ profile, model string }
 // with. The runtimes are built once and kept: a second session with
 // the same profile and model gets the same runtime.
 func (f *Server) runtimeFor(profileName, model string) (*config.Runtime, error) {
+	if model == "" && (profileName == "" || profileName == f.DefaultProfile()) {
+		return f.runtime, nil
+	}
 	if profileName != "" && !f.runtime.HasProfile(profileName) {
 		return nil, core.ErrUnknownProfile
 	}
@@ -329,12 +332,6 @@ func (f *Server) runtimeFor(profileName, model string) (*config.Runtime, error) 
 	defer f.mu.Unlock()
 	if runtime, ok := f.runtimes[key]; ok {
 		return runtime, nil
-	}
-	if profileName == "" && model == "" {
-		// The default runtime is the one New built, and it carries
-		// the settings' own tools.
-		f.runtimes[key] = f.runtime
-		return f.runtime, nil
 	}
 	settings := *f.settings
 	// The build is the one New made, carried whole: the launcher the

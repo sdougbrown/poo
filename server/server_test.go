@@ -63,7 +63,16 @@ func servedSettings(t *testing.T, profile, roles string) *config.Settings {
 // newServer builds the server the tests create sessions on.
 func newServer(t *testing.T, settings *config.Settings) *server.Server {
 	t.Helper()
-	srv, err := server.New(server.Options{
+	srv, err := server.New(testServerOptions(t, settings))
+	if err != nil {
+		t.Fatalf("building the server: %v", err)
+	}
+	return srv
+}
+
+func testServerOptions(t *testing.T, settings *config.Settings) server.Options {
+	t.Helper()
+	return server.Options{
 		Settings:       settings,
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: search.Name,
@@ -74,11 +83,28 @@ func newServer(t *testing.T, settings *config.Settings) *server.Server {
 		},
 		Profiles: []profile.Profile{search.Profile()},
 		Build:    core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
-	})
-	if err != nil {
-		t.Fatalf("building the server: %v", err)
 	}
-	return srv
+}
+
+func TestCreatingWithHandshakeProfileReusesLaunchTools(t *testing.T) {
+	opts := testServerOptions(t, servedSettings(t, "", `{"chat":"chat-model"}`))
+	builds := 0
+	opts.SessionTools = func(*config.Runtime) error {
+		builds++
+		return nil
+	}
+	srv, err := server.New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := srv.Create(t.Context(), protocol.CreateParams{Profile: srv.DefaultProfile(), Mode: "ephemeral"}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if builds != 1 {
+		t.Fatalf("session tools installed %d times, want once", builds)
+	}
 }
 
 // silentClient is a wire client that is connected but answers nothing:

@@ -74,7 +74,11 @@ func TestServersKeepTheirEnvironmentForLaterSessions(t *testing.T) {
 		servers = append(servers, s)
 	}
 	for i, s := range servers {
-		sess, info, err := s.Create(context.Background(), protocol.CreateParams{Mode: "ephemeral", Profile: search.Name}, wire.FactoryEnv{Client: silentClient{}})
+		sess, info, err := s.Create(context.Background(), protocol.CreateParams{
+			Mode:    "ephemeral",
+			Profile: search.Name,
+			Models:  &protocol.ModelRoles{Chat: "decider-model"},
+		}, wire.FactoryEnv{Client: silentClient{}})
 		if err != nil {
 			t.Fatal(err)
 		}
