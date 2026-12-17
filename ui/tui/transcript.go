@@ -25,7 +25,7 @@ const (
 	blockSteer
 	// blockAssistant is a reply, streamed or replayed.
 	blockAssistant
-	// blockReasoning is recorded model reasoning replayed above its reply.
+	// blockReasoning is model reasoning, streamed or replayed.
 	blockReasoning
 	// blockTool is a tool call and its result.
 	blockTool
@@ -121,24 +121,28 @@ func (t *transcript) steer(text string) {
 	t.blocks = append(t.blocks, block{kind: blockSteer, text: text})
 }
 
-// reasoning adds a replayed model reasoning block above its reply.
-func (t *transcript) reasoning(text string) {
-	t.streaming = ""
-	t.blocks = append(t.blocks, block{kind: blockReasoning, text: text})
+func (t *transcript) reasoning(messageID, text string) {
+	if text != "" {
+		reasoning, _ := t.streamBlocks(messageID)
+		reasoning.text += text
+	}
 }
 
-// delta extends the reply the deltas belong to, starting it when the message
-// changes: the model's own writes are one block per message, so a call or a
-// notice that interrupted one leaves the next delta below it.
+// Providers can interleave reasoning and text. Reserve both positions so
+// the reply stays in one Markdown block. Empty blocks draw no rows.
+func (t *transcript) streamBlocks(messageID string) (reasoning, reply *block) {
+	if t.streaming != messageID || len(t.blocks) == 0 || t.blocks[len(t.blocks)-1].kind != blockAssistant {
+		t.blocks = append(t.blocks, block{kind: blockReasoning}, block{kind: blockAssistant})
+		t.streaming = messageID
+	}
+	return &t.blocks[len(t.blocks)-2], &t.blocks[len(t.blocks)-1]
+}
+
 func (t *transcript) delta(runID, messageID, text string) {
 	if text == "" {
 		return
 	}
-	if t.streaming != messageID || len(t.blocks) == 0 || t.blocks[len(t.blocks)-1].kind != blockAssistant {
-		t.blocks = append(t.blocks, block{kind: blockAssistant})
-		t.streaming = messageID
-	}
-	last := &t.blocks[len(t.blocks)-1]
+	_, last := t.streamBlocks(messageID)
 	reply := &t.replySource
 	if reply.block == 0 || reply.runID != runID || reply.messageID != messageID {
 		reply.runID, reply.messageID = runID, messageID

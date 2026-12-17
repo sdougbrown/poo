@@ -987,15 +987,17 @@ func (m *model) event(evt protocol.Event) {
 	switch evt.Type {
 	case "message.delta":
 		kind, _ := evt.Payload["kind"].(string)
-		if kind != "" && kind != "text" {
-			// A thought is the model's working, not its answer: the
-			// transcript shows the answer.
-			return
-		}
 		id, _ := evt.Payload["message_id"].(string)
 		text, _ := evt.Payload["text"].(string)
 		runID, _ := evt.Payload["run_id"].(string)
-		m.transcript.delta(runID, id, text)
+		switch kind {
+		case "", "text":
+			m.transcript.delta(runID, id, text)
+		case "thinking":
+			m.transcript.reasoning(id, text)
+		default:
+			return
+		}
 		m.refreshViewport()
 	case "tool.call", "tool.result":
 		m.transcript.toolItem(toolview.FromEvent(evt))
