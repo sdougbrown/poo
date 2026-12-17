@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -186,10 +187,14 @@ func TestCopyingWithNoReplyWritesNothing(t *testing.T) {
 // less, then every feature falls back.
 func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
 	t.Run("local", func(t *testing.T) {
-		checkSilentTerminal(t, env{"TERM": "xterm-256color"}, 50*time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			checkSilentTerminal(t, env{"TERM": "xterm-256color"}, 50*time.Millisecond)
+		})
 	})
 	t.Run("ssh", func(t *testing.T) {
-		checkSilentTerminal(t, env{"TERM": "xterm-256color", "SSH_CONNECTION": "remote"}, 150*time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			checkSilentTerminal(t, env{"TERM": "xterm-256color", "SSH_CONNECTION": "remote"}, 150*time.Millisecond)
+		})
 	})
 }
 
@@ -207,7 +212,14 @@ func checkSilentTerminal(t *testing.T, environment env, timeout time.Duration) {
 	if wait != timeout {
 		t.Errorf("terminal query deadline = %s, want %s", wait, timeout)
 	}
-	clk.advance(wait)
+	clk.advance(wait - time.Millisecond)
+	synctest.Wait()
+	select {
+	case <-done:
+		t.Fatal("the queries gave up before the timeout")
+	default:
+	}
+	clk.advance(time.Millisecond)
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
