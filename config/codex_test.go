@@ -508,7 +508,7 @@ func isolatedConfigDir(t *testing.T) string {
 // absence is what a request reports.
 func TestACodexModelWithoutANamedCredentialTakesTheDefaultFile(t *testing.T) {
 	dir := isolatedConfigDir(t)
-	path := writeCodexSettings(t, dir, `version: 1
+	path := writeCodexSettings(t, t.TempDir(), `version: 1
 session:
   mode: ephemeral
 endpoints:

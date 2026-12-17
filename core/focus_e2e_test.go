@@ -23,6 +23,10 @@ func repoAt(t *testing.T, dir string, linked bool) string {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	entry := filepath.Join(dir, ".git")
 	if linked {
 		if err := os.WriteFile(entry, []byte("gitdir: /elsewhere\n"), 0o644); err != nil {

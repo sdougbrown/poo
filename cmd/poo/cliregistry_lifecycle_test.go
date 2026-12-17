@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package main
 
 import (
@@ -12,22 +14,14 @@ import (
 	"time"
 )
 
-// PR_SET_CHILD_SUBREAPER makes orphans of this process's descendants
-// reparent to it, so a test can reap the exact fixture it started.
-const prSetChildSubreaper = 36
-
 // TestARunReapsTheCLIsChildren covers the end-to-end lifetime: a
 // registered tool that leaves a child in its own process group leaves
 // nothing behind when the run returns, in either mode of the one-shot's
 // job handling.
 func TestARunReapsTheCLIsChildren(t *testing.T) {
-	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetChildSubreaper, 1, 0, 0, 0, 0); errno != 0 {
-		t.Fatalf("becoming a subreaper: %v", errno)
-	}
-	defer syscall.Syscall6(syscall.SYS_PRCTL, prSetChildSubreaper, 0, 0, 0, 0, 0)
-
 	for _, noWait := range []bool{false, true} {
 		t.Run(fmt.Sprintf("no-wait-jobs=%v", noWait), func(t *testing.T) {
+			prepareOrphanReaping(t)
 			dir := t.TempDir()
 			pidPath := filepath.Join(dir, "pid")
 			manifest := map[string]any{"version": 1, "tools": map[string]any{"probe": map[string]any{
@@ -85,30 +79,22 @@ func TestARunReapsTheCLIsChildren(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decoding the pid: %v", err)
 			}
-			defer func() {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-				var status syscall.WaitStatus
-				_, _ = syscall.Wait4(pid, &status, 0, nil)
-			}()
 			if !reaped(pid, 5*time.Second) {
-				t.Fatalf("the run returned and left the tool's child (pid %d) running", pid)
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+				if !reaped(pid, 5*time.Second) {
+					t.Errorf("the tool's child (pid %d) was not reaped even after cleanup", pid)
+				}
+				t.Fatalf("the run returned and left the tool's child (pid %d) unreaped", pid)
 			}
 		})
 	}
 }
 
-// reaped reports whether a process has exited and been reaped by this
-// one within the deadline.
-//
-// The child is this process's own, because the test made itself a
-// subreaper, so a successful wait is the proof that it exited: kill with
-// signal 0 still succeeds for a zombie nothing has reaped.
+// reaped reports whether a process has exited and been reaped within the deadline.
 func reaped(pid int, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for time.Now().Before(deadline) {
-		var status syscall.WaitStatus
-		waited, err := syscall.Wait4(pid, &status, syscall.WNOHANG, nil)
-		if err == nil && waited == pid {
+		if childReaped(pid) {
 			return true
 		}
 		time.Sleep(10 * time.Millisecond)

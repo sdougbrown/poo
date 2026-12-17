@@ -92,8 +92,6 @@ func writeSettingsFile(t *testing.T, dir, name, body string) string {
 //
 // Each platform reads its own variable — XDG_CONFIG_HOME on Linux, HOME on
 // darwin, APPDATA on windows — so all of them are pointed at the same place.
-// The skip stays as a guard: a platform that still answers elsewhere skips
-// rather than writing into the developer's own config.
 func tempUserConfigDir(t *testing.T) string {
 	t.Helper()
 	config := t.TempDir()
@@ -103,10 +101,13 @@ func tempUserConfigDir(t *testing.T) string {
 	t.Setenv(EnvSettings, "")
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		t.Skipf("the user config directory is not resolvable here: %v", err)
+		t.Fatalf("resolving the test's config directory: %v", err)
 	}
-	if !strings.HasPrefix(dir, config) {
-		t.Skipf("this platform's user config directory is outside the test's directory: %s", dir)
+	if dir != config && !strings.HasPrefix(dir, config+string(filepath.Separator)) {
+		t.Fatalf("the user config directory is outside the test's directory: %s", dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("creating the test's config directory: %v", err)
 	}
 	return dir
 }

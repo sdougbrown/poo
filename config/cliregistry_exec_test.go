@@ -94,6 +94,7 @@ func callProbeTool(t *testing.T, runtime *config.Runtime) core.ToolResult {
 // sandboxed tool cannot read it. Protecting the directory it sits in is
 // not enough to cover the file.
 func TestTheSandboxProtectsALiteralFile(t *testing.T) {
+	requireSandbox(t)
 	dir := t.TempDir()
 	protected := filepath.Join(dir, "protected-file")
 	if err := os.WriteFile(protected, []byte("synthetic-protected-file-content"), 0o600); err != nil {
@@ -131,6 +132,7 @@ cli_registry:
 // settings name is the one a registered tool runs through, with the sandbox's
 // options and the protected paths the settings name.
 func TestTheSettingsExecutorRunsTheCLI(t *testing.T) {
+	requireSandbox(t)
 	dir := t.TempDir()
 	protected := filepath.Join(dir, "protected")
 	if err := os.Mkdir(protected, 0o700); err != nil {
@@ -465,7 +467,7 @@ func TestACancelledRunStopsAStdinBoundCLI(t *testing.T) {
 		dir := t.TempDir()
 		marker := filepath.Join(dir, "started")
 		body := stdinProbe(
-			[]string{"/bin/sh", "-c", `/bin/touch "$1"; sleep 60`, "probe", marker},
+			[]string{"/bin/sh", "-c", `: > "$1" && exec sleep 60`, "probe", marker},
 			map[string]any{"timeout": "30s"},
 		)
 		runtime := stdinRuntimeIn(t, executor, body, dir)
