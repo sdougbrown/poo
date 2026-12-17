@@ -364,10 +364,13 @@ func (s *Session) scriptLibraryNotice() (string, bool) {
 		return "No saved scripts remain in this session.", true
 	}
 	var b strings.Builder
-	b.WriteString("Saved scripts in this session, callable by name with the tool that runs their engine. ")
-	b.WriteString("The scripts tool lists, inspects and removes them; call one with `saved` plus fresh args and input.\n")
+	b.WriteString("Saved scripts in this session. Use `scripts` to inspect them. If the engine is available, call it with `saved` plus fresh args and input.\n")
 	for _, def := range defs {
-		fmt.Fprintf(&b, "- %s (%s, revision %d)\n", def.Name, def.Engine, def.Revision)
+		status := ""
+		if _, available := s.opts.Tools[def.Engine]; !available {
+			status = ", engine unavailable"
+		}
+		fmt.Fprintf(&b, "- %s (%s, revision %d%s)\n", def.Name, def.Engine, def.Revision, status)
 	}
 	return strings.TrimRight(b.String(), "\n"), true
 }

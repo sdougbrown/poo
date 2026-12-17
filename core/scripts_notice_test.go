@@ -142,6 +142,7 @@ func TestRemovingTheLastScriptAnnouncesAnEmptyLibrary(t *testing.T) {
 func TestTheScriptLibraryAnnouncementSurvivesARestore(t *testing.T) {
 	records := []core.Record{
 		header("test"),
+		&core.ScriptSavedRecord{RecordMeta: core.NewRecordMeta("script.saved"), Name: "summary", Engine: core.ScriptEngineCodemode, Source: "return 1", Sha256: scriptHashForTest("return 1"), Revision: 1},
 		&core.ScriptSavedRecord{RecordMeta: core.NewRecordMeta("script.saved"), Name: "matching", Engine: core.ScriptEngineBash, Source: `grep -F -- "$1"`, Sha256: scriptHashForTest(`grep -F -- "$1"`), Revision: 1},
 	}
 	tr := scripted([]fakeResponse{
@@ -164,7 +165,8 @@ func TestTheScriptLibraryAnnouncementSurvivesARestore(t *testing.T) {
 		t.Fatalf("the transport got %d requests, want 1", len(reqs))
 	}
 	for _, m := range reqs[0].Messages {
-		if strings.Contains(textOfMessage(m), "- matching (bash, revision 1)") {
+		if strings.Contains(textOfMessage(m), "- matching (bash, revision 1)") &&
+			strings.Contains(textOfMessage(m), "- summary (codemode, revision 1, engine unavailable)") {
 			return
 		}
 	}
