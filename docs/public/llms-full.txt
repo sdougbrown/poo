@@ -543,7 +543,7 @@ At startup the interface asks the terminal what it supports. It turns a feature 
 | Synchronized output (DECRQM 2026) | Each frame draws as one update | Frames draw unsynchronized |
 | Truecolor (XTGETTCAP `RGB`) | 24-bit color | The colors `TERM` and `COLORTERM` name |
 
-A device attributes request (DA1) follows the queries. A terminal answers in order, so the DA1 answer ends the wait. A terminal that never answers costs at most 150 ms, such as a tmux that swallows the queries or a slow ssh link. The interface asks while the server starts, so the wait rarely delays startup. An answer that arrives late still reaches the interface.
+A device attributes request (DA1) follows the queries. A terminal answers in order, so the DA1 answer ends the wait. The queries share a 50 ms timeout, or 150 ms when `SSH_CONNECTION` is set. The interface asks while the server starts. An answer that arrives late still reaches the interface.
 
 Every terminal receives a request for the keyboard protocol's basic disambiguation. A terminal that does not speak the protocol ignores it, as does a tmux without `extended-keys`. Keys then arrive in the legacy encoding.
 
@@ -594,7 +594,7 @@ tmux: TMUX is set: the title and the clipboard go through tmux passthrough
   tmux drops them unless allow-passthrough is on
 mouse: captured; --mouse=false leaves it to the terminal
 attachments: a pasted path to a file on this machine attaches it; one outside the working directory is copied into attachments/
-queries: each waits at most 150ms
+queries: shared timeout 50ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding
   synchronized output  "\x1b[?2026$p"         reset   on: synchronized output

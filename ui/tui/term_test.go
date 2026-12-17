@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -59,7 +60,7 @@ type fakeClock struct {
 	mu      sync.Mutex
 	now     time.Time
 	waiters []clockWaiter
-	armed   chan struct{}
+	armed   chan time.Duration
 }
 
 type clockWaiter struct {
@@ -68,7 +69,7 @@ type clockWaiter struct {
 }
 
 func newFakeClock() *fakeClock {
-	return &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), armed: make(chan struct{}, 8)}
+	return &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), armed: make(chan time.Duration, 8)}
 }
 
 func (c *fakeClock) After(d time.Duration) <-chan time.Time {
@@ -76,7 +77,7 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 	defer c.mu.Unlock()
 	ch := make(chan time.Time, 1)
 	c.waiters = append(c.waiters, clockWaiter{at: c.now.Add(d), ch: ch})
-	c.armed <- struct{}{}
+	c.armed <- d
 	return ch
 }
 
@@ -185,7 +186,21 @@ func TestCopyingWithNoReplyWritesNothing(t *testing.T) {
 // answers: the queries wait out the timeout on the clock and not a moment
 // less, then every feature falls back.
 func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
-	a := newAdapter(env{"TERM": "xterm-256color"}.get, false)
+	t.Run("local", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			checkSilentTerminal(t, env{"TERM": "xterm-256color"}, 50*time.Millisecond)
+		})
+	})
+	t.Run("ssh", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			checkSilentTerminal(t, env{"TERM": "xterm-256color", "SSH_CONNECTION": "remote"}, 150*time.Millisecond)
+		})
+	})
+}
+
+func checkSilentTerminal(t *testing.T, environment env, timeout time.Duration) {
+	t.Helper()
+	a := newAdapter(environment.get, false)
 	term, clk := newFakeTerminal(""), newFakeClock()
 	done := make(chan struct{})
 	go func() {
@@ -193,8 +208,12 @@ func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
 		close(done)
 	}()
 
-	<-clk.armed
-	clk.advance(queryTimeout - time.Millisecond)
+	wait := <-clk.armed
+	if wait != timeout {
+		t.Errorf("terminal query deadline = %s, want %s", wait, timeout)
+	}
+	clk.advance(wait - time.Millisecond)
+	synctest.Wait()
 	select {
 	case <-done:
 		t.Fatal("the queries gave up before the timeout")
@@ -287,7 +306,7 @@ tmux: TMUX is set: the title and the clipboard go through tmux passthrough
 mouse: not captured (--mouse=false)
 attachments: a pasted path to a file on this machine attaches it; one outside the working directory is copied into attachments/
   SSH_CONNECTION is set: a file dragged in from the machine you ssh from is not here, so its path pastes as text
-queries: each waits at most 150ms
+queries: shared timeout 150ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding
   synchronized output  "\x1b[?2026$p"         reset   on: synchronized output

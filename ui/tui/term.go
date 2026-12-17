@@ -14,11 +14,13 @@ import (
 	termpkg "github.com/sdougbrown/poo/internal/term"
 )
 
-// queryTimeout is the longest the interface waits for the terminal to answer
-// its startup queries. A terminal that answers does so in milliseconds; one
-// that never does — a tmux that swallows the query, a lagging ssh — costs this
-// much once, and every feature it would have confirmed stays off.
-const queryTimeout = 150 * time.Millisecond
+// The startup queries share one deadline. Allow a network round trip over SSH.
+func (a *adapter) queryTimeout() time.Duration {
+	if a.ssh {
+		return 150 * time.Millisecond
+	}
+	return 50 * time.Millisecond
+}
 
 // clock is the time the startup queries wait on. The interface's is the wall
 // clock; the tests drive their own.
@@ -217,7 +219,7 @@ func (a *adapter) ask(in cancelReader, out io.Writer, clk clock) {
 	if _, err := io.WriteString(out, seq.String()); err != nil {
 		unasked = fmt.Sprintf("the queries could not be written: %v", err)
 	} else {
-		deadline := clk.After(queryTimeout)
+		deadline := clk.After(a.queryTimeout())
 	wait:
 		for attrs == nil {
 			select {
