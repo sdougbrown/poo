@@ -754,9 +754,11 @@ func (s *server) refreshStartupModels() {
 		return
 	}
 	if s.viewEnabled() {
+		s.catalogMu.Lock()
 		if models, err := s.factory.Models(s.lookupCtx, false); err == nil {
 			s.host.CatalogRefreshed(protocol.ModelsResult{Models: models})
 		}
+		s.catalogMu.Unlock()
 	}
 	_ = s.sendNotification(protocol.MethodModelsChanged, protocol.ModelsChangedParams{})
 }
@@ -766,6 +768,10 @@ func (s *server) modelsList(raw json.RawMessage) (any, *protocol.Error) {
 	var params protocol.ModelsParams
 	if err := protocol.DecodeParams(raw, &params); err != nil {
 		return nil, paramsFailure(err)
+	}
+	if params.Refresh {
+		s.catalogMu.Lock()
+		defer s.catalogMu.Unlock()
 	}
 	models, err := s.factory.Models(context.Background(), params.Refresh)
 	if err != nil {

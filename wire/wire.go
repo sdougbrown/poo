@@ -363,6 +363,8 @@ type server struct {
 	bounds Bounds
 	// factory builds the sessions.
 	factory Factory
+	// Order catalog snapshots and view publication without locking plain reads.
+	catalogMu sync.Mutex
 	// lookupCtx ends before teardown closes the sessions.
 	lookupCtx     context.Context
 	cancelLookups context.CancelFunc
