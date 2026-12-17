@@ -185,7 +185,17 @@ func TestCopyingWithNoReplyWritesNothing(t *testing.T) {
 // answers: the queries wait out the timeout on the clock and not a moment
 // less, then every feature falls back.
 func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
-	a := newAdapter(env{"TERM": "xterm-256color"}.get, false)
+	t.Run("local", func(t *testing.T) {
+		checkSilentTerminal(t, env{"TERM": "xterm-256color"}, 50*time.Millisecond)
+	})
+	t.Run("ssh", func(t *testing.T) {
+		checkSilentTerminal(t, env{"TERM": "xterm-256color", "SSH_CONNECTION": "remote"}, 150*time.Millisecond)
+	})
+}
+
+func checkSilentTerminal(t *testing.T, environment env, timeout time.Duration) {
+	t.Helper()
+	a := newAdapter(environment.get, false)
 	term, clk := newFakeTerminal(""), newFakeClock()
 	done := make(chan struct{})
 	go func() {
@@ -194,7 +204,7 @@ func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
 	}()
 
 	<-clk.armed
-	clk.advance(queryTimeout - time.Millisecond)
+	clk.advance(timeout - time.Millisecond)
 	select {
 	case <-done:
 		t.Fatal("the queries gave up before the timeout")
@@ -287,7 +297,7 @@ tmux: TMUX is set: the title and the clipboard go through tmux passthrough
 mouse: not captured (--mouse=false)
 attachments: a pasted path to a file on this machine attaches it; one outside the working directory is copied into attachments/
   SSH_CONNECTION is set: a file dragged in from the machine you ssh from is not here, so its path pastes as text
-queries: each waits at most 150ms
+queries: shared timeout 150ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding
   synchronized output  "\x1b[?2026$p"         reset   on: synchronized output

@@ -45,7 +45,7 @@ func (a *adapter) report(w io.Writer) {
 	if a.ssh {
 		fmt.Fprintln(w, "  SSH_CONNECTION is set: a file dragged in from the machine you ssh from is not here, so its path pastes as text")
 	}
-	fmt.Fprintf(w, "queries: each waits at most %s\n", queryTimeout)
+	fmt.Fprintf(w, "queries: shared timeout %s\n", a.queryTimeout())
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "  query\tasked\tanswer\tresult")
 	for _, q := range a.queries {
