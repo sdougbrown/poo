@@ -237,18 +237,19 @@ func (s *Session) startAdHocDeadline(f *feedState) {
 	}
 	f.adHoc.deadline = time.Now().Add(s.opts.AdHoc.lifetime())
 	ctx := f.ctx
+	cancel := f.cancel
 	deadline := f.adHoc.deadline
 	go func() {
 		wait := time.Until(deadline)
 		if wait <= 0 {
-			f.cancel(errAdHocExpired)
+			cancel(errAdHocExpired)
 			return
 		}
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		select {
 		case <-timer.C:
-			f.cancel(errAdHocExpired)
+			cancel(errAdHocExpired)
 		case <-ctx.Done():
 		}
 	}()
