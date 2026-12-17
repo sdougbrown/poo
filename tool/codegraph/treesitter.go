@@ -109,7 +109,7 @@ func cppMemberIsMethod(n *gts.Node, lang *gts.Language) bool {
 func treeRefsData(path, ext, symbol, verb, base string, data []byte) ([]row, error) {
 	rel := displayPath(path, base)
 	var rows []row
-	err := visitTreeRefs(ext, symbol, data, func(_ string, r row) {
+	_, err := visitTreeRefs(ext, symbol, data, func(_ string, r row) {
 		if includeTreeRef(verb, r) {
 			r.path = rel
 			rows = append(rows, r)
@@ -122,25 +122,25 @@ func includeTreeRef(verb string, r row) bool {
 	return verb == "refs" || (r.kind == "call" && r.name != "-")
 }
 
-func visitTreeRefs(ext, symbol string, data []byte, emit func(string, row)) error {
+func visitTreeRefs(ext, symbol string, data []byte, emit func(string, row)) (complete bool, err error) {
 	g, err := outline.LoadGrammar(ext)
 	if err != nil {
-		return err
+		return false, err
 	}
 	vocab, ok := treeRefVocabularies[vocabKey(ext)]
 	if !ok {
-		return fmt.Errorf("no reference vocabulary for %s", ext)
+		return false, fmt.Errorf("no reference vocabulary for %s", ext)
 	}
 	parser := gts.NewParser(g.Language)
-	tree, _ := parser.ParseStrict(data)
+	tree, parseErr := parser.ParseStrict(data)
 	if tree != nil {
 		defer tree.Release()
 	}
 	if tree == nil || tree.RootNode() == nil {
-		return fmt.Errorf("parse failed")
+		return false, fmt.Errorf("parse failed")
 	}
 	collectTreeRefs(tree.RootNode(), nil, g.Language, vocab, data, symbol, "-", emit)
-	return nil
+	return parseErr == nil, nil
 }
 
 // collectTreeRefs walks one node. parent is the node's parent; fn names the

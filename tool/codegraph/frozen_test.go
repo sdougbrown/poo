@@ -94,6 +94,21 @@ func TestFrozenCodegraphRechecksPathGates(t *testing.T) {
 	}
 }
 
+func TestFrozenCodegraphRetriesFailedParse(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "broken.go", "package test\nfunc Before() {}\nfunc Broken( {\n")
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithFrozen(true)
+	const call = `{"verb":"defs","path":"broken.go"}`
+	if got := queryWith(t, tool, env, call); !strings.Contains(got.Text, "failed to parse") || !strings.Contains(got.Text, "func Before") {
+		t.Fatalf("expected partial results and a parse note: %q", got.Text)
+	}
+	source(t, dir, "broken.go", "package test\nfunc After() {}\n")
+	if got := queryWith(t, tool, env, call); strings.Contains(got.Text, "failed to parse") || !strings.Contains(got.Text, "func After") {
+		t.Errorf("expected a retry after the failed parse: %q", got.Text)
+	}
+}
+
 func TestFrozenCodegraphStillAnswersWhenIndexFills(t *testing.T) {
 	dir := t.TempDir()
 	padding := strings.Repeat("p", 900_000)

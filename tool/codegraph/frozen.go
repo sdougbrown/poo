@@ -8,14 +8,14 @@ import (
 
 const frozenBudget = 64 << 20
 
-// frozenIndex retains only successful parses. It never holds the lock while
-// opening or parsing a file. Concurrent misses may parse the same file twice.
-// Once full, the index keeps its entries and parses misses without retaining them.
+// frozenIndex retains only successful parses. One miss at a time can build an
+// entry. Other misses parse without indexing rather than wait for the builder.
 type frozenIndex struct {
-	mu      sync.Mutex
-	used    int64
-	full    bool
-	entries map[frozenKey]frozenFile
+	mu       sync.Mutex
+	used     int64
+	full     bool
+	building bool
+	entries  map[frozenKey]frozenFile
 }
 
 type frozenKey struct {
@@ -36,7 +36,10 @@ func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base 
 	key := frozenKey{path: path, defs: ext != ".go" && verb == "defs"}
 	i.mu.Lock()
 	parsed, hit := i.entries[key]
-	hasRoom := !i.full
+	build := !hit && !i.full && !i.building
+	if build {
+		i.building = true
+	}
 	i.mu.Unlock()
 	rel := displayPath(path, base)
 	if hit {
@@ -49,9 +52,14 @@ func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base 
 		f.Close()
 		return parsed.search(symbol, verb, rel), nil
 	}
-	if !hasRoom {
+	if !build {
 		return fileRows(ctx, path, ext, symbol, verb, base)
 	}
+	defer func() {
+		i.mu.Lock()
+		i.building = false
+		i.mu.Unlock()
+	}()
 	data, err := readSource(path, base)
 	if err != nil {
 		return nil, err
@@ -59,6 +67,7 @@ func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base 
 	// Charge for the entry, retained strings and slices, and estimated Go
 	// AST overhead. This budget does not cover transient parser allocations.
 	cost := 256 + int64(len(path))
+	complete := true
 	switch {
 	case ext == ".go":
 		parsed.goFile, err = parseGo(path, data)
@@ -71,7 +80,7 @@ func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base 
 		}
 	default:
 		parsed.refs = make(map[string][]row)
-		err = visitTreeRefs(ext, "", data, func(name string, r row) {
+		complete, err = visitTreeRefs(ext, "", data, func(name string, r row) {
 			parsed.refs[name] = append(parsed.refs[name], r)
 		})
 		for name, rows := range parsed.refs {
@@ -84,18 +93,16 @@ func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if err == nil {
+	if complete && err == nil {
 		i.mu.Lock()
-		if _, exists := i.entries[key]; !exists && !i.full {
-			if cost <= frozenBudget-i.used {
-				if i.entries == nil {
-					i.entries = make(map[frozenKey]frozenFile)
-				}
-				i.entries[key] = parsed
-				i.used += cost
-			} else {
-				i.full = true
+		if cost <= frozenBudget-i.used {
+			if i.entries == nil {
+				i.entries = make(map[frozenKey]frozenFile)
 			}
+			i.entries[key] = parsed
+			i.used += cost
+		} else {
+			i.full = true
 		}
 		i.mu.Unlock()
 	}
