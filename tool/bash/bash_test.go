@@ -420,10 +420,10 @@ func TestATimeoutOmitsSignal(t *testing.T) {
 	}
 }
 
-// TestStderrJoinsTheOutput covers the merge: the tool points both
-// stdout and stderr at the same pipe, so what a command prints to
-// stderr reaches the model.
-func TestStderrJoinsTheOutput(t *testing.T) {
+// TestStderrStaysOutOfThePayload covers the split: stdout is the
+// payload and stderr is diagnostics, so a command's diagnostics reach the
+// model beside the output instead of corrupting what it writes.
+func TestStderrStaysOutOfThePayload(t *testing.T) {
 	dir := t.TempDir()
 	tool := &bash.Tool{Timeout: 5 * time.Second}
 
@@ -434,11 +434,15 @@ func TestStderrJoinsTheOutput(t *testing.T) {
 
 	obs := structured(t, res)
 	output, _ := obs["output"].(string)
+	stderr, _ := obs["stderr"].(string)
 	if !strings.Contains(output, "to-the-stdout") {
 		t.Errorf("the output lost the command's stdout: %q", output)
 	}
-	if !strings.Contains(output, "to-the-stderr") {
-		t.Errorf("the output lost the command's stderr: %q", output)
+	if strings.Contains(output, "to-the-stderr") {
+		t.Errorf("the payload carries the command's stderr: %q", output)
+	}
+	if !strings.Contains(stderr, "to-the-stderr") {
+		t.Errorf("the observation lost the command's stderr: %q", stderr)
 	}
 }
 

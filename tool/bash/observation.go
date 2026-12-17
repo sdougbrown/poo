@@ -47,6 +47,9 @@ type Observation struct {
 	// StderrTotalChars is the character count of the whole stderr stream
 	// when the caller knows it.
 	StderrTotalChars int
+	// StdinIncomplete reports that the command exited before reading all
+	// of its input.
+	StdinIncomplete bool
 }
 
 // Envelope renders a command's outcome as the observation the model
@@ -113,6 +116,9 @@ func Envelope(o Observation) (string, json.RawMessage) {
 	if elided > 0 {
 		fields = append(fields, field{Key: EnvelopeElidedChars, Value: elided})
 	}
+	if o.StdinIncomplete {
+		fields = append(fields, field{Key: EnvelopeStdinIncomplete, Value: true})
+	}
 	switch {
 	case o.Truncated && o.OutputTail != "" && o.StderrTail != "":
 		fields = append(fields,
@@ -136,6 +142,8 @@ func Envelope(o Observation) (string, json.RawMessage) {
 		)
 	case o.TimedOut:
 		fields = append(fields, field{Key: EnvelopeHint, Value: TimeoutHint})
+	case o.StdinIncomplete:
+		fields = append(fields, field{Key: EnvelopeHint, Value: StdinIncompleteHint})
 	case elided > 0:
 		fields = append(fields, field{Key: EnvelopeHint, Value: ElisionHint})
 	}

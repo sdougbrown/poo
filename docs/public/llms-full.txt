@@ -1896,7 +1896,7 @@ session:
 
 ## Inspecting the rendered prompt
 
-Run `poo prompt` to print the exact rendered system prompt a session would send to the model:
+Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `cancel_job`, `subscribe_feed`, `scripts`) and their sections are not in the preview:
 
 ```bash
 poo prompt --profile code --project-prompt
@@ -3575,7 +3575,7 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 
 ## How it works
 
-1. The model invokes the `codemode` tool with a `script` argument.
+1. The model invokes the `codemode` tool with a `script` argument, or with `saved` naming a codemode script saved with the `scripts` tool. Optional `args` and `input` objects are available to the script as `args` and `input`; both are `null` (QuickJS) or `None` (Starlark) when omitted.
 2. `poo` runs the script inside a sandboxed engine (`poo/ext/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
 3. Each tool call the script makes is dispatched through `poo.NestedCaller`:
    - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`, `ok`) rather than crashing the run.
@@ -4000,6 +4000,7 @@ The state, published values, and timer schedule are per session: two sessions se
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
 | `jobs` | `read_only` | — | No | List running jobs, held results, and feeds |
 | `cancel_job` | `read_only` | — | No | Stop a running job or feed |
+| `scripts` | `side_effecting` | — | No | Save, list, inspect and remove named scripts for this session |
 
 ## `bash`
 
@@ -4007,12 +4008,16 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 
 **Arguments:**
 
-- `command` (string, required): Shell command to execute.
+- `command` (string): Shell command to execute with `/bin/bash -c`. Supply either `command` or `saved`, not both.
+- `saved` (string): Name of a Bash script saved with the `scripts` tool. The saved source runs with the same arguments and stdin as an inline command.
+- `args` (string[], optional): Arguments bound to `$1`, `$2`, ... as data, never as source text.
+- `input` (string, optional): Text written to the command's stdin. Omitted reads the null device.
 - `timeout` (number, optional): Timeout in milliseconds. A foreground call is clamped to 10 minutes (`600000` ms), and can shorten — never exceed — `tools.bash.timeout_s`; it defaults to 120 seconds when unconfigured. A background call runs under `jobs.timeout_s`, and this value extends it up to 4 hours.
-- `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command`, never `description`.
+- `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command` plus any positional `args` and `input`, never `description`.
 
 **Output & caps:**
 
+- stdout is the payload and stderr is diagnostics. Both streams are captured separately and share the observation cap, so diagnostics never corrupt the payload.
 - Captures up to **1 MiB** of the output prefix and keeps a rolling suffix of up to **64 KiB** from the command's actual end; excess output is drained and flagged with `truncated: true`.
 - Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`). Past the capture limit, `output_head` is the captured prefix and `output_tail` is the disjoint suffix from the command's actual end.
 - Returns a JSON envelope with `returncode` (`null` if killed or timed out), `timed_out`, and `signal` (such as `SIGKILL`) on signal death. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
@@ -4239,6 +4244,16 @@ finish:
 - Arguments are validated against the schema (`type`, `properties`, `required`, `enum`, `items`, `additionalProperties`).
 - Validation errors are returned as recoverable tool errors so the model can fix its payload and call `finish` again.
 - A valid call records the structured result and settles the run as finished.
+
+## `scripts`
+
+Automatically registered by the core whenever the session offers `bash` or `codemode` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
+
+- `action: "save"` binds `name` to `command` (engine `bash`) or `script` (engine `codemode`). Saving does not run the code. Saving a name again creates the next revision.
+- `action: "list"` lists live names, engines, revisions and source SHA-256 hashes.
+- `action: "inspect"` prints one definition's source and hash.
+- `action: "remove"` removes a name; a later save continues its revision numbering.
+- Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time, so a replaced definition affects only future calls, and permission checks and hook evidence see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
 
 ## `jobs` and `cancel_job`
 
@@ -6551,7 +6566,7 @@ poo roles --model local/qwen3-8b
 
 ### `poo prompt`
 
-Print the exact rendered system prompt a session would send to the model. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+Print the rendered system prompt a session would send to the model, from the binary's and profile's tools. The core tools a session registers at construction (`jobs`, `cancel_job`, `subscribe_feed`, `scripts`) and their prompt sections are not in the preview. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
@@ -7927,6 +7942,8 @@ A record that someone produced also carries an `origin`:
 | `run.resumed` | Once per run that resumes after a crash. |
 | `turn.hook` | Once per turn hook, at its start and at its end. |
 | `feed.subscribed` | Once per feed instance, when it subscribes, and again when a call changes the prompt it screens its records with. |
+| `script.saved` | Once per saved script definition revision. |
+| `script.removed` | Once per removed script name. |
 | `feed.unsubscribed` | Once per feed instance, when it unsubscribes. |
 | `observer.dropped` | Once a second at most, per observer whose buffer could not take the events. |
 | `turn.interrupted` | Once per turn an interrupt cut short. |
@@ -8136,6 +8153,7 @@ a log shows what the model asked for even when the tool never finished.
 | `arguments` | object or string | The full arguments, in the same shape as a `tool_call` content block. The reserved `background` argument is kept here, even though the core removes it before the tool sees it. |
 | `mode` | string | How the call ran: `"sync"` in the turn, `"job"` in the background, or `"nested"` from inside another call. Absent when the log was written before the field existed. |
 | `parent` | string | The handle of the call that made this one, for a call a running tool made through the nested seam. The model-made call a script ran under, so a reader can walk the calls one script made. **Absent** on a call the model made. A nested call that never ran carries the parent and no `mode`, like any other call that did not run. |
+| `script` | object | The saved script definition the call resolved, when it used one: `name`, `engine`, `revision` and `sha256` of the resolved source. Absent for inline calls. |
 
 A nested call's result is recorded but never becomes a `message`: the
 model never saw the call, and the log's contract — the messages in the
@@ -8440,6 +8458,27 @@ go, and a durable session does not take them on again.
 | `feed` | string | The feed's name, e.g. `"inbox"`. |
 | `instance` | string | The instance's identifier. |
 
+## `script.saved`
+
+A named script was saved or replaced in the session. The record carries the definition revision and the full source at that revision, including superseded and removed revisions. A session log shared outside the session shares that executable source; `sha256` identifies each revision. A saved definition survives compaction and restore when the session retains its history; ephemeral sessions keep it in memory.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The script's name. |
+| `engine` | string | The executing tool: `"bash"` or `"codemode"`. |
+| `source` | string | The definition's source code. |
+| `sha256` | string | The hex SHA-256 of `source`. |
+| `revision` | integer | The revision number, counting from 1 per name. |
+
+## `script.removed`
+
+A named script was removed. The name keeps its revision count, so a later save continues numbering.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The removed script's name. |
+| `revision` | integer | The revision that was current when it was removed. |
+
 ## `observer.dropped`
 
 An observer's buffer could not take the events the bus published. While
@@ -8616,6 +8655,7 @@ waiting, before any asker has answered.
 | `class` | string | The tool's class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
 | `reason` | string | Why the call is being asked about: `"policy"` or `"doom_loop"`. **Absent** when there is none. |
 | `repeat_count` | object | The doom loop's counts, for a doom-loop ask: `exact` and `near`. **Absent** for a policy ask. |
+| `script` | object | The saved script definition the call resolved, when the call used one: `name`, `engine`, `revision` and `sha256`. |
 | `deadline` | string | The wall-clock time, RFC 3339 with nanosecond precision, when the ask expires. **Absent** when the ask has no deadline, and on a log written before the field existed. |
 | `fallback` | string | The decision an expired ask resolves to: `"allow"` or `"deny"`. It is the request's effective fallback, so an ask that names none resolves to `"deny"`. **Absent** on a log written before the field existed. |
 

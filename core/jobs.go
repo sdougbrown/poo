@@ -307,6 +307,9 @@ type jobState struct {
 	// so the completion hook composes the shape the admission hooks
 	// saw.
 	shorthand json.RawMessage
+	// script names the saved script definition the call resolved, so a
+	// completion hook sees the same resolved inputs as the call.
+	script *ScriptRef
 	// dupKey is the key the duplicate rule matches on: the tool plus
 	// the canonical form of the call's data, without the reserved
 	// background argument.
@@ -569,6 +572,10 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		workDone:     make(chan struct{}, 1),
 		repeats:      newRepeatCounter(),
 	}
+	var script *ScriptRef
+	if user, ok := prepared.(ScriptUser); ok {
+		script = user.ScriptUse()
+	}
 	job := &jobState{
 		id:        jobID,
 		handle:    handle,
@@ -587,6 +594,7 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		prepared:  prepared,
 		arguments: cloneArguments(raw),
 		shorthand: shorthand,
+		script:    script,
 		dupKey:    dupKey,
 	}
 	s.jobs[jobID] = job
@@ -936,7 +944,7 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 		result.Text = closedJobText(result.Text)
 	}
 
-	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, shorthand: job.shorthand})
+	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, shorthand: job.shorthand, script: job.script})
 	info.JobID = job.id
 	chain, hookErr := s.runAfterTool(completionCtx, job.runID, job.id, 0, info, result)
 

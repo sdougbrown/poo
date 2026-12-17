@@ -115,6 +115,13 @@ func (s *Session) toolCallInfo(turn int, handle, tool string, prepared Prepared,
 	if plan.shorthand != nil {
 		args = backgroundAsked(plan.shorthand)
 	}
+	if plan.script != nil {
+		if resolved, ok := prepared.(ResolvedArgumenter); ok {
+			if raw := resolved.ResolvedArguments(); json.Valid(raw) {
+				args = raw
+			}
+		}
+	}
 	return ToolCallInfo{
 		// The spec is the one the model was offered: a background-capable
 		// tool's schema carries the background argument in it, so a hook

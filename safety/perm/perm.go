@@ -695,6 +695,7 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 		Class:       info.Spec.Class,
 		Reason:      reason,
 		RepeatCount: counts,
+		Script:      scriptOf(info),
 		Arguments:   argumentsOf(info),
 		HistoryView: ctx.HistoryView,
 		WorkingDir:  p.workingDirOf(info),
@@ -733,6 +734,16 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 		denied = fmt.Sprintf(AskDeniedMessageText, resolution.answeredBy, resolution.message)
 	}
 	return core.Deny(denied), nil
+}
+
+// scriptOf returns the saved script definition a prepared call resolved
+// to, or nil when it used none.
+func scriptOf(info core.ToolCallInfo) *core.ScriptRef {
+	user, ok := info.Prepared.(core.ScriptUser)
+	if !ok {
+		return nil
+	}
+	return user.ScriptUse()
 }
 
 // argumentsOf returns the arguments a decision model may see.

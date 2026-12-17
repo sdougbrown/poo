@@ -297,6 +297,9 @@ type ToolCallRecord struct {
 	// "nested". It is the parent call's handle, so a reader of the log
 	// can walk the calls a script made under one of the model's calls.
 	Parent string `json:"parent,omitempty"`
+	// Script names the saved script definition a call resolved, when the
+	// call used one.
+	Script *ScriptRef `json:"script,omitempty"`
 }
 
 // ToolResultRecord records the outcome of a tool call.
@@ -368,6 +371,9 @@ type PermissionAskedRecord struct {
 	Reason AskReason `json:"reason,omitempty"`
 	// RepeatCount holds the doom loop's counts, when the ask is one.
 	RepeatCount *RepeatCounts `json:"repeat_count,omitempty"`
+	// Script names the saved script definition the call resolved, when
+	// the call used one.
+	Script *ScriptRef `json:"script,omitempty"`
 	// Deadline is the wall-clock time, RFC 3339 with nanosecond
 	// precision, when the ask expires. It is absent when the ask has
 	// no deadline, and on a log written before the field existed.

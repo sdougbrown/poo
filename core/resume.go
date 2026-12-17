@@ -106,6 +106,9 @@ type PlannedAsk struct {
 	// Arguments are the call's arguments, as the model gave them, so the
 	// continuation asks about the same call.
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// Script is the saved script definition the call resolved to, when
+	// the ask's record names one.
+	Script *ScriptRef `json:"script,omitempty"`
 	// Deadline is the wall-clock time the ask expires, and the zero time
 	// when it has none; the continuation asks again with this deadline,
 	// not with a fresh one.

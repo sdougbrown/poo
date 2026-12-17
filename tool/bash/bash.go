@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,7 +134,14 @@ const (
 	// EnvelopeTruncated is the field that says the capture buffer
 	// dropped the end of the output. It is there only when it is true.
 	EnvelopeTruncated = "truncated"
+	// EnvelopeStdinIncomplete is the field that says the command exited
+	// before reading all of the supplied input.
+	EnvelopeStdinIncomplete = "stdin_incomplete"
 )
+
+// StdinIncompleteHint tells the model that the supplied input was not
+// fully delivered to the command.
+const StdinIncompleteHint = "The command exited before reading all of its stdin; its input was not fully delivered."
 
 // Tool is the bash tool.
 type Tool struct {
@@ -183,11 +191,13 @@ func (t *Tool) Spec() core.ToolSpec {
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "command": {"type": "string", "description": "The command to run with /bin/bash -c."},
+    "command": {"type": "string", "description": "The command to run with /bin/bash -c. Supply either command or saved, not both."},
+    "saved": {"type": "string", "description": "The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both."},
+    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
+    "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},
     "timeout": {"type": "number", "description": "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."},
     "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
-  },
-  "required": ["command"]
+  }
 ,"additionalProperties":false}`),
 		Class:      core.ClassSideEffecting,
 		PrimaryArg: "command",
@@ -199,7 +209,10 @@ func (t *Tool) Spec() core.ToolSpec {
 
 // args are the tool's arguments.
 type args struct {
-	Command string `json:"command"`
+	Command string   `json:"command"`
+	Saved   string   `json:"saved"`
+	Args    []string `json:"args"`
+	Input   *string  `json:"input"`
 	// Timeout is the requested timeout in milliseconds. It is a float so
 	// that any JSON number in float64 range decodes, in any form.
 	Timeout *float64 `json:"timeout"`
@@ -215,6 +228,9 @@ type args struct {
 // prepared is a validated bash call.
 type prepared struct {
 	command string
+	argData []string
+	input   *string
+	script  *core.ScriptRef
 	// description is the model's summary of the call, when it supplied
 	// one.
 	description string
@@ -226,6 +242,14 @@ type prepared struct {
 	jobTimeout time.Duration
 }
 
+// ScriptUse names the saved definition the call resolved to.
+func (p *prepared) ScriptUse() *core.ScriptRef { return p.script }
+
+// ResolvedArguments returns the resolved command and arguments.
+func (p *prepared) ResolvedArguments() json.RawMessage {
+	return p.CanonicalKey()
+}
+
 // Summary describes the call for a human reader.
 //
 // The model's description is the better line when it supplied one; an
@@ -234,20 +258,53 @@ func (p *prepared) Summary() string {
 	if strings.TrimSpace(p.description) != "" {
 		return p.description
 	}
+	if p.script != nil && p.description == "" {
+		return fmt.Sprintf("%s: %s", p.script.Name, p.command)
+	}
 	return p.command
 }
 
 // AskSummary describes the call for a permission ask.
 //
 // The description is model-authored, so a permission decision never
-// reads it: the ask shows the command the model asked to run.
-func (p *prepared) AskSummary() string { return p.command }
+// reads it: the ask shows the command the model asked to run, together
+// with the positional arguments and stdin that determine what it does.
+func (p *prepared) AskSummary() string {
+	if len(p.argData) == 0 && p.input == nil {
+		return p.command
+	}
+	var b strings.Builder
+	b.WriteString(p.command)
+	if len(p.argData) > 0 {
+		b.WriteString("\nargs:")
+		for i, arg := range p.argData {
+			fmt.Fprintf(&b, "\n  $%d: %s", i+1, askValue(arg))
+		}
+	}
+	if p.input != nil {
+		fmt.Fprintf(&b, "\nstdin: %s", askValue(*p.input))
+	}
+	return b.String()
+}
+
+// askValue clips a permission-ask input value so a large payload cannot
+// hide the command it belongs to.
+func askValue(value string) string {
+	const limit = 400
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return strconv.Quote(value)
+	}
+	return strconv.Quote(string(runes[:limit])) + fmt.Sprintf(" … (%d more characters)", len(runes)-limit)
+}
 
 // CanonicalKey returns the call's prepared input.
 func (p *prepared) CanonicalKey() json.RawMessage {
 	key, _ := json.Marshal(struct {
-		Command string `json:"command"`
-	}{p.command})
+		Command string   `json:"command"`
+		Args    []string `json:"args,omitempty"`
+		Input   *string  `json:"input,omitempty"`
+	}{p.command, p.argData, p.input})
 	return key
 }
 
@@ -262,13 +319,28 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, core.InvalidArgsf("bash: %v", err)
 	}
+	if (a.Command == "") == (a.Saved == "") {
+		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved")
+	}
+	var ref *core.ScriptRef
+	if a.Saved != "" {
+		if env.Scripts == nil {
+			return nil, core.InvalidArgsf("bash: saved scripts are not available in this session")
+		}
+		def, err := env.Scripts.ResolveScript(core.ScriptEngineBash, a.Saved)
+		if err != nil {
+			return nil, core.InvalidArgsf("bash: %v", err)
+		}
+		a.Command = def.Source
+		ref = &core.ScriptRef{Name: def.Name, Engine: def.Engine, Revision: def.Revision, Sha256: def.Sha256}
+	}
 	if strings.TrimSpace(a.Command) == "" {
 		return nil, core.InvalidArgsf("bash: command must not be empty")
 	}
 	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
 		return nil, err
 	}
-	return &prepared{command: a.Command, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
+	return &prepared{command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
 }
 
 // requestedTimeout turns a call's `timeout`, in milliseconds, into the
@@ -368,20 +440,24 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		cap = ObservationCapMax
 	}
 
-	res, err := t.run(ctx, p.command, env, timeout)
+	res, err := t.run(ctx, p.command, p.argData, p.input, env, timeout)
 	if err != nil {
 		return core.ToolResult{}, err
 	}
 
 	text, structured := Envelope(Observation{
-		ExitCode:   res.exitCode,
-		TimedOut:   res.timedOut,
-		Signal:     res.signal,
-		Output:     res.output,
-		Truncated:  res.truncated,
-		OutputTail: res.tail,
-		TotalChars: res.totalChars,
-		Cap:        cap,
+		ExitCode:         res.exitCode,
+		TimedOut:         res.timedOut,
+		Signal:           res.signal,
+		Output:           res.output,
+		Stderr:           res.stderr,
+		Truncated:        res.truncated,
+		OutputTail:       res.tail,
+		TotalChars:       res.totalChars,
+		StderrTail:       res.stderrTail,
+		StderrTotalChars: res.stderrTotalChars,
+		StdinIncomplete:  res.stdinIncomplete,
+		Cap:              cap,
 	})
 
 	return core.ToolResult{
@@ -391,6 +467,6 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		// that it failed, or it will read the partial output as a
 		// finished command. A process that died by a signal has no return
 		// code and failed the same way.
-		IsError: res.timedOut || res.cancelled || res.exitCode == nil,
+		IsError: res.timedOut || res.cancelled || res.exitCode == nil || res.stdinIncomplete,
 	}, nil
 }

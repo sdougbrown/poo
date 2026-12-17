@@ -85,6 +85,17 @@ type callPlan struct {
 	// continuation runs again is one the crashed run already wrote, so the
 	// batch that runs it writes no second tool.call.
 	replayed bool
+	// script is the saved script definition the call resolved to, when it
+	// used one.
+	script *ScriptRef
+	// staleApprovalText, when non-empty, says a resumed permission ask no
+	// longer covers the call's resolved definition. The call is recorded
+	// interrupted and never reuses the approval.
+	staleApprovalText string
+	// resumedAskID is the ask id a stale approval would have reused, and
+	// resumedAskReason is the reason the original ask recorded.
+	resumedAskID     string
+	resumedAskReason AskReason
 }
 
 // executeBatch runs a turn's tool calls.
@@ -265,10 +276,12 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	owner.permissionHandle, owner.permissionTool = p.handle, p.call.Name
 	s.mu.Unlock()
 	decision := Allow()
-	if policy := s.opts.Policy; policy != nil && p.complete && (p.prepared != nil || p.invalid) {
-		info := s.toolCallInfo(turn, p.handle, p.call.Name, p.prepared, *p)
-		info.PrepareFailed = p.invalid
-		decision, p.policyErr = s.callPolicy(s.activityContext(owner), owner, policy, turn, info)
+	if p.staleApprovalText == "" {
+		if policy := s.opts.Policy; policy != nil && p.complete && (p.prepared != nil || p.invalid) {
+			info := s.toolCallInfo(turn, p.handle, p.call.Name, p.prepared, *p)
+			info.PrepareFailed = p.invalid
+			decision, p.policyErr = s.callPolicy(s.activityContext(owner), owner, policy, turn, info)
+		}
 	}
 	p.policy = &decision
 	s.mu.Lock()
@@ -453,6 +466,9 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	} else {
 		plan.prepared = prepared
 		plan.summary = CapSummary(prepared.Summary())
+		if user, ok := prepared.(ScriptUser); ok {
+			plan.script = user.ScriptUse()
+		}
 	}
 	return plan
 }
@@ -544,9 +560,23 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 			Arguments: ask.Arguments,
 		}, false, false, runningJobs)
 		plan.replayed = true
+		if !sameScriptRef(ask.Script, plan.script) {
+			plan.staleApprovalText = "the saved script changed since the permission ask; the call was not run"
+			plan.resumedAskID = ask.AskID
+			plan.resumedAskReason = ask.Reason
+		}
 		plans = append(plans, plan)
 	}
 	return plans
+}
+
+// sameScriptRef reports whether two script references name the same
+// definition revision. Two nils are equal.
+func sameScriptRef(a, b *ScriptRef) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Name == b.Name && a.Engine == b.Engine && a.Revision == b.Revision && a.Sha256 == b.Sha256
 }
 
 // isCompleteJSONObject reports that the arguments are a complete JSON
@@ -675,6 +705,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 			Arguments:  recordArgs(call.Arguments),
 			Mode:       m,
 			Parent:     plan.parent,
+			Script:     plan.script,
 		}); err != nil {
 			if errors.Is(err, errCallRecordSealed) {
 				// The finalization stopped waiting for the write and
@@ -743,6 +774,32 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 			Text:    fmt.Sprintf("unknown tool %q", call.Name),
 			IsError: true,
 		}, OutcomeError)
+		return
+	}
+
+	// A resumed approval that no longer covers the resolved script
+	// definition is interrupted rather than reusing the ask id.
+	if plan.staleApprovalText != "" {
+		if !record(CallModeSync) {
+			return
+		}
+		if plan.resumedAskID != "" {
+			_ = s.write(owner.ctx, &PermissionAnsweredRecord{
+				RecordMeta: NewRecordMeta("permission.answered"),
+				RunID:      owner.id,
+				AskID:      plan.resumedAskID,
+				Decision:   "deny",
+				AnsweredBy: "saved_script_changed",
+				Provenance: ProvenanceInterrupted,
+				Reason:     plan.resumedAskReason,
+				Message:    plan.staleApprovalText,
+			})
+			s.clearAwaiting(plan.resumedAskID)
+		}
+		s.recordResult(owner, turn, handle, call.Name, call.CallID, ToolResult{
+			Text:    plan.staleApprovalText,
+			IsError: true,
+		}, OutcomeInterrupted)
 		return
 	}
 
@@ -1096,6 +1153,7 @@ func (s *Session) prepareEnv() PrepareEnv {
 		RestrictEdit:   s.opts.RestrictEdit,
 		RestrictWrite:  s.opts.RestrictWrite,
 		RestrictPatch:  s.opts.RestrictPatch,
+		Scripts:        s,
 	}
 }
 
@@ -1464,6 +1522,7 @@ func (s *Session) claimBatch(owner *callOwner, turn int, plans []callPlan) {
 			arguments:  p.call.Arguments,
 			summary:    p.summary,
 			parent:     p.parent,
+			script:     p.script,
 		}
 		s.resultMeta[p.handle] = resultMeta{
 			tool:   p.call.Name,

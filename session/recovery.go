@@ -199,6 +199,9 @@ type PendingAsk struct {
 	// call's.
 	Handle string
 	CallID string
+	// Script is the saved script definition the call resolved to, from
+	// the ask's own record, when the call used one.
+	Script *core.ScriptRef
 	// recordedHandle is the handle the ask's own record names, and is
 	// empty on a log written before the record carried one. The plan
 	// matches a re-ask by it, and an ask whose handle names a call the
@@ -664,6 +667,7 @@ func PendingOf(id string, recs []core.Record) *Pending {
 					Reason:         r.Reason,
 					Deadline:       askDeadline(r.Deadline),
 					Fallback:       r.Fallback,
+					Script:         r.Script,
 					recordedHandle: r.Handle,
 				}
 				if ask.Handle == "" {

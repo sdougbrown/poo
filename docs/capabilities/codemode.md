@@ -11,7 +11,7 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 
 ## How it works
 
-1. The model invokes the `codemode` tool with a `script` argument.
+1. The model invokes the `codemode` tool with a `script` argument, or with `saved` naming a codemode script saved with the `scripts` tool. Optional `args` and `input` objects are available to the script as `args` and `input`; both are `null` (QuickJS) or `None` (Starlark) when omitted.
 2. `poo` runs the script inside a sandboxed engine (`poo/ext/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
 3. Each tool call the script makes is dispatched through `poo.NestedCaller`:
    - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`, `ok`) rather than crashing the run.

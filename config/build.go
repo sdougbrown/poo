@@ -908,6 +908,7 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	// with them.
 	r.Profile.Tools = withJobTools(r.Profile.Tools, r.hasFeeds())
 	r.Profile.Tools = withSubscribeTool(r.Profile.Tools, r.hasOptionalFeeds())
+	r.Profile.Tools = withScriptsTool(r.Profile.Tools, r.hasScriptEngine())
 	profiles, err := r.resolveProfiles(opts, definitions, workingDir)
 	if err != nil {
 		return err
@@ -2631,7 +2632,7 @@ func toolInfo(factory ToolFactory) poo.ToolInfo {
 //
 // They are not the profile's to give up, so the settings cannot disable
 // one.
-var coreToolNames = []string{profile.JobsToolName, profile.CancelJobToolName, poo.SubscribeFeedToolName, poo.FinishToolName}
+var coreToolNames = []string{profile.JobsToolName, profile.CancelJobToolName, poo.SubscribeFeedToolName, poo.FinishToolName, poo.ScriptsToolName}
 
 // withJobTools adds the core's job tools to a profile's tools.
 //
@@ -2662,6 +2663,38 @@ func withSubscribeTool(tools []poo.ToolInfo, optionalFeed bool) []poo.ToolInfo {
 		return tools
 	}
 	return append(tools, poo.ToolInfo{Name: poo.SubscribeFeedToolName, Class: poo.ClassReadOnly, Background: poo.BackgroundNever})
+}
+
+// withScriptsTool adds the core's scripts tool when the session offers
+// a script engine.
+func withScriptsTool(tools []poo.ToolInfo, engine bool) []poo.ToolInfo {
+	if !engine {
+		return tools
+	}
+	return append(tools, poo.ToolInfo{Name: poo.ScriptsToolName, Class: poo.ClassSideEffecting, Background: poo.BackgroundNever})
+}
+
+// hasScriptEngine reports whether the profile offers bash or codemode.
+func (r *Runtime) hasScriptEngine() bool {
+	for _, name := range r.toolNames {
+		if isScriptEngine(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// offersScriptEngine reports whether a resolved tool set offers a script
+// engine.
+func offersScriptEngine(tools []poo.ToolInfo) bool {
+	return slices.ContainsFunc(tools, func(tool poo.ToolInfo) bool {
+		return isScriptEngine(tool.Name)
+	})
+}
+
+// isScriptEngine reports whether a tool name is a script engine.
+func isScriptEngine(name string) bool {
+	return name == poo.ScriptEngineBash || name == poo.ScriptEngineCodemode
 }
 
 // disableTools removes the tools the settings disable.
@@ -2914,6 +2947,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		}
 		resolved.Tools = withJobTools(resolved.Tools, feeds)
 		resolved.Tools = withSubscribeTool(resolved.Tools, optionalFeed)
+		resolved.Tools = withScriptsTool(resolved.Tools, offersScriptEngine(resolved.Tools))
 		out = append(out, resolved)
 	}
 	return out, nil
@@ -3115,7 +3149,7 @@ func linksTool(opts BuildOptions, name string) bool {
 // The core's own job and feed tools are linked by the core, so a rule may
 // name them.
 func linkedTool(opts BuildOptions, name string) bool {
-	if name == profile.JobsToolName || name == profile.CancelJobToolName || name == poo.SubscribeFeedToolName {
+	if name == profile.JobsToolName || name == profile.CancelJobToolName || name == poo.SubscribeFeedToolName || name == poo.ScriptsToolName {
 		return true
 	}
 	return linksTool(opts, name)
@@ -4417,6 +4451,7 @@ func promptSources(opts BuildOptions, r *Runtime) prompt.Sources {
 	sources[prompt.ToolSection(profile.JobsToolName)] = nil
 	sources[prompt.ToolSection(profile.CancelJobToolName)] = nil
 	sources[prompt.ToolSection(poo.SubscribeFeedToolName)] = nil
+	sources[prompt.ToolSection(poo.ScriptsToolName)] = nil
 	linksCall := linksTool(opts, cli.CallToolName)
 	if r.Registry != nil || linksCall {
 		sources[prompt.ToolSection(cli.CallToolName)] = nil

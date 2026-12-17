@@ -224,7 +224,7 @@ poo roles --model local/qwen3-8b
 
 ### `poo prompt`
 
-Print the exact rendered system prompt a session would send to the model. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+Print the rendered system prompt a session would send to the model, from the binary's and profile's tools. The core tools a session registers at construction (`jobs`, `cancel_job`, `subscribe_feed`, `scripts`) and their prompt sections are not in the preview. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 

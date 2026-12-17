@@ -257,7 +257,7 @@ session:
 
 ## Inspecting the rendered prompt
 
-Run `poo prompt` to print the exact rendered system prompt a session would send to the model:
+Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `cancel_job`, `subscribe_feed`, `scripts`) and their sections are not in the preview:
 
 ```bash
 poo prompt --profile code --project-prompt

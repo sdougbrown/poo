@@ -301,8 +301,9 @@ type PermissionAnswered struct {
 	AskID string `json:"ask_id"`
 	// Decision is the answer: "allow" or "deny".
 	Decision string `json:"decision"`
-	// AnsweredBy is what answered: "client", "decide" or the fallback's
-	// own.
+	// AnsweredBy is what answered: "client", "decide", the fallback's
+	// own, or "saved_script_changed" when a resumed ask no longer covers
+	// the call's resolved script definition.
 	AnsweredBy string `json:"answered_by"`
 	// Provenance is the decision model's own note about its answer.
 	Provenance string `json:"provenance"`

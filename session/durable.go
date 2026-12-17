@@ -227,6 +227,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				Reason:   ask.Reason,
 				Deadline: ask.Deadline,
 				Fallback: ask.Fallback,
+				Script:   ask.Script,
 			}
 			if found {
 				planned.Arguments = call.Arguments

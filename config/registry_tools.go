@@ -39,7 +39,7 @@ func reservedToolNames(opts BuildOptions) []string {
 	return append(names,
 		profile.JobsToolName, profile.CancelJobToolName,
 		core.SubscribeFeedToolName, core.FinishToolName,
-		cli.CallToolName, cli.FindToolName)
+		core.ScriptsToolName, cli.CallToolName, cli.FindToolName)
 }
 
 // elevatedRegistryTools returns the catalog's entries as tools of their own,

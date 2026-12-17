@@ -167,6 +167,7 @@ func (s *Session) skipPlans(owner *callOwner, turn int, plans []callPlan, text s
 			Summary:    callRecord.summary,
 			Arguments:  recordArgs(p.call.Arguments),
 			Parent:     p.parent,
+			Script:     p.script,
 		})
 		s.finishCallWrite(owner, callRecord)
 		s.recordResult(owner, turn, p.handle, p.call.Name, p.call.CallID, ToolResult{

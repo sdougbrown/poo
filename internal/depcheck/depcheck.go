@@ -164,7 +164,7 @@ type rule struct {
 func (c Checker) rules() []rule {
 	m := c.ModulePath
 	return []rule{
-		{path: m + "/core", allowed: []string{m + "/core/prompt", m + "/core/decide", m + "/internal/schematext", m + "/internal/scopeschema", "github.com/sdougbrown/cli-registry/schema"}},
+		{path: m + "/core", allowed: []string{m + "/core/prompt", m + "/core/decide", m + "/internal/schematext", m + "/internal/scopeschema", m + "/internal/jsonutil", "github.com/sdougbrown/cli-registry/schema"}},
 		{path: m + "/core/prompt"},
 		{path: m + "/core/prompt/agentsmd"},
 		{path: m + "/ext/skill", allowed: []string{m + "/core/prompt", m + "/ext/skill/mention"}, external: true},

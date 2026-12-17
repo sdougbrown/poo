@@ -34,6 +34,9 @@ type Ask struct {
 	// RepeatCount holds the doom loop's counts. It is set for a
 	// doom-loop ask, and absent for a policy ask.
 	RepeatCount *core.RepeatCounts `json:"repeat_count,omitempty"`
+	// Script names the saved script definition the call resolved, when
+	// the call used one.
+	Script *core.ScriptRef `json:"script,omitempty"`
 	// Arguments are the call's arguments, as the tool allows a decision
 	// model to see them. A tool that names none exposes the raw
 	// arguments the model wrote.
