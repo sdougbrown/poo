@@ -35,7 +35,7 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 - `args` (string[], optional): Arguments bound to `$1`, `$2`, ... as data, never as source text.
 - `input` (string, optional): Text written to the command's stdin. Omitted reads the null device.
 - `timeout` (number, optional): Timeout in milliseconds. A foreground call is clamped to 10 minutes (`600000` ms), and can shorten — never exceed — `tools.bash.timeout_s`; it defaults to 120 seconds when unconfigured. A background call runs under `jobs.timeout_s`, and this value extends it up to 4 hours.
-- `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command`, never `description`.
+- `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command` plus any positional `args` and `input`, never `description`.
 
 **Output & caps:**
 

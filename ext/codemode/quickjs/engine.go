@@ -123,14 +123,16 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 		if !json.Valid(opts.Args) {
 			return result, fmt.Errorf("the script's args are not valid JSON")
 		}
-		argsJSON = string(opts.Args)
+		encoded, _ := json.Marshal(string(opts.Args))
+		argsJSON = string(encoded)
 	}
 	inputJSON := "null"
 	if len(opts.Input) > 0 {
 		if !json.Valid(opts.Input) {
 			return result, fmt.Errorf("the script's input is not valid JSON")
 		}
-		inputJSON = string(opts.Input)
+		encoded, _ := json.Marshal(string(opts.Input))
+		inputJSON = string(encoded)
 	}
 	value, err := js.Eval("codemode.js", qjs.Code(wrapper+"("+string(names)+")("+string(source)+", "+argsJSON+", "+inputJSON+")"), qjs.FlagAsync())
 	if err != nil {
@@ -213,7 +215,7 @@ func nestedCall(ctx context.Context, nested core.NestedCaller, calls []core.Nest
 // session's tool names are injected as the NAMES argument, so the model
 // calls `await tools.<name>(args)` instead of guessing names into a
 // string dispatch.
-const wrapper = `((NAMES) => async (source, args, input) => {
+const wrapper = `((NAMES) => async (source, argsJSON, inputJSON) => {
   const batchCall = globalThis.__pooTools, log = globalThis.__pooPrint;
   for (const name of ["__pooTools", "__pooPrint", "std", "os", "bjson",
     "print", "console", "scriptArgs", "setTimeout", "setInterval", "clearTimeout",
@@ -222,6 +224,8 @@ const wrapper = `((NAMES) => async (source, args, input) => {
     if (!delete globalThis[name]) throw new Error("could not remove " + name);
   }
   const encode = JSON.stringify, decode = JSON.parse, stringify = String, ToolPromise = Promise;
+  globalThis.args = argsJSON === null ? null : decode(argsJSON);
+  globalThis.input = inputJSON === null ? null : decode(inputJSON);
   const all = ToolPromise.all.bind(ToolPromise), rejected = ToolPromise.reject.bind(ToolPromise);
   const observe = Function.prototype.call.bind(ToolPromise.prototype.then);
   const isArray = Array.isArray, prototypeOf = Object.getPrototypeOf;
@@ -376,8 +380,6 @@ const wrapper = `((NAMES) => async (source, args, input) => {
     if (lines.length) show(lines.join("\n"));
   };
   const compile = asyncPrototype.constructor;
-  globalThis.args = args;
-  globalThis.input = input;
   const program = compile("call", "parallel", "print", "text", "tools", '"use strict";\n' + source);
   active = true;
   try {

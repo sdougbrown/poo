@@ -38,6 +38,9 @@ type result struct {
 	// truncated reports that the capture cap dropped the middle of the
 	// output.
 	truncated bool
+	// stdinIncomplete reports that the command exited without reading all
+	// of the supplied input.
+	stdinIncomplete bool
 }
 
 // stopped is the result of a command the context ended before it ran.
@@ -122,7 +125,11 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	if err := runCtx.Err(); err != nil {
 		return stopped(err), nil
 	}
-	argv := append([]string{"/bin/bash", "-c", command, "poo"}, args...)
+	argv := []string{"/bin/bash", "-c", command}
+	if len(args) > 0 {
+		argv = append(argv, "/bin/bash")
+		argv = append(argv, args...)
+	}
 	proc, err := executor.Start(runCtx, exec.Command{
 		Argv:   argv,
 		Dir:    env.WorkingDir,
@@ -134,7 +141,7 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		return result{}, err
 	}
 
-	code, _ := proc.Wait()
+	code, waitErr := proc.Wait()
 
 	res := result{
 		output:           buf.String(),
@@ -143,7 +150,8 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		stderrTail:       errBuf.Tail(),
 		totalChars:       buf.TotalRunes(),
 		stderrTotalChars: errBuf.TotalRunes(),
-		truncated:        buf.Truncated(),
+		truncated:        buf.Truncated() || errBuf.Truncated(),
+		stdinIncomplete:  !proc.Stopped() && errors.Is(waitErr, exec.ErrStdinIncomplete),
 	}
 	// A command that was killed has no exit code, and the model has to
 	// see that it failed.

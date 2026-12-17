@@ -616,7 +616,7 @@ go, and a durable session does not take them on again.
 
 ## `script.saved`
 
-A named script was saved or replaced in the session. The record carries the definition revision, so a session log can be read without sharing executable definitions: `sha256` identifies the source. A saved definition survives compaction and restore when the session retains its history; ephemeral sessions keep it in memory.
+A named script was saved or replaced in the session. The record carries the definition revision and the full source at that revision, including superseded and removed revisions. A session log shared outside the session shares that executable source; `sha256` identifies each revision. A saved definition survives compaction and restore when the session retains its history; ephemeral sessions keep it in memory.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -811,6 +811,7 @@ waiting, before any asker has answered.
 | `class` | string | The tool's class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
 | `reason` | string | Why the call is being asked about: `"policy"` or `"doom_loop"`. **Absent** when there is none. |
 | `repeat_count` | object | The doom loop's counts, for a doom-loop ask: `exact` and `near`. **Absent** for a policy ask. |
+| `script` | object | The saved script definition the call resolved, when the call used one: `name`, `engine`, `revision` and `sha256`. |
 | `deadline` | string | The wall-clock time, RFC 3339 with nanosecond precision, when the ask expires. **Absent** when the ask has no deadline, and on a log written before the field existed. |
 | `fallback` | string | The decision an expired ask resolves to: `"allow"` or `"deny"`. It is the request's effective fallback, so an ask that names none resolves to `"deny"`. **Absent** on a log written before the field existed. |
 

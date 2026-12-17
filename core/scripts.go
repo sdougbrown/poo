@@ -37,6 +37,10 @@ var scriptNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 // MaxScriptNameLen is the longest saved script name.
 const MaxScriptNameLen = 64
 
+// DefaultCodemodeScriptMaxBytes is the codemode engine's default source
+// limit, matching ext/codemode/internal/script.DefaultScriptMaxBytes.
+const DefaultCodemodeScriptMaxBytes = 64 * 1024
+
 // Script is one saved script definition.
 type Script struct {
 	// Name is the name the definition was saved under.
@@ -74,6 +78,16 @@ type ScriptResolver interface {
 type ScriptUser interface {
 	// ScriptUse names the saved definition the call resolved to.
 	ScriptUse() *ScriptRef
+}
+
+// cloneScriptRef copies a script reference, so a reader of a record
+// cannot change the session's own value.
+func cloneScriptRef(ref *ScriptRef) *ScriptRef {
+	if ref == nil {
+		return nil
+	}
+	copied := *ref
+	return &copied
 }
 
 // ResolvedArgumenter is implemented by a prepared call whose arguments
@@ -169,6 +183,15 @@ func (s *Session) saveScript(name, engine, source string) (Script, error) {
 	}
 	if err := checkScriptSource(source); err != nil {
 		return Script{}, err
+	}
+	if engine == ScriptEngineCodemode {
+		limit := s.opts.Settings.CodemodeScriptMaxBytes
+		if limit <= 0 {
+			limit = DefaultCodemodeScriptMaxBytes
+		}
+		if len(source) > limit {
+			return Script{}, fmt.Errorf("the codemode script is %d bytes, over the %d byte limit", len(source), limit)
+		}
 	}
 	s.scriptMu <- struct{}{}
 	defer func() { <-s.scriptMu }()

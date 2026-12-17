@@ -16,6 +16,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 // leaseFile is the on-disk shape the store's lease writes, mirrored so a
@@ -2169,4 +2170,72 @@ func TestASettledResumedRunDoesNotDescribeTheNextRun(t *testing.T) {
 	close(release)
 	close(toolRelease)
 	s.Wait(context.Background())
+}
+
+// TestDurableResumeRefusesAPendingApprovalForAChangedSavedScript covers
+// the restored approval: the ask record named script revision 1, and the
+// registry now holds revision 2, so the resumed call is interrupted rather
+// than reusing the old approval for a different definition.
+func TestDurableResumeRefusesAPendingApprovalForAChangedSavedScript(t *testing.T) {
+	deadline := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
+	rev1 := &core.ScriptRef{Name: "deploy", Engine: core.ScriptEngineBash, Revision: 1, Sha256: "oldhash"}
+	header := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format: core.FormatVersion, SessionID: "s1", Mode: string(session.ModeDurable),
+			CreatedAt: "2026-01-01T00:00:00Z", WorkingDir: "/tmp", Profile: "code",
+			Roles:        core.ModelRoles{Chat: &core.ModelInfo{Name: "fast", ModelID: "test-model", ContextLimit: 32768, Ops: []core.Op{core.OpChat, core.OpCompact}}},
+			Tools:        []core.ToolInfo{{Name: "bash", Class: core.ClassSideEffecting, Background: core.BackgroundAllowed}},
+			SettingsHash: "settings-1", Build: core.BuildInfo{Name: "poo", Version: "test"},
+		},
+	}
+	ask := askedRecord("r1", "ask_1", "r1", "bash", string(core.ClassSideEffecting), deadline, "deny")
+	ask.CallID = "call_1"
+	ask.Script = rev1
+	call := callRecord("r1", 1, "r1", "call_1", "bash", `{"saved":"deploy"}`)
+	call.Script = rev1
+	dir := writeResumeLog(t,
+		header,
+		&core.ScriptSavedRecord{RecordMeta: core.NewRecordMeta("script.saved"), Name: "deploy", Engine: core.ScriptEngineBash, Source: "echo old", Sha256: "oldhash", Revision: 1},
+		&core.ScriptSavedRecord{RecordMeta: core.NewRecordMeta("script.saved"), Name: "deploy", Engine: core.ScriptEngineBash, Source: "echo new", Sha256: "newhash", Revision: 2},
+		startedRun("r1"),
+		userMessage("r1", 0, "deploy"),
+		assistantCall("r1", 1, callBlock("call_1", "bash", `{"saved":"deploy"}`)),
+		call,
+		ask,
+	)
+	store := resumeStore(t, dir)
+	asker := &allowAsker{asks: make(chan perm.Ask, 4)}
+	policy, err := perm.New(perm.Options{Askers: []perm.Asker{asker}})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	opts := resumeOptions(t, scripted([]fakeResponse{{text: "done"}}))
+	opts.Tools["bash"] = bash.New()
+	opts.ToolOrder = []string{"bash"}
+	opts.Policy = policy
+	resumed := resumeDurable(t, store, opts)
+	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
+		t.Fatalf("resuming the run: %v", err)
+	}
+	waitResumed(t, resumed.Session)
+	recs := readResumeLog(t, dir, "s1")
+	var interrupted *core.ToolResultRecord
+	for _, rec := range namedRecords(recs, "tool.result") {
+		r := rec.(*core.ToolResultRecord)
+		if r.CallID == "call_1" {
+			interrupted = r
+		}
+	}
+	if interrupted == nil || interrupted.Outcome != core.OutcomeInterrupted || !strings.Contains(interrupted.Text, "saved script changed") {
+		t.Errorf("the call result is %+v, want the stale-approval interruption", interrupted)
+	}
+	if n := len(namedRecords(recs, "permission.asked")); n != 1 {
+		t.Errorf("the log holds %d permission.asked records, want only the original", n)
+	}
+	select {
+	case a := <-asker.asks:
+		t.Errorf("the asker was asked again about the changed script: %+v", a)
+	default:
+	}
 }

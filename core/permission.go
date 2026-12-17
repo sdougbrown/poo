@@ -37,6 +37,9 @@ type PermissionAsk struct {
 	// RepeatCount holds the doom loop's counts, and is nil for a policy
 	// ask.
 	RepeatCount *RepeatCounts
+	// Script names the saved script definition the call resolved, when
+	// the call used one.
+	Script *ScriptRef
 }
 
 // PermissionAnswer is the terminal outcome of a permission request.
@@ -325,7 +328,7 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 		}
 		p.askedWritten = true
 		ask := p.ask
-		rec := &PermissionAskedRecord{RecordMeta: NewRecordMeta("permission.asked"), RunID: owner.id, AskID: ask.AskID, Tool: ask.Tool, Summary: ask.Summary, Class: ask.Class, Reason: ask.Reason, RepeatCount: ask.RepeatCount}
+		rec := &PermissionAskedRecord{RecordMeta: NewRecordMeta("permission.asked"), RunID: owner.id, AskID: ask.AskID, Tool: ask.Tool, Summary: ask.Summary, Class: ask.Class, Reason: ask.Reason, RepeatCount: ask.RepeatCount, Script: cloneScriptRef(ask.Script)}
 		// The ask names the call it is about, so a later load pairs a
 		// re-ask with that call rather than with the tool's last call.
 		// The request carries that call from its creation; the owner's

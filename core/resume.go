@@ -71,6 +71,9 @@ type PlannedCall struct {
 	Tool string `json:"tool"`
 	// Arguments are the call's arguments, as the model gave them.
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// Script is the saved script definition the call resolved to, from
+	// its tool.call record, when it used one.
+	Script *ScriptRef `json:"script,omitempty"`
 	// Class is the tool's class, and Idempotent says whether the tool
 	// declared that running it twice is safe. Both are zero for a tool the
 	// session no longer knows.
@@ -106,6 +109,9 @@ type PlannedAsk struct {
 	// Arguments are the call's arguments, as the model gave them, so the
 	// continuation asks about the same call.
 	Arguments json.RawMessage `json:"arguments,omitempty"`
+	// Script is the saved script definition the call resolved to, when
+	// the ask's record names one.
+	Script *ScriptRef `json:"script,omitempty"`
 	// Deadline is the wall-clock time the ask expires, and the zero time
 	// when it has none; the continuation asks again with this deadline,
 	// not with a fresh one.

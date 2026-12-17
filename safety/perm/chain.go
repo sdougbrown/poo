@@ -100,7 +100,7 @@ func (c *chain) askReported(ctx context.Context, ask Ask, reporter core.Permissi
 	// Copy the shared public fields from perm's internal ask view; the
 	// internal view also carries the policy-only context the public one
 	// omits.
-	public := core.PermissionAsk{AskID: ask.AskID, Tool: ask.Tool, Summary: ask.Summary, Class: ask.Class, Reason: ask.Reason, RepeatCount: ask.RepeatCount}
+	public := core.PermissionAsk{AskID: ask.AskID, Tool: ask.Tool, Summary: ask.Summary, Class: ask.Class, Reason: ask.Reason, RepeatCount: ask.RepeatCount, Script: ask.Script}
 	opts := core.PermissionRequestOptions{Context: ctx, Deadline: deadline, Now: c.clock.Now, Fallback: string(c.fallback)}
 	var request *core.PermissionRequest
 	if owner, ok := reporter.(core.PermissionRequests); ok {

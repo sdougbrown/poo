@@ -1,6 +1,7 @@
 package bash_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -95,4 +96,119 @@ func TestBashRefusesBothOrNeitherSource(t *testing.T) {
 			t.Errorf("Prepare(%s) succeeded, want a refusal", raw)
 		}
 	}
+}
+
+func TestBashReportsIncompleteStdinAsAnErrorWithTheOutputKept(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{Timeout: 5 * time.Second}
+	input := strings.Repeat("secret", 1<<18)
+	raw, _ := json.Marshal(map[string]any{"command": "echo ran; exit 0", "input": input})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	res, err := tool.Call(t.Context(), prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: []string{"PATH=/usr/bin:/bin"}})
+	if err != nil {
+		t.Fatalf("the incomplete stdin should be a result, not a Go error: %v", err)
+	}
+	if !res.IsError {
+		t.Errorf("an incomplete stdin delivered every byte reported success: %s", res.Text)
+	}
+	obs := structured(t, res)
+	if got := obs[bash.EnvelopeOutput]; got != "ran\n" {
+		t.Errorf("output = %v, want the child's output kept", got)
+	}
+	if incomplete, _ := obs[bash.EnvelopeStdinIncomplete].(bool); !incomplete {
+		t.Errorf("the observation does not say the stdin was incomplete: %v", obs)
+	}
+	if strings.Contains(res.Text, "secret") {
+		t.Error("the observation leaked the input")
+	}
+}
+
+func TestBashReportsStderrOverflowWithItsTail(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{Timeout: 5 * time.Second, ObservationCap: 200}
+	// Write more than the 1 MiB capture cap to stderr only, ending with a
+	// marker that must survive as the rolling tail.
+	command := `i=0; while [ $i -lt 50000 ]; do printf 'err-line-%05d-xxxxxxxxxx\n' $i >&2; i=$((i+1)); done; echo STDERR-TAIL-END >&2`
+	prepared, err := tool.Prepare([]byte(mustJSON(map[string]any{"command": command})), core.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	res, err := tool.Call(t.Context(), prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: []string{"PATH=/usr/bin:/bin"}})
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	obs := structured(t, res)
+	if truncated, _ := obs[bash.EnvelopeTruncated].(bool); !truncated {
+		t.Errorf("stderr overflow did not set truncated: %v", obs)
+	}
+	if got := obs[bash.EnvelopeOutput]; got != "" {
+		t.Errorf("stdout was %v, want empty when only stderr overflowed", got)
+	}
+	head, _ := obs[bash.EnvelopeStderrHead].(string)
+	tail, _ := obs[bash.EnvelopeStderrTail].(string)
+	if !strings.Contains(head, "err-line-00000") {
+		t.Errorf("stderr_head = %q, want the captured prefix", head)
+	}
+	if !strings.Contains(tail, "STDERR-TAIL-END") {
+		t.Errorf("stderr_tail = %q, want the real stderr end", tail)
+	}
+}
+
+func TestInlineBashKeepsItsShellAsDollarZero(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{Timeout: 5 * time.Second}
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{`{"command":"printf %s \"$0\""}`, "/bin/bash"},
+		{`{"command":"printf %s \"$0\"","args":["x"]}`, "/bin/bash"},
+	} {
+		prepared, err := tool.Prepare([]byte(tc.raw), core.PrepareEnv{WorkingDir: dir})
+		if err != nil {
+			t.Fatalf("preparing: %v", err)
+		}
+		res, err := tool.Call(t.Context(), prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: []string{"PATH=/usr/bin:/bin"}})
+		if err != nil {
+			t.Fatalf("calling: %v", err)
+		}
+		if obs := structured(t, res); obs[bash.EnvelopeOutput] != tc.want {
+			t.Errorf("%s: $0 = %v, want %s", tc.raw, obs[bash.EnvelopeOutput], tc.want)
+		}
+	}
+}
+
+func TestBashAskSummaryShowsArgumentsAndStdin(t *testing.T) {
+	tool := &bash.Tool{}
+	prepared, err := tool.Prepare([]byte(`{"command":"cat","args":["a b","$(echo x)"],"input":"secret\n"}`), core.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	asked, ok := prepared.(core.AskSummaryer)
+	if !ok {
+		t.Fatal("bash does not implement AskSummaryer")
+	}
+	got := asked.AskSummary()
+	for _, want := range []string{"cat", "$1: \"a b\"", "$2: \"$(echo x)\"", "stdin: \"secret\\n\""} {
+		if !strings.Contains(got, want) {
+			t.Errorf("AskSummary = %q, want it to contain %q", got, want)
+		}
+	}
+	// A huge input is clipped so it cannot hide the command.
+	raw, _ := json.Marshal(map[string]any{"command": "cat", "input": strings.Repeat("x", 2000)})
+	prepared, err = tool.Prepare(raw, core.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("preparing large input: %v", err)
+	}
+	if got := prepared.(core.AskSummaryer).AskSummary(); len(got) > 700 || !strings.Contains(got, "more characters") {
+		t.Errorf("AskSummary kept %d characters for a large input, want it clipped", len(got))
+	}
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }

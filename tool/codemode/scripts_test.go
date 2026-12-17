@@ -86,3 +86,22 @@ func TestCodemodeRefusesBothOrNeitherSource(t *testing.T) {
 		}
 	}
 }
+
+func TestSavedCodemodeSummaryNamesTheScript(t *testing.T) {
+	resolver := scriptResolver{"check": {Name: "check", Engine: core.ScriptEngineCodemode, Revision: 1, Sha256: "h", Source: "return 1"}}
+	tool := toolcodemode.New(quickjs.New())
+	prepared, err := tool.Prepare([]byte(`{"saved":"check"}`), core.PrepareEnv{Scripts: resolver})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	if got := prepared.Summary(); !strings.Contains(got, "check") {
+		t.Errorf("saved summary = %q, want it to name the saved script", got)
+	}
+	inline, err := tool.Prepare([]byte(`{"script":"return 1"}`), core.PrepareEnv{Scripts: resolver})
+	if err != nil {
+		t.Fatalf("preparing inline: %v", err)
+	}
+	if inline.Summary() == prepared.Summary() {
+		t.Errorf("inline and saved summaries are identical: %q", inline.Summary())
+	}
+}

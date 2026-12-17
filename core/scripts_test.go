@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -199,5 +200,104 @@ func TestPermissionPolicySeesTheResolvedScriptSource(t *testing.T) {
 	}
 	if sink.count("script.saved") != 1 {
 		t.Errorf("script.saved = %d, want 1", sink.count("script.saved"))
+	}
+}
+
+func TestSavingAnOversizedCodemodeScriptIsRefused(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"big","script":"` + strings.Repeat("x", 2048) + `"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{"codemode": &namedTool{echoTool: echoTool{}, name: "codemode"}}
+	opts.ToolOrder = []string{"codemode"}
+	opts.Settings.CodemodeScriptMaxBytes = 100
+	s := newTestSession(t, opts)
+	runSession(t, s, "save too large")
+	results := toolResults(sink, core.ScriptsToolName)
+	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "over the 100 byte limit") {
+		t.Errorf("result = %+v, want an oversized script refusal", results)
+	}
+	if n := sink.count("script.saved"); n != 0 {
+		t.Errorf("script.saved = %d, want no record for a refused save", n)
+	}
+}
+
+func TestAnInterruptKeepsTheResolvedScriptOnASkippedCallRecord(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c0", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"x","command":"sleep 30"}`)}}},
+		{calls: []core.ToolCall{
+			{CallID: "c1", Name: "bash", Arguments: json.RawMessage(`{"saved":"x"}`)},
+			{CallID: "c2", Name: "bash", Arguments: json.RawMessage(`{"saved":"x"}`)},
+		}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{"bash": bash.New()}
+	opts.ToolOrder = []string{"bash"}
+	s := newTestSession(t, opts)
+	if _, err := s.Prompt(context.Background(), "start"); err != nil {
+		t.Fatalf("starting: %v", err)
+	}
+	waitFor(t, "the first bash call to start", func() bool {
+		for _, ev := range s.Events() {
+			if ev.Name == core.EventToolCall && ev.Payload["handle"] == "r2" {
+				return true
+			}
+		}
+		return false
+	})
+	if _, err := s.Send("stop", core.Interrupt); err != nil {
+		t.Fatalf("interrupting: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting: %v", err)
+	}
+	var skippedWithScript bool
+	for _, rec := range sink.Records() {
+		if r, ok := rec.(*core.ToolCallRecord); ok && r.CallID == "c2" && r.Script != nil && r.Script.Name == "x" {
+			skippedWithScript = true
+		}
+	}
+	if !skippedWithScript {
+		t.Error("the interrupted call's tool.call record lost its resolved script reference")
+	}
+}
+
+func TestABackgroundSavedScriptGivesAfterToolHooksTheResolvedEvidence(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"bg","command":"printf done"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c2", Name: "bash", Arguments: json.RawMessage(`{"saved":"bg","args":["a b"],"background":true}`)}}},
+		{text: "finished"},
+	})
+	sink := &recordingSink{}
+	hook := &hookArgsRecorder{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{"bash": bash.New()}
+	opts.ToolOrder = []string{"bash"}
+	opts.AfterTool = []core.AfterToolHook{hook}
+	opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
+	s := newTestSession(t, opts)
+	runSession(t, s, "run it")
+	waitFor(t, "the background call's completion hook", func() bool {
+		hook.mu.Lock()
+		defer hook.mu.Unlock()
+		return len(hook.args) >= 1
+	})
+	hook.mu.Lock()
+	defer hook.mu.Unlock()
+	var bashArgs json.RawMessage
+	for _, a := range hook.args {
+		if strings.Contains(string(a), `"args"`) {
+			bashArgs = a
+		}
+	}
+	if bashArgs == nil {
+		t.Fatalf("no completion hook saw the resolved script arguments: %v", hook.args)
+	}
+	if !strings.Contains(string(bashArgs), "printf done") || !strings.Contains(string(bashArgs), "a b") {
+		t.Errorf("the completion hook saw %s, want the resolved source and args", bashArgs)
 	}
 }

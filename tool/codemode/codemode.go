@@ -120,6 +120,9 @@ func (p *prepared) ResolvedArguments() json.RawMessage {
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
+	if p.ref != nil {
+		return fmt.Sprintf("saved %s: %d bytes of script", p.ref.Name, len(p.script))
+	}
 	return fmt.Sprintf("%d bytes of script", len(p.script))
 }
 

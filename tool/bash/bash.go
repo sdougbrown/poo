@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -133,7 +134,14 @@ const (
 	// EnvelopeTruncated is the field that says the capture buffer
 	// dropped the end of the output. It is there only when it is true.
 	EnvelopeTruncated = "truncated"
+	// EnvelopeStdinIncomplete is the field that says the command exited
+	// before reading all of the supplied input.
+	EnvelopeStdinIncomplete = "stdin_incomplete"
 )
+
+// StdinIncompleteHint tells the model that the supplied input was not
+// fully delivered to the command.
+const StdinIncompleteHint = "The command exited before reading all of its stdin; its input was not fully delivered."
 
 // Tool is the bash tool.
 type Tool struct {
@@ -259,8 +267,36 @@ func (p *prepared) Summary() string {
 // AskSummary describes the call for a permission ask.
 //
 // The description is model-authored, so a permission decision never
-// reads it: the ask shows the command the model asked to run.
-func (p *prepared) AskSummary() string { return p.command }
+// reads it: the ask shows the command the model asked to run, together
+// with the positional arguments and stdin that determine what it does.
+func (p *prepared) AskSummary() string {
+	if len(p.argData) == 0 && p.input == nil {
+		return p.command
+	}
+	var b strings.Builder
+	b.WriteString(p.command)
+	if len(p.argData) > 0 {
+		b.WriteString("\nargs:")
+		for i, arg := range p.argData {
+			fmt.Fprintf(&b, "\n  $%d: %s", i+1, askValue(arg))
+		}
+	}
+	if p.input != nil {
+		fmt.Fprintf(&b, "\nstdin: %s", askValue(*p.input))
+	}
+	return b.String()
+}
+
+// askValue clips a permission-ask input value so a large payload cannot
+// hide the command it belongs to.
+func askValue(value string) string {
+	const limit = 400
+	runes := []rune(value)
+	if len(runes) <= limit {
+		return strconv.Quote(value)
+	}
+	return strconv.Quote(string(runes[:limit])) + fmt.Sprintf(" … (%d more characters)", len(runes)-limit)
+}
 
 // CanonicalKey returns the call's prepared input.
 func (p *prepared) CanonicalKey() json.RawMessage {
@@ -420,6 +456,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		TotalChars:       res.totalChars,
 		StderrTail:       res.stderrTail,
 		StderrTotalChars: res.stderrTotalChars,
+		StdinIncomplete:  res.stdinIncomplete,
 		Cap:              cap,
 	})
 
@@ -430,6 +467,6 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		// that it failed, or it will read the partial output as a
 		// finished command. A process that died by a signal has no return
 		// code and failed the same way.
-		IsError: res.timedOut || res.cancelled || res.exitCode == nil,
+		IsError: res.timedOut || res.cancelled || res.exitCode == nil || res.stdinIncomplete,
 	}, nil
 }

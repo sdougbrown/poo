@@ -2,6 +2,7 @@ package perm_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -232,3 +233,33 @@ func (a *waitingAsker) Available() bool { return true }
 
 // Budget is the asker's budget.
 func (a *waitingAsker) Budget() time.Duration { return time.Minute }
+
+func TestTheAskCarriesTheResolvedScriptReference(t *testing.T) {
+	script := &core.ScriptRef{Name: "deploy", Engine: core.ScriptEngineBash, Revision: 2, Sha256: "abc"}
+	ref := &scriptPrepared{script: script}
+	asker := &fakeAsker{decision: perm.DecisionAllow, available: true}
+	policy, err := perm.New(perm.Options{Askers: []perm.Asker{asker}})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	_, err = policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+		Spec:      core.ToolSpec{Name: "bash", Class: core.ClassSideEffecting, PrimaryArg: "command"},
+		Prepared:  ref,
+		Arguments: json.RawMessage(`{"saved":"deploy"}`),
+	})
+	if err != nil {
+		t.Fatalf("asking: %v", err)
+	}
+	got := asker.LastAsk()
+	if got.Script == nil || got.Script.Name != "deploy" || got.Script.Revision != 2 || got.Script.Sha256 != "abc" {
+		t.Errorf("the ask's script is %+v, want the resolved reference", got.Script)
+	}
+}
+
+type scriptPrepared struct{ script *core.ScriptRef }
+
+func (p *scriptPrepared) Summary() string { return "deploy" }
+func (p *scriptPrepared) EvidenceArguments() json.RawMessage {
+	return json.RawMessage(`{"command":"echo hi"}`)
+}
+func (p *scriptPrepared) ScriptUse() *core.ScriptRef { return p.script }
