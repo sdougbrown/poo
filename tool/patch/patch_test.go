@@ -567,6 +567,13 @@ func TestAnAddIntoANewDirectoryCreatesIt(t *testing.T) {
 // into a repository the policy never judged.
 func TestTargetsResolvesThePathsThePolicyReads(t *testing.T) {
 	dir := t.TempDir()
+	resolvedDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	doc := "*** Add File: a.txt\n+one\n*** Add File: sub/b.txt\n+two\n*** Update File: moved.txt\n*** Move to: sub/renamed.txt\n+one\n+more\n"
 	value, err := New().Prepare([]byte(mustJSON(t, doc)), core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
@@ -581,7 +588,7 @@ func TestTargetsResolvesThePathsThePolicyReads(t *testing.T) {
 		t.Fatalf("Paths named %d paths and Targets resolved %d: %v vs %v", len(paths), len(targets), paths, targets)
 	}
 	for i, path := range paths {
-		want := filepath.Join(dir, path)
+		want := filepath.Join(resolvedDir, path)
 		if targets[i] != want {
 			t.Errorf("Targets[%d] is %q, want the resolved form of Paths[%d] %q", i, targets[i], i, want)
 		}
