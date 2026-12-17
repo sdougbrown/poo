@@ -1122,9 +1122,19 @@ func TestTheStatuslineBoundsTheFillByTheInputCap(t *testing.T) {
 	server := &fakeServer{t: t, models: []fakeModel{
 		{name: "gemma4", modelID: "gemma4", window: 400000, input: 272000, levels: []string{"off", "low"}},
 	}}
-	out, _ := startReplServer(t, "say hi\n/quit\n", server)
+	out, typeLine, code := startTypedRepl(t, server)
+	typeLine("say hi\n")
+	// The tool call the server's script makes asks for permission; the
+	// old piped script's /quit doubled as its denial. Answer it, then
+	// wait for the fill the reply's usage drew before quitting, so
+	// teardown cannot race the frame the test reads.
+	waitFor(t, out, "allow bash?")
+	typeLine("y\n")
+	waitFor(t, out, "ctx 12k/272k")
+	typeLine("/quit\n")
+	<-code
 
-	if line := ansi.Strip(out); !strings.Contains(line, "ctx 12k/272k") {
+	if line := ansi.Strip(out.String()); !strings.Contains(line, "ctx 12k/272k") {
 		t.Errorf("the statusline does not bound the fill by the 272000-token input cap:\n%s", out)
 	}
 }
