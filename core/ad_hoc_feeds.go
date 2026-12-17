@@ -143,18 +143,6 @@ func adHocRefScope(source string, args []string, input *string, ref *ScriptRef, 
 	return map[string]string{"ref": hex.EncodeToString(h.Sum(nil))[:16]}
 }
 
-// adHocPermissionReporter keeps a subscription's permission ask
-// independent of any run: it presents asks to the policy's asker chain
-// without writing a run-owned permission record.
-type adHocPermissionReporter struct{}
-
-func (adHocPermissionReporter) Asked(PermissionAsk)       {}
-func (adHocPermissionReporter) Answered(PermissionAnswer) {}
-func (adHocPermissionReporter) ResetRepeats(string)       {}
-func (adHocPermissionReporter) BeginPermission(ask PermissionAsk, opts PermissionRequestOptions) *PermissionRequest {
-	return NewPermissionRequest(ask, opts)
-}
-
 func adHocSourceHash(source string) string {
 	sum := sha256.Sum256([]byte(source))
 	return hex.EncodeToString(sum[:])
