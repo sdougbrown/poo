@@ -301,3 +301,37 @@ func TestABackgroundSavedScriptGivesAfterToolHooksTheResolvedEvidence(t *testing
 		t.Errorf("the completion hook saw %s, want the resolved source and args", bashArgs)
 	}
 }
+
+func TestSavingAScriptForAnEngineTheSessionLacksIsRefused(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"js","script":"return 1"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{"bash": bash.New()}
+	opts.ToolOrder = []string{"bash"}
+	s := newTestSession(t, opts)
+	runSession(t, s, "save for missing engine")
+	results := toolResults(sink, core.ScriptsToolName)
+	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "codemode engine is not offered") {
+		t.Errorf("result = %+v, want a missing-engine refusal", results)
+	}
+	if n := sink.count("script.saved"); n != 0 {
+		t.Errorf("script.saved = %d, want no record", n)
+	}
+}
+
+func TestTheScriptsSectionRendersWithAnEngine(t *testing.T) {
+	tr := scripted([]fakeResponse{{text: "done"}})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	opts.Tools = map[string]core.Tool{"bash": bash.New()}
+	opts.ToolOrder = []string{"bash"}
+	s := newTestSession(t, opts)
+	runSession(t, s, "hello")
+	if got := systemPromptOf(t, tr.Requests()[0]); !strings.Contains(got, "Saved scripts:") {
+		t.Errorf("the prompt with bash has no Saved scripts section:\n%s", got)
+	}
+}

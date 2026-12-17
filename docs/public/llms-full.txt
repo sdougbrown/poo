@@ -1896,7 +1896,7 @@ session:
 
 ## Inspecting the rendered prompt
 
-Run `poo prompt` to print the exact rendered system prompt a session would send to the model:
+Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `cancel_job`, `subscribe_feed`, `scripts`) and their sections are not in the preview:
 
 ```bash
 poo prompt --profile code --project-prompt
@@ -4013,7 +4013,7 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 - `args` (string[], optional): Arguments bound to `$1`, `$2`, ... as data, never as source text.
 - `input` (string, optional): Text written to the command's stdin. Omitted reads the null device.
 - `timeout` (number, optional): Timeout in milliseconds. A foreground call is clamped to 10 minutes (`600000` ms), and can shorten — never exceed — `tools.bash.timeout_s`; it defaults to 120 seconds when unconfigured. A background call runs under `jobs.timeout_s`, and this value extends it up to 4 hours.
-- `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command`, never `description`.
+- `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command` plus any positional `args` and `input`, never `description`.
 
 **Output & caps:**
 
@@ -6555,7 +6555,7 @@ poo roles --model local/qwen3-8b
 
 ### `poo prompt`
 
-Print the exact rendered system prompt a session would send to the model. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+Print the rendered system prompt a session would send to the model, from the binary's and profile's tools. The core tools a session registers at construction (`jobs`, `cancel_job`, `subscribe_feed`, `scripts`) and their prompt sections are not in the preview. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
@@ -8448,7 +8448,7 @@ go, and a durable session does not take them on again.
 
 ## `script.saved`
 
-A named script was saved or replaced in the session. The record carries the definition revision, so a session log can be read without sharing executable definitions: `sha256` identifies the source. A saved definition survives compaction and restore when the session retains its history; ephemeral sessions keep it in memory.
+A named script was saved or replaced in the session. The record carries the definition revision and the full source at that revision, including superseded and removed revisions. A session log shared outside the session shares that executable source; `sha256` identifies each revision. A saved definition survives compaction and restore when the session retains its history; ephemeral sessions keep it in memory.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -8643,6 +8643,7 @@ waiting, before any asker has answered.
 | `class` | string | The tool's class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
 | `reason` | string | Why the call is being asked about: `"policy"` or `"doom_loop"`. **Absent** when there is none. |
 | `repeat_count` | object | The doom loop's counts, for a doom-loop ask: `exact` and `near`. **Absent** for a policy ask. |
+| `script` | object | The saved script definition the call resolved, when the call used one: `name`, `engine`, `revision` and `sha256`. |
 | `deadline` | string | The wall-clock time, RFC 3339 with nanosecond precision, when the ask expires. **Absent** when the ask has no deadline, and on a log written before the field existed. |
 | `fallback` | string | The decision an expired ask resolves to: `"allow"` or `"deny"`. It is the request's effective fallback, so an ask that names none resolves to `"deny"`. **Absent** on a log written before the field existed. |
 

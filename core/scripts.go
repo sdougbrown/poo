@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/internal/jsonutil"
 )
 
 //go:embed scripts.md
@@ -183,6 +184,9 @@ func (s *Session) saveScript(name, engine, source string) (Script, error) {
 	}
 	if err := checkScriptSource(source); err != nil {
 		return Script{}, err
+	}
+	if _, ok := s.opts.Tools[engine]; !ok {
+		return Script{}, fmt.Errorf("the %s engine is not offered by this session", engine)
 	}
 	if engine == ScriptEngineCodemode {
 		limit := s.opts.Settings.CodemodeScriptMaxBytes
@@ -385,12 +389,8 @@ func (p *scriptsPrepared) Summary() string {
 // Prepare validates the call. It has no side effects.
 func (t *ScriptsTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, error) {
 	var a scriptsArgs
-	if len(raw) > 0 {
-		dec := json.NewDecoder(strings.NewReader(string(raw)))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&a); err != nil {
-			return nil, InvalidArgsf("%s: %v", ScriptsToolName, err)
-		}
+	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
+		return nil, InvalidArgsf("%s: %v", ScriptsToolName, err)
 	}
 	switch a.Action {
 	case "save":
