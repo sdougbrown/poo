@@ -1121,6 +1121,18 @@ func (r *Runtime) hasViewCommandFeeds() bool {
 	return false
 }
 
+// adHocFeedsAvailable reports whether the selected profile can run an
+// agent-supplied feed command: ad-hoc feeds are enabled and the profile
+// offers the bash tool, whose executor and permission check an ad-hoc
+// command uses. The core's own gate needs the same Runner and bash tool,
+// so the profile listing and the session agree.
+func (r *Runtime) adHocFeedsAvailable() bool {
+	if r.Settings.Feeds.AdHoc.Enabled == nil || !*r.Settings.Feeds.AdHoc.Enabled {
+		return false
+	}
+	return slices.Contains(r.toolNames, ToolBash)
+}
+
 // hasOptionalFeeds reports whether the session loads a feed the model may
 // start.
 func (r *Runtime) hasOptionalFeeds() bool {
@@ -1129,7 +1141,7 @@ func (r *Runtime) hasOptionalFeeds() bool {
 			return true
 		}
 	}
-	return false
+	return r.adHocFeedsAvailable()
 }
 
 // resolveSkills loads the skills the settings name.
@@ -2263,14 +2275,16 @@ func missingMCPServerWarning(profile, server string) string {
 // A feed's name picks one feed, in the session's jobs, its origins and its
 // prompt alike. Two feeds of one name would leave a subscription and a
 // manifest spelling the same name for different sources. The build refuses
-// what it cannot tell apart. The core's timer name is reserved the same way,
-// for a manifest feed or a resource feed.
+// what it cannot tell apart. The core's timer and ad-hoc names are reserved
+// the same way, for a manifest feed or a resource feed.
 func (r *Runtime) checkMCPFeedNames() error {
-	if r.Feeds.Has(poo.TimerFeedName) {
-		return &Error{
-			Code:    CodeInvalid,
-			Field:   "feeds.paths",
-			Message: fmt.Sprintf("the feed %q uses the name of the core's timer feed, which is reserved", poo.TimerFeedName),
+	for _, name := range []string{poo.TimerFeedName, poo.AdHocFeedName} {
+		if r.Feeds.Has(name) {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   "feeds.paths",
+				Message: fmt.Sprintf("the feed %q uses a reserved feed name", name),
+			}
 		}
 	}
 	if r.mcpSet == nil {
@@ -2278,11 +2292,11 @@ func (r *Runtime) checkMCPFeedNames() error {
 	}
 	for _, server := range r.MCPServers {
 		for _, decl := range r.mcpSet.Feeds(server) {
-			if decl.Name == poo.TimerFeedName {
+			if decl.Name == poo.TimerFeedName || decl.Name == poo.AdHocFeedName {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   "mcp.paths",
-					Message: fmt.Sprintf("the resource feed %q of the mcp server %q uses the name of the core's timer feed, which is reserved", decl.Name, server),
+					Message: fmt.Sprintf("the resource feed %q of the mcp server %q uses a reserved feed name", decl.Name, server),
 				}
 			}
 			if !r.Feeds.Has(decl.Name) {
@@ -2876,6 +2890,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				optionalFeed = true
 			}
 		}
+
 		// A selected server's resource feed is a feed the session runs, so
 		// it earns the job tools the way a manifest's feed does; it is
 		// never optional, so it earns no subscribe tool. A feed whose name
@@ -2892,7 +2907,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			}
 			collides := false
 			for _, decl := range decls {
-				if decl.Name == poo.TimerFeedName || pair.feeds.Has(decl.Name) {
+				if decl.Name == poo.TimerFeedName || decl.Name == poo.AdHocFeedName || pair.feeds.Has(decl.Name) {
 					collides = true
 					r.warn(fmt.Sprintf("profiles.%s: the resource feed %q of the mcp server %q collides with a feed the session offers, and the profile is offered without it", definition.Name, decl.Name, server))
 				}
@@ -2944,6 +2959,13 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				}
 				resolved.Tools = append(resolved.Tools, toolInfo(opts.Tools[name]))
 			}
+		}
+		// The ad-hoc listing follows the same gate the session uses: the
+		// profile must offer bash, whose executor runs the command.
+		if r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled &&
+			slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }) {
+			optionalFeed = true
+			feeds = true
 		}
 		resolved.Tools = withJobTools(resolved.Tools, feeds)
 		resolved.Tools = withSubscribeTool(resolved.Tools, optionalFeed)
@@ -3748,6 +3770,71 @@ func onIdleOf(value string) (poo.OnIdle, error) {
 	return "", fmt.Errorf("the on_idle %q is neither %q nor %q", value, feed.OnIdleWake, feed.OnIdleHold)
 }
 
+// adHocFeedOptions maps the operator's ad-hoc feed policy and the
+// session's Bash runner into the core's options.
+func (r *Runtime) adHocFeedOptions() poo.AdHocFeedOptions {
+	opts := poo.AdHocFeedOptions{}
+	settings := r.Settings.Feeds.AdHoc
+	if settings.Enabled != nil {
+		opts.Enabled = *settings.Enabled
+	}
+	if settings.MaxDeliveries != nil {
+		opts.MaxDeliveries = *settings.MaxDeliveries
+	}
+	if settings.MaxWakes != nil {
+		opts.MaxWakes = *settings.MaxWakes
+	}
+	if settings.LifetimeS != nil {
+		opts.Lifetime = time.Duration(*settings.LifetimeS) * time.Second
+	}
+	if !opts.Enabled || r.executor == nil || !slices.Contains(r.toolNames, ToolBash) {
+		return opts
+	}
+	// The command runs through the same executor, sandbox and scrubbed
+	// environment as a Bash tool call.
+	scrub := r.toolOptions.Scrub
+	baseEnv := r.Env
+	executor := r.executor
+	opts.Runner = func(command string, args []string, input *string) poo.FeedRunner {
+		// The command runs with the same $0 and argument binding as a
+		// Bash tool call.
+		argv := []string{"/bin/bash", "-c", command}
+		if len(args) > 0 {
+			argv = append(argv, "/bin/bash")
+			argv = append(argv, args...)
+		}
+		env := exec.ChildEnvironment(baseEnv, scrub)
+		run := feed.RunnerWithEnv(argv, env, input, executor)
+		return func(ctx context.Context, io poo.FeedIO) error {
+			err := run(ctx, io.Dir, nil, func(from, text string, image *feed.Image, data json.RawMessage) error {
+				if image == nil {
+					return io.Emit(from, text, nil, data)
+				}
+				return io.Emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, data)
+			}, io.Log)
+			return adHocFeedError(err)
+		}
+	}
+	return opts
+}
+
+// adHocFeedError maps the feed runner's failure sentinels to the core's
+// ad-hoc reason sentinels, so the session classifies an ad-hoc command's
+// end by error identity rather than by message text.
+func adHocFeedError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, feed.ErrCommandFailed):
+		return fmt.Errorf("%w: %w", poo.ErrAdHocCommandFailed, err)
+	case errors.Is(err, feed.ErrMalformedOutput):
+		return fmt.Errorf("%w: %w", poo.ErrAdHocMalformedOutput, err)
+	case errors.Is(err, feed.ErrStartFailed):
+		return fmt.Errorf("%w: %w", poo.ErrAdHocStartFailed, err)
+	}
+	return err
+}
+
 // resolvePolicy builds the permission policy and its asker chain.
 //
 // Rules come from the profile chain or the top-level settings. The
@@ -4182,6 +4269,7 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 		AutoBackground:     autoBackground,
 		MaxUnattendedWakes: settings.Jobs.MaxUnattendedWakes,
 	}
+	r.Options.AdHoc = r.adHocFeedOptions()
 	if settings.Jobs.OnIdle != nil {
 		r.Options.Jobs.OnIdle = poo.OnIdle(*settings.Jobs.OnIdle)
 	}

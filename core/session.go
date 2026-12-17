@@ -244,6 +244,19 @@ type Session struct {
 	scripts map[string]*scriptDef
 	// scriptMu serializes script modifications with their record writes.
 	scriptMu chan struct{}
+	// adHocDeliveries counts queued inputs from agent-supplied feeds,
+	// across all such sources, for the session's delivery budget.
+	adHocDeliveries int
+	// adHocWakes counts idle wakes caused by agent-supplied feeds,
+	// across the session, for the session's wake budget.
+	adHocWakes int
+	// adHocCutoffNoticed reports that the cutoff notice was queued once.
+	adHocCutoffNoticed bool
+	// adHocWakeNoticed reports that the wake-limit notice was queued once.
+	adHocWakeNoticed bool
+	// adHocWakeNotice holds the source whose wake-limit notice waits to
+	// be queued after the session lock is released.
+	adHocWakeNotice *feedState
 	// feedOrder is the feed instances in start order, so a list is
 	// stable.
 	feedOrder []*feedState
@@ -841,6 +854,8 @@ type Options struct {
 	// The session starts every feed when it is built, and a restored
 	// session starts them once the results it queued are on the queue.
 	Feeds []FeedSpec
+	// AdHoc configures agent-supplied feed commands. Disabled by default.
+	AdHoc AdHocFeedOptions
 	// continuation is the plan a durable session's restore carries out,
 	// and nil when the session has no run to continue.
 	//

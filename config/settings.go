@@ -769,6 +769,9 @@ type CLIRegistry struct {
 // Feeds are the feed manifests' settings.
 type Feeds struct {
 	Filter FeedFilter `json:"filter,omitempty"`
+	// AdHoc holds the operator's policy for agent-supplied feed
+	// commands. It is off unless enabled here.
+	AdHoc FeedAdHoc `json:"ad_hoc,omitempty"`
 	// Paths are the feed manifest directories, resolved against the
 	// working directory; a path that starts with ~/ is under the home
 	// directory instead.
@@ -786,6 +789,21 @@ type Feeds struct {
 // FeedFilter sets the decision state limit for a session's question filters.
 type FeedFilter struct {
 	MaxBytes *int `json:"max_bytes,omitempty"`
+}
+
+// FeedAdHoc is the operator's opt-in policy for agent-supplied feed
+// commands.
+type FeedAdHoc struct {
+	// Enabled lets the model subscribe to a command it supplies. False
+	// by default: only configured feeds are exposed.
+	Enabled *bool `json:"enabled,omitempty"`
+	// MaxDeliveries and MaxWakes are finite session budgets shared by
+	// all ad-hoc sources. Zero takes the core defaults, never unlimited.
+	MaxDeliveries *int `json:"max_deliveries,omitempty"`
+	MaxWakes      *int `json:"max_wakes,omitempty"`
+	// LifetimeS caps one ad-hoc subscription's lifetime, in seconds,
+	// clamped to the core's 30-minute ceiling.
+	LifetimeS *int `json:"lifetime_s,omitempty"`
 }
 
 // MCP are the mcp.json manifests' settings.

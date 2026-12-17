@@ -988,6 +988,9 @@
         "outcome": {
           "type": "string"
         },
+        "reason": {
+          "type": "string"
+        },
         "restart_in_ms": {
           "type": "integer"
         },

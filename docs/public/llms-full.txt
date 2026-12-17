@@ -2148,6 +2148,22 @@ A call may set both, and the instance then stops on whichever comes first. The e
 
 Stopping an instance this way is the cancel it would get from `cancel_job`: `feed.unsubscribed` is recorded before the instance stops, and nothing already queued is withdrawn. A tick that arrived before the job ended is delivered beside the job's result.
 
+### Ad-hoc feeds
+
+When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accepts an agent-supplied Bash command or saved Bash script:
+
+```json
+{"command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'", "once": true}
+{"saved": "watch_build", "args": ["build.log"], "once": true}
+```
+
+- **One source.** Supply exactly one of `feed`, `command` or `saved`. `saved` resolves a Bash definition saved with the `scripts` tool, with the same `args` and `input` as a Bash call. `codemode` is excluded.
+- **Protocol.** Each stdout line is one feed record, the same JSON object a command feed writes. Stderr is diagnostic and goes to the session log.
+- **Authority.** Ad-hoc sources are off by default. They require the `bash` tool and the same permission check, executor, sandbox and environment as a Bash call. A prompt is refused.
+- **Lifetime.** An ad-hoc instance runs at most 30 minutes, defaults to `once: true`, never restarts, and is never restored on resume.
+- **Budgets.** `feeds.ad_hoc.max_deliveries` and `feeds.ad_hoc.max_wakes` bound deliveries and idle wakes across all ad-hoc sources in a session. Reaching either stops the source and queues one notice. `feeds.ad_hoc.lifetime_s` may shorten the 30-minute ceiling.
+- **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
+
 ### Timer feed (`timer`)
 
 The core supplies an optional `timer` feed. It is not declared in a manifest: every session offers it, and the model starts an instance with `subscribe_feed`.
@@ -4261,6 +4277,7 @@ Automatically registered by the core whenever a session has backgroundable tools
 
 - `jobs` (no arguments): Lists all running background jobs, held job results, and session feeds (`feed:<name>` or `feed:<name>[scope]`) with status and elapsed time.
 - `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
+- `subscribe_feed`: starts a configured optional feed, or an agent-supplied Bash `command`/`saved` source when the operator enables `feeds.ad_hoc.enabled`.
 
 The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds. `subscribe_feed` takes the optional `until_job` and `once` arguments that end the instance by itself.
 
@@ -7253,6 +7270,10 @@ cli_registry:
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
+| `feeds.ad_hoc.enabled` | `bool` | `false` | Allow the model to subscribe to an agent-supplied Bash command. |
+| `feeds.ad_hoc.max_deliveries` | `int` (`>= 1`) | `256` | Session-wide delivery budget across ad-hoc feed sources. |
+| `feeds.ad_hoc.max_wakes` | `int` (`>= 1`) | `8` | Session-wide unattended wake budget across ad-hoc feed sources. |
+| `feeds.ad_hoc.lifetime_s` | `int` (`>= 1`) | `1800` | Per-instance lifetime ceiling, clamped to 1800 seconds. |
 
 ### `mcp`
 
@@ -8360,9 +8381,10 @@ start again on its own.
 | `session_id` | string | The session's identifier. |
 | `feed` | string | The feed's name. |
 | `attempt` | integer | The attempt's number within the session. |
-| `outcome` | string | How the attempt ended: `"exited"`, `"failed"`, `"cancelled"`, `"suspended"`, `"session_closed"` or `"interrupted"`. |
+| `outcome` | string | How the attempt ended: `"exited"`, `"failed"`, `"cancelled"`, `"suspended"`, `"session_closed"`, `"interrupted"`, `"expired"` or `"cutoff"`. |
 | `error` | string | The runner's error, when it returned one. Absent when it did not. |
 | `restart_in_ms` | integer | How long the session waits before the next attempt, in whole milliseconds, rounded up. Absent when no restart is scheduled. |
+| `reason` | string | For an ad-hoc feed, why it stopped: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`. Absent for configured feeds. |
 | `ended_at` | string | RFC 3339, UTC. |
 
 `exited` means the runner returned without an error, and `failed` means
@@ -8375,6 +8397,10 @@ session: the process stopped during the attempt.
 nonzero, or wrote something other than a record, so the attempt ended and
 the feed did not restart, whatever its restart policy says. The `error`
 names the fault.
+
+`expired` means an ad-hoc feed reached its lifetime ceiling or wake budget
+and was stopped, and `cutoff` means an ad-hoc feed reached the session's
+delivery budget and was stopped.
 
 A suspension wakes the session with a `feed` input of its own, and that
 input is the report of how the feed went down. Its text is the feed's

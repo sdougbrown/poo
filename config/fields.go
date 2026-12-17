@@ -124,6 +124,10 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.FeedsPaths = list(s.Feeds.Paths)
 	f.FeedsDefaults = flag(s.Feeds.Defaults)
 	f.FeedsFilterMaxBytes = count(s.Feeds.Filter.MaxBytes)
+	f.FeedsAdHocEnabled = flag(s.Feeds.AdHoc.Enabled)
+	f.FeedsAdHocMaxDeliveries = count(s.Feeds.AdHoc.MaxDeliveries)
+	f.FeedsAdHocMaxWakes = count(s.Feeds.AdHoc.MaxWakes)
+	f.FeedsAdHocLifetimeS = count(s.Feeds.AdHoc.LifetimeS)
 	f.McpPaths = list(s.MCP.Paths)
 	f.McpDefaults = flag(s.MCP.Defaults)
 

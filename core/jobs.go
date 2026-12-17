@@ -375,6 +375,9 @@ type jobResult struct {
 	// joins the report through it, so one suspension wakes the session
 	// once.
 	fault *feedFault
+	// notice reports a session-owned notice about an ad-hoc feed, not a
+	// message the feed emitted. The ad-hoc wake budget never gates it.
+	notice bool
 }
 
 // jobQueueItem is a queued result, in completion order.
@@ -1257,12 +1260,19 @@ type feedInput struct {
 	// fault is set when the input is the session's own report of a feed
 	// filter's fault rather than a record the feed emitted.
 	fault *feedFault
+	// notice reports a session-owned notice about an ad-hoc feed, not a
+	// message the feed emitted.
+	notice bool
 	// admit, when it is set, is asked whether the input may join the
 	// session in the same critical section that decides the acceptance,
 	// before the acceptance's write is registered: an emit that names the
 	// attempt it belongs to is admitted before that attempt's end is
 	// claimed, or refused after it, and never in between.
 	admit func() bool
+	// charge, when it is set, records a budget charge for an input that
+	// has been accepted and registered. It runs under the session lock,
+	// so a refused acceptance spends nothing.
+	charge func()
 }
 
 // feedInputClaim is the decision to accept one feed's input, taken under
@@ -1296,6 +1306,9 @@ func (s *Session) queueFeedInputClaimLocked(in feedInput) (*feedInputClaim, erro
 	gate, ok := s.beginWriteLocked("input.queued")
 	if !ok {
 		return nil, ErrSessionClosed
+	}
+	if in.charge != nil {
+		in.charge()
 	}
 	// The backlog cap: an accepted input that arrives at the cap makes
 	// room by dropping the feed's oldest undelivered input. The drop is
@@ -1388,6 +1401,7 @@ func (s *Session) queueFeedInputWrite(in feedInput, claim *feedInputClaim) error
 		seq:         claim.inputSeq,
 		onIdle:      in.onIdle,
 		fault:       in.fault,
+		notice:      in.notice,
 	})
 	return nil
 }
@@ -1618,6 +1632,7 @@ func (s *Session) handleIdleJobResults() {
 		s.holdJobResultsLocked(HeldOnIdle)
 		s.mu.Unlock()
 		s.writePendingHeld()
+		s.flushAdHocWakeNotice()
 		return
 	}
 	// The wake limit counts the woken runs that follow one another with
@@ -1663,7 +1678,6 @@ func (s *Session) handleIdleJobResults() {
 		s.stageResultLocked(tx, result, liveResultDelivering)
 	}
 	tx.commitLocked()
-	s.unattendedWakes++
 	s.mu.Unlock()
 
 	// The woken run is a normal run: it starts with the results, and
@@ -1688,10 +1702,16 @@ func (s *Session) handleIdleJobResults() {
 	// The woken run may have settled before the reservation cleared: a
 	// result that queued in that window was skipped by the busy guard,
 	// and the release acts on it the way the prompt's release does.
+	// The run took the batch: count the unattended wake and charge the
+	// ad-hoc wake budget so a held wake or a failed start consumed
+	// neither.
 	s.mu.Lock()
+	s.unattendedWakes++
+	s.adHocWakeChargeLocked(results)
 	s.releaseReservationLocked()
 	s.mu.Unlock()
 	s.handleIdleJobResults()
+	s.flushAdHocWakeNotice()
 }
 
 // wakesOnIdleLocked reports whether a queued result may start a run.
@@ -1699,13 +1719,19 @@ func (s *Session) handleIdleJobResults() {
 // The caller holds the session's lock, and the queue is not empty. A held
 // result never starts one: it waits for the run something else starts.
 func (s *Session) wakesOnIdleLocked() bool {
-	for _, item := range s.jobQueue {
+	for i := range s.jobQueue {
+		item := &s.jobQueue[i]
 		if item.held {
 			continue
 		}
-		if s.resultOnIdle(item.result) == OnIdleWake {
-			return true
+		if s.resultOnIdle(item.result) != OnIdleWake {
+			continue
 		}
+		if !s.adHocWakeAllowedLocked(item.result) {
+			item.held = true
+			continue
+		}
+		return true
 	}
 	return false
 }

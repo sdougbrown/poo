@@ -516,9 +516,10 @@ start again on its own.
 | `session_id` | string | The session's identifier. |
 | `feed` | string | The feed's name. |
 | `attempt` | integer | The attempt's number within the session. |
-| `outcome` | string | How the attempt ended: `"exited"`, `"failed"`, `"cancelled"`, `"suspended"`, `"session_closed"` or `"interrupted"`. |
+| `outcome` | string | How the attempt ended: `"exited"`, `"failed"`, `"cancelled"`, `"suspended"`, `"session_closed"`, `"interrupted"`, `"expired"` or `"cutoff"`. |
 | `error` | string | The runner's error, when it returned one. Absent when it did not. |
 | `restart_in_ms` | integer | How long the session waits before the next attempt, in whole milliseconds, rounded up. Absent when no restart is scheduled. |
+| `reason` | string | For an ad-hoc feed, why it stopped: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`. Absent for configured feeds. |
 | `ended_at` | string | RFC 3339, UTC. |
 
 `exited` means the runner returned without an error, and `failed` means
@@ -531,6 +532,10 @@ session: the process stopped during the attempt.
 nonzero, or wrote something other than a record, so the attempt ended and
 the feed did not restart, whatever its restart policy says. The `error`
 names the fault.
+
+`expired` means an ad-hoc feed reached its lifetime ceiling or wake budget
+and was stopped, and `cutoff` means an ad-hoc feed reached the session's
+delivery budget and was stopped.
 
 A suspension wakes the session with a `feed` input of its own, and that
 input is the report of how the feed went down. Its text is the feed's

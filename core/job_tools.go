@@ -81,7 +81,7 @@ func (s *Session) registerJobTools() error {
 			hasBackground = true
 		}
 	}
-	if !hasBackground && !s.hasModelFeeds() {
+	if !hasBackground && !s.hasModelFeeds() && !s.adHocFeedsAvailable() {
 		if err := s.registerScriptTool(); err != nil {
 			return err
 		}

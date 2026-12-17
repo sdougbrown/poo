@@ -283,6 +283,7 @@ Automatically registered by the core whenever a session has backgroundable tools
 
 - `jobs` (no arguments): Lists all running background jobs, held job results, and session feeds (`feed:<name>` or `feed:<name>[scope]`) with status and elapsed time.
 - `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
+- `subscribe_feed`: starts a configured optional feed, or an agent-supplied Bash `command`/`saved` source when the operator enables `feeds.ad_hoc.enabled`.
 
 The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds. `subscribe_feed` takes the optional `until_job` and `once` arguments that end the instance by itself.
 

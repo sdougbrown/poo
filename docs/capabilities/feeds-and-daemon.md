@@ -237,6 +237,22 @@ A call may set both, and the instance then stops on whichever comes first. The e
 
 Stopping an instance this way is the cancel it would get from `cancel_job`: `feed.unsubscribed` is recorded before the instance stops, and nothing already queued is withdrawn. A tick that arrived before the job ended is delivered beside the job's result.
 
+### Ad-hoc feeds
+
+When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accepts an agent-supplied Bash command or saved Bash script:
+
+```json
+{"command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'", "once": true}
+{"saved": "watch_build", "args": ["build.log"], "once": true}
+```
+
+- **One source.** Supply exactly one of `feed`, `command` or `saved`. `saved` resolves a Bash definition saved with the `scripts` tool, with the same `args` and `input` as a Bash call. `codemode` is excluded.
+- **Protocol.** Each stdout line is one feed record, the same JSON object a command feed writes. Stderr is diagnostic and goes to the session log.
+- **Authority.** Ad-hoc sources are off by default. They require the `bash` tool and the same permission check, executor, sandbox and environment as a Bash call. A prompt is refused.
+- **Lifetime.** An ad-hoc instance runs at most 30 minutes, defaults to `once: true`, never restarts, and is never restored on resume.
+- **Budgets.** `feeds.ad_hoc.max_deliveries` and `feeds.ad_hoc.max_wakes` bound deliveries and idle wakes across all ad-hoc sources in a session. Reaching either stops the source and queues one notice. `feeds.ad_hoc.lifetime_s` may shorten the 30-minute ceiling.
+- **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
+
 ### Timer feed (`timer`)
 
 The core supplies an optional `timer` feed. It is not declared in a manifest: every session offers it, and the model starts an instance with `subscribe_feed`.

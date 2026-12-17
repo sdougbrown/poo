@@ -1580,6 +1580,63 @@ func TestDurableResumeRestoresFeeds(t *testing.T) {
 	}
 }
 
+// TestDurableResumeNeverRestoresAnAdHocFeed covers the skip: a crash
+// leaves both a configured optional subscription and an ad-hoc one on
+// the log, and the resumed session starts the configured feed's
+// supervisor while the ad-hoc instance is never taken on again.
+func TestDurableResumeNeverRestoresAnAdHocFeed(t *testing.T) {
+	tool := &resumeTool{name: "echo"}
+	dir := writeResumeLog(t,
+		resumeHeader(t, tool),
+		startedRun("r1"),
+		userMessage("r1", 0, "watch the inbox"),
+		assistantCall("r1", 1, core.ContentBlock{Kind: core.ContentText, Text: "here"}),
+		&core.FeedSubscribedRecord{
+			RecordMeta: core.NewRecordMetaFrom("feed.subscribed", core.FeedOrigin("inbox")),
+			Feed:       "inbox",
+			Instance:   "inbox",
+		},
+		&core.FeedSubscribedRecord{
+			RecordMeta: core.NewRecordMetaFrom("feed.subscribed", core.FeedOrigin("adhoc[ref=abc]")),
+			Feed:       core.AdHocFeedName,
+			Instance:   "adhoc[ref=abc]",
+			Scope:      "ref=abc",
+			Once:       true,
+		},
+	)
+	store := resumeStore(t, dir)
+	configuredRan := make(chan struct{})
+	var once sync.Once
+	spec := core.FeedSpec{
+		Name:     "inbox",
+		Optional: true,
+		Run: func(ctx context.Context, io core.FeedIO) error {
+			once.Do(func() { close(configuredRan) })
+			<-ctx.Done()
+			return nil
+		},
+	}
+	adHocStarted := make(chan adHocStart, 1)
+	runner := &adHocRunner{started: adHocStarted, lines: make(chan string, 1)}
+	opts := resumeOptions(t, scripted([]fakeResponse{{text: "done"}}), tool)
+	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: runner.runner}
+	resumed := resumeDurable(t, store, opts, core.WithFeeds(spec))
+	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
+		t.Fatalf("resuming the run: %v", err)
+	}
+	select {
+	case <-configuredRan:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the configured optional feed was not restored")
+	}
+	waitResumed(t, resumed.Session)
+	select {
+	case got := <-adHocStarted:
+		t.Errorf("the ad-hoc feed was restored and ran %+v, want it skipped", got)
+	default:
+	}
+}
+
 // TestDurableResumeRestoresThePromptScreening covers the screening a
 // prompt named beside its question: the record's data keys and threshold
 // ride the restored prompt, so the resumed session screens with the keys
