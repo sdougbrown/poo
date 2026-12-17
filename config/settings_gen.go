@@ -98,6 +98,7 @@ type SettingsFields struct {
 	ToolsBwrapNetwork               *bool          "json:\"tools.bwrap.network,omitempty\""
 	ToolsBwrapRoBinds               []string       "json:\"tools.bwrap.ro_binds,omitempty\""
 	ToolsBwrapRwBinds               []string       "json:\"tools.bwrap.rw_binds,omitempty\""
+	ToolsCodegraphFrozen            *bool          "json:\"tools.codegraph.frozen,omitempty\""
 	ToolsCodemodeEngine             *string        "json:\"tools.codemode.engine,omitempty\""
 	ToolsCodemodeExecSteps          *float64       "json:\"tools.codemode.exec_steps,omitempty\""
 	ToolsCodemodeOutputCapChars     *float64       "json:\"tools.codemode.output_cap_chars,omitempty\""
@@ -225,6 +226,7 @@ type SettingsAvailability struct {
 	ToolsBwrapNetwork               FieldStatus
 	ToolsBwrapRoBinds               FieldStatus
 	ToolsBwrapRwBinds               FieldStatus
+	ToolsCodegraphFrozen            FieldStatus
 	ToolsCodemodeEngine             FieldStatus
 	ToolsCodemodeExecSteps          FieldStatus
 	ToolsCodemodeOutputCapChars     FieldStatus
@@ -473,6 +475,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	ToolsBwrapRoBindsSatisfied := len(f.ToolsBwrapRoBinds) > 0
 	ToolsBwrapRwBindsEnabled := true
 	ToolsBwrapRwBindsSatisfied := len(f.ToolsBwrapRwBinds) > 0
+	ToolsCodegraphFrozenEnabled := true
+	ToolsCodegraphFrozenSatisfied := f.ToolsCodegraphFrozen != nil
 	ToolsCodemodeEngineEnabled := true
 	ToolsCodemodeEngineSatisfied := func() bool { v := f.ToolsCodemodeEngine; return v != nil && *v != "" }()
 	ToolsCodemodeExecStepsEnabled := true
@@ -2785,6 +2789,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		ToolsCodegraphFrozen: FieldStatus{
+			Required:  ToolsCodegraphFrozenEnabled && false,
+			Enabled:   ToolsCodegraphFrozenEnabled,
+			Satisfied: ToolsCodegraphFrozenSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		ToolsCodemodeEngine: FieldStatus{
 			Required:  ToolsCodemodeEngineEnabled && false,
 			Enabled:   ToolsCodemodeEngineEnabled,
@@ -3628,6 +3654,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return len(f.ToolsBwrapRoBinds) > 0
 	case "ToolsBwrapRwBinds":
 		return len(f.ToolsBwrapRwBinds) > 0
+	case "ToolsCodegraphFrozen":
+		return f.ToolsCodegraphFrozen != nil
 	case "ToolsCodemodeEngine":
 		v := f.ToolsCodemodeEngine
 		return v != nil && *v != ""
@@ -4451,6 +4479,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "ToolsBwrapRwBinds", "tools.bwrap.rw_binds":
 		found = true
 		status = avail.ToolsBwrapRwBinds
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ToolsCodegraphFrozen", "tools.codegraph.frozen":
+		found = true
+		status = avail.ToolsCodegraphFrozen
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

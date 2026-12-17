@@ -155,7 +155,7 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 
 ## `codegraph`
 
-Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it — or list what one file declares. The tool parses on every call and holds no index, so an answer is as fresh as the tree, and a configured language server resolves the rows for the files it claims.
+Find declarations, references, and callers across source files, or list what a file or directory declares. By default, the tool parses source files on every call.
 
 - `verb` (string, required): `defs` lists declarations, `refs` lists uses, and `callers` lists uses in call position inside a function or method. With an embed role, `semantic` reranks keyword-prefiltered declarations and Markdown sections by embedding similarity.
 - `symbol` (string): The identifier to look up, or a natural-language query for `semantic`. Omit it only with `defs` and an explicit `path`.
@@ -193,6 +193,17 @@ The search skips dot-directories such as `.git`, plus `node_modules` and `vendor
 
 A `.h` file reads as C++, whose queries see C shapes; `.C`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx` and `.h++` read as C++.
 
+### Frozen mode
+
+Enable frozen mode only when you can keep the working tree unchanged for the session. A read-only [profile](/configuration/profiles-and-prompts) alone does not stop other processes from writing to it.
+
+```yaml
+tools:
+  codegraph:
+    frozen: true
+```
+
+`defs`, `refs`, and `callers` reuse local parser data across queries. The tool fills a per-session index as it encounters files. If an entry would exceed the 64 MiB estimated memory budget, the tool stops adding entries. It still checks which files each call can read and parses uncached files normally. `semantic`, language-server queries, and files outside the working directory are unaffected. Start a new session after changing the tree, or leave frozen mode off.
 
 ## `fetch`
 

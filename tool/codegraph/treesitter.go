@@ -2,7 +2,6 @@ package codegraph
 
 import (
 	"fmt"
-	"os"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/sdougbrown/poo/tool/outline"
@@ -107,21 +106,30 @@ func cppMemberIsMethod(n *gts.Node, lang *gts.Language) bool {
 // treeRefs answers refs and callers for one tree-sitter language file by
 // walking the parse tree. Every row is a name-based candidate: the walk sees
 // names, not bindings.
-func treeRefs(path, ext, symbol, verb, base string) ([]row, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > outline.MaxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
-	}
+func treeRefsData(path, ext, symbol, verb, base string, data []byte) ([]row, error) {
+	rel := displayPath(path, base)
+	var rows []row
+	err := visitTreeRefs(ext, symbol, data, func(_ string, r row) {
+		if includeTreeRef(verb, r) {
+			r.path = rel
+			rows = append(rows, r)
+		}
+	})
+	return dedup(rows), err
+}
+
+func includeTreeRef(verb string, r row) bool {
+	return verb == "refs" || (r.kind == "call" && r.name != "-")
+}
+
+func visitTreeRefs(ext, symbol string, data []byte, emit func(string, row)) error {
 	g, err := outline.LoadGrammar(ext)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	vocab, ok := treeRefVocabularies[vocabKey(ext)]
 	if !ok {
-		return nil, fmt.Errorf("no reference vocabulary for %s", ext)
+		return fmt.Errorf("no reference vocabulary for %s", ext)
 	}
 	parser := gts.NewParser(g.Language)
 	tree, _ := parser.ParseStrict(data)
@@ -129,17 +137,15 @@ func treeRefs(path, ext, symbol, verb, base string) ([]row, error) {
 		defer tree.Release()
 	}
 	if tree == nil || tree.RootNode() == nil {
-		return nil, fmt.Errorf("parse failed")
+		return fmt.Errorf("parse failed")
 	}
-	rel := displayPath(path, base)
-	var rows []row
-	collectTreeRefs(tree.RootNode(), nil, g.Language, vocab, data, symbol, verb, rel, "-", &rows)
-	return dedup(rows), nil
+	collectTreeRefs(tree.RootNode(), nil, g.Language, vocab, data, symbol, "-", emit)
+	return nil
 }
 
 // collectTreeRefs walks one node. parent is the node's parent; fn names the
 // function scope the node sits in, "-" at file level.
-func collectTreeRefs(n, parent *gts.Node, lang *gts.Language, vocab treeRefVocabulary, src []byte, symbol, verb, rel, fn string, rows *[]row) {
+func collectTreeRefs(n, parent *gts.Node, lang *gts.Language, vocab treeRefVocabulary, src []byte, symbol, fn string, emit func(string, row)) {
 	if n == nil {
 		return
 	}
@@ -168,20 +174,15 @@ func collectTreeRefs(n, parent *gts.Node, lang *gts.Language, vocab treeRefVocab
 		}
 	}
 
-	if vocab.idents[kind] && n.Text(src) == symbol && !isTreeDeclarationName(n, parent, lang, vocab) {
-		called := treeCallPosition(n, parent, lang, vocab)
-		switch verb {
-		case "refs":
-			*rows = append(*rows, row{path: rel, first: int(n.StartPoint().Row) + 1, kind: rowKind(called), name: fn})
-		case "callers":
-			if called && fn != "-" {
-				*rows = append(*rows, row{path: rel, first: int(n.StartPoint().Row) + 1, kind: "call", name: fn})
-			}
+	if vocab.idents[kind] {
+		name := n.Text(src)
+		if (symbol == "" || name == symbol) && !isTreeDeclarationName(n, parent, lang, vocab) {
+			emit(name, row{first: int(n.StartPoint().Row) + 1, kind: rowKind(treeCallPosition(n, parent, lang, vocab)), name: fn})
 		}
 	}
 
 	for i := 0; i < n.ChildCount(); i++ {
-		collectTreeRefs(n.Child(i), n, lang, vocab, src, symbol, verb, rel, fn, rows)
+		collectTreeRefs(n.Child(i), n, lang, vocab, src, symbol, fn, emit)
 	}
 }
 

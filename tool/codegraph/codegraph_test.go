@@ -13,7 +13,7 @@ import (
 	"github.com/sdougbrown/poo/tool/codegraph"
 )
 
-func source(t *testing.T, dir, name, text string) {
+func source(t testing.TB, dir, name, text string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
@@ -22,7 +22,11 @@ func source(t *testing.T, dir, name, text string) {
 
 func query(t *testing.T, env core.PrepareEnv, args string) core.ToolResult {
 	t.Helper()
-	tool := codegraph.New()
+	return queryWith(t, codegraph.New(), env, args)
+}
+
+func queryWith(t testing.TB, tool *codegraph.Tool, env core.PrepareEnv, args string) core.ToolResult {
+	t.Helper()
 	p, err := tool.Prepare(json.RawMessage(args), env)
 	if err != nil {
 		return core.ToolResult{Text: err.Error(), IsError: true}

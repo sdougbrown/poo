@@ -574,7 +574,8 @@ type Tools struct {
 	// Bash are the bash tool's settings.
 	Bash Bash `json:"bash,omitempty"`
 	// Codemode are the codemode tool's settings.
-	Codemode Codemode `json:"codemode,omitempty"`
+	Codemode  Codemode  `json:"codemode,omitempty"`
+	Codegraph Codegraph `json:"codegraph,omitempty"`
 	// Fetch are the fetch tool's settings.
 	Fetch Fetch `json:"fetch,omitempty"`
 	// Bwrap are the sandbox's settings, used when the executor is the
@@ -590,6 +591,12 @@ type Tools struct {
 	// is ignored; a name the binary does not link, or one the core adds
 	// by itself, is an error.
 	Disabled []string `json:"disabled,omitempty"`
+}
+
+// Codegraph configures the codegraph tool.
+type Codegraph struct {
+	// Frozen enables parser reuse for an immutable working directory.
+	Frozen *bool `json:"frozen,omitempty"`
 }
 
 // FileTool configures a file tool.
