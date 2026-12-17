@@ -539,7 +539,8 @@ func wrapRow(row string, width, hang int) []string {
 func blockMarker(kind blockKind) string {
 	switch kind {
 	case blockReasoning:
-		return ""
+		// The heading's own prefix: the body hangs under it.
+		return "· "
 	case blockNotice:
 		return "· "
 	case blockSteer:
@@ -583,7 +584,11 @@ func blockPlain(block block) []string {
 		if text == "" {
 			return nil
 		}
-		return append([]string{"· thinking ·", ""}, strings.Split(text, "\n")...)
+		out := append([]string{blockMarker(blockReasoning) + "thinking ·", ""}, strings.Split(text, "\n")...)
+		for i := 2; i < len(out); i++ {
+			out[i] = strings.Repeat(" ", blockHang(blockReasoning)) + out[i]
+		}
+		return out
 	}
 	return nil
 }
