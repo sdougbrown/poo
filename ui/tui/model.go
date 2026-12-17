@@ -70,6 +70,8 @@ type (
 	}
 	// closedMsg says the connection ended.
 	closedMsg struct{}
+	// diagnosticsMsg carries the server's stderr lines the writer queued.
+	diagnosticsMsg struct{ lines []string }
 )
 
 // model is the interface: the session's state, what the person typed, and the
@@ -140,6 +142,9 @@ type model struct {
 	viewWidth, viewHeight int
 	// opened says view/open has been sent.
 	opened bool
+	// diags is the writer the server's stderr lands in, whose queue the
+	// interface drains from its own loop.
+	diags *diagnostics
 	// term is the terminal adapter: what the terminal confirmed, and the
 	// writer of the title and the clipboard.
 	term *adapter
@@ -176,6 +181,7 @@ func newModel(ctx context.Context, sess *session, term *adapter) *model {
 		availability: map[string]protocol.Availability{},
 		width:        80,
 		height:       24,
+		diags:        sess.diags,
 		term:         term,
 		mouse:        term.mouse,
 	}
@@ -206,7 +212,7 @@ func intentEngine() *client.IntentEvaluator {
 
 // Init starts the connection read.
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(m.waitCmd(), m.term.startup("poo"), m.animate())
+	return tea.Batch(m.waitCmd(), m.term.startup("poo"), m.animate(), m.diags.drain(m.ctx))
 }
 
 // Update handles one message.
@@ -268,6 +274,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		*m.viewport, _ = m.viewport.Update(msg)
 		m.scrolled()
 		return m, nil
+	case diagnosticsMsg:
+		// The server's stderr reads as a row above the frame, in the order
+		// it wrote it: the next drain is issued only after these lines are
+		// in the transcript.
+		for _, line := range msg.lines {
+			m.transcript.notice("%s", line)
+		}
+		m.refreshViewport()
+		return m, m.diags.drain(m.ctx)
 	case eventMsg:
 		m.event(msg.event)
 		return m, m.waitCmd()

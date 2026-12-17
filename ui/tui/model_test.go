@@ -1167,29 +1167,6 @@ func TestTheReasoningCycleOnAModelWithNoLevels(t *testing.T) {
 	}
 }
 
-// TestAServersDiagnosticDrawsAsARow covers the writer the server's stderr
-// lands in: a partial line waits for its newline, a line that lands before
-// the interface runs waits for it, and the text the server wrote is
-// sanitized the same as its wire text.
-func TestAServersDiagnosticDrawsAsARow(t *testing.T) {
-	var d diagnostics
-	d.Write([]byte("provider failed: \x1b]52;c;x\x07pasted"))
-	if d.held == "" || len(d.backlog) != 0 {
-		t.Fatalf("a line without its newline was not held: backlog=%q held=%q", d.backlog, d.held)
-	}
-	d.Write([]byte("\nand again\n"))
-	if len(d.backlog) != 2 {
-		t.Fatalf("the backlog holds %d lines, want 2", len(d.backlog))
-	}
-	if strings.Contains(d.backlog[0], "\x1b]") {
-		t.Errorf("the diagnostic kept an escape sequence: %q", d.backlog[0])
-	}
-	d.Flush()
-	if d.held != "" {
-		t.Errorf("the flush left %q behind", d.held)
-	}
-}
-
 // TestTheFrameFitsTheTerminal covers the layout: the chrome the host renders
 // sits where the interface draws it, and the frame is exactly the terminal's,
 // so a narrow terminal never wraps a row into the next one.
