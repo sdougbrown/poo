@@ -3775,20 +3775,44 @@ func (r *Runtime) adHocFeedOptions() poo.AdHocFeedOptions {
 	scrub := r.toolOptions.Scrub
 	baseEnv := r.Env
 	executor := r.executor
-	opts.Runner = func(command string, args []string) poo.FeedRunner {
-		argv := append([]string{"/bin/bash", "-c", command, "poo"}, args...)
+	opts.Runner = func(command string, args []string, input *string) poo.FeedRunner {
+		// The command runs with the same $0 and argument binding as a
+		// Bash tool call.
+		argv := []string{"/bin/bash", "-c", command}
+		if len(args) > 0 {
+			argv = append(argv, "/bin/bash")
+			argv = append(argv, args...)
+		}
 		env := exec.ChildEnvironment(baseEnv, scrub)
-		run := feed.RunnerWithEnv(argv, env, executor)
+		run := feed.RunnerWithEnv(argv, env, input, executor)
 		return func(ctx context.Context, io poo.FeedIO) error {
-			return run(ctx, io.Dir, nil, func(from, text string, image *feed.Image, data json.RawMessage) error {
+			err := run(ctx, io.Dir, nil, func(from, text string, image *feed.Image, data json.RawMessage) error {
 				if image == nil {
 					return io.Emit(from, text, nil, data)
 				}
 				return io.Emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, data)
 			}, io.Log)
+			return adHocFeedError(err)
 		}
 	}
 	return opts
+}
+
+// adHocFeedError maps the feed runner's failure sentinels to the core's
+// ad-hoc reason sentinels, so the session classifies an ad-hoc command's
+// end by error identity rather than by message text.
+func adHocFeedError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, feed.ErrCommandFailed):
+		return fmt.Errorf("%w: %w", poo.ErrAdHocCommandFailed, err)
+	case errors.Is(err, feed.ErrMalformedOutput):
+		return fmt.Errorf("%w: %w", poo.ErrAdHocMalformedOutput, err)
+	case errors.Is(err, feed.ErrStartFailed):
+		return fmt.Errorf("%w: %w", poo.ErrAdHocStartFailed, err)
+	}
+	return err
 }
 
 // resolvePolicy builds the permission policy and its asker chain.

@@ -2162,7 +2162,7 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accep
 - **Authority.** Ad-hoc sources are off by default. They require the `bash` tool and the same permission check, executor, sandbox and environment as a Bash call. A prompt is refused.
 - **Lifetime.** An ad-hoc instance runs at most 30 minutes, defaults to `once: true`, never restarts, and is never restored on resume.
 - **Budgets.** `feeds.ad_hoc.max_deliveries` and `feeds.ad_hoc.max_wakes` bound deliveries and idle wakes across all ad-hoc sources in a session. Reaching either stops the source and queues one notice. `feeds.ad_hoc.lifetime_s` may shorten the 30-minute ceiling.
-- **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `malformed_output`, `cutoff` or `wake_limit`.
+- **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
 
 ### Timer feed (`timer`)
 
@@ -8372,7 +8372,7 @@ start again on its own.
 | `outcome` | string | How the attempt ended: `"exited"`, `"failed"`, `"cancelled"`, `"suspended"`, `"session_closed"` or `"interrupted"`. |
 | `error` | string | The runner's error, when it returned one. Absent when it did not. |
 | `restart_in_ms` | integer | How long the session waits before the next attempt, in whole milliseconds, rounded up. Absent when no restart is scheduled. |
-| `reason` | string | For an ad-hoc feed, why it stopped: `expired`, `cancelled`, `command_failed`, `malformed_output`, `cutoff` or `wake_limit`. Absent for configured feeds. |
+| `reason` | string | For an ad-hoc feed, why it stopped: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`. Absent for configured feeds. |
 | `ended_at` | string | RFC 3339, UTC. |
 
 `exited` means the runner returned without an error, and `failed` means

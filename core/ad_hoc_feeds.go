@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -29,6 +28,17 @@ var (
 	errAdHocWakeLimit = errors.New("the ad-hoc feed reached the session's wake budget")
 )
 
+// Sentinels a runner's failure can wrap so the session records why the
+// ad-hoc command stopped without matching the runner's message text.
+var (
+	// ErrAdHocCommandFailed reports the command exited nonzero.
+	ErrAdHocCommandFailed = errors.New("the ad-hoc feed command failed")
+	// ErrAdHocMalformedOutput reports stdout did not follow the protocol.
+	ErrAdHocMalformedOutput = errors.New("the ad-hoc feed wrote output that did not follow the feed protocol")
+	// ErrAdHocStartFailed reports the command could not be started.
+	ErrAdHocStartFailed = errors.New("the ad-hoc feed command could not start")
+)
+
 // AdHocFeedName is the feed name an agent-supplied subscription carries.
 const AdHocFeedName = "adhoc"
 
@@ -40,8 +50,12 @@ const (
 	AdHocReasonCancelled = "cancelled"
 	// AdHocReasonCommandFailed reports the command exited nonzero.
 	AdHocReasonCommandFailed = "command_failed"
+	// AdHocReasonStartFailed reports the command could not be started.
+	AdHocReasonStartFailed = "start_failed"
 	// AdHocReasonMalformedOutput reports stdout did not follow the protocol.
 	AdHocReasonMalformedOutput = "malformed_output"
+	// AdHocReasonFailed reports a failure the runner did not classify.
+	AdHocReasonFailed = "failed"
 	// AdHocReasonCutoff reports the delivery budget stopped the source.
 	AdHocReasonCutoff = "cutoff"
 	// AdHocReasonWakeLimit reports the wake budget stopped the source.
@@ -60,9 +74,10 @@ type AdHocFeedOptions struct {
 	// Lifetime caps one ad-hoc instance. Zero takes AdHocFeedLifetime;
 	// a larger value is clamped to it.
 	Lifetime time.Duration
-	// Runner builds a feed runner for a resolved Bash command and its
-	// arguments, using the session's executor, sandbox and environment.
-	Runner func(command string, args []string) FeedRunner
+	// Runner builds a feed runner for a resolved Bash command, its
+	// arguments and its stdin, using the session's executor, sandbox and
+	// environment.
+	Runner func(command string, args []string, input *string) FeedRunner
 }
 
 func (o AdHocFeedOptions) lifetime() time.Duration {
@@ -88,21 +103,11 @@ func (o AdHocFeedOptions) maxWakes() int {
 
 // adHocFeed is the per-instance metadata of an agent-supplied feed.
 type adHocFeed struct {
-	// source is the resolved command source.
-	source string
-	// args are the resolved argument values.
-	args []string
-	// sourceHash is the SHA-256 of source.
-	sourceHash string
-	// ref is the saved script reference, when the source was saved.
-	ref *ScriptRef
 	// deadline is when the instance stops on its own.
 	deadline time.Time
 	// cutoff reports that the delivery budget stopped this instance and
 	// its cutoff report was queued once.
 	cutoff bool
-	// wakeStopped reports that the wake budget stopped this instance.
-	wakeStopped bool
 }
 
 // adHocSpec builds the FeedSpec and identity scope for one ad-hoc
@@ -119,7 +124,7 @@ func (s *Session) adHocSpec(sub feedSubscription) FeedSpec {
 			if runner == nil {
 				return errors.New("this binary runs no ad-hoc feed command")
 			}
-			return runner(sub.adHocSource, sub.adHocArgs)(ctx, io)
+			return runner(sub.adHocSource, sub.adHocArgs, sub.adHocInput)(ctx, io)
 		},
 	}
 }
@@ -141,11 +146,6 @@ func adHocRefScope(source string, args []string, input *string, ref *ScriptRef, 
 	}
 	fmt.Fprintf(h, "\x03%t:%s", end.once, end.untilJob)
 	return map[string]string{"ref": hex.EncodeToString(h.Sum(nil))[:16]}
-}
-
-func adHocSourceHash(source string) string {
-	sum := sha256.Sum256([]byte(source))
-	return hex.EncodeToString(sum[:])
 }
 
 // checkAdHocSubscription validates and authorizes an agent-supplied feed.
@@ -200,6 +200,7 @@ func (s *Session) notifyAdHoc(f *feedState, text string) {
 		instance: f.instance,
 		text:     text,
 		onIdle:   OnIdleWake,
+		notice:   true,
 	})
 }
 
@@ -228,7 +229,8 @@ func (s *Session) startAdHocDeadline(f *feedState) {
 }
 
 // adHocEndReason classifies how an ad-hoc attempt ended for the session
-// record.
+// record. The runner wraps its failures with the core's sentinels, so
+// classification never depends on a runner's message wording.
 func adHocEndReason(f *feedState, outcome FeedOutcome, err error) string {
 	switch {
 	case outcome == FeedExpired && errors.Is(context.Cause(f.ctx), errAdHocWakeLimit):
@@ -237,14 +239,16 @@ func adHocEndReason(f *feedState, outcome FeedOutcome, err error) string {
 		return AdHocReasonExpired
 	case outcome == FeedCutoff:
 		return AdHocReasonCutoff
-	case outcome == FeedFailed && err != nil && strings.Contains(err.Error(), "not a feed message"):
+	case outcome == FeedFailed && errors.Is(err, ErrAdHocMalformedOutput):
 		return AdHocReasonMalformedOutput
-	case outcome == FeedFailed && err != nil && strings.Contains(err.Error(), "exited with status"):
+	case outcome == FeedFailed && errors.Is(err, ErrAdHocCommandFailed):
 		return AdHocReasonCommandFailed
+	case outcome == FeedFailed && errors.Is(err, ErrAdHocStartFailed):
+		return AdHocReasonStartFailed
 	case outcome == FeedCancelled:
 		return AdHocReasonCancelled
 	case outcome == FeedFailed:
-		return AdHocReasonMalformedOutput
+		return AdHocReasonFailed
 	}
 	return ""
 }
@@ -291,12 +295,16 @@ func (s *Session) cancelFeedLocked(f *feedState, cause error) {
 	f.cancel(cause)
 }
 
-// admitAdHocWakeLocked enforces the session's finite wake budget for
-// ad-hoc feed inputs. When the budget is spent, the source is stopped
-// and a single wake-limit notice is left for the caller to queue after
-// releasing the lock. The caller holds s.mu.
-func (s *Session) admitAdHocWakeLocked(result jobResult) bool {
-	if !IsFeedOrigin(result.origin) {
+// adHocWakeAllowedLocked reports whether the session's finite wake budget
+// admits a queued result. Session-owned notices are never gated, so the
+// notice reporting a spent budget is itself delivered. When the budget is
+// spent, the source is stopped and a single wake-limit notice is left for
+// the caller to queue after releasing the lock. The caller holds s.mu.
+//
+// The budget is not charged here: a wake that is held or a run that never
+// starts must not consume it. The successful-start path charges it.
+func (s *Session) adHocWakeAllowedLocked(result jobResult) bool {
+	if result.notice || !IsFeedOrigin(result.origin) {
 		return true
 	}
 	f := s.feeds[string(result.origin)]
@@ -308,12 +316,25 @@ func (s *Session) admitAdHocWakeLocked(result jobResult) bool {
 			s.adHocWakeNoticed = true
 			s.adHocWakeNotice = f
 		}
-		f.adHoc.wakeStopped = true
 		s.cancelFeedLocked(f, errAdHocWakeLimit)
 		return false
 	}
-	s.adHocWakes++
 	return true
+}
+
+// adHocWakeChargeLocked charges one wake to the budget when the woken
+// run's batch carries an ad-hoc feed input that is not a notice. The
+// caller holds s.mu.
+func (s *Session) adHocWakeChargeLocked(results []jobResult) {
+	for _, result := range results {
+		if result.notice || !IsFeedOrigin(result.origin) {
+			continue
+		}
+		if f := s.feeds[string(result.origin)]; f != nil && f.adHoc != nil {
+			s.adHocWakes++
+			return
+		}
+	}
 }
 
 // flushAdHocWakeNotice queues the one wake-limit notice, if any, after

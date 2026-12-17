@@ -199,6 +199,10 @@ type FeedEnded struct {
 	// RestartInMS is how long the feed waits before its next attempt,
 	// when it restarts.
 	RestartInMS int `json:"restart_in_ms,omitempty"`
+	// Reason is why an ad-hoc feed stopped, when it was one: expired,
+	// cancelled, command_failed, start_failed, malformed_output,
+	// cutoff, wake_limit or failed. Absent for configured feeds.
+	Reason string `json:"reason,omitempty"`
 }
 
 // MessageDelta is the payload of the message.delta event.

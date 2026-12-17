@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -35,6 +36,20 @@ const (
 
 // silentLogger drops what a runner that was given no logger says.
 var silentLogger = slog.New(slog.DiscardHandler)
+
+// Sentinels the runner wraps around its attempt failures so a caller can
+// classify why an attempt ended without matching message text.
+var (
+	// ErrCommandFailed reports the command exited nonzero.
+	ErrCommandFailed = errors.New("the feed command exited nonzero")
+	// ErrMalformedOutput reports stdout did not follow the feed protocol.
+	ErrMalformedOutput = errors.New("the feed command wrote malformed output")
+	// ErrStartFailed reports the command could not be started.
+	ErrStartFailed = errors.New("the feed command could not start")
+	// ErrEmitRefused reports the session refused an input the command
+	// emitted, which is the session's refusal and not malformed output.
+	ErrEmitRefused = errors.New("the feed input was refused")
+)
 
 // Run is one attempt of a feed's process.
 //
@@ -140,16 +155,18 @@ func RunnerWithData(spec Spec, ex exec.Executor, env func(string) (string, bool)
 	}
 }
 
-// RunnerWithEnv runs one attempt of a command with a prepared argv and
-// environment, streaming its stdout through the feed record protocol.
+// RunnerWithEnv runs one attempt of a command with a prepared argv,
+// environment and stdin, streaming its stdout through the feed record
+// protocol.
 //
 // It is RunnerWithData for a command the session built itself, such as an
 // ad-hoc subscribe command: the argv carries its own shell and arguments,
-// and env is the child environment already scrubbed.
-func RunnerWithEnv(argv []string, env []string, ex exec.Executor) RunWithData {
+// env is the child environment already scrubbed, and input is the text
+// written to the command's stdin, or nil for the null device.
+func RunnerWithEnv(argv []string, env []string, input *string, ex exec.Executor) RunWithData {
 	return func(ctx context.Context, dir string, _ func(scope, name string) (string, error), emit func(from, text string, image *Image, data json.RawMessage) error, log *slog.Logger) error {
 		spec := Spec{Name: "ad-hoc", Command: argv}
-		return runAttemptWithEnv(ctx, spec, ex, env, dir, log, func(cancel context.CancelFunc) *lineReader {
+		return runAttemptWithEnv(ctx, spec, ex, env, input, dir, log, func(cancel context.CancelFunc) *lineReader {
 			return &lineReader{emit: emit, cancel: cancel}
 		})
 	}
@@ -182,12 +199,12 @@ func runAttempt(ctx context.Context, spec Spec, ex exec.Executor, env func(strin
 		// host's: an empty one says the manifest declared nothing.
 		resolved = []string{}
 	}
-	return runAttemptWithEnv(ctx, spec, ex, resolved, dir, log, newReader)
+	return runAttemptWithEnv(ctx, spec, ex, resolved, nil, dir, log, newReader)
 }
 
 // runAttemptWithEnv starts the spec's command with an already resolved
-// environment, streams stdout, logs stderr, and reaps the child.
-func runAttemptWithEnv(ctx context.Context, spec Spec, ex exec.Executor, resolved []string, dir string, log *slog.Logger, newReader func(context.CancelFunc) *lineReader) error {
+// environment and stdin, streams stdout, logs stderr, and reaps the child.
+func runAttemptWithEnv(ctx context.Context, spec Spec, ex exec.Executor, resolved []string, input *string, dir string, log *slog.Logger, newReader func(context.CancelFunc) *lineReader) error {
 	// The runner cancels its own context as well as the session's:
 	// a protocol failure has to stop the command, and the executor
 	// stops it when the context ends.
@@ -199,10 +216,11 @@ func runAttemptWithEnv(ctx context.Context, spec Spec, ex exec.Executor, resolve
 		Argv:   spec.Command,
 		Dir:    dir,
 		Env:    resolved,
+		Stdin:  input,
 		Stderr: stderr,
 	}, stdout)
 	if err != nil {
-		return fmt.Errorf("feed %q: %w", spec.Name, err)
+		return fmt.Errorf("feed %q: %w: %w", spec.Name, ErrStartFailed, err)
 	}
 	// The output is read to its end before Wait returns, so every
 	// line is in by now and the last one is decoded here.
@@ -221,7 +239,7 @@ func runAttemptWithEnv(ctx context.Context, spec Spec, ex exec.Executor, resolve
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("feed %q: the command exited with status %d", spec.Name, code)
+		return fmt.Errorf("feed %q: the command exited with status %d: %w", spec.Name, code, ErrCommandFailed)
 	}
 	return nil
 }
@@ -335,7 +353,7 @@ func (r *lineReader) accept(line string) error {
 		return r.fail(fmt.Errorf("a feed message %w", err))
 	}
 	if err := r.emit(msg.From, msg.Text, msg.Image, data); err != nil {
-		return r.fail(err)
+		return r.fail(fmt.Errorf("%w: %w", ErrEmitRefused, err))
 	}
 	return nil
 }
@@ -367,7 +385,7 @@ func (r *lineReader) acceptState(line string) error {
 		return r.fail(fmt.Errorf("a state feed value is %d bytes, over the %d byte limit", len(data), MaxStateValueBytes))
 	}
 	if err := r.emitState(data); err != nil {
-		return r.fail(err)
+		return r.fail(fmt.Errorf("%w: %w", ErrEmitRefused, err))
 	}
 	return nil
 }
@@ -379,6 +397,9 @@ func (r *lineReader) acceptState(line string) error {
 func (r *lineReader) fail(err error) error {
 	if r.err != nil {
 		return r.err
+	}
+	if !errors.Is(err, ErrEmitRefused) {
+		err = fmt.Errorf("%w: %w", ErrMalformedOutput, err)
 	}
 	r.err = err
 	r.pending = nil

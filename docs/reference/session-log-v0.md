@@ -519,7 +519,7 @@ start again on its own.
 | `outcome` | string | How the attempt ended: `"exited"`, `"failed"`, `"cancelled"`, `"suspended"`, `"session_closed"` or `"interrupted"`. |
 | `error` | string | The runner's error, when it returned one. Absent when it did not. |
 | `restart_in_ms` | integer | How long the session waits before the next attempt, in whole milliseconds, rounded up. Absent when no restart is scheduled. |
-| `reason` | string | For an ad-hoc feed, why it stopped: `expired`, `cancelled`, `command_failed`, `malformed_output`, `cutoff` or `wake_limit`. Absent for configured feeds. |
+| `reason` | string | For an ad-hoc feed, why it stopped: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`. Absent for configured feeds. |
 | `ended_at` | string | RFC 3339, UTC. |
 
 `exited` means the runner returned without an error, and `failed` means

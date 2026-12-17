@@ -251,7 +251,7 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accep
 - **Authority.** Ad-hoc sources are off by default. They require the `bash` tool and the same permission check, executor, sandbox and environment as a Bash call. A prompt is refused.
 - **Lifetime.** An ad-hoc instance runs at most 30 minutes, defaults to `once: true`, never restarts, and is never restored on resume.
 - **Budgets.** `feeds.ad_hoc.max_deliveries` and `feeds.ad_hoc.max_wakes` bound deliveries and idle wakes across all ad-hoc sources in a session. Reaching either stops the source and queues one notice. `feeds.ad_hoc.lifetime_s` may shorten the 30-minute ceiling.
-- **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `malformed_output`, `cutoff` or `wake_limit`.
+- **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
 
 ### Timer feed (`timer`)
 

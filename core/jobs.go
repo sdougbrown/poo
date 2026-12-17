@@ -375,6 +375,9 @@ type jobResult struct {
 	// joins the report through it, so one suspension wakes the session
 	// once.
 	fault *feedFault
+	// notice reports a session-owned notice about an ad-hoc feed, not a
+	// message the feed emitted. The ad-hoc wake budget never gates it.
+	notice bool
 }
 
 // jobQueueItem is a queued result, in completion order.
@@ -1257,6 +1260,9 @@ type feedInput struct {
 	// fault is set when the input is the session's own report of a feed
 	// filter's fault rather than a record the feed emitted.
 	fault *feedFault
+	// notice reports a session-owned notice about an ad-hoc feed, not a
+	// message the feed emitted.
+	notice bool
 	// admit, when it is set, is asked whether the input may join the
 	// session in the same critical section that decides the acceptance,
 	// before the acceptance's write is registered: an emit that names the
@@ -1388,6 +1394,7 @@ func (s *Session) queueFeedInputWrite(in feedInput, claim *feedInputClaim) error
 		seq:         claim.inputSeq,
 		onIdle:      in.onIdle,
 		fault:       in.fault,
+		notice:      in.notice,
 	})
 	return nil
 }
@@ -1664,7 +1671,6 @@ func (s *Session) handleIdleJobResults() {
 		s.stageResultLocked(tx, result, liveResultDelivering)
 	}
 	tx.commitLocked()
-	s.unattendedWakes++
 	s.mu.Unlock()
 
 	// The woken run is a normal run: it starts with the results, and
@@ -1689,7 +1695,12 @@ func (s *Session) handleIdleJobResults() {
 	// The woken run may have settled before the reservation cleared: a
 	// result that queued in that window was skipped by the busy guard,
 	// and the release acts on it the way the prompt's release does.
+	// The run took the batch: count the unattended wake and charge the
+	// ad-hoc wake budget so a held wake or a failed start consumed
+	// neither.
 	s.mu.Lock()
+	s.unattendedWakes++
+	s.adHocWakeChargeLocked(results)
 	s.releaseReservationLocked()
 	s.mu.Unlock()
 	s.handleIdleJobResults()
@@ -1709,7 +1720,7 @@ func (s *Session) wakesOnIdleLocked() bool {
 		if s.resultOnIdle(item.result) != OnIdleWake {
 			continue
 		}
-		if !s.admitAdHocWakeLocked(item.result) {
+		if !s.adHocWakeAllowedLocked(item.result) {
 			item.held = true
 			continue
 		}

@@ -354,7 +354,8 @@ type FeedEndedRecord struct {
 	// EndedAt is the RFC 3339 end time in UTC.
 	EndedAt string `json:"ended_at"`
 	// Reason distinguishes an ad-hoc feed's failure modes: expired,
-	// cancelled, command_failed, malformed_output, cutoff or wake_limit.
+	// cancelled, command_failed, start_failed, malformed_output, cutoff,
+	// wake_limit or failed.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -1198,6 +1199,9 @@ func (s *Session) endFeedAttempt(f *feedState, outcome FeedOutcome, err error, d
 	if rec.Error != "" {
 		payload["error"] = rec.Error
 	}
+	if rec.Reason != "" {
+		payload["reason"] = rec.Reason
+	}
 	if restart {
 		payload["restart_in_ms"] = rec.RestartInMS
 	}
@@ -1821,12 +1825,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			}
 			f = s.newFeedState(spec, values, sub.end)
 			if sub.adHoc {
-				f.adHoc = &adHocFeed{
-					source:     sub.adHocSource,
-					args:       slices.Clone(sub.adHocArgs),
-					sourceHash: adHocSourceHash(sub.adHocSource),
-					ref:        sub.adHocRef,
-				}
+				f.adHoc = &adHocFeed{}
 			}
 			// The instance is registered but not running: its record below is
 			// what makes it active. A stopped status keeps it out of the job
