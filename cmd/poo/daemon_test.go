@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -73,6 +74,35 @@ func startDaemon(t *testing.T, args ...string) *daemonHandle {
 	return h
 }
 
+// stopFeedShells proves the daemon's feed commands ended: no process
+// holds the manifest's command line. The needle is the trigger path in
+// the command line, unique to the shell the daemon's feed started. The
+// wait is event-driven on the shell's exit, and the budget only bounds
+// the signal that never comes.
+func stopFeedShells(t *testing.T, needle string) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		out, err := exec.Command("pgrep", "-f", needle).Output()
+		if err != nil && !isExitNotFound(err) {
+			t.Fatalf("looking for the leaked feed shell: %v", err)
+		}
+		if len(strings.Fields(string(out))) == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	left, _ := exec.Command("pgrep", "-af", needle).CombinedOutput()
+	t.Errorf("the daemon's feed shell outlived it: %s", left)
+}
+
+// isExitNotFound reports whether a pgrep error is its "no process
+// matched" exit, the answer a clean teardown gives.
+func isExitNotFound(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1
+}
+
 // waitLine waits for a line on the daemon's stderr.
 func (h *daemonHandle) waitLine(needle string) string {
 	h.t.Helper()
@@ -140,11 +170,17 @@ func daemonSettings(t *testing.T, dir, endpointURL, manifestDir string) string {
 }
 
 // feedManifest writes a feed manifest whose command waits for a trigger
-// file and then emits a line.
+// file and then emits a line. The wait is bounded. The test's cleanup
+// writes the trigger when the test ends. The poll's own deadline ends
+// the shell when no teardown runs at all. A budget that ran out emits
+// no feed line, so it wakes no run.
 func feedManifest(t *testing.T, dir, trigger string) string {
 	t.Helper()
+	t.Cleanup(func() {
+		_ = os.WriteFile(trigger, []byte("go"), 0o600)
+	})
 	path := filepath.Join(dir, "feed.json")
-	body := `{"version":1,"feeds":{"test-feed":{"description":"A test feed.","command":["sh","-c","while [ ! -f ` + trigger + ` ]; do sleep 0.1; done; echo '{\"text\":\"the feed line\"}'"],"on_idle":"wake"}}}`
+	body := `{"version":1,"feeds":{"test-feed":{"description":"A test feed.","command":["sh","-c","i=0; until [ -f ` + trigger + ` ] || [ $i -ge 100 ]; do i=$((i+1)); sleep 0.1; done; [ -f ` + trigger + ` ] && echo '{\"text\":\"the feed line\"}'"],"on_idle":"wake"}}}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("writing the feed manifest: %v", err)
 	}
@@ -639,4 +675,38 @@ func TestTheDaemonResumesADurableSqliteSession(t *testing.T) {
 	restart.waitLine("poo daemon: session " + sessionID)
 	_ = restart.cmd.Process.Kill()
 	restart.waitExit()
+}
+
+// TestADaemonCrashDoesNotLeakItsFeedShell covers the crash's leftovers:
+// a daemon that dies without a teardown takes the feed commands it
+// started with it. A killed daemon leaves no shell polling a trigger
+// file that will never appear.
+func TestADaemonCrashDoesNotLeakItsFeedShell(t *testing.T) {
+	endpoint := newFakeEndpoint(t, doneAnswer())
+	dir := t.TempDir()
+	manifestDir := t.TempDir()
+	trigger := filepath.Join(dir, "trigger")
+	feedManifest(t, manifestDir, trigger)
+	settings := daemonSettings(t, dir, endpoint.URL, manifestDir)
+
+	daemon := startDaemon(t,
+		"daemon",
+		"--settings", settings,
+		"--working-dir", dir,
+		"--session-dir", filepath.Join(dir, "sessions"),
+	)
+	daemon.waitLine("poo daemon: started")
+	daemon.waitLine("poo daemon: session ")
+	// The feed's command is running: its trigger has not appeared, so
+	// the shell is polling.
+	if _, err := os.Stat(trigger); !os.IsNotExist(err) {
+		t.Fatalf("the trigger exists before the test wrote it: %v", err)
+	}
+	// The daemon dies without a teardown, the crash the tests stage.
+	_ = daemon.cmd.Process.Kill()
+	daemon.waitExit()
+	// The crash leaves no polling shell behind: the feed's command
+	// ends on its own bounded wait. No process holds the manifest's
+	// trigger path once the bound has passed.
+	stopFeedShells(t, trigger)
 }
