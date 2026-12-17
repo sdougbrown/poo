@@ -17,6 +17,7 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		adHoc   bool
+		noBash  bool
 		want    string
 		notWant []string
 	}{
@@ -31,6 +32,12 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 			},
 		},
 		{
+			name:    "runner without Bash",
+			adHoc:   true,
+			noBash:  true,
+			notWant: []string{"For a one-shot condition", `"once": false`},
+		},
+		{
 			name:  "with ad-hoc feeds",
 			adHoc: true,
 			want:  "For a one-shot condition",
@@ -42,6 +49,10 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 			opts.SystemPrompt = ""
 			opts.Tools = map[string]core.Tool{"bash": &bash.Tool{}, "echo": &echoTool{}}
 			opts.ToolOrder = []string{"bash", "echo"}
+			if tc.noBash {
+				delete(opts.Tools, "bash")
+				opts.ToolOrder = []string{"echo"}
+			}
 			if tc.adHoc {
 				runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 1)}
 				opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: runner.runner}
@@ -56,11 +67,11 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 					t.Errorf("the section names %q, which a session without ad-hoc feeds cannot act on:\n%s", notWant, prompt)
 				}
 			}
-			if tc.adHoc {
+			if tc.adHoc && !tc.noBash {
 				for _, want := range []string{
 					`"once": false`,
 					"stops after the first record",
-					"expire after 30 minutes",
+					"Ad-hoc feeds run for at most 30 minutes",
 					"`subscribe_feed` with `command`",
 				} {
 					if !strings.Contains(prompt, want) {
