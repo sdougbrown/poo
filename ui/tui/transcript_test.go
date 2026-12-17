@@ -148,7 +148,7 @@ func TestACopyOfAWrappedToolRowTakesItsLogicalLine(t *testing.T) {
 func TestReasoningDrawsMutedAboveItsReply(t *testing.T) {
 	var transcript transcript
 	transcript.setTheme(baseTheme())
-	transcript.reasoning("weighing the **route**")
+	transcript.reasoning("m1", "weighing the **route**")
 	transcript.delta("", "m1", "the answer")
 	lines := transcript.lines(80)
 	plain := laidText(&transcript, 80)

@@ -1040,13 +1040,19 @@ func TestAStreamedReplyReachesTheTranscript(t *testing.T) {
 	server.pushEvent(protocol.Event{
 		SessionID: sess.info.SessionID,
 		Type:      "message.delta",
-		Payload:   map[string]any{"message_id": "m0", "kind": "thinking", "text": "the model is reasoning"},
+		Payload:   map[string]any{"message_id": "m1", "kind": "thinking", "text": "the model is "},
 	})
 	select {
 	case event := <-sess.conn.Events():
 		feed(m, eventMsg{event: event})
 	case <-time.After(5 * time.Second):
 		t.Fatal("the thinking delta never reached the connection")
+	}
+	feed(m, eventMsg{event: protocol.Event{Type: "message.delta", Payload: map[string]any{
+		"message_id": "m1", "kind": "thinking", "text": "reasoning",
+	}}})
+	if frame := screenText(m); strings.Count(frame, "· thinking ·") != 1 || !strings.Contains(frame, "the model is reasoning") {
+		t.Fatalf("expected one live thinking block:\n%s", frame)
 	}
 	server.pushEvent(protocol.Event{
 		SessionID: sess.info.SessionID,
@@ -1063,8 +1069,8 @@ func TestAStreamedReplyReachesTheTranscript(t *testing.T) {
 	if !strings.Contains(frame, "streamed reply") {
 		t.Errorf("the transcript does not show the reply:\n%s", frame)
 	}
-	if strings.Contains(frame, "the model is reasoning") {
-		t.Errorf("the transcript drew a non-text delta:\n%s", frame)
+	if i := strings.Index(frame, "the model is reasoning"); i < 0 || i >= strings.Index(frame, "streamed reply") {
+		t.Errorf("expected reasoning above the reply:\n%s", frame)
 	}
 }
 

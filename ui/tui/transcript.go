@@ -25,7 +25,7 @@ const (
 	blockSteer
 	// blockAssistant is a reply, streamed or replayed.
 	blockAssistant
-	// blockReasoning is recorded model reasoning replayed above its reply.
+	// blockReasoning is model reasoning, streamed or replayed.
 	blockReasoning
 	// blockTool is a tool call and its result.
 	blockTool
@@ -121,24 +121,26 @@ func (t *transcript) steer(text string) {
 	t.blocks = append(t.blocks, block{kind: blockSteer, text: text})
 }
 
-// reasoning adds a replayed model reasoning block above its reply.
-func (t *transcript) reasoning(text string) {
-	t.streaming = ""
-	t.blocks = append(t.blocks, block{kind: blockReasoning, text: text})
+func (t *transcript) reasoning(messageID, text string) {
+	if text != "" {
+		last := t.streamBlock(messageID, blockReasoning)
+		last.text += text
+	}
 }
 
-// delta extends the reply the deltas belong to, starting it when the message
-// changes: the model's own writes are one block per message, so a call or a
-// notice that interrupted one leaves the next delta below it.
+func (t *transcript) streamBlock(messageID string, kind blockKind) *block {
+	if t.streaming != messageID || len(t.blocks) == 0 || t.blocks[len(t.blocks)-1].kind != kind {
+		t.blocks = append(t.blocks, block{kind: kind})
+		t.streaming = messageID
+	}
+	return &t.blocks[len(t.blocks)-1]
+}
+
 func (t *transcript) delta(runID, messageID, text string) {
 	if text == "" {
 		return
 	}
-	if t.streaming != messageID || len(t.blocks) == 0 || t.blocks[len(t.blocks)-1].kind != blockAssistant {
-		t.blocks = append(t.blocks, block{kind: blockAssistant})
-		t.streaming = messageID
-	}
-	last := &t.blocks[len(t.blocks)-1]
+	last := t.streamBlock(messageID, blockAssistant)
 	reply := &t.replySource
 	if reply.block == 0 || reply.runID != runID || reply.messageID != messageID {
 		reply.runID, reply.messageID = runID, messageID
