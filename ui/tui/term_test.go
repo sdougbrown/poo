@@ -59,7 +59,7 @@ type fakeClock struct {
 	mu      sync.Mutex
 	now     time.Time
 	waiters []clockWaiter
-	armed   chan struct{}
+	armed   chan time.Duration
 }
 
 type clockWaiter struct {
@@ -68,7 +68,7 @@ type clockWaiter struct {
 }
 
 func newFakeClock() *fakeClock {
-	return &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), armed: make(chan struct{}, 8)}
+	return &fakeClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), armed: make(chan time.Duration, 8)}
 }
 
 func (c *fakeClock) After(d time.Duration) <-chan time.Time {
@@ -76,7 +76,7 @@ func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 	defer c.mu.Unlock()
 	ch := make(chan time.Time, 1)
 	c.waiters = append(c.waiters, clockWaiter{at: c.now.Add(d), ch: ch})
-	c.armed <- struct{}{}
+	c.armed <- d
 	return ch
 }
 
@@ -203,14 +203,11 @@ func checkSilentTerminal(t *testing.T, environment env, timeout time.Duration) {
 		close(done)
 	}()
 
-	<-clk.armed
-	clk.advance(timeout - time.Millisecond)
-	select {
-	case <-done:
-		t.Fatal("the queries gave up before the timeout")
-	default:
+	wait := <-clk.armed
+	if wait != timeout {
+		t.Errorf("terminal query deadline = %s, want %s", wait, timeout)
 	}
-	clk.advance(time.Millisecond)
+	clk.advance(wait)
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
