@@ -980,12 +980,16 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 	return protocol.ConfigureResult{Models: roles, Reasoning: res.Reasoning}, nil
 }
 
-// RefreshStartupModels shares one discovery result across connections.
-// Only connections that overlap discovery can have a stale snapshot.
-func (f *Server) RefreshStartupModels(ctx context.Context) (bool, error) {
+// RefreshStartupModels captures a connection's need for discovery before it
+// can read the catalog. The returned work can run after the handshake.
+func (f *Server) RefreshStartupModels() func(context.Context) (bool, error) {
 	if f.startupDone.Load() {
-		return false, nil
+		return nil
 	}
+	return f.refreshStartupModels
+}
+
+func (f *Server) refreshStartupModels(ctx context.Context) (bool, error) {
 	f.refreshMu.Lock()
 	defer f.refreshMu.Unlock()
 	if f.startupDone.Load() {

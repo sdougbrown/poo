@@ -700,9 +700,15 @@ func (s *server) handleLine(line []byte) {
 		// that every later request sees a finished handshake.
 		first := !s.isInitialized()
 		result, rerr := s.initialize(req.Params)
+		var refresh func(context.Context) (bool, error)
+		if f, ok := s.factory.(interface {
+			RefreshStartupModels() func(context.Context) (bool, error)
+		}); ok && first && rerr == nil {
+			refresh = f.RefreshStartupModels()
+		}
 		s.respond(req, result, rerr)
-		if first && rerr == nil {
-			go s.refreshStartupModels()
+		if refresh != nil {
+			go s.refreshStartupModels(refresh)
 		}
 		return
 	}

@@ -742,14 +742,8 @@ func (s *server) sessionLiveState(req protocol.Request) (any, *protocol.Error) {
 
 // refreshStartupModels runs after the handshake response is queued. A client
 // that already listed the cached catalog can then invalidate its snapshot.
-func (s *server) refreshStartupModels() {
-	f, ok := s.factory.(interface {
-		RefreshStartupModels(context.Context) (bool, error)
-	})
-	if !ok {
-		return
-	}
-	changed, err := f.RefreshStartupModels(s.lookupCtx)
+func (s *server) refreshStartupModels(refresh func(context.Context) (bool, error)) {
+	changed, err := refresh(s.lookupCtx)
 	if err != nil || !changed || s.lookupCtx.Err() != nil {
 		return
 	}

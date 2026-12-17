@@ -15,7 +15,11 @@ type discoveringFactory struct {
 	started, release chan struct{}
 }
 
-func (f *discoveringFactory) RefreshStartupModels(ctx context.Context) (bool, error) {
+func (f *discoveringFactory) RefreshStartupModels() func(context.Context) (bool, error) {
+	return f.refresh
+}
+
+func (f *discoveringFactory) refresh(ctx context.Context) (bool, error) {
 	close(f.started)
 	select {
 	case <-ctx.Done():

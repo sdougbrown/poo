@@ -97,7 +97,7 @@ func TestStartupDiscoveryDoesNotBlockTheCatalog(t *testing.T) {
 	}
 	probed := make(chan probeResult, 1)
 	go func() {
-		changed, err := srv.RefreshStartupModels(ctx)
+		changed, err := srv.RefreshStartupModels()(ctx)
 		probed <- probeResult{changed, err}
 	}()
 	waitForProbe(t, state)
@@ -220,16 +220,20 @@ func TestStartupDiscoveryRunsOnceForEveryConnection(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make([]bool, 4)
 	errs := make([]error, 4)
+	var work [4]func(context.Context) (bool, error)
+	for i := range work {
+		work[i] = srv.RefreshStartupModels()
+	}
 	for i := range results {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i], errs[i] = srv.RefreshStartupModels(context.Background())
+			results[i], errs[i] = work[i](t.Context())
 		}(i)
 	}
 	wg.Wait()
-	if changed, err := srv.RefreshStartupModels(t.Context()); err != nil || changed {
-		t.Fatalf("late connection got changed=%v, err=%v; want no invalidation", changed, err)
+	if srv.RefreshStartupModels() != nil {
+		t.Fatal("late connection scheduled redundant discovery")
 	}
 	for i, err := range errs {
 		if err != nil {
@@ -306,7 +310,7 @@ func TestTheHandshakeAsksNoCLI(t *testing.T) {
 	if got := countLaunches(t, state); got != primed {
 		t.Fatalf("building the server launched the CLI %d times, want none", got-primed)
 	}
-	changed, err := srv.RefreshStartupModels(context.Background())
+	changed, err := srv.RefreshStartupModels()(t.Context())
 	if err != nil {
 		t.Fatalf("the deferred refresh: %v", err)
 	}
@@ -348,7 +352,7 @@ func TestACancelledProbeIsRetriedForTheNextConnection(t *testing.T) {
 	}
 	first := make(chan probeResult, 1)
 	go func() {
-		changed, err := srv.RefreshStartupModels(abandoned)
+		changed, err := srv.RefreshStartupModels()(abandoned)
 		first <- probeResult{changed, err}
 	}()
 	waitForProbe(t, state)
@@ -368,7 +372,7 @@ func TestACancelledProbeIsRetriedForTheNextConnection(t *testing.T) {
 	// adopts what it reports.
 	second := make(chan probeResult, 1)
 	go func() {
-		changed, err := srv.RefreshStartupModels(context.Background())
+		changed, err := srv.RefreshStartupModels()(t.Context())
 		second <- probeResult{changed, err}
 	}()
 	waitForProbe(t, state)
