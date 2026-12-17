@@ -260,21 +260,26 @@ func adHocEndReason(f *feedState, outcome FeedOutcome, err error) string {
 	return ""
 }
 
-// admitAdHocDelivery enforces the session's finite cross-source delivery
-// budget. When the budget is spent, the instance stops once, its cutoff
-// report is queued once, and the producer's next write is refused.
-func (s *Session) admitAdHocDelivery(f *feedState, attempt int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// adHocDeliveryAllowedLocked reports whether the session's finite
+// cross-source delivery budget admits one more input, under the session
+// lock. When the budget is spent, the instance is stopped once and the
+// cutoff report is queued by the supervisor. The charge is recorded only
+// when the input is accepted, so a refused emit spends nothing.
+func (s *Session) adHocDeliveryAllowedLocked(f *feedState) bool {
 	if s.adHocDeliveries >= s.opts.AdHoc.maxDeliveries() {
 		if f.adHoc != nil {
 			f.adHoc.cutoff = true
 			s.cancelFeedLocked(f, errAdHocCutoff)
 		}
-		return errAdHocCutoff
+		return false
 	}
+	return true
+}
+
+// chargeAdHocDelivery records one accepted input against the session's
+// delivery budget. The caller holds the session lock.
+func (s *Session) chargeAdHocDelivery() {
 	s.adHocDeliveries++
-	return nil
 }
 
 // flushAdHocCutoffNotice queues the one delivery-budget notice after

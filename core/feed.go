@@ -954,16 +954,11 @@ func (s *Session) emitFeedInput(f *feedState, attempt int, from, text string, im
 	if f.spec.isStateView() {
 		return s.emitFeedValue(f, attempt, data)
 	}
-	if f.adHoc != nil {
-		if err := s.admitAdHocDelivery(f, attempt); err != nil {
-			return err
-		}
-	}
 	attachments, err := s.feedImageAttachments(f.name, image)
 	if err != nil {
 		return err
 	}
-	err = s.queueFeedInput(feedInput{
+	in := feedInput{
 		instance:    f.instance,
 		from:        from,
 		text:        text,
@@ -973,7 +968,14 @@ func (s *Session) emitFeedInput(f *feedState, attempt int, from, text string, im
 		admit: func() bool {
 			return f.ended < attempt
 		},
-	})
+	}
+	if f.adHoc != nil {
+		in.admit = func() bool {
+			return f.ended < attempt && s.adHocDeliveryAllowedLocked(f)
+		}
+		in.charge = s.chargeAdHocDelivery
+	}
+	err = s.queueFeedInput(in)
 	if err != nil {
 		return err
 	}
@@ -1939,9 +1941,6 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 
 		if started {
 			if sub.adHoc {
-				s.mu.Lock()
-				f.adHoc.deadline = time.Now().Add(s.opts.AdHoc.lifetime())
-				s.mu.Unlock()
 				s.startAdHocDeadline(f)
 			}
 			go s.runFeed(f)

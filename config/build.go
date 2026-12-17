@@ -1119,6 +1119,18 @@ func (r *Runtime) hasViewCommandFeeds() bool {
 	return false
 }
 
+// adHocFeedsAvailable reports whether the selected profile can run an
+// agent-supplied feed command: ad-hoc feeds are enabled and the profile
+// offers the bash tool, whose executor and permission check an ad-hoc
+// command uses. The core's own gate needs the same Runner and bash tool,
+// so the profile listing and the session agree.
+func (r *Runtime) adHocFeedsAvailable() bool {
+	if r.Settings.Feeds.AdHoc.Enabled == nil || !*r.Settings.Feeds.AdHoc.Enabled {
+		return false
+	}
+	return slices.Contains(r.toolNames, ToolBash)
+}
+
 // hasOptionalFeeds reports whether the session loads a feed the model may
 // start.
 func (r *Runtime) hasOptionalFeeds() bool {
@@ -1127,7 +1139,7 @@ func (r *Runtime) hasOptionalFeeds() bool {
 			return true
 		}
 	}
-	return r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled
+	return r.adHocFeedsAvailable()
 }
 
 // resolveSkills loads the skills the settings name.
@@ -2878,10 +2890,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				optionalFeed = true
 			}
 		}
-		if r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled {
-			optionalFeed = true
-			feeds = true
-		}
+
 		// A selected server's resource feed is a feed the session runs, so
 		// it earns the job tools the way a manifest's feed does; it is
 		// never optional, so it earns no subscribe tool. A feed whose name
@@ -2950,6 +2959,13 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				}
 				resolved.Tools = append(resolved.Tools, toolInfo(opts.Tools[name]))
 			}
+		}
+		// The ad-hoc listing follows the same gate the session uses: the
+		// profile must offer bash, whose executor runs the command.
+		if r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled &&
+			slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }) {
+			optionalFeed = true
+			feeds = true
 		}
 		resolved.Tools = withJobTools(resolved.Tools, feeds)
 		resolved.Tools = withSubscribeTool(resolved.Tools, optionalFeed)
@@ -3767,7 +3783,7 @@ func (r *Runtime) adHocFeedOptions() poo.AdHocFeedOptions {
 	if settings.LifetimeS != nil {
 		opts.Lifetime = time.Duration(*settings.LifetimeS) * time.Second
 	}
-	if !opts.Enabled || r.executor == nil {
+	if !opts.Enabled || r.executor == nil || !slices.Contains(r.toolNames, ToolBash) {
 		return opts
 	}
 	// The command runs through the same executor, sandbox and scrubbed

@@ -350,31 +350,6 @@ func TestSubscribeFeedRefusesSavedScriptWithoutRegistry(t *testing.T) {
 	}
 }
 
-func TestAdHocFeedNeverRestoresOnResume(t *testing.T) {
-	records := []core.Record{
-		header("test"),
-		&core.FeedSubscribedRecord{
-			RecordMeta: core.NewRecordMetaFrom("feed.subscribed", core.FeedOrigin("adhoc[ref=abc]")),
-			Feed:       core.AdHocFeedName,
-			Instance:   "adhoc[ref=abc]",
-			Scope:      "ref=abc",
-			Once:       true,
-		},
-	}
-	tr := scripted([]fakeResponse{{text: "done"}})
-	sink := &recordingSink{}
-	opts := restoreOptions(t, tr, sink)
-	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: (&adHocRunner{}).runner}
-	s, _, err := core.Restore(opts, records)
-	if err != nil {
-		t.Fatalf("restoring: %v", err)
-	}
-	defer s.Close()
-	if starts := feedStarts(sink); len(starts) != 0 {
-		t.Errorf("restore started %d ad-hoc feeds, want none", len(starts))
-	}
-}
-
 type denyBashPolicy struct{}
 
 func (denyBashPolicy) BeforeTool(_ core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {

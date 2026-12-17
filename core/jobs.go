@@ -1269,6 +1269,10 @@ type feedInput struct {
 	// attempt it belongs to is admitted before that attempt's end is
 	// claimed, or refused after it, and never in between.
 	admit func() bool
+	// charge, when it is set, records a budget charge for an input that
+	// has been accepted and registered. It runs under the session lock,
+	// so a refused acceptance spends nothing.
+	charge func()
 }
 
 // feedInputClaim is the decision to accept one feed's input, taken under
@@ -1302,6 +1306,9 @@ func (s *Session) queueFeedInputClaimLocked(in feedInput) (*feedInputClaim, erro
 	gate, ok := s.beginWriteLocked("input.queued")
 	if !ok {
 		return nil, ErrSessionClosed
+	}
+	if in.charge != nil {
+		in.charge()
 	}
 	// The backlog cap: an accepted input that arrives at the cap makes
 	// room by dropping the feed's oldest undelivered input. The drop is
