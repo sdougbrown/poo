@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
@@ -78,5 +79,23 @@ func TestTheAdHocGateAgreesWithTheProfile(t *testing.T) {
 				t.Errorf("ad-hoc runner present = %v, want %v", got, c.wantRun)
 			}
 		})
+	}
+}
+
+// TestAdHocFeedNameIsReserved covers the reservation: a manifest feed or
+// a resource feed named adhoc is refused, so durable resume can tell an
+// agent-supplied instance from an operator's feed.
+func TestAdHocFeedNameIsReserved(t *testing.T) {
+	manifest := feedRunManifest(t, core.AdHocFeedName, "chat", "The fixture's ad-hoc.", nil)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	_, err = readOnlyBuild(t, settings, theExecutors())
+	if err == nil {
+		t.Fatalf("a manifest feed named %q built, want a refusal", core.AdHocFeedName)
+	}
+	if !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("the refusal is %v, want it to name the reserved name", err)
 	}
 }

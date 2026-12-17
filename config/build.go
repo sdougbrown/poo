@@ -2277,14 +2277,16 @@ func missingMCPServerWarning(profile, server string) string {
 // A feed's name picks one feed, in the session's jobs, its origins and its
 // prompt alike. Two feeds of one name would leave a subscription and a
 // manifest spelling the same name for different sources. The build refuses
-// what it cannot tell apart. The core's timer name is reserved the same way,
-// for a manifest feed or a resource feed.
+// what it cannot tell apart. The core's timer and ad-hoc names are reserved
+// the same way, for a manifest feed or a resource feed.
 func (r *Runtime) checkMCPFeedNames() error {
-	if r.Feeds.Has(poo.TimerFeedName) {
-		return &Error{
-			Code:    CodeInvalid,
-			Field:   "feeds.paths",
-			Message: fmt.Sprintf("the feed %q uses the name of the core's timer feed, which is reserved", poo.TimerFeedName),
+	for _, name := range []string{poo.TimerFeedName, poo.AdHocFeedName} {
+		if r.Feeds.Has(name) {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   "feeds.paths",
+				Message: fmt.Sprintf("the feed %q uses a reserved feed name", name),
+			}
 		}
 	}
 	if r.mcpSet == nil {
@@ -2292,11 +2294,11 @@ func (r *Runtime) checkMCPFeedNames() error {
 	}
 	for _, server := range r.MCPServers {
 		for _, decl := range r.mcpSet.Feeds(server) {
-			if decl.Name == poo.TimerFeedName {
+			if decl.Name == poo.TimerFeedName || decl.Name == poo.AdHocFeedName {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   "mcp.paths",
-					Message: fmt.Sprintf("the resource feed %q of the mcp server %q uses the name of the core's timer feed, which is reserved", decl.Name, server),
+					Message: fmt.Sprintf("the resource feed %q of the mcp server %q uses a reserved feed name", decl.Name, server),
 				}
 			}
 			if !r.Feeds.Has(decl.Name) {
@@ -2907,7 +2909,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			}
 			collides := false
 			for _, decl := range decls {
-				if decl.Name == poo.TimerFeedName || pair.feeds.Has(decl.Name) {
+				if decl.Name == poo.TimerFeedName || decl.Name == poo.AdHocFeedName || pair.feeds.Has(decl.Name) {
 					collides = true
 					r.warn(fmt.Sprintf("profiles.%s: the resource feed %q of the mcp server %q collides with a feed the session offers, and the profile is offered without it", definition.Name, decl.Name, server))
 				}
