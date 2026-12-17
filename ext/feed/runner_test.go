@@ -74,7 +74,7 @@ func start(t *testing.T, c executorCase, spec feed.Spec, log *slog.Logger) (*emi
 	t.Helper()
 	got := &emitted{}
 	dir := t.TempDir()
-	run := feed.Runner(spec, c.executor, envLookup())
+	run := feed.Runner(spec, c.require(t), envLookup())
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
@@ -367,7 +367,7 @@ func TestTheManifestEnvironmentReachesTheCommand(t *testing.T) {
 					{Name: "FIXTURE_REFERENCE", From: "FIXTURE_HOST", Reference: true},
 				},
 			}
-			run := feed.Runner(spec, c.executor, envLookup("FIXTURE_HOST=the reference"))
+			run := feed.Runner(spec, c.require(t), envLookup("FIXTURE_HOST=the reference"))
 			var mu sync.Mutex
 			var texts []string
 			err := run(context.Background(), t.TempDir(), exec.SessionScope("sess-fixture"), func(from, text string, _ *feed.Image) error {
@@ -402,7 +402,7 @@ func TestTheSessionReferenceReachesTheCommand(t *testing.T) {
 					{Name: "WHINNY_SESSION_ID", From: "id", Reference: true, Scope: cliregistry.SessionScope},
 				},
 			}
-			run := feed.Runner(spec, c.executor, envLookup())
+			run := feed.Runner(spec, c.require(t), envLookup())
 
 			// Two attempts, one per session: the same runner, two IDs.
 			var mu sync.Mutex
@@ -456,7 +456,7 @@ func TestAnInputTheSessionRefusesEndsTheAttempt(t *testing.T) {
 	for _, c := range executorCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			got := &emitted{refuse: errRefused}
-			run := feed.Runner(feed.Spec{Name: "chat", Command: []string{script(t, "chat")}}, c.executor, envLookup())
+			run := feed.Runner(feed.Spec{Name: "chat", Command: []string{script(t, "chat")}}, c.require(t), envLookup())
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)

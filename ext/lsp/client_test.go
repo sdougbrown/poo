@@ -329,7 +329,7 @@ func TestClientCallSurvivesACollidingServerRequest(t *testing.T) {
 
 func TestLocatorSymbolAnswers(t *testing.T) {
 	binary := buildFixture(t)
-	dir := t.TempDir()
+	dir := canonicalTempDir(t)
 	answers := filepath.Join(dir, "answers.json")
 	writeAnswers(t, answers, map[string]any{
 		"defs": []map[string]any{
@@ -429,7 +429,7 @@ func containsAll(text string, subs []string) bool {
 
 func TestLocatorCallersFilterByBase(t *testing.T) {
 	buildFixture(t)
-	dir := t.TempDir()
+	dir := canonicalTempDir(t)
 	answers := filepath.Join(dir, "answers.json")
 	// One caller inside the tree, one outside: the reported rows keep
 	// the in-tree one only.
@@ -467,6 +467,15 @@ func TestLocatorCallersFilterByBase(t *testing.T) {
 	if !strings.Contains(rows[0].Loc.URI, "a.py") || rows[0].Name != "inner" {
 		t.Fatalf("row = %+v", rows[0])
 	}
+}
+
+func canonicalTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestLocatorNoManifestIsNoAnswers(t *testing.T) {

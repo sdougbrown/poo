@@ -21,7 +21,8 @@ import (
 
 func observerHome(t *testing.T) string {
 	t.Helper()
-	home, err := os.MkdirTemp("", "obs")
+	// The Unix socket path includes the platform's config directory suffix.
+	home, err := os.MkdirTemp("/tmp", "obs")
 	if err != nil {
 		t.Fatal(err)
 	}

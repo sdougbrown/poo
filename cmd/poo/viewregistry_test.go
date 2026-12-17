@@ -100,7 +100,10 @@ func TestTheRegistryRunnerRunsTheSessionEntry(t *testing.T) {
 	if runner == nil {
 		t.Fatal("the runner is nil with a catalog and an executor")
 	}
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	result, err := runner.Run(context.Background(), viewhost.RegistryCall{
 		SessionID: "s1",
 		Dir:       dir,

@@ -89,7 +89,10 @@ func TestSemanticPrefersProductionFilesOnRankTies(t *testing.T) {
 func TestSemanticTestFileConventions(t *testing.T) {
 	for _, path := range []string{"a_test.go", "a.test.js", "a.spec.ts", "test_a.py", "a_test.py", "test/a.go", "tests/a.go", "__tests__/a.go", "testdata/a.go"} {
 		t.Run(path, func(t *testing.T) {
-			dir := t.TempDir()
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
 			if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0o700); err != nil {
 				t.Fatal(err)
 			}

@@ -62,7 +62,7 @@ func readyReport(t *testing.T) string {
 // deadline is far longer than the grace, so the failure asserted here is
 // always the launcher's death rather than the deadline.
 func TestAStartThatLosesTheLauncherFailsTheGate(t *testing.T) {
-	exec := newTestExecutor(t, "/bin/false", time.Second)
+	exec := newTestExecutor(t, launcherScript(t, "exit 1"), time.Second)
 	_, err := exec.Start(context.Background(), startCommand(t), io.Discard)
 	if err == nil {
 		t.Fatal("a launcher that died before the gate started a sandbox")

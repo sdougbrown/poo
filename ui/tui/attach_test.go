@@ -121,7 +121,7 @@ func TestAPasteThatNamesAFileAttachesIt(t *testing.T) {
 			}
 			// A paste that stays text keeps its words, except a
 			// multi-line one, which the draft holds as its placeholder.
-			if !c.attaches && !strings.Contains(c.paste, "\n") && !strings.Contains(ansi.Strip(frame), strings.TrimSpace(c.paste)) {
+			if !c.attaches && !strings.Contains(c.paste, "\n") && !strings.Contains(m.editor.text(), strings.TrimSpace(c.paste)) {
 				t.Errorf("the paste %q did not stay as text:\n%s", c.paste, frame)
 			}
 		})
