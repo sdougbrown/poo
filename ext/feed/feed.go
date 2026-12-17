@@ -109,6 +109,8 @@ type ScopeField struct {
 type Spec struct {
 	// Name is the name the feed answers to.
 	Name string
+	// Source identifies the file or command that defined the feed.
+	Source string
 	// Description is what the feed is for, as its manifest says.
 	Description string
 	// Command is the argv the feed's process runs.
@@ -603,6 +605,7 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 		}
 	}
 	return Spec{
+		Source:      path,
 		Name:        name,
 		Description: b.Description,
 		Command:     append([]string(nil), b.Command...),

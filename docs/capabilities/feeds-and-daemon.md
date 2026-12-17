@@ -120,6 +120,14 @@ Feed manifests are JSON, YAML (`.yaml`/`.yml`), or TOML (`.toml`) files loaded f
 
 A feed manifest may also come from a command. `feeds.commands` names one bare argv per entry. Each command prints a feed manifest in JSON when the session is built. The manifest is checked exactly as a file's is, and a failure names the command. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
 
+### Load new manifests during a session
+
+Set [`feeds.reload: true`](/reference/settings#feeds) to let `subscribe_feed` discover new model-targeted feeds by name. This is off by default and cannot be set in a profile.
+
+When a subscription names an unknown feed, poo rereads the manifest paths resolved at startup. It uses the startup output of manifest commands without running them again. A new feed follows its manifest's restart policy, with no ad-hoc lifetime or one-delivery limit. An invalid manifest or a collision with a loaded feed rejects the subscription without changing running feeds.
+
+The call names a feed, not a path or command. Anyone who can write to `feeds.paths` can already add a feed that runs at startup. If the agent can write files, add those paths to [`protect`](/reference/settings#protect).
+
 ```json
 {
   "version": 1,

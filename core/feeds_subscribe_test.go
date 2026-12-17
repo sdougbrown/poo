@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 )
@@ -42,6 +44,39 @@ func subscribeCall(callID, feed string, scope map[string]string) core.ToolCall {
 	}
 	raw, _ := json.Marshal(args)
 	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+}
+
+func TestReloadedFeedDeliversAfterThirtyMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{subscribeCall("c1", "late", nil)}},
+			{text: "the answer"},
+		})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.ReloadFeed = func(name string, _ map[string]string) (core.FeedSpec, string, error) {
+			return core.FeedSpec{Name: name, Run: func(ctx context.Context, io core.FeedIO) error {
+				if err := io.Emit("", "first", nil, nil); err != nil {
+					return err
+				}
+				timer := time.NewTimer(31 * time.Minute)
+				defer timer.Stop()
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-timer.C:
+					return io.Emit("", "second", nil, nil)
+				}
+			}}, "test", nil
+		}
+		s := newTestSession(t, opts)
+		runSession(t, s, "subscribe to late")
+		ctx, cancel := context.WithTimeout(context.Background(), 32*time.Minute)
+		defer cancel()
+		if err := sink.WaitRecords(ctx, "input.queued", 2); err != nil {
+			t.Fatalf("the feed did not deliver its second input after 31 minutes: %v", err)
+		}
+	})
 }
 
 // toolResults returns the results a session recorded for a tool, in order.

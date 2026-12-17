@@ -40,6 +40,7 @@ type SettingsFields struct {
 	FeedsDefaults                   *bool          "json:\"feeds.defaults,omitempty\""
 	FeedsFilterMaxBytes             *float64       "json:\"feeds.filter.max_bytes,omitempty\""
 	FeedsPaths                      []string       "json:\"feeds.paths,omitempty\""
+	FeedsReload                     *bool          "json:\"feeds.reload,omitempty\""
 	FinishSchemaFile                *string        "json:\"finish.schema_file,omitempty\""
 	HooksFiles                      []string       "json:\"hooks_files,omitempty\""
 	InteractiveProfile              *string        "json:\"interactive_profile,omitempty\""
@@ -172,6 +173,7 @@ type SettingsAvailability struct {
 	FeedsDefaults                   FieldStatus
 	FeedsFilterMaxBytes             FieldStatus
 	FeedsPaths                      FieldStatus
+	FeedsReload                     FieldStatus
 	FinishSchemaFile                FieldStatus
 	HooksFiles                      FieldStatus
 	InteractiveProfile              FieldStatus
@@ -367,6 +369,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	FeedsFilterMaxBytesSatisfied := f.FeedsFilterMaxBytes != nil
 	FeedsPathsEnabled := true
 	FeedsPathsSatisfied := len(f.FeedsPaths) > 0
+	FeedsReloadEnabled := true
+	FeedsReloadSatisfied := f.FeedsReload != nil
 	FinishSchemaFileEnabled := true
 	FinishSchemaFileSatisfied := func() bool { v := f.FinishSchemaFile; return v != nil && *v != "" }()
 	HooksFilesEnabled := true
@@ -1313,6 +1317,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  FeedsPathsEnabled && false,
 			Enabled:   FeedsPathsEnabled,
 			Satisfied: FeedsPathsSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		FeedsReload: FieldStatus{
+			Required:  FeedsReloadEnabled && false,
+			Enabled:   FeedsReloadEnabled,
+			Satisfied: FeedsReloadSatisfied,
 			Fair:      true,
 			Reason: func() *string {
 				var reasons []string
@@ -3635,6 +3661,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.FeedsFilterMaxBytes != nil
 	case "FeedsPaths":
 		return len(f.FeedsPaths) > 0
+	case "FeedsReload":
+		return f.FeedsReload != nil
 	case "FinishSchemaFile":
 		v := f.FinishSchemaFile
 		return v != nil && *v != ""
@@ -4231,6 +4259,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "FeedsPaths", "feeds.paths":
 		found = true
 		status = avail.FeedsPaths
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "FeedsReload", "feeds.reload":
+		found = true
+		status = avail.FeedsReload
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

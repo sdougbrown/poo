@@ -774,6 +774,8 @@ type CLIRegistry struct {
 // Feeds are the feed manifests' settings.
 type Feeds struct {
 	Filter FeedFilter `json:"filter,omitempty"`
+	// Reload allows subscriptions to discover new feeds in startup manifest paths.
+	Reload *bool `json:"reload,omitempty"`
 	// AdHoc holds the operator's policy for agent-supplied feed
 	// commands. It is off unless enabled here.
 	AdHoc FeedAdHoc `json:"ad_hoc,omitempty"`

@@ -650,6 +650,9 @@ func (f *feedState) listed() bool {
 // hasModelFeeds reports whether the session declares at least one feed
 // directed to the model.
 func (s *Session) hasModelFeeds() bool {
+	if s.opts.ReloadFeed != nil {
+		return true
+	}
 	for _, spec := range s.opts.Feeds {
 		if spec.targetsModel() {
 			return true
@@ -1707,6 +1710,44 @@ type feedSubscription struct {
 	adHocRef *ScriptRef
 }
 
+func (s *Session) subscriptionFeed(name string) (FeedSpec, error) {
+	s.feedReloadMu.Lock()
+	defer s.feedReloadMu.Unlock()
+	if spec, ok := s.optionalFeeds[name]; ok {
+		return spec, nil
+	}
+	unknown := fmt.Sprintf("%s: the feed %q is not one this session starts on demand", SubscribeFeedToolName, name)
+	if s.opts.ReloadFeed == nil {
+		return FeedSpec{}, InvalidArgsf("%s (set feeds.reload to discover new manifests)", unknown)
+	}
+	for _, spec := range s.opts.Feeds {
+		if spec.Name == name {
+			return FeedSpec{}, InvalidArgsf("%s", unknown)
+		}
+	}
+	spec, revision, err := s.opts.ReloadFeed(name, s.feedRevisions)
+	if err != nil {
+		return FeedSpec{}, InvalidArgsf("%s: reloading feeds: %v", SubscribeFeedToolName, err)
+	}
+	if spec.Name == "" {
+		return FeedSpec{}, InvalidArgsf("%s", unknown)
+	}
+	if spec.Name != name || !spec.targetsModel() {
+		return FeedSpec{}, InvalidArgsf("%s: reload returned an unexpected feed for %q", SubscribeFeedToolName, name)
+	}
+	if err := checkFeeds([]FeedSpec{spec}); err != nil {
+		return FeedSpec{}, InvalidArgsf("%s: reloading feeds: %v", SubscribeFeedToolName, err)
+	}
+	spec.Optional = true
+	spec = onDemandFeed(spec)
+	if s.feedRevisions == nil {
+		s.feedRevisions = make(map[string]string)
+	}
+	s.feedRevisions[name] = revision
+	s.optionalFeeds[name] = spec
+	return spec, nil
+}
+
 // subscribeFeed starts one instance of an optional feed, or reaches the
 // instance the same feed, scope and end condition already named, and
 // applies the call's filter prompt when it names one.
@@ -1745,9 +1786,9 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 	if sub.adHoc {
 		spec = s.adHocSpec(sub)
 	} else {
-		found, ok := s.optionalFeeds[sub.feed]
-		if !ok {
-			return "", false, InvalidArgsf("%s: the feed %q is not one this session starts on demand", SubscribeFeedToolName, sub.feed)
+		found, err := s.subscriptionFeed(sub.feed)
+		if err != nil {
+			return "", false, err
 		}
 		spec = found
 	}

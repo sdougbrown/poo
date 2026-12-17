@@ -122,6 +122,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.SkillsUserPath = pointer(s.Skills.UserPath)
 	f.SkillsPaths = list(s.Skills.Paths)
 	f.FeedsPaths = list(s.Feeds.Paths)
+	f.FeedsReload = flag(s.Feeds.Reload)
 	f.FeedsDefaults = flag(s.Feeds.Defaults)
 	f.FeedsFilterMaxBytes = count(s.Feeds.Filter.MaxBytes)
 	f.FeedsAdHocEnabled = flag(s.Feeds.AdHoc.Enabled)

@@ -257,7 +257,10 @@ func (t *SubscribeFeedTool) Call(ctx context.Context, in Prepared, env ToolEnv) 
 		} else {
 			text += " The filter prompt is set, and each message is asked that question."
 		}
-		if notice := filterOverrideNotice(t.session.optionalFeeds[p.sub.feed], p.sub.prompt); notice != "" {
+		t.session.feedReloadMu.Lock()
+		spec := t.session.optionalFeeds[p.sub.feed]
+		t.session.feedReloadMu.Unlock()
+		if notice := filterOverrideNotice(spec, p.sub.prompt); notice != "" {
 			text += " " + notice
 		}
 	}
@@ -293,10 +296,9 @@ func (p *subscribeFeedPrepared) Summary() string {
 // registerSubscribeTool adds the tool when the session loads a feed the
 // model may start.
 //
-// A session with no optional feed offers no way to start one: the tool
-// would list nothing and every call would refuse.
+// Without optional feeds, reload, or ad-hoc sources, the tool has nothing to start.
 func (s *Session) registerSubscribeTool() error {
-	if len(s.optionalFeeds) == 0 && !s.adHocFeedsAvailable() {
+	if len(s.optionalFeeds) == 0 && s.opts.ReloadFeed == nil && !s.adHocFeedsAvailable() {
 		return nil
 	}
 	if _, taken := s.opts.Tools[SubscribeFeedToolName]; taken {

@@ -2,9 +2,11 @@ package config
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	cliregistry "github.com/sdougbrown/cli-registry"
 	"github.com/sdougbrown/poo/config/profile"
 	poo "github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/decide"
@@ -42,6 +44,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -449,6 +452,7 @@ type Runtime struct {
 	// An error that would say "the settings" names the real source.
 	registryFromDefaults bool
 	feedsFromDefaults    bool
+	feedReloadSources    *feedManifestSources
 	// chatModelResolved reports whether the build resolved a chat
 	// model: a build that runs without one says so when a profile's
 	// opt-in cannot render, instead of naming a model that is not
@@ -1409,17 +1413,31 @@ func commandSetKey(commands [][]string) string {
 // none. It reports any provenance warnings and whether the default
 // directory was the only source.
 func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool, feedsCommands [][]string) (*feed.Set, []string, bool, error) {
+	sources, fromDefaultsOnly, err := r.resolveFeedSources(opts, workingDir, on, feedsCommands)
+	if err != nil {
+		return nil, nil, fromDefaultsOnly, err
+	}
+	set, warnings, err := sources.load()
+	return set, warnings, fromDefaultsOnly, err
+}
+
+type feedManifestSources struct {
+	paths, trusted []string
+	printed        []cliregistry.Source
+}
+
+func (r *Runtime) resolveFeedSources(opts BuildOptions, workingDir string, on bool, feedsCommands [][]string) (feedManifestSources, bool, error) {
 	paths, fromDefaultsOnly := manifestPaths(
 		append(append([]string{}, r.Settings.Feeds.Paths...), opts.Overrides.FeedsPaths...), "feeds", on)
 	if feedsCommands == nil {
 		feedsCommands = r.Settings.Feeds.Commands
 	}
 	if err := checkCommands("feeds.commands", feedsCommands); err != nil {
-		return nil, nil, fromDefaultsOnly, err
+		return feedManifestSources{}, fromDefaultsOnly, err
 	}
 	printed, err := runManifestCommands(feedsCommands)
 	if err != nil {
-		return nil, nil, fromDefaultsOnly, &Error{
+		return feedManifestSources{}, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,
 			Field:   "feeds.commands",
 			Message: "the feeds commands do not produce their manifests",
@@ -1433,11 +1451,11 @@ func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool, feeds
 		fromDefaultsOnly = false
 	}
 	if len(paths) == 0 && len(printed) == 0 {
-		return nil, nil, fromDefaultsOnly, nil
+		return feedManifestSources{}, fromDefaultsOnly, nil
 	}
 	resolved, err := againstDir(paths, workingDir)
 	if err != nil {
-		return nil, nil, fromDefaultsOnly, &Error{
+		return feedManifestSources{}, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,
 			Field:   "feeds.paths",
 			Message: "the feeds paths cannot be resolved",
@@ -1449,21 +1467,28 @@ func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool, feeds
 	// choice, and a command's manifest is still not.
 	userDir, _ := defaultManifestDir("feeds")
 	trusted := append([]string{userDir}, resolved...)
-	set, warnings, err := feed.LoadFromSources(trusted, append(pathSources(resolved), printed...)...)
+	return feedManifestSources{paths: resolved, trusted: trusted, printed: printed}, fromDefaultsOnly, nil
+}
+
+func (s feedManifestSources) load() (*feed.Set, []string, error) {
+	if len(s.paths) == 0 && len(s.printed) == 0 {
+		return nil, nil, nil
+	}
+	set, warnings, err := feed.LoadFromSources(s.trusted, append(pathSources(s.paths), s.printed...)...)
 	if err != nil {
 		field := "feeds.paths"
 		message := "the feeds do not load"
-		if errorFromCommand(err, printed) {
+		if errorFromCommand(err, s.printed) {
 			field, message = "feeds.commands", "a command's feed manifest does not load"
 		}
-		return nil, nil, fromDefaultsOnly, &Error{
+		return nil, nil, &Error{
 			Code:    CodeInvalid,
 			Field:   field,
 			Message: message,
 			Err:     err,
 		}
 	}
-	return set, warnings, fromDefaultsOnly, nil
+	return set, warnings, nil
 }
 
 // loadMCP loads the mcp.json manifests the kind's word on the defaults
@@ -1678,14 +1703,20 @@ func againstDir(paths []string, dir string) ([]string, error) {
 	return resolved, nil
 }
 
-// resolveFeeds loads the feed manifests the settings and overrides name.
-//
-// The paths are resolved by againstDir, and every manifest reachable
-// from them joins one set. The set is loaded
-// once, when the session is built; a session never reloads it. Nothing
-// starts a feed here.
 func (r *Runtime) resolveFeeds(opts BuildOptions, workingDir string) error {
-	set, warnings, fromDefaultsOnly, err := r.loadFeeds(opts, workingDir, r.chosenWords(opts).feeds, r.chosenProfile(opts).feedsCommands)
+	reload := r.Settings.Feeds.Reload != nil && *r.Settings.Feeds.Reload
+	if reload {
+		abs, err := filepath.Abs(workingDir)
+		if err != nil {
+			return fmt.Errorf("resolving the feeds working directory: %w", err)
+		}
+		workingDir = abs
+	}
+	sources, fromDefaultsOnly, err := r.resolveFeedSources(opts, workingDir, r.chosenWords(opts).feeds, r.chosenProfile(opts).feedsCommands)
+	if err != nil {
+		return err
+	}
+	set, warnings, err := sources.load()
 	if err != nil {
 		return err
 	}
@@ -1699,6 +1730,9 @@ func (r *Runtime) resolveFeeds(opts BuildOptions, workingDir string) error {
 	}
 	r.feedsFromDefaults = set != nil && fromDefaultsOnly
 	r.Feeds = set
+	if reload {
+		r.feedReloadSources = &sources
+	}
 	return nil
 }
 
@@ -2608,7 +2642,7 @@ func offersSideEffects(tools []poo.ToolInfo) bool {
 // naming an executor this binary lacks is only an error when something would
 // run in it.
 func (r *Runtime) needsExecutor() bool {
-	if r.hasCommandFeeds() || len(r.elevatedTools) > 0 {
+	if r.hasCommandFeeds() || (r.feedReloadSources != nil && len(r.feedReloadSources.paths) > 0) || len(r.elevatedTools) > 0 {
 		return true
 	}
 	for _, name := range r.toolNames {
@@ -3681,61 +3715,124 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 		if !spec.TargetsModel() {
 			continue
 		}
-		onIdle, err := onIdleOf(spec.OnIdle)
+		out, err := wiring.modelSpec(spec)
 		if err != nil {
-			return &Error{
-				Code:    CodeInvalid,
-				Field:   "feeds.paths",
-				Message: fmt.Sprintf("the feed %q does not say when it may wake a run", spec.Name),
-				Err:     err,
-			}
-		}
-		run := wiring.run(spec)
-		filterQuestion := ""
-		if spec.Filter != nil {
-			filterQuestion = spec.Filter.Question
-		}
-		out := wiring.feedSpec(spec)
-		out.Kind = spec.Kind
-		out.Target = slices.Clone(spec.Target)
-		out.OnIdle = onIdle
-		out.MaxPending = spec.MaxPending
-		out.Optional = spec.Optional
-		out.Scope = scopeFields(spec.Scope)
-		// A feed's filter is one of the two kinds, and the core
-		// refuses a filter prompt on a feed whose manifest runs the
-		// script kind. The question is carried beside it, so a
-		// subscription that replaces the operator's question is
-		// reported as one.
-		out.ScriptFilter = spec.Filter.Script()
-		out.FilterQuestion = filterQuestion
-		// The session hands its own working directory to the run
-		// it calls, so a session created in another directory
-		// than the build's runs its feed there.
-		out.Run = func(ctx context.Context, io poo.FeedIO) error {
-			session, emit := wiring.stage(ctx, io, spec)
-			// The feed package's image is the envelope's own shape;
-			// the session's is the seam's. The two differ in the
-			// JSON tags alone: a field added to one is added to the
-			// other, and copied here. A nil image is a text-only
-			// message — the conversion would name an image with no
-			// path — so it passes through as nil.
-			return run(ctx, io.Dir, session, func(from, text string, image *feed.Image, data json.RawMessage) error {
-				if image == nil {
-					return emit(from, text, nil, data)
-				}
-				return emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, data)
-			}, io.Log)
+			return err
 		}
 		specs = append(specs, out)
 	}
-	// The core's own feeds carry their own runners, so they need neither
-	// the executor nor a manifest path.
 	for _, feed := range core {
 		specs = append(specs, feed.spec)
 	}
 	r.Options.Feeds = specs
+	if r.feedReloadSources != nil {
+		r.Options.ReloadFeed = r.feedReloader(wiring)
+	}
 	return nil
+}
+
+func (wiring feedWiring) modelSpec(spec feed.Spec) (poo.FeedSpec, error) {
+	onIdle, err := onIdleOf(spec.OnIdle)
+	if err != nil {
+		return poo.FeedSpec{}, &Error{
+			Code:    CodeInvalid,
+			Field:   "feeds.paths",
+			Message: fmt.Sprintf("the feed %q does not say when it may wake a run", spec.Name),
+			Err:     err,
+		}
+	}
+	run := wiring.run(spec)
+	filterQuestion := ""
+	if spec.Filter != nil {
+		filterQuestion = spec.Filter.Question
+	}
+	out := wiring.feedSpec(spec)
+	out.Kind = spec.Kind
+	out.Target = slices.Clone(spec.Target)
+	out.OnIdle = onIdle
+	out.MaxPending = spec.MaxPending
+	out.Optional = spec.Optional
+	out.Scope = scopeFields(spec.Scope)
+	// A feed's filter is one of the two kinds, and the core
+	// refuses a filter prompt on a feed whose manifest runs the
+	// script kind. The question is carried beside it, so a
+	// subscription that replaces the operator's question is
+	// reported as one.
+	out.ScriptFilter = spec.Filter.Script()
+	out.FilterQuestion = filterQuestion
+	// The session hands its own working directory to the run
+	// it calls, so a session created in another directory
+	// than the build's runs its feed there.
+	out.Run = func(ctx context.Context, io poo.FeedIO) error {
+		session, emit := wiring.stage(ctx, io, spec)
+		// The feed package's image is the envelope's own shape;
+		// the session's is the seam's. The two differ in the
+		// JSON tags alone: a field added to one is added to the
+		// other, and copied here. A nil image is a text-only
+		// message — the conversion would name an image with no
+		// path — so it passes through as nil.
+		return run(ctx, io.Dir, session, func(from, text string, image *feed.Image, data json.RawMessage) error {
+			if image == nil {
+				return emit(from, text, nil, data)
+			}
+			return emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, data)
+		}, io.Log)
+	}
+	return out, nil
+}
+
+func feedRevision(spec feed.Spec) (string, error) {
+	data, err := json.Marshal(spec)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
+func (r *Runtime) feedReloader(wiring feedWiring) func(string, map[string]string) (poo.FeedSpec, string, error) {
+	sources := *r.feedReloadSources
+	startup := make(map[string]feed.Spec, r.Feeds.Len())
+	for _, spec := range r.Feeds.Specs() {
+		startup[spec.Name] = spec
+	}
+	reserved := r.sessionFeeds()
+	return func(name string, revisions map[string]string) (poo.FeedSpec, string, error) {
+		set, _, err := sources.load()
+		if err != nil {
+			return poo.FeedSpec{}, "", err
+		}
+		var found poo.FeedSpec
+		var revision string
+		for _, spec := range set.Specs() {
+			current, err := feedRevision(spec)
+			if err != nil {
+				return poo.FeedSpec{}, "", err
+			}
+			if previous, ok := startup[spec.Name]; ok {
+				if reflect.DeepEqual(previous, spec) {
+					continue
+				}
+				return poo.FeedSpec{}, "", fmt.Errorf("feed %q collides with a loaded feed", spec.Name)
+			}
+			if previous, ok := revisions[spec.Name]; ok {
+				if previous == current {
+					continue
+				}
+				return poo.FeedSpec{}, "", fmt.Errorf("feed %q collides with a loaded feed", spec.Name)
+			}
+			if _, ok := reserved[spec.Name]; ok {
+				return poo.FeedSpec{}, "", fmt.Errorf("feed %q collides with a loaded feed", spec.Name)
+			}
+			if spec.Name == name && spec.TargetsModel() {
+				found, err = wiring.modelSpec(spec)
+				if err != nil {
+					return poo.FeedSpec{}, "", err
+				}
+				revision = current
+			}
+		}
+		return found, revision, nil
+	}
 }
 
 // ViewFeedsOption returns a session option that activates view-targeted feeds

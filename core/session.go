@@ -237,9 +237,11 @@ type Session struct {
 	// feeds holds the session's feed instances, by origin: the feeds it
 	// started itself, and the optional ones a subscription started.
 	feeds map[string]*feedState
-	// optionalFeeds are the feeds a subscription may start, by name. The
-	// map is written once, before the session takes runs, and read after.
+	// optionalFeeds and feedRevisions are guarded by feedReloadMu once the
+	// session starts taking tool calls.
 	optionalFeeds map[string]FeedSpec
+	feedReloadMu  sync.Mutex
+	feedRevisions map[string]string
 	// scripts holds this session's saved scripts, by name.
 	scripts map[string]*scriptDef
 	// scriptMu serializes script modifications with their record writes.
@@ -854,6 +856,10 @@ type Options struct {
 	// The session starts every feed when it is built, and a restored
 	// session starts them once the results it queued are on the queue.
 	Feeds []FeedSpec
+	// ReloadFeed resolves an unknown feed by name from the opening's manifest
+	// sources. It receives the revisions of already reloaded feeds and must
+	// not modify the map. A zero spec means the name was not found.
+	ReloadFeed func(name string, revisions map[string]string) (spec FeedSpec, revision string, err error)
 	// AdHoc configures agent-supplied feed commands. Disabled by default.
 	AdHoc AdHocFeedOptions
 	// continuation is the plan a durable session's restore carries out,
