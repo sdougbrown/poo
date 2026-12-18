@@ -300,8 +300,9 @@ type jobState struct {
 	// prepared is the validated call the job runs, so a completion the
 	// close owns can still name the call to its hooks.
 	prepared Prepared
-	// arguments are the call's raw arguments, so the completion hook
-	// sees the call the admission hooks saw.
+	// arguments are the call's raw arguments, kept as a fallback when
+	// stripped is empty so the completion hook still sees the call's
+	// inputs.
 	arguments json.RawMessage
 	// stripped holds the normalized, background-stripped arguments so
 	// after-tool hooks see the same canonical arguments as admission.
