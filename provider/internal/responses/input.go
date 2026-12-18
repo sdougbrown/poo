@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -66,6 +67,45 @@ type functionCall struct {
 	CallID    string `json:"call_id"`
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`
+}
+
+// maxFunctionCallArgsBytes is the Responses API's limit on a function call's
+// arguments string. A longer string makes the endpoint refuse every later
+// request that replays the call.
+const maxFunctionCallArgsBytes = 1 << 20
+
+// omittedCallArguments is the placeholder a call's arguments become when they
+// cannot fit the wire limit even after compaction.
+type omittedCallArguments struct {
+	Omitted       bool   `json:"_omitted"`
+	Reason        string `json:"reason"`
+	OriginalBytes int    `json:"original_bytes"`
+}
+
+// wireCallArguments returns the arguments string to send for a tool call.
+//
+// A call within the endpoint's limit is sent as it stands, so a session's
+// history replays byte-identically. A longer one is compacted when it is
+// valid JSON bloated by whitespace, and the compacted form is sent if it fits.
+// Anything that still does not fit is replaced by a placeholder that keeps the
+// call replayable on the wire; the stored history is untouched.
+func wireCallArguments(arguments string) (string, error) {
+	if len(arguments) <= maxFunctionCallArgsBytes {
+		return arguments, nil
+	}
+	var compacted bytes.Buffer
+	if err := json.Compact(&compacted, []byte(arguments)); err == nil && compacted.Len() <= maxFunctionCallArgsBytes {
+		return compacted.String(), nil
+	}
+	placeholder, err := json.Marshal(omittedCallArguments{
+		Omitted:       true,
+		Reason:        "arguments exceeded Responses wire limit",
+		OriginalBytes: len(arguments),
+	})
+	if err != nil {
+		return "", encodeError("a tool call")
+	}
+	return string(placeholder), nil
 }
 
 // functionCallOutput is one tool result item.
@@ -281,6 +321,10 @@ func assistantItems(m core.Message, next *int) ([]json.RawMessage, error) {
 			arguments := strings.TrimSpace(string(c.Arguments))
 			if arguments == "" {
 				arguments = "{}"
+			}
+			arguments, err := wireCallArguments(arguments)
+			if err != nil {
+				return nil, err
 			}
 			raw, err := json.Marshal(functionCall{
 				Type:      "function_call",
