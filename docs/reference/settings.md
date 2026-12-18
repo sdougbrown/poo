@@ -426,8 +426,9 @@ Each rule must specify **either** `tool` **or** `class` (never both). `command_p
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `tool` | `string` | Empty | Tool name to match (must be linked into the binary). |
-| `class` | `string` | Empty | Tool class to match: `read_only` or `side_effecting`. |
+| `tool` | `string` | Empty | Name of a tool linked into the binary. Matches all its actions unless you specify `tool_action`. |
+| `tool_action` | `string` | Empty | Exact action the prepared call reports. Requires `tool` and excludes `class`. See [rule ordering](/operations/permissions-and-safety#permission-rules). |
+| `class` | `string` | Empty | Effective class of the call: `read_only` or `side_effecting`. |
 | `command_prefix` | `string` | Empty | Prefix matched against the tool's primary argument (e.g., bash command or fetch URL). A schemeless URL prefix matches both `http` and `https`. |
 | `command_contains` | `string[]` | Empty | Non-empty substrings matched anywhere in the tool's primary argument (any single match triggers). |
 | `action` | `string` | Required | Action on match: `allow`, `ask`, or `deny`. |

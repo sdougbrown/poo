@@ -4407,7 +4407,20 @@ The policy evaluates each tool call in a fixed order:
 
 ## Permission Rules
 
-Rules live under `permission.rules` and are evaluated top to bottom. Each rule must specify `action` (`allow`, `ask`, or `deny`) and match either a `tool` name or a `class` (`read_only` or `side_effecting`), never both.
+The first matching rule in `permission.rules` wins. Each rule sets `action` to `allow`, `ask`, or `deny`. Match either a `tool` name or a call's `class`, never both.
+
+If a tool names its actions, use `tool_action` to match one of them. For example, a custom `cache` tool might support `list` and `clear`. To ask before clearing the cache, put the specific rule first:
+
+```yaml
+permission:
+  rules:
+    - {tool: cache, tool_action: clear, action: ask}
+    - {tool: cache, action: allow}
+```
+
+The second rule allows every other `cache` action. Putting it first would allow `clear` too. A call that names no action cannot match a `tool_action` rule.
+
+For tools that match commands or URLs, you can also narrow the rule by argument:
 
 ```yaml
 permission:
@@ -4435,7 +4448,8 @@ permission:
 | Field | Applies to | Description |
 |---|---|---|
 | `tool` | Exact tool name | Matches a single tool (e.g., `bash`, `edit`, `fetch`). Mutually exclusive with `class`. |
-| `class` | Tool class | Matches `read_only` or `side_effecting` tools. Mutually exclusive with `tool`. |
+| `tool_action` | Named `tool` only | Matches the exact action the tool reports after validating the call. Cannot accompany `class`. |
+| `class` | Call class | Matches `read_only` or `side_effecting`. The call can override the tool's default class. |
 | `command_prefix` | Named `tool` only | Matches the prefix of the tool's primary argument (`command` for `bash`, `url` for `fetch`). Mutually exclusive with `command_contains`. |
 | `command_contains` | Named `tool` only | List of non-empty substrings; matches if any substring appears anywhere in the tool's primary argument. Mutually exclusive with `command_prefix`. |
 | `action` | Required | `allow`, `ask`, or `deny`. |
@@ -7214,8 +7228,9 @@ Each rule must specify **either** `tool` **or** `class` (never both). `command_p
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `tool` | `string` | Empty | Tool name to match (must be linked into the binary). |
-| `class` | `string` | Empty | Tool class to match: `read_only` or `side_effecting`. |
+| `tool` | `string` | Empty | Name of a tool linked into the binary. Matches all its actions unless you specify `tool_action`. |
+| `tool_action` | `string` | Empty | Exact action the prepared call reports. Requires `tool` and excludes `class`. See [rule ordering](/operations/permissions-and-safety#permission-rules). |
+| `class` | `string` | Empty | Effective class of the call: `read_only` or `side_effecting`. |
 | `command_prefix` | `string` | Empty | Prefix matched against the tool's primary argument (e.g., bash command or fetch URL). A schemeless URL prefix matches both `http` and `https`. |
 | `command_contains` | `string[]` | Empty | Non-empty substrings matched anywhere in the tool's primary argument (any single match triggers). |
 | `action` | `string` | Required | Action on match: `allow`, `ask`, or `deny`. |
@@ -8091,7 +8106,7 @@ Each entry of `tools` holds:
 | `name` | string | The tool's identifier. |
 | `class` | string | The tool's side-effect class: `"read_only"` or `"side_effecting"`. |
 | `background` | string | The tool's background mode: `"allowed"` or `"always"`. Absent when the tool never runs in the background. |
-| `idempotent` | boolean | `true` for a `"side_effecting"` tool whose repeated execution is safe, so a durable session may replay an interrupted call. Absent when the tool does not declare it, and on a log written before the field existed. |
+| `idempotent` | boolean | `true` when the tool declares that it can run twice safely. Recovery uses this flag for calls without a recorded `class`. Absent when the tool makes no declaration. |
 
 `build` holds:
 
@@ -8215,6 +8230,7 @@ a log shows what the model asked for even when the tool never finished.
 | `turn` | integer | The turn the call belongs to. |
 | `handle` | string | The call's handle within the turn, e.g. `"r1"`. |
 | `tool` | string | The tool the model called. |
+| `class` | string | Optional. The call's effective class: `"read_only"` or `"side_effecting"`. Recovery uses the tool's class from the session header if absent. |
 | `summary` | string | The call's human-facing summary, as the `tool.call` event shows it. A bash call shows the model's `description`, or the command when it supplied none. **Absent** when the tool has no summary, and on a log written before the field existed. |
 | `arguments` | object or string | The full arguments, in the same shape as a `tool_call` content block. The reserved `background` argument is kept here, even though the core removes it before the tool sees it. |
 | `mode` | string | How the call ran: `"sync"` in the turn, `"job"` in the background, or `"nested"` from inside another call. Absent when the log was written before the field existed. |
@@ -8255,6 +8271,7 @@ The outcome of a tool call.
 | `turn` | integer | The turn the result belongs to. |
 | `handle` | string | The call's handle within the turn. |
 | `tool` | string | The tool that ran. |
+| `class` | string | Optional. The call's effective class: `"read_only"` or `"side_effecting"`. Stores sync side-effecting results and use the header's class if absent. |
 | `outcome` | string | `"ok"`, `"error"`, `"denied"`, `"skipped"`, `"cancelled"`, `"interrupted"` or `"started"`. |
 | `text` | string | The model-facing text of the result. A nested call's text is held to the session's observation cap. |
 | `elided_chars` | integer | The characters a nested call's `text` left out. Absent when the text is whole. |
@@ -8457,9 +8474,9 @@ report is delivered joins it, and the report counts it.
 
 ## `tool.started`
 
-A side-effecting tool call started. The record is written before the
-tool runs, so a durable session sees the effect a crash cut short and may
-replay it. A read-only call writes none: it changes nothing to replay.
+The core writes `tool.started` before a side-effecting call can change anything. A read-only call writes none.
+
+Recovery can replay a call marked `side_effecting` only if the log has no start record for it. Older calls without `class` use the session header's class and idempotence flag.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -8723,7 +8740,7 @@ waiting, before any asker has answered.
 | `ask_id` | string | The ask's logical identifier within the session, not the wire request's ID. |
 | `tool` | string | The name of the tool the model called. |
 | `summary` | string | What the call does, as the permission ask shows it. A bash call shows the command, never the model's `description`. **Absent** when the tool has no summary. |
-| `class` | string | The tool's class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
+| `class` | string | The call's effective class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
 | `reason` | string | Why the call is being asked about: `"policy"` or `"doom_loop"`. **Absent** when there is none. |
 | `repeat_count` | object | The doom loop's counts, for a doom-loop ask: `exact` and `near`. **Absent** for a policy ask. |
 | `script` | object | The saved script definition the call resolved, when the call used one: `name`, `engine`, `revision` and `sha256`. |

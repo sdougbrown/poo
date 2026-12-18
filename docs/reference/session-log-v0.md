@@ -181,7 +181,7 @@ Each entry of `tools` holds:
 | `name` | string | The tool's identifier. |
 | `class` | string | The tool's side-effect class: `"read_only"` or `"side_effecting"`. |
 | `background` | string | The tool's background mode: `"allowed"` or `"always"`. Absent when the tool never runs in the background. |
-| `idempotent` | boolean | `true` for a `"side_effecting"` tool whose repeated execution is safe, so a durable session may replay an interrupted call. Absent when the tool does not declare it, and on a log written before the field existed. |
+| `idempotent` | boolean | `true` when the tool declares that it can run twice safely. Recovery uses this flag for calls without a recorded `class`. Absent when the tool makes no declaration. |
 
 `build` holds:
 
@@ -305,6 +305,7 @@ a log shows what the model asked for even when the tool never finished.
 | `turn` | integer | The turn the call belongs to. |
 | `handle` | string | The call's handle within the turn, e.g. `"r1"`. |
 | `tool` | string | The tool the model called. |
+| `class` | string | Optional. The call's effective class: `"read_only"` or `"side_effecting"`. Recovery uses the tool's class from the session header if absent. |
 | `summary` | string | The call's human-facing summary, as the `tool.call` event shows it. A bash call shows the model's `description`, or the command when it supplied none. **Absent** when the tool has no summary, and on a log written before the field existed. |
 | `arguments` | object or string | The full arguments, in the same shape as a `tool_call` content block. The reserved `background` argument is kept here, even though the core removes it before the tool sees it. |
 | `mode` | string | How the call ran: `"sync"` in the turn, `"job"` in the background, or `"nested"` from inside another call. Absent when the log was written before the field existed. |
@@ -345,6 +346,7 @@ The outcome of a tool call.
 | `turn` | integer | The turn the result belongs to. |
 | `handle` | string | The call's handle within the turn. |
 | `tool` | string | The tool that ran. |
+| `class` | string | Optional. The call's effective class: `"read_only"` or `"side_effecting"`. Stores sync side-effecting results and use the header's class if absent. |
 | `outcome` | string | `"ok"`, `"error"`, `"denied"`, `"skipped"`, `"cancelled"`, `"interrupted"` or `"started"`. |
 | `text` | string | The model-facing text of the result. A nested call's text is held to the session's observation cap. |
 | `elided_chars` | integer | The characters a nested call's `text` left out. Absent when the text is whole. |
@@ -547,9 +549,9 @@ report is delivered joins it, and the report counts it.
 
 ## `tool.started`
 
-A side-effecting tool call started. The record is written before the
-tool runs, so a durable session sees the effect a crash cut short and may
-replay it. A read-only call writes none: it changes nothing to replay.
+The core writes `tool.started` before a side-effecting call can change anything. A read-only call writes none.
+
+Recovery can replay a call marked `side_effecting` only if the log has no start record for it. Older calls without `class` use the session header's class and idempotence flag.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -813,7 +815,7 @@ waiting, before any asker has answered.
 | `ask_id` | string | The ask's logical identifier within the session, not the wire request's ID. |
 | `tool` | string | The name of the tool the model called. |
 | `summary` | string | What the call does, as the permission ask shows it. A bash call shows the command, never the model's `description`. **Absent** when the tool has no summary. |
-| `class` | string | The tool's class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
+| `class` | string | The call's effective class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
 | `reason` | string | Why the call is being asked about: `"policy"` or `"doom_loop"`. **Absent** when there is none. |
 | `repeat_count` | object | The doom loop's counts, for a doom-loop ask: `exact` and `near`. **Absent** for a policy ask. |
 | `script` | object | The saved script definition the call resolved, when the call used one: `name`, `engine`, `revision` and `sha256`. |
