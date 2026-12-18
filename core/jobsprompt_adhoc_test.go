@@ -26,16 +26,16 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 			adHoc: false,
 			want:  "To wait, end your turn",
 			notWant: []string{
-				`"once": false`,
 				"ad-hoc feed",
 				"For a one-shot condition",
+				"`subscribe_feed` with `command`",
 			},
 		},
 		{
 			name:    "runner without Bash",
 			adHoc:   true,
 			noBash:  true,
-			notWant: []string{"For a one-shot condition", `"once": false`},
+			notWant: []string{"For a one-shot condition", "ad-hoc feed"},
 		},
 		{
 			name:  "with ad-hoc feeds",
@@ -69,13 +69,18 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 			}
 			if tc.adHoc && !tc.noBash {
 				for _, want := range []string{
-					`"once": false`,
-					"stops after the first record",
-					"Ad-hoc feeds run for at most 30 minutes",
+					`"once": true`,
+					"stops it after the first record",
+					"runs until cancelled or the session closes",
 					"`subscribe_feed` with `command`",
 				} {
 					if !strings.Contains(prompt, want) {
 						t.Errorf("the ad-hoc Waiting guidance does not say %q:\n%s", want, prompt)
+					}
+				}
+				for _, gone := range []string{`"once": false`, "at most 30 minutes"} {
+					if strings.Contains(prompt, gone) {
+						t.Errorf("the ad-hoc guidance still says the removed default %q:\n%s", gone, prompt)
 					}
 				}
 			}

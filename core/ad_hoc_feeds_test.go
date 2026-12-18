@@ -240,7 +240,57 @@ func TestAdHocFeedWakeBudgetStopsAndNoticeIsDelivered(t *testing.T) {
 	})
 }
 
-func TestAdHocFeedLifetimeCeilingStops(t *testing.T) {
+func TestAdHocFeedDefaultsRecurringSessionLivedAndUnlimitedWakes(t *testing.T) {
+	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 16)}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"watch"}`)}}},
+		{text: "subscribed"},
+		{text: "handled"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools["bash"] = &bash.Tool{}
+	opts.ToolOrder = append(opts.ToolOrder, "bash")
+	opts.Jobs = core.JobOptions{OnIdle: core.OnIdleWake}
+	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: runner.runner}
+	s := newTestSession(t, opts)
+
+	runSession(t, s, "watch")
+	waitFor(t, "the ad-hoc feed to start", func() bool {
+		return sink.count("feed.started") >= 1
+	})
+	results := toolResults(sink, core.SubscribeFeedToolName)
+	if len(results) != 1 || !strings.Contains(results[0].Text, "runs until cancelled or the session closes") {
+		t.Errorf("subscribe result = %+v, want the session-lived lifetime text", results)
+	}
+	const events = 10
+	for i := 0; i < events; i++ {
+		runner.lines <- fmt.Sprintf(`{"text":"line %d"}`, i)
+		wantRuns := 2 + i
+		waitForSink(t, sink, fmt.Sprintf("event %d to wake a run", i), func() bool {
+			return sink.count("run.settled") >= wantRuns
+		})
+	}
+	if ends := feedEnds(sink); len(ends) != 0 {
+		t.Errorf("the default ad-hoc feed ended at %+v, want it running", ends)
+	}
+	var delivered int
+	for _, rec := range sink.allRecords() {
+		if r, ok := rec.(*core.MessageRecord); ok && r.Origin != core.OriginModel && strings.Contains(r.Content[0].Text, "line ") {
+			delivered++
+		}
+	}
+	if delivered != events {
+		t.Errorf("the ad-hoc inputs reached the model %d times, want %d", delivered, events)
+	}
+	for _, rec := range sink.allRecords() {
+		if q, ok := rec.(*core.InputQueuedRecord); ok && strings.Contains(q.Text, "wake budget") {
+			t.Errorf("a default ad-hoc feed queued a wake-limit notice: %q", q.Text)
+		}
+	}
+}
+
+func TestAdHocFeedExplicitLifetimeCapStops(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 1)}
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"wait","once":false}`)}}},
@@ -254,13 +304,17 @@ func TestAdHocFeedLifetimeCeilingStops(t *testing.T) {
 	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Lifetime: 50 * time.Millisecond, Runner: runner.runner}
 	s := newTestSession(t, opts)
 	runSession(t, s, "wait forever")
+	results := toolResults(sink, core.SubscribeFeedToolName)
+	if len(results) != 1 || !strings.Contains(results[0].Text, "stops after 50ms at most") {
+		t.Errorf("subscribe result = %+v, want the explicit lifetime cap text", results)
+	}
 	waitFor(t, "the ad-hoc feed to expire", func() bool {
 		ends := feedEnds(sink)
 		return len(ends) > 0 && ends[0].Reason == core.AdHocReasonExpired
 	})
 	waitFor(t, "the lifetime notice to be queued", func() bool {
 		for _, rec := range sink.allRecords() {
-			if q, ok := rec.(*core.InputQueuedRecord); ok && strings.Contains(q.Text, "lifetime ceiling") {
+			if q, ok := rec.(*core.InputQueuedRecord); ok && strings.Contains(q.Text, "lifetime cap") {
 				return true
 			}
 		}
@@ -457,5 +511,8 @@ func TestThePromptNamesAdHocFeedsOnlyWhenEnabled(t *testing.T) {
 	}
 	if got := build(true); !strings.Contains(got, phrase) {
 		t.Errorf("the prompt omits ad-hoc sources with ad-hoc feeds enabled:\n%s", got)
+	}
+	if got := build(true); strings.Contains(got, "default to `once: true`") || strings.Contains(got, "at most 30 minutes") {
+		t.Errorf("the prompt still states the removed ad-hoc defaults:\n%s", got)
 	}
 }

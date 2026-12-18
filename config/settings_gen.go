@@ -1163,11 +1163,11 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  FeedsAdHocLifetimeSEnabled && false,
 			Enabled:   FeedsAdHocLifetimeSEnabled,
 			Satisfied: FeedsAdHocLifetimeSSatisfied,
-			Fair:      f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 1,
+			Fair:      f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 0,
 			Reason: func() *string {
 				var reasons []string
-				if !(f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 1) && "feeds.ad_hoc.lifetime_s must be at least 1 second" != "" {
-					reasons = append(reasons, "feeds.ad_hoc.lifetime_s must be at least 1 second")
+				if !(f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 0) && "feeds.ad_hoc.lifetime_s must not be negative" != "" {
+					reasons = append(reasons, "feeds.ad_hoc.lifetime_s must not be negative")
 				}
 				if len(reasons) == 0 {
 					return nil
@@ -1176,8 +1176,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			}(),
 			Reasons: func() []string {
 				var reasons []string
-				if !(f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 1) && "feeds.ad_hoc.lifetime_s must be at least 1 second" != "" {
-					reasons = append(reasons, "feeds.ad_hoc.lifetime_s must be at least 1 second")
+				if !(f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 0) && "feeds.ad_hoc.lifetime_s must not be negative" != "" {
+					reasons = append(reasons, "feeds.ad_hoc.lifetime_s must not be negative")
 				}
 				if reasons == nil {
 					reasons = []string{}
@@ -1219,11 +1219,11 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  FeedsAdHocMaxWakesEnabled && false,
 			Enabled:   FeedsAdHocMaxWakesEnabled,
 			Satisfied: FeedsAdHocMaxWakesSatisfied,
-			Fair:      f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 1,
+			Fair:      f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 0,
 			Reason: func() *string {
 				var reasons []string
-				if !(f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 1) && "feeds.ad_hoc.max_wakes must be at least 1" != "" {
-					reasons = append(reasons, "feeds.ad_hoc.max_wakes must be at least 1")
+				if !(f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 0) && "feeds.ad_hoc.max_wakes must not be negative" != "" {
+					reasons = append(reasons, "feeds.ad_hoc.max_wakes must not be negative")
 				}
 				if len(reasons) == 0 {
 					return nil
@@ -1232,8 +1232,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			}(),
 			Reasons: func() []string {
 				var reasons []string
-				if !(f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 1) && "feeds.ad_hoc.max_wakes must be at least 1" != "" {
-					reasons = append(reasons, "feeds.ad_hoc.max_wakes must be at least 1")
+				if !(f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 0) && "feeds.ad_hoc.max_wakes must not be negative" != "" {
+					reasons = append(reasons, "feeds.ad_hoc.max_wakes must not be negative")
 				}
 				if reasons == nil {
 					reasons = []string{}
@@ -3977,9 +3977,9 @@ var ruleMeta = []RuleMetaEntry{
 	{Field: "ContextSummaryMaxTokens", RuleType: "check", Expr: "f.ContextSummaryMaxTokens != nil && *f.ContextSummaryMaxTokens >= 0", Reason: "context.summary.max_tokens must not be negative"},
 	{Field: "ContextSummaryRatio", RuleType: "check", Expr: "f.ContextSummaryRatio != nil && *f.ContextSummaryRatio >= 0 && *f.ContextSummaryRatio <= 1", Reason: "context.summary.ratio must be between 0 and 1"},
 	{Field: "DeciderTimeoutMs", RuleType: "check", Expr: "f.DeciderTimeoutMs != nil && *f.DeciderTimeoutMs >= 1", Reason: "decider.timeout_ms must be at least a millisecond"},
-	{Field: "FeedsAdHocLifetimeS", RuleType: "check", Expr: "f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 1", Reason: "feeds.ad_hoc.lifetime_s must be at least 1 second"},
+	{Field: "FeedsAdHocLifetimeS", RuleType: "check", Expr: "f.FeedsAdHocLifetimeS != nil && *f.FeedsAdHocLifetimeS >= 0", Reason: "feeds.ad_hoc.lifetime_s must not be negative"},
 	{Field: "FeedsAdHocMaxDeliveries", RuleType: "check", Expr: "f.FeedsAdHocMaxDeliveries != nil && *f.FeedsAdHocMaxDeliveries >= 1", Reason: "feeds.ad_hoc.max_deliveries must be at least 1"},
-	{Field: "FeedsAdHocMaxWakes", RuleType: "check", Expr: "f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 1", Reason: "feeds.ad_hoc.max_wakes must be at least 1"},
+	{Field: "FeedsAdHocMaxWakes", RuleType: "check", Expr: "f.FeedsAdHocMaxWakes != nil && *f.FeedsAdHocMaxWakes >= 0", Reason: "feeds.ad_hoc.max_wakes must not be negative"},
 	{Field: "JobsAutoBackgroundS", RuleType: "check", Expr: "f.JobsAutoBackgroundS != nil && *f.JobsAutoBackgroundS >= 0", Reason: "jobs.auto_background_s must not be negative"},
 	{Field: "JobsMaxRunning", RuleType: "check", Expr: "f.JobsMaxRunning != nil && *f.JobsMaxRunning >= 0", Reason: "jobs.max_running must not be negative"},
 	{Field: "JobsMaxUnattendedWakes", RuleType: "check", Expr: "f.JobsMaxUnattendedWakes != nil && *f.JobsMaxUnattendedWakes >= 0", Reason: "jobs.max_unattended_wakes must not be negative"},
@@ -4195,7 +4195,7 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
-		explanations = append(explanations, "* check: feeds.ad_hoc.lifetime_s must be at least 1 second")
+		explanations = append(explanations, "* check: feeds.ad_hoc.lifetime_s must not be negative")
 	case "FeedsAdHocMaxDeliveries", "feeds.ad_hoc.max_deliveries":
 		found = true
 		status = avail.FeedsAdHocMaxDeliveries
@@ -4209,7 +4209,7 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
-		explanations = append(explanations, "* check: feeds.ad_hoc.max_wakes must be at least 1")
+		explanations = append(explanations, "* check: feeds.ad_hoc.max_wakes must not be negative")
 	case "FeedsCommands", "feeds.commands":
 		found = true
 		status = avail.FeedsCommands

@@ -17,7 +17,7 @@ Feeds you can start:
 - A prompt is the question the decision model is asked about each message, and it replaces the feed's own question while it is set. An empty prompt clears it.
 - With a nonempty prompt, list the top-level data keys the decision model needs. An omitted or empty list sends no data.
 - A feed whose manifest runs a filter command takes no prompt, and neither does a session with no decision model.
-{{if .AdHoc}}- subscribe_feed also takes a `command` or `saved` Bash source instead of `feed`, plus optional `args` and `input`. Ad-hoc sources write one JSON record per stdout line, default to `once: true`, run at most 30 minutes, and are never restored on resume. They require the bash tool, pass the same permission check as a Bash call, and share the session's delivery and unattended wake budgets. Use a background job instead when only the exit result matters.
+{{if .AdHoc}}- subscribe_feed also takes a `command` or `saved` Bash source instead of `feed`, plus optional `args` and `input`. Ad-hoc sources write one JSON record per stdout line, run for the session unless `"once": true` or `until_job` ends them, never restart, and are never restored on resume. They require the bash tool, pass the same permission check as a Bash call, and share the session's delivery and unattended wake budgets. Use a background job instead when only the exit result matters.
 {{end}}{{range .OptionalFeeds}}- {{.Name}}{{with .Description}}: {{.}}{{end}}
 {{with .Scope}}  The subscription supplies the scope field{{if gt (len .) 1}}s{{end}} {{range $i, $field := .}}{{if $i}}, {{end}}{{$field.Name}}{{with .Description}}: {{.}}{{end}}{{with .Pattern}} (must match {{.}}){{end}}{{end}}.
 {{end}}{{end}}

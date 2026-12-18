@@ -242,15 +242,15 @@ Stopping an instance this way is the cancel it would get from `cancel_job`: `fee
 When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accepts an agent-supplied Bash command or saved Bash script:
 
 ```json
-{"command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'", "once": true}
+{"command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'"}
 {"saved": "watch_build", "args": ["build.log"], "once": true}
 ```
 
 - **One source.** Supply exactly one of `feed`, `command` or `saved`. `saved` resolves a Bash definition saved with the `scripts` tool, with the same `args` and `input` as a Bash call. `codemode` is excluded.
 - **Protocol.** Each stdout line is one feed record, the same JSON object a command feed writes. Stderr is diagnostic and goes to the session log.
 - **Authority.** Ad-hoc sources are off by default. They require the `bash` tool and the same permission check, executor, sandbox and environment as a Bash call. A prompt is refused.
-- **Lifetime.** An ad-hoc instance runs at most 30 minutes, defaults to `once: true`, never restarts, and is never restored on resume.
-- **Budgets.** `feeds.ad_hoc.max_deliveries` and `feeds.ad_hoc.max_wakes` bound deliveries and idle wakes across all ad-hoc sources in a session. Reaching either stops the source and queues one notice. `feeds.ad_hoc.lifetime_s` may shorten the 30-minute ceiling.
+- **Lifetime.** An ad-hoc instance is session-lived by default: it runs until `cancel_job`, an end condition, or session close, never restarts, and is never restored on resume. `once` defaults to `false`. A positive `feeds.ad_hoc.lifetime_s` caps one instance's lifetime; there is no built-in ceiling.
+- **Budgets.** `feeds.ad_hoc.max_deliveries` (default `256`) and `feeds.ad_hoc.max_wakes` (default `0`, unlimited) bound deliveries and idle wakes across all ad-hoc sources in a session. When a configured budget is reached, the source stops and queues one notice. The session's `jobs.max_unattended_wakes` still bounds unattended wakes.
 - **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
 
 ### Timer feed (`timer`)

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/config/profile"
@@ -97,5 +98,69 @@ func TestAdHocFeedNameIsReserved(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "reserved") {
 		t.Errorf("the refusal is %v, want it to name the reserved name", err)
+	}
+}
+
+// TestAdHocFeedBudgetsAcceptZeroAndRefuseNegative covers the settings
+// rules: zero means session-lived lifetime and unlimited wakes, and a
+// negative value is refused with the field's own reason.
+func TestAdHocFeedBudgetsAcceptZeroAndRefuseNegative(t *testing.T) {
+	accepted := theModelSettings + "feeds:\n  ad_hoc:\n    enabled: true\n    lifetime_s: 0\n    max_wakes: 0\n"
+	if _, err := config.Parse([]byte(accepted), config.FormatYAML); err != nil {
+		t.Fatalf("the settings refused zero ad-hoc budgets: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		field  string
+		ad_hoc string
+	}{
+		{"max_wakes", "feeds.ad_hoc.max_wakes", "    max_wakes: -1\n"},
+		{"lifetime_s", "feeds.ad_hoc.lifetime_s", "    lifetime_s: -1\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document := theModelSettings + "feeds:\n  ad_hoc:\n" + tc.ad_hoc
+			_, err := config.Parse([]byte(document), config.FormatYAML)
+			if err == nil {
+				t.Fatal("the settings accepted a negative ad-hoc budget")
+			}
+			if !strings.Contains(err.Error(), tc.field+" must not be negative") {
+				t.Errorf("the settings refused it with %q, want the field's own reason", err)
+			}
+		})
+	}
+}
+
+// TestAdHocFeedSettingsMapToCoreOptions covers the mapping: zero reaches
+// the core as session-lived and unlimited, and a lifetime above 30
+// minutes is passed through without clamping.
+func TestAdHocFeedSettingsMapToCoreOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		settings     string
+		wantLifetime time.Duration
+		wantWakes    int
+	}{
+		{
+			name:         "zero is session-lived and unlimited",
+			settings:     "    lifetime_s: 0\n    max_wakes: 0\n",
+			wantLifetime: 0,
+			wantWakes:    0,
+		},
+		{
+			name:         "explicit values are honored",
+			settings:     "    lifetime_s: 7200\n    max_wakes: 9\n",
+			wantLifetime: 2 * time.Hour,
+			wantWakes:    9,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := buildAdHocProfile(t, code.Profile(), theModelSettings+"feeds:\n  ad_hoc:\n    enabled: true\n"+tc.settings)
+			if got := runtime.Options.AdHoc.Lifetime; got != tc.wantLifetime {
+				t.Errorf("AdHoc.Lifetime = %v, want %v", got, tc.wantLifetime)
+			}
+			if got := runtime.Options.AdHoc.MaxWakes; got != tc.wantWakes {
+				t.Errorf("AdHoc.MaxWakes = %d, want %d", got, tc.wantWakes)
+			}
+		})
 	}
 }

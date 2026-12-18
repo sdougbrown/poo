@@ -2171,15 +2171,15 @@ Stopping an instance this way is the cancel it would get from `cancel_job`: `fee
 When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accepts an agent-supplied Bash command or saved Bash script:
 
 ```json
-{"command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'", "once": true}
+{"command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'"}
 {"saved": "watch_build", "args": ["build.log"], "once": true}
 ```
 
 - **One source.** Supply exactly one of `feed`, `command` or `saved`. `saved` resolves a Bash definition saved with the `scripts` tool, with the same `args` and `input` as a Bash call. `codemode` is excluded.
 - **Protocol.** Each stdout line is one feed record, the same JSON object a command feed writes. Stderr is diagnostic and goes to the session log.
 - **Authority.** Ad-hoc sources are off by default. They require the `bash` tool and the same permission check, executor, sandbox and environment as a Bash call. A prompt is refused.
-- **Lifetime.** An ad-hoc instance runs at most 30 minutes, defaults to `once: true`, never restarts, and is never restored on resume.
-- **Budgets.** `feeds.ad_hoc.max_deliveries` and `feeds.ad_hoc.max_wakes` bound deliveries and idle wakes across all ad-hoc sources in a session. Reaching either stops the source and queues one notice. `feeds.ad_hoc.lifetime_s` may shorten the 30-minute ceiling.
+- **Lifetime.** An ad-hoc instance is session-lived by default: it runs until `cancel_job`, an end condition, or session close, never restarts, and is never restored on resume. `once` defaults to `false`. A positive `feeds.ad_hoc.lifetime_s` caps one instance's lifetime; there is no built-in ceiling.
+- **Budgets.** `feeds.ad_hoc.max_deliveries` (default `256`) and `feeds.ad_hoc.max_wakes` (default `0`, unlimited) bound deliveries and idle wakes across all ad-hoc sources in a session. When a configured budget is reached, the source stops and queues one notice. The session's `jobs.max_unattended_wakes` still bounds unattended wakes.
 - **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
 
 ### Timer feed (`timer`)
@@ -4298,7 +4298,7 @@ Automatically registered by the core whenever a session has backgroundable tools
 - `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
 - `subscribe_feed`: starts a configured optional feed, or an agent-supplied Bash `command`/`saved` source when the operator enables `feeds.ad_hoc.enabled`.
 
-The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds. `subscribe_feed` takes the optional `until_job` and `once` arguments that end the instance by itself.
+The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds. `subscribe_feed` takes the optional `until_job` and `once` arguments that end the instance by itself. Ad-hoc `command`/`saved` sources default to recurring, run until `cancel_job`, an end condition, or session close, and never restart.
 
 ---
 
@@ -7298,8 +7298,8 @@ cli_registry:
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
 | `feeds.ad_hoc.enabled` | `bool` | `false` | Allow the model to subscribe to an agent-supplied Bash command. |
 | `feeds.ad_hoc.max_deliveries` | `int` (`>= 1`) | `256` | Session-wide delivery budget across ad-hoc feed sources. |
-| `feeds.ad_hoc.max_wakes` | `int` (`>= 1`) | `8` | Session-wide unattended wake budget across ad-hoc feed sources. |
-| `feeds.ad_hoc.lifetime_s` | `int` (`>= 1`) | `1800` | Per-instance lifetime ceiling, clamped to 1800 seconds. |
+| `feeds.ad_hoc.max_wakes` | `int` (`>= 0`) | `0` | Session-wide unattended wake budget across ad-hoc feed sources (`0` = unlimited). |
+| `feeds.ad_hoc.lifetime_s` | `int` (`>= 0`) | `0` | Per-instance lifetime cap in seconds (`0` = session-lived; no built-in ceiling). |
 
 ### `mcp`
 
@@ -8424,7 +8424,7 @@ nonzero, or wrote something other than a record, so the attempt ended and
 the feed did not restart, whatever its restart policy says. The `error`
 names the fault.
 
-`expired` means an ad-hoc feed reached its lifetime ceiling or wake budget
+`expired` means an ad-hoc feed reached its lifetime cap or wake budget
 and was stopped, and `cutoff` means an ad-hoc feed reached the session's
 delivery budget and was stopped.
 
