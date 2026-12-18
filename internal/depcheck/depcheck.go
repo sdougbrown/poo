@@ -420,6 +420,7 @@ func (c Checker) rules() []rule {
 				m + "/internal/configdir",
 				m + "/internal/envelope",
 				m + "/internal/feedrecord",
+				m + "/internal/diff",
 				m + "/internal/fileio",
 				m + "/internal/jsonutil",
 				m + "/provider/anthropic",

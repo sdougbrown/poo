@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/internal/diff"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/safety/protect"
 	readtool "github.com/sdougbrown/poo/tool/read"
@@ -347,8 +348,9 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
+	expose := canExposeSource(env, p.path, p.abs)
 	if len(p.subs) > 1 {
-		return p.callBatch(ctx, content, mode, exists, canExposeSource(env, p.path, p.abs))
+		return p.callBatch(ctx, content, mode, exists, expose)
 	}
 
 	s := p.subs[0]
@@ -362,7 +364,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		if err := fileio.Write(p.abs, s.New); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 		}
-		return core.ToolResult{Text: fmt.Sprintf("created %s", p.path)}, nil
+		return core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(s.New))}, nil
 	}
 	if s.Old == "" {
 		return core.ToolResult{
@@ -371,7 +373,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		}, nil
 	}
 
-	replaced, count, refusal := applyMatch(p.path, content, s, canExposeSource(env, p.path, p.abs), "")
+	replaced, count, refusal := applyMatch(p.path, content, s, expose, "")
 	if refusal != "" {
 		return core.ToolResult{Text: refusal, IsError: true}, nil
 	}
@@ -386,10 +388,16 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if err := fileio.WriteAtomic(p.abs, replaced, mode); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
+	summary := fmt.Sprintf("edited %s: 1 replacement", p.path)
 	if s.ReplaceAll {
-		return core.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements", p.path, count)}, nil
+		summary = fmt.Sprintf("edited %s: %d replacements", p.path, count)
 	}
-	return core.ToolResult{Text: fmt.Sprintf("edited %s: 1 replacement", p.path)}, nil
+	if expose {
+		if d := diff.Unified(content, replaced, diff.DefaultMaxChars); d != "" {
+			summary += "\n" + d
+		}
+	}
+	return core.ToolResult{Text: summary}, nil
 }
 
 // callBatch applies a batch of replacements to one file.
@@ -408,6 +416,7 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 		}, nil
 	}
 	ceiling := len(content) * batchMaxGrowth
+	original := content
 	total := 0
 	for i, s := range p.subs {
 		if err := ctx.Err(); err != nil {
@@ -442,7 +451,13 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 	if err := fileio.WriteAtomic(p.abs, content, mode); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
-	return core.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))}, nil
+	summary := fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))
+	if expose {
+		if d := diff.Unified(original, content, diff.DefaultMaxChars); d != "" {
+			summary += "\n" + d
+		}
+	}
+	return core.ToolResult{Text: summary}, nil
 }
 
 // read reads a file and reports whether it is there.
@@ -635,24 +650,9 @@ func lineRange(start, end int) string {
 	return fmt.Sprintf("lines %d–%d", start, end)
 }
 
-// canExposeSource reports whether the edit call may include a source
-// excerpt in a failure. Protected paths are refused in Prepare, so the
-// remaining gates mirror read's reachability (RestrictRead) and the
-// policy's read decision. It does not mirror read's binary-file refusal,
-// so a candidate may quote raw bytes from a binary file read would
-// refuse to open.
-type readPolicy interface {
-	ReadAllowed(path, workingDir string) bool
-}
-
+// canExposeSource reports whether the edit call may include source text
+// in its result or a failure. It shares the file tools' read-exposure
+// gate.
 func canExposeSource(env core.ToolEnv, path, abs string) bool {
-	if env.RestrictRead && !fileio.Reachable(env.PrepareEnv, abs) {
-		return false
-	}
-	if policy, ok := env.Policy.(readPolicy); ok {
-		if !policy.ReadAllowed(path, env.WorkingDir) {
-			return false
-		}
-	}
-	return true
+	return fileio.ExposeSource(env, path, abs)
 }
