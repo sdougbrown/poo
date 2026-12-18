@@ -136,6 +136,9 @@ type PermissionRequests interface {
 	BeginPermission(PermissionAsk, PermissionRequestOptions) *PermissionRequest
 }
 
+// AskID is the public id assigned by the session, including on resumption.
+func (p *PermissionRequest) AskID() string { return p.ask.AskID }
+
 // Done closes at the request's only terminal transition.
 func (p *PermissionRequest) Done() <-chan struct{} { return p.done }
 

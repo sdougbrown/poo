@@ -379,7 +379,7 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	}
 	// The check needs the session's own tools: the core registers its
 	// job tools when the session is built.
-	warnings, err := checkCompatibility(s.opts, restored.Metadata)
+	warnings, err := s.checkCompatibility(restored.Metadata)
 	if err != nil {
 		s.rollbackConstruction()
 		return nil, Restored{}, err
@@ -497,11 +497,11 @@ func learnedOutputLimit(records []Record, modelID string) int {
 // and the current settings.
 //
 // The profile must exist, every role must name a model the settings
-// offer, and every recorded tool must still be linked with the same
-// class and background mode. A different settings hash or build is
-// allowed, and reported as a warning. A feed the profile declares,
-// that this build's feeds do not run, is a warning too.
-func checkCompatibility(opts Options, meta SessionMetadata) ([]string, error) {
+// offer, and every recorded tool must still be compatible, either
+// directly or through an explicit migration. A different settings hash
+// or build, or a missing feed declared by the profile, is a warning.
+func (s *Session) checkCompatibility(meta SessionMetadata) ([]string, error) {
+	opts := s.opts
 	if meta.Profile != "" && !hasProfile(opts.Profiles, meta.Profile) {
 		return nil, &IncompatibleError{
 			Code: CodeUnknownProfile,
@@ -517,7 +517,7 @@ func checkCompatibility(opts Options, meta SessionMetadata) ([]string, error) {
 			}
 		}
 	}
-	if diffs := toolDifferences(meta.Tools, opts.Tools); len(diffs) > 0 {
+	if diffs := toolDifferences(meta.Tools, opts.Tools, s.toolMigrations); len(diffs) > 0 {
 		return nil, &IncompatibleError{
 			Code:        CodeSessionIncompatible,
 			Message:     "poo: the session does not fit this build",
@@ -597,19 +597,23 @@ func hasProfile(profiles []Profile, name string) bool {
 // The core's subscribe_feed is not: it exists to serve optional feeds, so
 // its absence means the feed set changed, which missingFeedWarnings
 // reports. Failing the restore here would make that warning unreachable.
-func toolDifferences(recorded []ToolInfo, current map[string]Tool) []string {
+func toolDifferences(recorded []ToolInfo, current map[string]Tool, migrations map[string]ToolMigration) []string {
 	var diffs []string
 	for _, info := range recorded {
-		if info.Name == SubscribeFeedToolName || info.Name == ScriptsToolName {
+		name := info.Name
+		m, migrate := migrations[name]
+		if migrate {
+			name = m.To
+		} else if name == SubscribeFeedToolName || name == ScriptsToolName {
 			continue
 		}
-		tool, ok := current[info.Name]
+		tool, ok := current[name]
 		if !ok || tool == nil {
-			diffs = append(diffs, fmt.Sprintf("the tool %q is no longer linked", info.Name))
+			diffs = append(diffs, fmt.Sprintf("the tool %q is no longer linked", name))
 			continue
 		}
 		spec := tool.Spec()
-		if spec.Class != info.Class {
+		if spec.Class != info.Class && !(migrate && m.FromClass == info.Class && m.ToClass == spec.Class) {
 			diffs = append(diffs, fmt.Sprintf("the tool %q changed from %q to %q", info.Name, info.Class, spec.Class))
 		}
 		// A record written before the header carried a background mode
@@ -791,6 +795,10 @@ func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, e
 				placed = s.placeTurn(placed, sessionTurn, r.RunID, r.Turn)
 			}
 			s.rememberMessageResult(r)
+		case *PermissionAskedRecord:
+			if plan := s.opts.continuation; plan != nil && r.RunID == plan.RunID {
+				s.reserveAskID(r.AskID)
+			}
 		case *ToolCallRecord:
 			if s.rememberCall(r, sessionTurn) {
 				nestedCalls[r.Handle] = true

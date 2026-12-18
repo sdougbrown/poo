@@ -87,6 +87,32 @@ func (s *classSink) Append(_ context.Context, rec Record) error {
 }
 func (*classSink) Flush(context.Context) error { return nil }
 
+func TestSyntheticReplayDoesNotReplaceOriginalCall(t *testing.T) {
+	for _, path := range []string{"interrupt", "finalize"} {
+		t.Run(path, func(t *testing.T) {
+			sink := &classSink{}
+			s, run := askTestSession(sink)
+			s.results = map[string]ToolResult{}
+			t.Cleanup(s.events.stop)
+			s.opts.Tools = map[string]Tool{"read": &actionTool{class: ClassSideEffecting}}
+			s.opts.ToolMigrations = []ToolMigration{{From: "old", To: "read"}}
+			if err := s.indexToolMigrations(); err != nil {
+				t.Fatal(err)
+			}
+			plans := s.replayPlans("run", []PlannedCall{{Handle: "r1", CallID: "c1", Tool: "old", Arguments: json.RawMessage(`{"action":"list"}`)}}, nil)
+			s.claimBatch(&run.callOwner, 1, plans)
+			if path == "interrupt" {
+				s.skipPlans(&run.callOwner, 1, plans, "skipped")
+			} else {
+				s.settleIssuedCalls(run, []*issuedCall{run.pendingCalls["r1"]})
+			}
+			if len(sink.calls) != 0 || len(sink.results) != 1 || sink.results[0].Class != ClassReadOnly {
+				t.Fatal("replay must append only the migrated result")
+			}
+		})
+	}
+}
+
 func TestSyntheticRecordsKeepPreparedClass(t *testing.T) {
 	for _, path := range []string{"interrupt", "finalize", "unprepared"} {
 		t.Run(path, func(t *testing.T) {

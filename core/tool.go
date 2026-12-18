@@ -274,19 +274,19 @@ type CallActioner interface {
 }
 
 func callClass(tool Tool, prepared Prepared) ToolKind {
+	var class ToolKind
 	if c, ok := prepared.(CallClassifier); ok {
-		switch class := c.CallClass(); class {
-		case ClassReadOnly, ClassSideEffecting:
-			return class
-		case "":
-		default:
-			return ClassSideEffecting
-		}
+		class = c.CallClass()
 	}
-	if tool == nil {
-		return ""
+	if class == "" && tool != nil {
+		class = tool.Spec().Class
 	}
-	return tool.Spec().Class
+	switch class {
+	case "", ClassReadOnly, ClassSideEffecting:
+		return class
+	default:
+		return ClassSideEffecting
+	}
 }
 
 func callAction(prepared Prepared) string {

@@ -202,6 +202,22 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 	for _, ask := range run.Asks {
 		if live(now, ask) {
 			call, found := claimCall(run, ask, claimed)
+			if found && call.Started && (ask.recordedHandle != "" || call.Class != "") {
+				// A stale question cannot override a durable start.
+				info, _ := opts.lookup(call.Tool)
+				if _, replay := replayReason(info, call); !replay {
+					delete(claimed, callIdentity(call.CallID, call.RunID, call.Handle))
+					ask.Fallback = decisionDeny
+					expired = append(expired, expiredAsk{ask: ask})
+					continue
+				}
+			}
+			if found && ask.recordedHandle == "" && !call.Started {
+				// A positional match cannot authorize a replay. The call
+				// still needs its own admission and a result.
+				delete(claimed, callIdentity(call.CallID, call.RunID, call.Handle))
+				found = false
+			}
 			if !found && ask.recordedHandle != "" {
 				// The ask's own record names a call the scan cannot
 				// find. A new log's ask names the call it is about, so
@@ -230,6 +246,14 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				Script:   ask.Script,
 			}
 			if found {
+				// A re-ask can already name the migrated tool. Its arguments
+				// and replay authority still belong to the original call.
+				planned.Tool = call.Tool
+				if call.Class != "" {
+					planned.Class = call.Class
+				} else if info, ok := opts.lookup(call.Tool); ok && (planned.Class == "" || info.Class == core.ClassReadOnly) {
+					planned.Class = info.Class
+				}
 				planned.Arguments = call.Arguments
 				if planned.CallID == "" {
 					planned.CallID = call.CallID
@@ -269,11 +293,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 			continue
 		}
 		info, _ := opts.lookup(call.Tool)
-		class := call.Class
-		if class == "" {
-			class = info.Class
-		}
-		if reason, replay := replayReason(class, info.Idempotent, call); replay && !call.Nested {
+		if reason, replay := replayReason(info, call); replay && !call.Nested {
 			plan.ReplayCalls = append(plan.ReplayCalls, PlannedCall{
 				RunID:      call.RunID,
 				Turn:       call.Turn,
@@ -281,7 +301,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				CallID:     call.CallID,
 				Tool:       call.Tool,
 				Arguments:  call.Arguments,
-				Class:      class,
+				Class:      call.effectiveClass(info),
 				Idempotent: info.Idempotent,
 				Reason:     reason,
 			})
@@ -431,15 +451,22 @@ func claimCall(run *PendingRun, ask PendingAsk, claimed map[string]bool) (Pendin
 	return PendingCall{}, false
 }
 
+func (call PendingCall) effectiveClass(info core.ToolInfo) core.ToolKind {
+	if call.Class != "" {
+		return call.Class
+	}
+	return info.Class
+}
+
 // replayReason says whether a pending call is run again, and why.
 //
 // Legacy records rely on tool-wide idempotence. An explicit side-effecting
 // action must not run again after its start record lands.
-func replayReason(class core.ToolKind, idempotent bool, call PendingCall) (string, bool) {
+func replayReason(info core.ToolInfo, call PendingCall) (string, bool) {
 	switch {
-	case class == core.ClassReadOnly:
+	case call.effectiveClass(info) == core.ClassReadOnly:
 		return PlanReasonReadOnly, true
-	case call.Class == "" && idempotent:
+	case call.Class == "" && info.Idempotent:
 		return PlanReasonIdempotent, true
 	case !call.Started:
 		return PlanReasonNotStarted, true

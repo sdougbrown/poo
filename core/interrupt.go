@@ -212,6 +212,7 @@ func (s *Session) claimSkippedCall(owner *callOwner, turn int, p callPlan) (*iss
 		handle:    handle,
 		tool:      call.Name,
 		class:     class,
+		replayed:  p.replayed,
 		id:        call.CallID,
 		turn:      turn,
 		arguments: call.Arguments,

@@ -87,6 +87,8 @@ type callPlan struct {
 	// continuation runs again is one the crashed run already wrote, so the
 	// batch that runs it writes no second tool.call.
 	replayed bool
+	// replayError refuses a migration before policy or execution.
+	replayError error
 	// script is the saved script definition the call resolved to, when it
 	// used one.
 	script *ScriptRef
@@ -278,7 +280,7 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	owner.permissionHandle, owner.permissionTool = p.handle, p.call.Name
 	s.mu.Unlock()
 	decision := Allow()
-	if p.staleApprovalText == "" {
+	if p.staleApprovalText == "" && p.replayError == nil {
 		if policy := s.opts.Policy; policy != nil && p.complete && (p.prepared != nil || p.invalid) {
 			info := s.toolCallInfo(turn, p.handle, p.call.Name, p.prepared, *p)
 			info.PrepareFailed = p.invalid
@@ -540,13 +542,7 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 		if call.Handle == "" {
 			continue
 		}
-		plan := s.planOneCall(call.Handle, len(plans), ToolCall{
-			CallID:    call.CallID,
-			Name:      call.Tool,
-			Arguments: call.Arguments,
-		}, false, false, runningJobs)
-		plan.replayed = true
-		plans = append(plans, plan)
+		plans = append(plans, s.planReplay(call, len(plans), runningJobs))
 	}
 	// An ask is re-run as the call it asked about, and a log that holds
 	// more than one unanswered ask for one call (a crash during the re-ask)
@@ -557,16 +553,13 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 			continue
 		}
 		asked[ask.Handle] = true
-		plan := s.planOneCall(ask.Handle, len(plans), ToolCall{
-			CallID:    ask.CallID,
-			Name:      ask.Tool,
-			Arguments: ask.Arguments,
-		}, false, false, runningJobs)
-		plan.replayed = true
+		plan := s.planReplay(PlannedCall{
+			Handle: ask.Handle, CallID: ask.CallID, Tool: ask.Tool, Arguments: ask.Arguments, Class: ask.Class,
+		}, len(plans), runningJobs)
+		plan.resumedAskID = ask.AskID
+		plan.resumedAskReason = ask.Reason
 		if !sameScriptRef(ask.Script, plan.script) {
 			plan.staleApprovalText = "the saved script changed since the permission ask; the call was not run"
-			plan.resumedAskID = ask.AskID
-			plan.resumedAskReason = ask.Reason
 		}
 		plans = append(plans, plan)
 	}
@@ -780,29 +773,31 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		return
 	}
 
-	// A resumed approval that no longer covers the resolved script
-	// definition is interrupted rather than reusing the ask id.
-	if plan.staleApprovalText != "" {
-		if !record(CallModeSync) {
-			return
+	// A failed migration or stale script cannot inherit a saved approval.
+	if plan.replayError != nil || plan.staleApprovalText != "" {
+		text, source, outcome := plan.staleApprovalText, "saved_script_changed", OutcomeInterrupted
+		if plan.replayError != nil {
+			text, source, outcome = plan.replayError.Error(), "tool_migration", OutcomeError
 		}
 		if plan.resumedAskID != "" {
-			_ = s.write(owner.ctx, &PermissionAnsweredRecord{
+			if err := s.write(owner.ctx, &PermissionAnsweredRecord{
 				RecordMeta: NewRecordMeta("permission.answered"),
 				RunID:      owner.id,
 				AskID:      plan.resumedAskID,
 				Decision:   "deny",
-				AnsweredBy: "saved_script_changed",
+				AnsweredBy: source,
 				Provenance: ProvenanceInterrupted,
 				Reason:     plan.resumedAskReason,
-				Message:    plan.staleApprovalText,
-			})
+				Message:    text,
+			}); err != nil {
+				s.noteStoreError(owner, err)
+			}
 			s.clearAwaiting(plan.resumedAskID)
 		}
 		s.recordResult(owner, turn, handle, call.Name, call.CallID, ToolResult{
-			Text:    plan.staleApprovalText,
+			Text:    text,
 			IsError: true,
-		}, OutcomeInterrupted)
+		}, outcome)
 		return
 	}
 
@@ -1521,6 +1516,7 @@ func (s *Session) claimBatch(owner *callOwner, turn int, plans []callPlan) {
 			handle:     p.handle,
 			tool:       p.call.Name,
 			class:      p.class,
+			replayed:   p.replayed,
 			id:         p.call.CallID,
 			turn:       turn,
 			globalTurn: owner.globalTurn,
@@ -1564,6 +1560,7 @@ func (s *Session) issueCall(owner *callOwner, turn int, plan callPlan) bool {
 		handle:     handle,
 		tool:       call.Name,
 		class:      plan.class,
+		replayed:   plan.replayed,
 		id:         call.CallID,
 		turn:       turn,
 		globalTurn: owner.globalTurn,

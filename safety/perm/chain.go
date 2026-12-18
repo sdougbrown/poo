@@ -105,6 +105,7 @@ func (c *chain) askReported(ctx context.Context, ask Ask, reporter core.Permissi
 	var request *core.PermissionRequest
 	if owner, ok := reporter.(core.PermissionRequests); ok {
 		request = owner.BeginPermission(public, opts)
+		ask.AskID = request.AskID()
 	} else {
 		request = core.NewPermissionRequest(public, opts)
 		if reporter != nil {

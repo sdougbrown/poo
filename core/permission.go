@@ -157,7 +157,7 @@ func (s *Session) beginPermission(owner *callOwner, ask PermissionAsk, opts Perm
 	if owner.asks == nil {
 		owner.asks = map[string]*PermissionRequest{}
 	}
-	if held := owner.asks[ask.AskID]; held != nil {
+	if held := owner.asks[ask.AskID]; held != nil && held.ask.AskID == ask.AskID {
 		s.mu.Unlock()
 		return held
 	}
@@ -172,6 +172,30 @@ func (s *Session) beginPermission(owner *callOwner, ask PermissionAsk, opts Perm
 	s.mu.Unlock()
 	s.persistPermission(owner, p)
 	return p
+}
+
+func (s *Session) reserveAskID(id string) {
+	if s.recordedAskIDs == nil {
+		s.recordedAskIDs = make(map[string]bool)
+	}
+	s.recordedAskIDs[id] = true
+}
+
+// resumeAsks keeps only approvals that can be paired safely. A migrated
+// name alone cannot distinguish actions, even when the name did not change.
+func (s *Session) resumeAsks(asks []PlannedAsk) (active, expired []PlannedAsk) {
+	for _, ask := range asks {
+		s.reserveAskID(ask.AskID)
+		if m, ok := s.toolMigrations[ask.Tool]; ok {
+			if ask.Handle == "" {
+				expired = append(expired, ask)
+				continue
+			}
+			ask.Tool = m.To
+		}
+		active = append(active, ask)
+	}
+	return active, expired
 }
 
 // armResumedAsk gives a re-asked call the ask the log recorded.
@@ -196,7 +220,7 @@ func (s *Session) armResumedAsk(handle string, ask PermissionAsk, opts Permissio
 	index := -1
 	if handle != "" {
 		for i, planned := range s.resumedAsks {
-			if planned.Handle == handle {
+			if planned.Handle == handle && planned.Tool == ask.Tool {
 				index = i
 				break
 			}
@@ -211,6 +235,11 @@ func (s *Session) armResumedAsk(handle string, ask PermissionAsk, opts Permissio
 		}
 	}
 	if index < 0 {
+		// A fresh policy can start its id counter at the very id an old
+		// client still knows. Never give that id to a different call.
+		for s.recordedAskIDs[ask.AskID] {
+			ask.AskID += ".new"
+		}
 		s.mu.Unlock()
 		return ask, opts
 	}
