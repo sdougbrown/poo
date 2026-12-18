@@ -1888,7 +1888,7 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 	// message is recorded: a delivery note may name a message that is
 	// still streaming.
 	ids := s.messageIDs
-	resp, err := readResponse(actCtx, reader, ids, run.id, turn, run.requests, func(name EventName, payload map[string]any) {
+	resp, err := readResponse(actCtx, reader, ids, run.id, turn, run.requests, model.API, func(name EventName, payload map[string]any) {
 		// A stream that outlives the run is a late completion: what it
 		// carries never reaches the history, the records or the
 		// events.
@@ -2731,7 +2731,7 @@ type callSlot struct {
 //
 // A stream that fails part way through returns the response it managed to
 // read along with the failure, so the caller can still write the usage.
-func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, runID string, turn, request int, emit func(EventName, map[string]any)) (*response, error) {
+func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, runID string, turn, request int, api API, emit func(EventName, map[string]any)) (*response, error) {
 	resp := &response{finish: FinishStop}
 	var text strings.Builder
 	var thinking strings.Builder
@@ -2755,6 +2755,7 @@ func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, run
 		if err != nil {
 			resp.collect(text.String(), thinking.String(), calls, order)
 			resp.collectProviderBlocks(reader)
+			resp.tagThinkingProvenance(api)
 			return resp, err
 		}
 		switch ev.Kind {
@@ -2863,7 +2864,26 @@ func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, run
 
 	resp.collect(text.String(), thinking.String(), calls, order)
 	resp.collectProviderBlocks(reader)
+	resp.tagThinkingProvenance(api)
 	return resp, nil
+}
+
+// tagThinkingProvenance records the API that produced a thinking block that
+// carried no provider companion.
+//
+// Without a companion an unmarked thinking block looks native to every API,
+// and Chat Completions would replay another API's thinking as
+// reasoning_content. The block's API is enough to mark it foreign without
+// inventing a payload the endpoint could not read.
+func (r *response) tagThinkingProvenance(api API) {
+	if api == "" {
+		return
+	}
+	for i := range r.content {
+		if r.content[i].Kind == ContentThinking && r.content[i].Provider == nil {
+			r.content[i].Provider = &ProviderBlock{API: api, Type: "thinking"}
+		}
+	}
 }
 
 // collectProviderBlocks records the opaque blocks the response produced.

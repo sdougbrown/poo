@@ -223,6 +223,218 @@ func TestTheSessionOmitsForeignBlocksAndRecordsTheOmission(t *testing.T) {
 	}
 }
 
+// TestASwitchToChatCompletionsOmitsForeignThinking covers the cross-API
+// guard: another API's thinking block is left out of the Chat Completions
+// view rather than replayed as reasoning_content, while the history and the
+// record keep it.
+func TestASwitchToChatCompletionsOmitsForeignThinking(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		api   core.API
+		block core.ProviderBlock
+	}{
+		{
+			name: "anthropic",
+			api:  core.APIAnthropicMessages,
+			block: core.ProviderBlock{
+				API:  core.APIAnthropicMessages,
+				Type: "thinking_signature",
+				Data: json.RawMessage(`"signature"`),
+			},
+		},
+		{
+			name: "responses",
+			api:  core.APIResponses,
+			block: core.ProviderBlock{
+				API:  core.APIResponses,
+				Type: "reasoning",
+				Data: json.RawMessage(`{"type":"reasoning","encrypted_content":"enc"}`),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := pootest.NewTransport(
+				pootest.Turn{
+					Thinking: "the foreign reasoning",
+					Text:     "the answer",
+					Blocks:   []core.ProviderBlock{tc.block},
+				},
+				pootest.Turn{Text: "the second answer"},
+			)
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.Model.API = tc.api
+			s := newTestSession(t, opts)
+			runSession(t, s, "question")
+
+			if !hasForeignThinking(core.Messages(s), tc.block) {
+				t.Fatal("the view lost its own thinking before the switch")
+			}
+			rec := recordedAssistant(t, sink)
+			if !hasForeignThinking([]core.Message{{Content: rec.Content}}, tc.block) {
+				t.Fatalf("the recorded message lost its thinking: %+v", rec.Content)
+			}
+
+			if _, err := s.SetModel(chatModel("chat", 32768)); err != nil {
+				t.Fatalf("switching the model: %v", err)
+			}
+			for _, msg := range core.Messages(s) {
+				for _, block := range msg.Content {
+					if block.Kind == core.ContentThinking {
+						t.Errorf("the Chat Completions view keeps a thinking block: %+v", block)
+					}
+				}
+			}
+
+			history, ok := core.TurnSpanMessages(s, 1)
+			if !ok {
+				t.Fatal("the session holds no span for turn 1")
+			}
+			if !hasForeignThinking(history, tc.block) {
+				t.Errorf("the persisted history lost the thinking: %+v", history)
+			}
+
+			runSession(t, s, "another question")
+			requests := tr.Requests()
+			if len(requests) != 2 {
+				t.Fatalf("the transport got %d requests, want 2", len(requests))
+			}
+			assistant := assistantIn(t, requests[1].Messages)
+			if assistant.Text() != "the answer" {
+				t.Errorf("the assistant text is %q, want %q", assistant.Text(), "the answer")
+			}
+			for _, block := range assistant.Content {
+				if block.Kind == core.ContentThinking {
+					t.Errorf("the Chat Completions request carries thinking: %+v", block)
+				}
+			}
+		})
+	}
+}
+
+// TestASwitchDropsCompanionFreeForeignThinking covers a thinking block the
+// model reported without an opaque companion: it still names the API that
+// produced it, so a Chat Completions model on the next turn does not replay
+// it as reasoning_content.
+func TestASwitchDropsCompanionFreeForeignThinking(t *testing.T) {
+	tr := pootest.NewTransport(pootest.Turn{Thinking: "the foreign reasoning", Text: "the answer"})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Model.API = core.APIResponses
+	s := newTestSession(t, opts)
+	runSession(t, s, "question")
+
+	rec := recordedAssistant(t, sink)
+	var thinking *core.ContentBlock
+	for i := range rec.Content {
+		if rec.Content[i].Kind == core.ContentThinking {
+			thinking = &rec.Content[i]
+		}
+	}
+	if thinking == nil {
+		t.Fatal("the recorded message holds no thinking block")
+	}
+	if thinking.Provider == nil || thinking.Provider.API != core.APIResponses {
+		t.Fatalf("the thinking block carries provenance %+v, want %q", thinking.Provider, core.APIResponses)
+	}
+
+	nextServer := newBodyServer(t)
+	next := chatModel("chat", 32768)
+	nextTransport := openai.New(openai.Options{Endpoint: nextServer.URL, Model: next.ModelID, ModelInfo: next})
+	if _, err := s.SetModel(next, nextTransport); err != nil {
+		t.Fatalf("switching the model: %v", err)
+	}
+	switchRec := modelsChanged(t, sink)
+	if len(switchRec.Omitted) != 1 || switchRec.Omitted[0].API != core.APIResponses || switchRec.Omitted[0].Type != "thinking" {
+		t.Errorf("the switch recorded omitted blocks %+v, want the Responses thinking provenance", switchRec.Omitted)
+	}
+
+	runSession(t, s, "another question")
+	body := nextServer.last(t)
+	msgs, _ := body["messages"].([]any)
+	if len(msgs) == 0 {
+		t.Fatalf("the request carries no messages: %v", body)
+	}
+	found := false
+	for _, raw := range msgs {
+		msg, _ := raw.(map[string]any)
+		if _, present := msg["reasoning_content"]; present {
+			t.Errorf("the request replays foreign thinking as reasoning_content: %v", msg)
+		}
+		if msg["role"] == "assistant" && msg["content"] == "the answer" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the request lost the assistant's answer: %v", msgs)
+	}
+}
+
+// TestANativeChatCompletionsThinkingBlockReplays covers the other side: a
+// thinking block from the Chat Completions API is tagged with that API and
+// replayed as reasoning_content.
+func TestANativeChatCompletionsThinkingBlockReplays(t *testing.T) {
+	tr := pootest.NewTransport(pootest.Turn{Thinking: "the native thought", Text: "the answer"})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Model.API = core.APIChatCompletions
+	s := newTestSession(t, opts)
+	runSession(t, s, "question")
+
+	rec := recordedAssistant(t, sink)
+	var thinking *core.ContentBlock
+	for i := range rec.Content {
+		if rec.Content[i].Kind == core.ContentThinking {
+			thinking = &rec.Content[i]
+		}
+	}
+	if thinking == nil {
+		t.Fatal("the recorded message holds no thinking block")
+	}
+	if thinking.Provider == nil || thinking.Provider.API != core.APIChatCompletions {
+		t.Fatalf("the thinking block carries provenance %+v, want %q", thinking.Provider, core.APIChatCompletions)
+	}
+
+	nextServer := newBodyServer(t)
+	next := chatModel("chat", 32768)
+	nextTransport := openai.New(openai.Options{Endpoint: nextServer.URL, Model: next.ModelID, ModelInfo: next})
+	if _, err := s.SetModel(next, nextTransport); err != nil {
+		t.Fatalf("switching the model: %v", err)
+	}
+	runSession(t, s, "another question")
+	body := nextServer.last(t)
+	msgs, _ := body["messages"].([]any)
+	found := false
+	for _, raw := range msgs {
+		msg, _ := raw.(map[string]any)
+		if msg["role"] == "assistant" && msg["content"] == "the answer" {
+			found = true
+			if msg["reasoning_content"] != "the native thought" {
+				t.Errorf("the assistant message carries reasoning_content %v, want the native thought", msg["reasoning_content"])
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the request lost the assistant's answer: %v", msgs)
+	}
+}
+
+// hasForeignThinking reports whether a message list holds a thinking block
+// with the given provider companion.
+func hasForeignThinking(messages []core.Message, want core.ProviderBlock) bool {
+	for _, msg := range messages {
+		for _, block := range msg.Content {
+			if block.Kind != core.ContentThinking || block.Text == "" || block.Provider == nil {
+				continue
+			}
+			if block.Provider.API == want.API && block.Provider.Type == want.Type {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // TestTheSessionWarnsWhenTheViewDoesNotFitTheNewWindow covers the third
 // check: the history is never truncated, and the next run's gate settles
 // the run as context_exhausted.

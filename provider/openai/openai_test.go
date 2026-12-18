@@ -281,6 +281,57 @@ func TestReasoningContentDeltasDoNotBreakTheStream(t *testing.T) {
 	}
 }
 
+func TestStreamAndForkReplayAssistantThinking(t *testing.T) {
+	srv := newSSEServer(t, chunk(`{"choices":[{"delta":{"reasoning_content":"one"}}]}`)+
+		chunk(`{"choices":[{"delta":{"reasoning":" two"}}]}`)+
+		chunk(`{"choices":[{"delta":{"content":"<think> three</think>answer"},"finish_reason":"stop"}]}`)+done)
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
+	sink := &recordingSink{}
+	s, err := core.New(core.Options{
+		Transport: tr, Sink: sink, SessionID: "s1", WorkingDir: t.TempDir(),
+		Model: core.ModelInfo{ModelID: "m", ContextLimit: 32768, Quirks: []string{openai.QuirkThinkTags}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Prompt(t.Context(), "question"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var history []core.Message
+	for _, msg := range sink.Messages() {
+		if msg.Role == core.RoleUser || msg.Role == core.RoleAssistant {
+			history = append(history, core.Message{Role: msg.Role, Content: msg.Content})
+		}
+	}
+	if len(history) != 2 {
+		t.Fatalf("want one exchange, got %v", history)
+	}
+	history = append(history, core.NewTextMessage(core.RoleUser, "another question"))
+	reader, rendered, err := tr.Stream(t.Context(), core.ChatRequest{Messages: history, MaxTokens: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(t, reader)
+	reader.Close()
+	reader, err = tr.Fork(t.Context(), rendered, history[1:], 128, core.ForkOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	read(t, reader)
+	for _, tc := range []struct{ request, message int }{{1, 1}, {2, 1}, {2, 3}} {
+		messages := srv.requests[tc.request]["messages"].([]any)
+		msg := messages[tc.message].(map[string]any)
+		if msg["reasoning_content"] != "one two three" || msg["content"] != "answer" {
+			t.Errorf("request %d message %d lost thinking or text: %v", tc.request, tc.message, msg)
+		}
+	}
+}
+
 func TestTheUsageChunkIsRead(t *testing.T) {
 	body := chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`) +
 		chunk(`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"total_tokens":128}}`) + done
