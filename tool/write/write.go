@@ -148,7 +148,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		if err := fileio.WriteAtomic(p.abs, p.content, info.Mode().Perm()); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 		}
-		return core.ToolResult{Text: fmt.Sprintf("wrote %s", p.path)}, nil
+		return core.ToolResult{Text: fmt.Sprintf("wrote %s (%s)", p.path, fileio.SizeSummary(p.content))}, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
@@ -156,5 +156,5 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if err := fileio.Write(p.abs, p.content); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 	}
-	return core.ToolResult{Text: fmt.Sprintf("created %s", p.path)}, nil
+	return core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(p.content))}, nil
 }

@@ -16,8 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/internal/diff"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/safety/protect"
 )
@@ -431,6 +433,16 @@ type pending struct {
 	src  staged
 }
 
+// diffChange holds one updated file's before and after content for the
+// bounded unified diff appended to a successful result.
+type diffChange struct {
+	oldPath string
+	newPath string
+	before  string
+	after   string
+	expose  bool
+}
+
 // Call applies the patch: every section is matched against the files
 // on disk first, and every file is written only after all of them
 // matched. A failure anywhere leaves every file untouched.
@@ -483,6 +495,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	crlf := map[string]bool{}
 	trailingNewline := map[string]bool{}
 	var writes []staged
+	var diffChanges []diffChange
 	for i, s := range p.sections {
 		abs := protect.Resolve(fileio.Resolve(s.path, env.WorkingDir))
 		switch s.op {
@@ -553,10 +566,26 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 				if err := os.MkdirAll(filepath.Dir(moveAbs), fileio.DirMode); err != nil {
 					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 				}
-				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode, add: true})
+				updated := joinLines(lines, crlf[s.path], trailingNewline[s.path])
+				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: updated, mode: mode, add: true})
 				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, original: content, existed: true})
+				diffChanges = append(diffChanges, diffChange{
+					oldPath: s.path,
+					newPath: s.moveTo,
+					before:  content,
+					after:   updated,
+					expose:  fileio.ExposeSource(env, s.path, abs),
+				})
 			} else {
-				writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode, original: content, existed: true})
+				updated := joinLines(lines, crlf[s.path], trailingNewline[s.path])
+				writes = append(writes, staged{abs: abs, path: s.path, content: updated, mode: mode, original: content, existed: true})
+				diffChanges = append(diffChanges, diffChange{
+					oldPath: s.path,
+					newPath: s.path,
+					before:  content,
+					after:   updated,
+					expose:  fileio.ExposeSource(env, s.path, abs),
+				})
 			}
 		}
 	}
@@ -627,7 +656,61 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
 	}
-	return core.ToolResult{Text: fmt.Sprintf("applied patch: %s", p.Summary())}, nil
+	result := fmt.Sprintf("applied patch: %s", p.Summary())
+	if d := diffSections(diffChanges); d != "" {
+		result += d
+	}
+	return core.ToolResult{Text: result}, nil
+}
+
+// diffSections renders bounded unified diff sections for the updated
+// files, sharing one 3000-rune cap across the result. Each shown file
+// carries --- <old path> and +++ <new path> headers.
+func diffSections(changes []diffChange) string {
+	const budget = diff.DefaultMaxChars
+	markerReserve := utf8.RuneCountInString(diff.TruncatedNotice) + 1
+	contentBudget := budget - markerReserve
+	if contentBudget < 0 {
+		contentBudget = 0
+	}
+	var b strings.Builder
+	used := 0
+	truncated := false
+	notified := false
+	for _, c := range changes {
+		if !c.expose || c.before == c.after {
+			continue
+		}
+		header := "--- " + c.oldPath + "\n+++ " + c.newPath
+		overhead := 1 + utf8.RuneCountInString(header) + 1
+		if contentBudget-used <= overhead {
+			truncated = true
+			break
+		}
+		bodyBudget := contentBudget - used - overhead
+		body, cut := diff.UnifiedWithin(c.before, c.after, bodyBudget)
+		if body == "" {
+			continue
+		}
+		b.WriteString("\n")
+		b.WriteString(header)
+		b.WriteString("\n")
+		b.WriteString(body)
+		used += overhead + utf8.RuneCountInString(body)
+		if cut {
+			truncated = true
+			notified = true
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	if truncated && !notified {
+		b.WriteString("\n")
+		b.WriteString(diff.TruncatedNotice)
+	}
+	return b.String()
 }
 
 // refusal builds the batch's all-or-nothing failure: the hunk that

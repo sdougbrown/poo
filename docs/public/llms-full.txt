@@ -4115,6 +4115,8 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 - `replace_all` (boolean, optional): Singular form only. Replace every occurrence instead of requiring a unique match.
 - `edits` (array, optional): Batch one or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). The items run in order, each against the result of the one before, and the file is written once after all of them match: a failed item leaves the file untouched. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
 
+On success the result reports the path and replacement count, followed by a bounded unified diff of the changed lines. The diff is capped at 3000 characters and omitted when `read` cannot reach the file. Creating a file reports its path, line count, and byte count.
+
 **Safety guarantees:**
 
 - Fails loudly if `old` is not found or matches more than once without `replace_all: true`, item by item in a batch, before any write lands.
@@ -4134,6 +4136,8 @@ Applies a multi-file patch document as one all-or-nothing change.
 - `patch` (string, required): A document with `*** Update File:`, `*** Add File:`, or `*** Delete File:` sections. Context lines start with a space and must match the file. Each `@@` hunk needs at least one `+` line to add text or `-` line to remove it.
 - An `*** Update File:` section can carry `*** Move to: <new path>` to rename the file as part of the update.
 
+On success the result appends bounded unified diff sections for each updated file. The sections share a 3000-character cap across the result.
+
 **Safety guarantees:**
 
 - Every hunk matches before any file is written; a failure names the section and leaves every file untouched.
@@ -4149,7 +4153,7 @@ Creates a new file or overwrites an existing file with the given content, creati
 - `path` (string, required): Path of the file to write.
 - `content` (string, required): Full file contents.
 
-`write` writes atomically, preserves an existing file's permission mode on overwrite, and refuses directory targets. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`.
+`write` writes atomically, preserves an existing file's permission mode on overwrite, and refuses directory targets. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`. On success the result reports `wrote` or `created` with the path, line count, and byte count.
 
 ## `grep`
 
