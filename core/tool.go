@@ -281,12 +281,14 @@ func callClass(tool Tool, prepared Prepared) ToolKind {
 	if class == "" && tool != nil {
 		class = tool.Spec().Class
 	}
-	switch class {
-	case "", ClassReadOnly, ClassSideEffecting:
-		return class
-	default:
+	if class != "" && !class.valid() {
 		return ClassSideEffecting
 	}
+	return class
+}
+
+func (class ToolKind) valid() bool {
+	return class == ClassReadOnly || class == ClassSideEffecting
 }
 
 func callAction(prepared Prepared) string {

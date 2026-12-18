@@ -225,12 +225,36 @@ type actionBash struct{ bashTool }
 type actionCommand struct{ bashPrepared }
 
 func (p actionCommand) CallAction() string { return p.command }
+func (p actionCommand) AskSummary() string { return "manage jobs" }
 func (t *actionBash) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	p, err := t.bashTool.Prepare(raw, env)
 	if err != nil {
 		return nil, err
 	}
 	return actionCommand{p.(bashPrepared)}, nil
+}
+
+func TestPermissionAsksCarryThePreparedAction(t *testing.T) {
+	for _, action := range []string{"list", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			asker := &fakeAsker{available: true, decision: perm.DecisionAllow}
+			policy, err := perm.New(perm.Options{Askers: []perm.Asker{asker}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := newSession(t, []pootest.Turn{
+				{Calls: []pootest.Call{bashCall("c1", action)}}, {Text: "done"},
+			}, map[string]core.Tool{"bash": &actionBash{}}, []string{"bash"}, policy)
+			s.run(t)
+			if ask := asker.LastAsk(); ask.Action != action || ask.Summary != "manage jobs" {
+				t.Errorf("asker did not receive %q: %+v", action, ask)
+			}
+			asked := s.events(t, core.EventPermissionAsked)
+			if len(asked) != 1 || asked[0].Payload["action"] != action || asked[0].Payload["summary"] != "manage jobs" {
+				t.Fatalf("public ask lost the prepared action: %+v", asked)
+			}
+		})
+	}
 }
 
 func TestRuleAdmitsOnlyThePreparedToolAction(t *testing.T) {

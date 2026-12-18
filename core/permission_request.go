@@ -161,7 +161,7 @@ func (p *PermissionRequest) offerLocked(bus *eventBus) {
 		return
 	}
 	p.live = &liveAsk{bus: bus}
-	row := LiveAsk{Tool: p.ask.Tool, Summary: p.ask.Summary, Class: string(p.ask.Class)}
+	row := LiveAsk{Tool: p.ask.Tool, Action: p.ask.Action, Summary: p.ask.Summary, Class: string(p.ask.Class)}
 	if !p.options.Deadline.IsZero() {
 		row.Deadline = p.options.Deadline.UTC().Format(time.RFC3339Nano)
 	}

@@ -695,6 +695,7 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 		SessionID:   ctx.SessionID,
 		RunID:       ctx.RunID,
 		Tool:        info.Spec.Name,
+		Action:      info.ToolAction,
 		Summary:     summaryOf(info),
 		Class:       info.Spec.Class,
 		Reason:      reason,

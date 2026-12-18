@@ -363,17 +363,20 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 			},
 		},
 		{
-			name: "an ask the run still waits on",
+			name: "a started idempotent call with a handleless ask",
 			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
-				toolCall("r1", 1, "r1", "bash"),
-				askedAt("r1", "a1", "bash", planNow.Add(time.Minute).Format(time.RFC3339Nano), "deny"),
-				toolStarted("r1", 1, "r1", "bash", ""),
+				toolCall("r1", 1, "r1", "write"),
+				askedAt("r1", "a1", "write", planNow.Add(time.Minute).Format(time.RFC3339Nano), "deny"),
+				toolStarted("r1", 1, "r1", "write", ""),
 			},
 			phase: core.StateExecuting,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
-				if len(plan.LiveAsks) != 1 {
-					t.Fatalf("the plan holds %d live asks, want 1", len(plan.LiveAsks))
+				if len(plan.LiveAsks) != 1 || plan.LiveAsks[0].Handle != "" {
+					t.Fatalf("expected one handleless ask: %+v", plan.LiveAsks)
+				}
+				if len(plan.ReplayCalls) != 1 || plan.ReplayCalls[0].Reason != PlanReasonIdempotent {
+					t.Fatalf("expected idempotent replay: %+v", plan.ReplayCalls)
 				}
 				if len(recordNamed(sink.records, "tool.result")) != 0 {
 					t.Error("the plan answered a call it is still waiting on")

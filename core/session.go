@@ -1479,7 +1479,7 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 	// The turn the run stopped in keeps the number the records gave it, so
 	// a turn resumed is the turn it was, not a second one beside it.
 	run.globalTurn = s.sessionTurns[turnKey{run: runID, turn: plan.Turn}]
-	active, expired := s.resumeAsks(plan.LiveAsks)
+	active, expired := s.resumeAsks(plan)
 	s.resumedAsks = active
 	s.awaiting = awaitingOf(active)
 	tx := s.liveTxLocked()

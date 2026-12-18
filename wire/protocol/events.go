@@ -286,6 +286,8 @@ type PermissionAsked struct {
 	AskID string `json:"ask_id"`
 	// Tool is the name of the tool the model called.
 	Tool string `json:"tool"`
+	// Action is the prepared action, when the tool names one.
+	Action string `json:"action,omitempty"`
 	// Summary describes the call.
 	Summary string `json:"summary"`
 	// Class is the tool's class: "read_only" or "side_effecting".

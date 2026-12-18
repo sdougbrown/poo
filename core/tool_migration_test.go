@@ -15,7 +15,13 @@ func TestToolMigrationValidation(t *testing.T) {
 		name       string
 		migrations []core.ToolMigration
 	}{
-		{"duplicate", []core.ToolMigration{{From: "old", To: "new"}, {From: "old", To: "other"}}},
+		{"duplicate", []core.ToolMigration{{From: "old", To: "new"}, {From: "old", To: "modern"}}},
+		{"missing destination", []core.ToolMigration{{From: "old", To: "absent"}}},
+		{"cycle", []core.ToolMigration{{From: "a", To: "b"}, {From: "b", To: "a"}}},
+		{"chain", []core.ToolMigration{{From: "a", To: "b"}, {From: "b", To: "new"}}},
+		{"unknown source class", []core.ToolMigration{{From: "old", To: "new", FromClass: "unknown", ToClass: core.ClassReadOnly}}},
+		{"unknown target class", []core.ToolMigration{{From: "old", To: "new", FromClass: core.ClassReadOnly, ToClass: "unknown"}}},
+		{"reserved unlinked source", []core.ToolMigration{{From: core.JobsToolName, To: "new"}}},
 		{"linked source", []core.ToolMigration{{From: "modern", To: "new"}}},
 		{"missing source class", []core.ToolMigration{{From: "old", To: "new", ToClass: core.ClassSideEffecting}}},
 		{"missing target class", []core.ToolMigration{{From: "old", To: "new", FromClass: core.ClassReadOnly}}},
@@ -32,6 +38,14 @@ func TestToolMigrationValidation(t *testing.T) {
 				t.Fatal("Restore accepted invalid migrations")
 			}
 		})
+	}
+}
+
+func TestConsumerMigrationCannotTargetCoreTool(t *testing.T) {
+	opts, _ := migrationOptions(t, core.ToolMigration{From: "legacy", To: core.JobsToolName})
+	if s, err := core.New(opts); err == nil {
+		s.Close()
+		t.Fatal("a consumer migration claimed a core job tool")
 	}
 }
 
@@ -186,6 +200,36 @@ func TestToolMigrationUsesPreparedClassForLegacySameNameCall(t *testing.T) {
 	}
 }
 
+func TestSameNameMigrationReplaysLegacyAndCurrentCalls(t *testing.T) {
+	opts, asker := migrationOptions(t, core.ToolMigration{
+		From: "job", To: "job", FromClass: core.ClassReadOnly, ToClass: core.ClassSideEffecting,
+		RewriteArgs: func(raw json.RawMessage) (json.RawMessage, error) {
+			if string(raw) == `{"id":1}` {
+				return json.RawMessage(`{"text":"list"}`), nil
+			}
+			return nil, nil // Already in the current format.
+		},
+	})
+	const legacy, current = `{"id":1}`, `{"text":"remove"}`
+	fresh := callRecord("r1", 1, "r2", "c2", "job", current)
+	fresh.Class = core.ClassSideEffecting
+	recs := runMigration(t, opts, resumeHeader(t, &resumeTool{name: "job"}), startedRun("r1"),
+		assistantCall("r1", 1, callBlock("c1", "job", legacy), callBlock("c2", "job", current)),
+		callRecord("r1", 1, "r1", "c1", "job", legacy), fresh)
+	results := namedRecords(recs, "tool.result")
+	if len(results) != 2 {
+		t.Fatalf("got %d results, want both calls", len(results))
+	}
+	for i, class := range []core.ToolKind{core.ClassReadOnly, core.ClassSideEffecting} {
+		if got := results[i].(*core.ToolResultRecord); got.Outcome != core.OutcomeOK || got.Class != class {
+			t.Errorf("result %d: %+v", i, got)
+		}
+	}
+	if len(asker.asks) != 1 || (<-asker.asks).Summary != "remove" {
+		t.Fatal("current call did not reach admission with its original arguments")
+	}
+}
+
 func TestReplayCannotEscalateAMessageOnlyRead(t *testing.T) {
 	opts := resumeOptions(t, scripted([]fakeResponse{{text: "done"}}), &resumeTool{name: "job"})
 	opts.Tools["job"] = classifiedJob{class: core.ClassReadOnly}
@@ -251,6 +295,94 @@ func TestToolMigrationNeverRepeatsStartedActionWithLiveAsk(t *testing.T) {
 	results := namedRecords(recs, "tool.result")
 	if len(asker.asks) != 0 || len(namedRecords(recs, "tool.started")) != 1 || len(results) != 1 || results[0].(*core.ToolResultRecord).Outcome != core.OutcomeInterrupted {
 		t.Fatal("a live ask bypassed the recorded start")
+	}
+}
+
+func TestStartedClasslessCallWithHandlelessAskGetsAResult(t *testing.T) {
+	for _, source := range []string{"legacy", "job"} {
+		t.Run(source, func(t *testing.T) {
+			opts, asker := migrationOptions(t, core.ToolMigration{From: source, To: "job"})
+			if source == "job" {
+				opts.ToolMigrations = nil
+			}
+			const args = `{"text":"remove"}`
+			recs := runMigration(t, opts, resumeHeader(t, &resumeTool{name: source, class: core.ClassSideEffecting}), startedRun("r1"),
+				assistantCall("r1", 1, callBlock("c1", source, args)), callRecord("r1", 1, "r1", "c1", source, args),
+				askedRecord("r1", "a1", "", source, string(core.ClassSideEffecting), migrationDeadline, "allow"),
+				startedCall("r1", 1, "r1", "c1", source))
+			results := namedRecords(recs, "tool.result")
+			if len(results) != 1 || len(asker.asks) != 0 || len(namedRecords(recs, "tool.started")) != 1 {
+				t.Fatalf("started call got %d results, %d asks", len(results), len(asker.asks))
+			}
+			if r := results[0].(*core.ToolResultRecord); r.CallID != "c1" || r.Outcome != core.OutcomeInterrupted {
+				t.Fatalf("expected interruption for c1, got %+v", r)
+			}
+			answers := namedRecords(recs, "permission.answered")
+			if len(answers) != 1 || answers[0].(*core.PermissionAnsweredRecord).Decision != "deny" {
+				t.Fatal("the stale ask was not closed")
+			}
+		})
+	}
+}
+
+func TestStartedClasslessReplayKeepsOnlyUnmigratedHandlelessAsk(t *testing.T) {
+	for _, source := range []string{"legacy", "job"} {
+		t.Run(source, func(t *testing.T) {
+			opts, asker := migrationOptions(t, core.ToolMigration{From: "legacy", To: "job"})
+			opts.Tools["job"] = &resumeTool{name: "job", class: core.ClassSideEffecting, idempotent: true}
+			original := &resumeTool{name: source, class: core.ClassSideEffecting, idempotent: true}
+			const args = `{"text":"retry"}`
+			recs := runMigration(t, opts, resumeHeader(t, original), startedRun("r1"),
+				assistantCall("r1", 1, callBlock("c1", source, args)), callRecord("r1", 1, "r1", "c1", source, args),
+				askedRecord("r1", "original", "", source, string(core.ClassSideEffecting), migrationDeadline, "allow"),
+				startedCall("r1", 1, "r1", "c1", source))
+			results := namedRecords(recs, "tool.result")
+			if len(results) != 1 || results[0].(*core.ToolResultRecord).Outcome != core.OutcomeOK {
+				t.Fatal("the idempotent call did not finish")
+			}
+			if len(asker.asks) != 1 || ((<-asker.asks).AskID == "original") != (source == "job") {
+				t.Fatal("only an unmigrated replay should keep the original ask")
+			}
+		})
+	}
+}
+
+func TestMigratedCallCannotTakeDestinationHandlelessAsk(t *testing.T) {
+	opts, asker := migrationOptions(t, core.ToolMigration{From: "legacy", To: "job"})
+	const args = `{"text":"remove"}`
+	recs := runMigration(t, opts, resumeHeader(t, &resumeTool{name: "legacy", class: core.ClassSideEffecting}), startedRun("r1"),
+		assistantCall("r1", 1, callBlock("c1", "legacy", args)), callRecord("r1", 1, "r1", "c1", "legacy", args),
+		askedRecord("r1", "a1", "", "job", string(core.ClassSideEffecting), migrationDeadline, "allow"))
+	asks := namedRecords(recs, "permission.asked")
+	if len(asks) != 2 || len(asker.asks) != 1 {
+		t.Fatal("expected one fresh ask for the migrated call")
+	}
+	fresh := asks[1].(*core.PermissionAskedRecord)
+	if fresh.AskID == "a1" || fresh.AskID != (<-asker.asks).AskID || fresh.Fallback != "deny" || fresh.Deadline == migrationDeadline {
+		t.Fatalf("the migrated call inherited an unrelated approval: %+v", fresh)
+	}
+	answers := namedRecords(recs, "permission.answered")
+	if len(answers) != 2 || answers[0].(*core.PermissionAnsweredRecord).AskID != "a1" || answers[0].(*core.PermissionAnsweredRecord).Decision != "deny" {
+		t.Fatal("the unrelated ask was not denied separately")
+	}
+	if results := namedRecords(recs, "tool.result"); len(results) != 1 || results[0].(*core.ToolResultRecord).Outcome != core.OutcomeOK {
+		t.Fatal("expected one successful result for the freshly approved call")
+	}
+}
+
+func TestMigratedLiveAskClosesUnrelatedDestinationAsk(t *testing.T) {
+	opts, asker := migrationOptions(t, core.ToolMigration{From: "legacy", To: "job"})
+	const args = `{"text":"remove"}`
+	recs := runMigration(t, opts, resumeHeader(t, &resumeTool{name: "legacy", class: core.ClassSideEffecting}), startedRun("r1"),
+		assistantCall("r1", 1, callBlock("c1", "legacy", args)), callRecord("r1", 1, "r1", "c1", "legacy", args),
+		askedRecord("r1", "a1", "", "job", string(core.ClassSideEffecting), migrationDeadline, "allow"),
+		askedRecord("r1", "linked", "r1", "legacy", string(core.ClassSideEffecting), migrationDeadline, "deny"))
+	if len(asker.asks) != 1 || (<-asker.asks).AskID != "linked" {
+		t.Fatal("did not re-ask the approval that names the call")
+	}
+	answers := namedRecords(recs, "permission.answered")
+	if len(answers) != 2 || answers[0].(*core.PermissionAnsweredRecord).AskID != "a1" || answers[0].(*core.PermissionAnsweredRecord).Decision != "deny" {
+		t.Fatal("the destination ask was left unanswered")
 	}
 }
 

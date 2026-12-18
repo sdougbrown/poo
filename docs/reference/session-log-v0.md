@@ -814,6 +814,7 @@ waiting, before any asker has answered.
 | `run_id` | string | The run that is waiting. |
 | `ask_id` | string | The ask's logical identifier within the session, not the wire request's ID. |
 | `tool` | string | The name of the tool the model called. |
+| `action` | string | The action the tool reports after preparing the call. **Absent** when the tool names no action. |
 | `summary` | string | What the call does, as the permission ask shows it. A bash call shows the command, never the model's `description`. **Absent** when the tool has no summary. |
 | `class` | string | The call's effective class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
 | `reason` | string | Why the call is being asked about: `"policy"` or `"doom_loop"`. **Absent** when there is none. |

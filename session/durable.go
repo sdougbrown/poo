@@ -202,7 +202,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 	for _, ask := range run.Asks {
 		if live(now, ask) {
 			call, found := claimCall(run, ask, claimed)
-			if found && call.Started && (ask.recordedHandle != "" || call.Class != "") {
+			if found && call.Started {
 				// A stale question cannot override a durable start.
 				info, _ := opts.lookup(call.Tool)
 				if _, replay := replayReason(info, call); !replay {
@@ -212,7 +212,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 					continue
 				}
 			}
-			if found && ask.recordedHandle == "" && !call.Started {
+			if found && ask.recordedHandle == "" {
 				// A positional match cannot authorize a replay. The call
 				// still needs its own admission and a result.
 				delete(claimed, callIdentity(call.CallID, call.RunID, call.Handle))

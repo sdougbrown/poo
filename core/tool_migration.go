@@ -9,7 +9,8 @@ import (
 // ToolMigration maps a recorded tool to a linked tool during restore.
 // Both classes must be set to permit that exact change in the header.
 // RewriteArgs receives the original arguments on every replay. It must
-// be deterministic and have no side effects.
+// be deterministic and have no side effects. When From == To, return
+// (nil, nil) for a current-format call to replay it without migration.
 type ToolMigration struct {
 	From, To           string
 	FromClass, ToClass ToolKind
@@ -19,6 +20,13 @@ type ToolMigration struct {
 var coreToolMigrations []ToolMigration
 
 func (s *Session) indexToolMigrations() error {
+	for _, m := range s.opts.ToolMigrations {
+		for _, name := range []string{m.From, m.To} {
+			if _, reserved := coreToolNames[name]; reserved {
+				return fmt.Errorf("poo: cannot register a migration for core tool %q", name)
+			}
+		}
+	}
 	for _, m := range slices.Concat(coreToolMigrations, s.opts.ToolMigrations) {
 		if s.toolMigrations == nil {
 			s.toolMigrations = make(map[string]ToolMigration)
@@ -29,11 +37,19 @@ func (s *Session) indexToolMigrations() error {
 		if _, ok := s.toolMigrations[m.From]; ok {
 			return fmt.Errorf("poo: duplicate migration from tool %q", m.From)
 		}
+		// A rename goes directly from an unlinked name to a linked one,
+		// so no intermediate name can form a chain or a cycle.
+		if _, linked := s.opts.Tools[m.To]; !linked {
+			return fmt.Errorf("poo: migration from %q targets unlinked tool %q", m.From, m.To)
+		}
 		if _, linked := s.opts.Tools[m.From]; linked && m.From != m.To {
 			return fmt.Errorf("poo: cannot migrate the linked tool %q", m.From)
 		}
 		if (m.FromClass == "") != (m.ToClass == "") {
 			return fmt.Errorf("poo: migration from %q must specify both classes or neither", m.From)
+		}
+		if m.FromClass != "" && (!m.FromClass.valid() || !m.ToClass.valid()) {
+			return fmt.Errorf("poo: migration from %q has invalid classes %q to %q", m.From, m.FromClass, m.ToClass)
 		}
 		s.toolMigrations[m.From] = m
 	}
@@ -57,13 +73,17 @@ func (s *Session) planReplay(call PlannedCall, index int, jobs []string) callPla
 					replayError: fmt.Errorf("cannot migrate %q to %q: %w", m.From, m.To, err),
 				}
 			}
-			tool.Arguments = args
+			if m.From == m.To && args == nil {
+				migrate = false
+			} else {
+				tool.Arguments = args
+			}
 		}
 	}
 	plan := s.planOneCall(call.Handle, index, tool, false, false, jobs)
 	plan.replayed = true
 	class := call.Class
-	if class == "" {
+	if migrate && class == "" {
 		class = m.FromClass
 	}
 	switch {

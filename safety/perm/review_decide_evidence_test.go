@@ -22,6 +22,7 @@ func TestReviewTheDecideAskerShowsTheCall(t *testing.T) {
 	}, nil, nil)
 	if _, err := asker.Ask(t.Context(), perm.Ask{
 		Tool:        "bash",
+		Action:      "run",
 		Summary:     "rm -rf ~",
 		Class:       core.ClassSideEffecting,
 		Reason:      core.AskReasonPolicy,
@@ -33,7 +34,7 @@ func TestReviewTheDecideAskerShowsTheCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encoding the state: %v", err)
 	}
-	if !strings.Contains(string(raw), "rm -rf") {
+	if !strings.Contains(string(raw), "rm -rf") || !strings.Contains(string(raw), `"action":"run"`) {
 		t.Fatalf("the decision model was never shown the call: %s", raw)
 	}
 }

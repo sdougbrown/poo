@@ -258,6 +258,8 @@ type LiveRun struct {
 type LiveAsk struct {
 	// Tool is the tool the ask is about.
 	Tool string `json:"tool"`
+	// Action is the prepared action, when the tool names one.
+	Action string `json:"action,omitempty"`
 	// Summary is what the call would do.
 	Summary string `json:"summary"`
 	// Class is the tool's class.
