@@ -511,7 +511,10 @@ func WithJobs(o JobOptions) Option {
 // admission hooks saw, and a live call rides in when the job moves a
 // running call into the session's jobs: the move keys on the tool's
 // CanBackgroundRunningCall, not on any one tool.
-func (s *Session) startJob(run *runState, turn int, handle, callID, tool string, prepared Prepared, summary string, raw, stripped, shorthand json.RawMessage, background bool, live *liveCall) (jobID string, ok bool, winding bool, refusal string) {
+func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan, live *liveCall) (jobID string, ok bool, winding bool, refusal string) {
+	callID, tool := plan.call.CallID, plan.call.Name
+	prepared, summary := plan.prepared, plan.summary
+	raw, stripped, shorthand, background := plan.call.Arguments, plan.stripped, plan.shorthand, plan.background
 	// The job's bound is resolved before the lock: JobTimeout is a tool
 	// callback, and no tool callback runs under the session's mutex.
 	timeout := s.jobTimeoutFor(tool, prepared)

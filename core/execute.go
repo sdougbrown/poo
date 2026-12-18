@@ -1086,7 +1086,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 // carries on.
 func (s *Session) startJobCall(owner *callOwner, turn int, handle string, call ToolCall, plan callPlan) {
 	s.clearJobsPollKey()
-	jobID, ok, winding, refusal := s.startJob(owner.run, turn, handle, call.CallID, call.Name, plan.prepared, plan.summary, call.Arguments, plan.stripped, plan.shorthand, plan.background, nil)
+	jobID, ok, winding, refusal := s.startJob(owner.run, turn, handle, plan, nil)
 	if winding {
 		// The run settled while the job was being accepted; nothing
 		// else starts, and the finalization owns the run.
