@@ -97,7 +97,7 @@ func Messages(msgs []core.Message) ([]Message, string, error) {
 			// refuses. A history that opens with a result has no message
 			// to add to, so the result opens one.
 			if len(out) > 0 && answers == len(out)-1 {
-				out[answers].Content = append(out[answers].Content, blocks...)
+				out[answers].Content = mergeToolAnswerBlocks(out[answers].Content, blocks)
 				continue
 			}
 			out = append(out, Message{Role: "user", Content: blocks})
@@ -125,6 +125,29 @@ func Messages(msgs []core.Message) ([]Message, string, error) {
 	return out, strings.Join(system, "\n\n"), nil
 }
 
+// mergeToolAnswerBlocks merges consecutive tool-answer blocks into one user
+// message while keeping every tool_result block ahead of trailing top-level
+// attachments (such as document blocks), preserving order within each group.
+func mergeToolAnswerBlocks(existing, added []Block) []Block {
+	merged := make([]Block, 0, len(existing)+len(added))
+	var trailing []Block
+	for _, b := range existing {
+		if b.Type == "tool_result" {
+			merged = append(merged, b)
+		} else {
+			trailing = append(trailing, b)
+		}
+	}
+	for _, b := range added {
+		if b.Type == "tool_result" {
+			merged = append(merged, b)
+		} else {
+			trailing = append(trailing, b)
+		}
+	}
+	return append(merged, trailing...)
+}
+
 // systemText collects a system message's text.
 func systemText(m core.Message) (string, error) {
 	var parts []string
@@ -149,7 +172,8 @@ func systemText(m core.Message) (string, error) {
 func blocks(m core.Message) ([]Block, error) {
 	var out []Block
 	var pending []Block
-	for _, c := range m.Content {
+	for i := 0; i < len(m.Content); i++ {
+		c := m.Content[i]
 		// A thinking block's own companion is its signature, which the
 		// block carries. Every other companion — and a thinking block's
 		// companion when it belongs to another API — is data the Messages
@@ -170,12 +194,53 @@ func blocks(m core.Message) ([]Block, error) {
 			// The result is a block of the user message that answers the
 			// call. A result that follows results goes in the same message,
 			// because one assistant message's calls take one answer.
-			out = append(out, Block{
+			//
+			// The attachments that follow the result in the same message
+			// are its own, so they ride inside the result's content array:
+			// a reader of the user message sees each picture beside the
+			// result it belongs to rather than pooled after every result.
+			var attachments []Block
+			j := i + 1
+			for ; j < len(m.Content); j++ {
+				next := m.Content[j]
+				if next.Kind != core.ContentImage && next.Kind != core.ContentAudio {
+					break
+				}
+				if next.Provider != nil {
+					if err := transport.CarryError(core.APIAnthropicMessages, false, next.Provider); err != nil {
+						return nil, err
+					}
+				}
+				block, ok := attachment(next)
+				if !ok {
+					continue
+				}
+				// Messages API tool_result content accepts text and image
+				// blocks, not document blocks (such as PDFs). Leave document
+				// blocks on the top-level pending list so they ride beside
+				// the tool_result as before.
+				if block.Type == "document" {
+					pending = append(pending, block)
+					continue
+				}
+				attachments = append(attachments, block)
+			}
+			i = j - 1
+			result := Block{
 				Type:      "tool_result",
 				ToolUseID: c.ToolCallID,
 				Content:   c.Text,
 				IsError:   c.IsError,
-			})
+			}
+			if len(attachments) > 0 {
+				content := make([]Block, 0, len(attachments)+1)
+				if c.Text != "" {
+					content = append(content, Block{Type: "text", Text: c.Text})
+				}
+				content = append(content, attachments...)
+				result.Content = content
+			}
+			out = append(out, result)
 		case core.ContentImage, core.ContentAudio:
 			block, ok := attachment(c)
 			if !ok {

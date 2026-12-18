@@ -107,6 +107,7 @@ func message(m core.Message) (Message, []ContentPart, error) {
 	var calls []ToolCall
 	var attachments []core.ContentBlock
 	toolResult := false
+	var toolResultText string
 	// The provider blocks are checked in a pass of their own, so a block
 	// after a tool result is checked too.
 	for _, c := range m.Content {
@@ -147,11 +148,24 @@ func message(m core.Message) (Message, []ContentPart, error) {
 			cm.Role = "tool"
 			cm.ToolCallID = c.ToolCallID
 			cm.Content = c.Text
+			toolResultText = c.Text
 		}
 	}
 	if toolResult {
 		parts, err := attachmentParts(attachments)
-		return cm, parts, err
+		if err != nil {
+			return Message{}, nil, err
+		}
+		// The attachments ride in a user message after the tool results,
+		// where the API takes them, so a bounded label travels beside
+		// each result's parts to say which attachment it belongs to
+		// without duplicating a large tool body already in cm.Content.
+		if len(parts) > 0 {
+			if label := attachmentLabel(toolResultText); label != "" {
+				parts = append([]ContentPart{{Type: "text", Text: label}}, parts...)
+			}
+		}
+		return cm, parts, nil
 	}
 
 	if text.Len() > 0 {
@@ -167,6 +181,32 @@ func message(m core.Message) (Message, []ContentPart, error) {
 	cm.ToolCalls = calls
 	parts, err := attachmentParts(attachments)
 	return cm, parts, err
+}
+
+// maxAttachmentLabelRunes bounds the short text label prepended before a tool
+// result's attachments in the trailing user message, since the full result
+// text already travels in the tool message keyed by tool_call_id.
+const maxAttachmentLabelRunes = 200
+
+func attachmentLabel(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	first, rest, hasMore := strings.Cut(text, "\n")
+	first = strings.TrimSpace(first)
+	truncated := hasMore && strings.TrimSpace(rest) != ""
+	runes := []rune(first)
+	if len(runes) > maxAttachmentLabelRunes {
+		first = string(runes[:maxAttachmentLabelRunes-1])
+		truncated = true
+	} else if truncated && len(runes) == maxAttachmentLabelRunes {
+		first = string(runes[:maxAttachmentLabelRunes-1])
+	}
+	if truncated {
+		return first + "…"
+	}
+	return first
 }
 
 // attachmentParts renders the blocks a tool returned as the parts a user

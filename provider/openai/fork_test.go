@@ -325,10 +325,13 @@ func TestAForkCarriesAnAppendedImage(t *testing.T) {
 	}
 	last, _ := messages[2].(map[string]any)
 	parts, _ := last["content"].([]any)
-	if len(parts) != 1 {
-		t.Fatalf("the appended picture produced %d parts, want one", len(parts))
+	if len(parts) != 2 {
+		t.Fatalf("the appended picture produced %d parts, want the label and picture", len(parts))
 	}
-	part, _ := parts[0].(map[string]any)
+	if label, _ := parts[0].(map[string]any); label["type"] != "text" || label["text"] != "read: shot.png" {
+		t.Errorf("the label part is %v, want read: shot.png", label)
+	}
+	part, _ := parts[1].(map[string]any)
 	imageURL, _ := part["image_url"].(map[string]any)
 	url, _ := imageURL["url"].(string)
 	if !strings.HasPrefix(url, "data:image/png;base64,") {

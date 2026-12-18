@@ -697,10 +697,14 @@ func TestAToolResultImageBecomesAUserMessage(t *testing.T) {
 		t.Fatalf("the second message's role is %v, want user", second["role"])
 	}
 	parts, _ := second["content"].([]any)
-	if len(parts) != 1 {
-		t.Fatalf("the user message holds %d parts, want one", len(parts))
+	if len(parts) != 2 {
+		t.Fatalf("the user message holds %d parts, want the label and the image", len(parts))
 	}
-	part, _ := parts[0].(map[string]any)
+	label, _ := parts[0].(map[string]any)
+	if label["type"] != "text" || label["text"] != "read: shot.png (image, 4 bytes)" {
+		t.Errorf("the label part is %v, want the tool result text", label)
+	}
+	part, _ := parts[1].(map[string]any)
 	if part["type"] != "image_url" {
 		t.Errorf("the part's type is %v, want image_url", part["type"])
 	}
@@ -1354,15 +1358,25 @@ func TestAParallelBatchOfImagesKeepsOneToolTurn(t *testing.T) {
 	}
 	last, _ := messages[3].(map[string]any)
 	parts, _ := last["content"].([]any)
-	if len(parts) != 2 {
-		t.Fatalf("the user message holds %d parts, want both pictures", len(parts))
+	if len(parts) != 4 {
+		t.Fatalf("the user message holds %d parts, want two labels and both pictures", len(parts))
 	}
-	for i, wantType := range []string{"image/png", "image/jpeg"} {
-		part, _ := parts[i].(map[string]any)
+	for i, want := range []struct {
+		kind  string
+		label string
+	}{
+		{kind: "image/png", label: "read: a.png"},
+		{kind: "image/jpeg", label: "read: b.jpg"},
+	} {
+		label, _ := parts[i*2].(map[string]any)
+		if label["type"] != "text" || label["text"] != want.label {
+			t.Errorf("part %d is %v, want text %q", i*2, label, want.label)
+		}
+		part, _ := parts[i*2+1].(map[string]any)
 		imageURL, _ := part["image_url"].(map[string]any)
 		url, _ := imageURL["url"].(string)
-		if !strings.HasPrefix(url, "data:"+wantType+";base64,") {
-			t.Errorf("part %d is %q, want a %s data url", i, url, wantType)
+		if !strings.HasPrefix(url, "data:"+want.kind+";base64,") {
+			t.Errorf("part %d is %q, want a %s data url", i*2+1, url, want.kind)
 		}
 	}
 }
@@ -1396,8 +1410,11 @@ func TestTwoImagesInOneResultBothReachTheModel(t *testing.T) {
 	}
 	user, _ := messages[1].(map[string]any)
 	parts, _ := user["content"].([]any)
-	if len(parts) != 2 {
-		t.Errorf("the user message holds %d parts, want two", len(parts))
+	if len(parts) != 3 {
+		t.Errorf("the user message holds %d parts, want the label and two images", len(parts))
+	}
+	if label, _ := parts[0].(map[string]any); label["type"] != "text" || label["text"] != "read: both" {
+		t.Errorf("the label part is %v, want read: both", label)
 	}
 }
 
@@ -1467,10 +1484,13 @@ func TestAToolResultAudioBecomesAnInputAudioPart(t *testing.T) {
 	}
 	user, _ := messages[1].(map[string]any)
 	parts, _ := user["content"].([]any)
-	if len(parts) != 1 {
-		t.Fatalf("the user message holds %d parts, want one", len(parts))
+	if len(parts) != 2 {
+		t.Fatalf("the user message holds %d parts, want the label and recording", len(parts))
 	}
-	part, _ := parts[0].(map[string]any)
+	if label, _ := parts[0].(map[string]any); label["type"] != "text" || label["text"] != "read: clip.wav (audio, 3 bytes)" {
+		t.Errorf("the label part is %v, want the tool result text", label)
+	}
+	part, _ := parts[1].(map[string]any)
 	if part["type"] != "input_audio" {
 		t.Errorf("the part's type is %v, want input_audio", part["type"])
 	}
@@ -1508,15 +1528,18 @@ func TestAnImageAndAnAudioPartTogether(t *testing.T) {
 	messages, _ := srv.requests[0]["messages"].([]any)
 	user, _ := messages[1].(map[string]any)
 	parts, _ := user["content"].([]any)
-	if len(parts) != 2 {
-		t.Fatalf("the user message holds %d parts, want two", len(parts))
+	if len(parts) != 3 {
+		t.Fatalf("the user message holds %d parts, want the label, image, and audio", len(parts))
 	}
-	if first, _ := parts[0].(map[string]any); first["type"] != "image_url" {
-		t.Errorf("the first part is %v, want image_url", first["type"])
+	if label, _ := parts[0].(map[string]any); label["type"] != "text" || label["text"] != "read: both" {
+		t.Errorf("the label part is %v, want read: both", label)
 	}
-	second, _ := parts[1].(map[string]any)
+	if first, _ := parts[1].(map[string]any); first["type"] != "image_url" {
+		t.Errorf("the picture part is %v, want image_url", first["type"])
+	}
+	second, _ := parts[2].(map[string]any)
 	if second["type"] != "input_audio" {
-		t.Fatalf("the second part is %v, want input_audio", second["type"])
+		t.Fatalf("the audio part is %v, want input_audio", second["type"])
 	}
 	input, _ := second["input_audio"].(map[string]any)
 	if input["format"] != "mp3" {

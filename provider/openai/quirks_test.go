@@ -369,10 +369,13 @@ func TestTheAudioURLQuirkSendsAURL(t *testing.T) {
 			messages, _ := srv.requests[0]["messages"].([]any)
 			user, _ := messages[1].(map[string]any)
 			parts, _ := user["content"].([]any)
-			if len(parts) != 1 {
-				t.Fatalf("the user message holds %d parts, want one", len(parts))
+			if len(parts) != 2 {
+				t.Fatalf("the user message holds %d parts, want the label and the recording", len(parts))
 			}
-			part, _ := parts[0].(map[string]any)
+			if label, _ := parts[0].(map[string]any); label["type"] != "text" || label["text"] != "read: clip" {
+				t.Errorf("the label part is %v, want read: clip", label)
+			}
+			part, _ := parts[1].(map[string]any)
 			if part["type"] != "audio_url" {
 				t.Errorf("the part's type is %v, want audio_url", part["type"])
 			}
@@ -421,10 +424,13 @@ func TestTheAudioURLQuirkLeavesAnImagePartAlone(t *testing.T) {
 	messages, _ := srv.requests[0]["messages"].([]any)
 	user, _ := messages[1].(map[string]any)
 	parts, _ := user["content"].([]any)
-	if len(parts) != 2 {
-		t.Fatalf("the user message holds %d parts, want the picture and the recording", len(parts))
+	if len(parts) != 3 {
+		t.Fatalf("the user message holds %d parts, want the label, the picture and the recording", len(parts))
 	}
-	image, _ := parts[0].(map[string]any)
+	if label, _ := parts[0].(map[string]any); label["type"] != "text" || label["text"] != "read: both" {
+		t.Errorf("the label part is %v, want read: both", label)
+	}
+	image, _ := parts[1].(map[string]any)
 	if image["type"] != "image_url" {
 		t.Errorf("the picture's part is %v, want image_url", image["type"])
 	}
@@ -432,7 +438,7 @@ func TestTheAudioURLQuirkLeavesAnImagePartAlone(t *testing.T) {
 	if url, _ := imageURL["url"].(string); url != "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte{1}) {
 		t.Errorf("the picture's url is %q, want its own data url", url)
 	}
-	audio, _ := parts[1].(map[string]any)
+	audio, _ := parts[2].(map[string]any)
 	if audio["type"] != "audio_url" {
 		t.Errorf("the recording's part is %v, want audio_url", audio["type"])
 	}
