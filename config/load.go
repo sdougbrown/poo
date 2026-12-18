@@ -339,13 +339,23 @@ func walkFields(value any, t reflect.Type, path string, warnings *[]string) erro
 		if !ok {
 			return nil
 		}
-		known := jsonFields(t)
+		known, names := jsonFields(t)
 		for _, key := range slices.Sorted(maps.Keys(fields)) {
 			full := key
 			if path != "" {
 				full = path + "." + key
 			}
-			if fieldType, named := known[key]; named {
+			fieldType := known[key]
+			if fieldType == nil {
+				// Like encoding/json, prefer exact names, then the first folded match.
+				for _, name := range names {
+					if strings.EqualFold(key, name) {
+						fieldType = known[name]
+						break
+					}
+				}
+			}
+			if fieldType != nil {
 				if err := walkFields(fields[key], fieldType, full, warnings); err != nil {
 					return err
 				}
@@ -391,11 +401,10 @@ func walkFields(value any, t reflect.Type, path string, warnings *[]string) erro
 	return nil
 }
 
-// jsonFields returns the JSON names a struct decodes, with each name's
-// field type. An unexported field takes no part: the decode does not
-// see it.
-func jsonFields(t reflect.Type) map[string]reflect.Type {
+// jsonFields returns field types by JSON name and the names in declaration order.
+func jsonFields(t reflect.Type) (map[string]reflect.Type, []string) {
 	fields := make(map[string]reflect.Type, t.NumField())
+	names := make([]string, 0, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
 		if field.PkgPath != "" {
@@ -410,9 +419,10 @@ func jsonFields(t reflect.Type) map[string]reflect.Type {
 		}
 		if name != "" {
 			fields[name] = field.Type
+			names = append(names, name)
 		}
 	}
-	return fields
+	return fields, names
 }
 
 // nearestField returns the known name an unknown key is closest to, and
@@ -421,7 +431,7 @@ func nearestField(key string, known map[string]reflect.Type) (string, int) {
 	closest := ""
 	best := len(key) + 1
 	for name := range known {
-		if distance := editDistance(key, name); distance < best {
+		if distance := editDistance(key, name); distance < best || (distance == best && name < closest) {
 			closest, best = name, distance
 		}
 	}
