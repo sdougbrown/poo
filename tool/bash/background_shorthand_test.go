@@ -14,11 +14,7 @@ func TestBackgroundShorthand(t *testing.T) {
 		background string
 		want       string
 		refuse     bool
-		// advice is the guidance the refusal must carry: "job", the
-		// "background": true escape, or "detach", the detached
-		// spelling that survives the teardown. Empty means the
-		// refusal's text is not pinned.
-		advice string
+		advice     string
 	}{
 		{command: `listen&`, want: `listen`},
 		{command: `listen &# ready`, want: `listen # ready`},
@@ -45,19 +41,19 @@ func TestBackgroundShorthand(t *testing.T) {
 		// coproc cannot be a job, and the rewrite would turn it back
 		// into a foreground coproc that blocks on its own child.
 		{command: `coproc listen &`, refuse: true, advice: "job"},
-		// A detached command is the one spelling that outlives a
-		// foreground call, so its refusal points at detachment, not at
-		// the job, whose teardown would kill it.
-		{command: `setsid listen &`, refuse: true, advice: "detach"},
-		// nohup only ignores SIGHUP and disown only edits the shell's
-		// job table: the teardown still reaches them, so they are the
-		// job's to refuse.
-		{command: `nohup listen &`, refuse: true, advice: "job"},
-		{command: `disown listen &`, refuse: true, advice: "job"},
+		{command: `sleep 30 &`, want: `sleep 30`},
+		{command: `setsid listen &`},
+		{command: `setsid listen </dev/null >srv.log 2>&1 &`},
+		{command: `nohup listen &`},
+		{command: `nohup sleep 30 >test.log 2>&1 & # detached`},
+		{command: `prepare && nohup listen &`, refuse: true},
+		{command: `setsid listen | cat &`, refuse: true},
+		{command: `disown listen &`, refuse: true, advice: "both"},
 		{command: "cat <<'END' &\ncontent\nEND", refuse: true, advice: "job"},
 		// The reserved argument stays out of the shorthand: the
 		// shorthand translates the call, and the core decides the
-		// argument itself.		{command: `listen &`, background: "false", want: `listen`},
+		// argument itself.
+		{command: `listen &`, background: "false", want: `listen`},
 	} {
 		t.Run(tt.command+" background="+tt.background, func(t *testing.T) {
 			command, err := json.Marshal(tt.command)
@@ -118,12 +114,9 @@ func checkAdvice(t *testing.T, advice string, err error) {
 		if !strings.Contains(text, `"background": true`) {
 			t.Errorf("the refusal does not point at a background job: %s", text)
 		}
-	case "detach":
-		if !strings.Contains(text, "setsid") {
-			t.Errorf("the refusal does not point at detaching the command: %s", text)
-		}
-		if strings.Contains(text, `"background": true`) {
-			t.Errorf("the refusal points at a job that would kill the detached command: %s", text)
+	case "both":
+		if !strings.Contains(text, `"background": true`) || !strings.Contains(text, "nohup") || !strings.Contains(text, "setsid") {
+			t.Errorf("the refusal does not distinguish jobs from detached services: %s", text)
 		}
 	}
 }

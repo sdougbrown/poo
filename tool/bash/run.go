@@ -63,9 +63,7 @@ func (t *Tool) childEnv(base []string) []string {
 // run executes the command through the tool's executor and collects its
 // output.
 //
-// The command gets a fresh shell, a null stdin and the scrubbed
-// environment. Whatever the executor starts is stopped before the call
-// returns, so no process outlives the call.
+// Only an explicit detached launch can outlive the local call.
 //
 // A job runs under the session's own deadline, and the session's
 // deadline is the job's timeout: the per-call timeout does not apply to
@@ -83,11 +81,6 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		defer cancel()
 	}
 
-	buf := NewCappedBuffer(CaptureCap)
-	errBuf := NewCappedBuffer(CaptureCap)
-	if env.SetProgress != nil {
-		env.SetProgress(buf.String)
-	}
 	// A context that has already ended runs nothing: a cancelled call
 	// must not let the command write its side effects first.
 	if err := runCtx.Err(); err != nil {
@@ -98,13 +91,25 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		argv = append(argv, "/bin/bash")
 		argv = append(argv, args...)
 	}
-	proc, err := executor.Start(runCtx, exec.Command{
-		Argv:   argv,
-		Dir:    env.WorkingDir,
-		Env:    t.childEnv(env.Env),
-		Stdin:  input,
-		Stderr: errBuf,
-	}, buf)
+	c := exec.Command{
+		Argv: argv,
+		Dir:  env.WorkingDir,
+		Env:  t.childEnv(env.Env),
+	}
+	if stmt, detached, _ := backgroundStatement(command); detached != "" {
+		detacher, ok := executor.(exec.Detacher)
+		if !ok {
+			return result{stderr: "bash: detached services require the local executor; use a session job for bounded work"}, nil
+		}
+		return launchDetached(runCtx, c, stmt, detached, detacher)
+	}
+	buf := NewCappedBuffer(CaptureCap)
+	errBuf := NewCappedBuffer(CaptureCap)
+	if env.SetProgress != nil {
+		env.SetProgress(buf.String)
+	}
+	c.Stdin, c.Stderr = input, errBuf
+	proc, err := executor.Start(runCtx, c, buf)
 	if err != nil {
 		return result{}, err
 	}

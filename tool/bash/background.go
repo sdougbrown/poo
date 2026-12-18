@@ -15,20 +15,16 @@ func (t *Tool) BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error)
 	if json.Unmarshal(raw, &args) != nil || json.Unmarshal(args["command"], &command) != nil {
 		return nil, nil
 	}
-	if !strings.Contains(command, "&") {
-		return nil, nil
+	stmt, detached, err := backgroundStatement(command)
+	if err != nil || stmt == nil {
+		return nil, err
 	}
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
-	if err != nil || len(file.Stmts) == 0 {
-		// Bash still owns syntax errors and syntax the parser does not understand.
+	if detached != "" {
+		var bg bool
+		if rawBg, ok := args[core.BackgroundArgName]; ok && json.Unmarshal(rawBg, &bg) == nil && bg {
+			return nil, core.InvalidArgsf("bash: detached services cannot run with background: true; omit background: true or use a regular session job")
+		}
 		return nil, nil
-	}
-	stmt := file.Stmts[len(file.Stmts)-1]
-	if !stmt.Background {
-		return nil, nil
-	}
-	if len(file.Stmts) != 1 {
-		return nil, refusal(jobAdvice)
 	}
 	if problem := listProblem(stmt); problem != "" {
 		return nil, refusal(problem)
@@ -52,28 +48,38 @@ func (t *Tool) BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error)
 	return json.Marshal(args)
 }
 
-// The guidance a refusal carries. A refusal that names the wrong escape
-// hatch is worse than one that names none: the model follows it, and
-// the advice fails.
+// Only a single, literal top-level call can opt out of job management
+// and process group teardown. A pipeline or a list never qualifies.
+func backgroundStatement(command string) (*syntax.Stmt, string, error) {
+	if !strings.Contains(command, "&") {
+		return nil, "", nil
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) == 0 || !file.Stmts[len(file.Stmts)-1].Background {
+		// Leave syntax errors and unsupported syntax to Bash.
+		return nil, "", nil
+	}
+	if len(file.Stmts) != 1 {
+		return nil, "", refusal(jobAdvice)
+	}
+	stmt := file.Stmts[0]
+	if call, ok := stmt.Cmd.(*syntax.CallExpr); ok && !stmt.Negated && len(call.Args) > 0 {
+		switch name := call.Args[0].Lit(); name {
+		case "setsid", "nohup":
+			return stmt, name, nil
+		}
+	}
+	return stmt, "", nil
+}
+
 const (
-	// jobAdvice points at the job the model asked for with the call
-	// it could not translate.
-	jobAdvice = `bash: cannot turn this trailing & into a job; put the work in a separate call with "background": true and omit the trailing &`
-	// detachAdvice points at the one spelling that outlives a
-	// foreground call. A job tears its command down like a foreground
-	// call does, so pointing a detached command at one would kill it.
-	detachAdvice = `bash: cannot turn this trailing & into a job; a detached session is the one shape that outlives a foreground call, so drop the "&" and detach it with setsid`
+	jobAdvice    = `bash: cannot turn this trailing & into a job; put the work in a separate call with "background": true and omit the trailing &`
+	detachAdvice = `bash: use "background": true for a session job, or launch a detached service in its own call with nohup CMD >/tmp/name.log 2>&1 & or setsid CMD </dev/null >/tmp/name.log 2>&1 &`
 )
 
 // refusal is the argument error a list the shell cannot hand to a job
 // gets.
 func refusal(advice string) error { return core.InvalidArgsf("%s", advice) }
-
-// setsid leaves the process group, so the teardown that ends every
-// other call cannot reach it. nohup and disown do not: nohup only
-// ignores SIGHUP and disown only edits the shell's job table, so a job
-// that ends with SIGTERM kills them like any other command.
-const detaches = "setsid"
 
 // listProblem reports why the list behind a trailing & cannot become a
 // job, as the guidance its refusal should carry. An empty result means
@@ -97,10 +103,8 @@ func listProblem(stmt *syntax.Stmt) string {
 				break
 			}
 			switch n.Args[0].Lit() {
-			case detaches:
+			case "setsid", "nohup", "disown":
 				problem = detachAdvice
-			case "nohup", "disown":
-				problem = jobAdvice
 			}
 		case *syntax.BinaryCmd:
 			// A pipe or a && list runs as one job.
