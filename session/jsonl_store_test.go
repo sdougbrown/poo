@@ -150,6 +150,22 @@ func TestARunBoundaryAndASideEffectingResultAreSynced(t *testing.T) {
 	if log.syncs != before+2 {
 		t.Errorf("the side-effecting result was synced %d times, want one more", log.syncs-before)
 	}
+	for _, tc := range []struct {
+		tool  string
+		class core.ToolKind
+		want  int
+	}{
+		{"bash", core.ClassReadOnly, 2}, {"read", core.ClassSideEffecting, 3},
+	} {
+		result := toolResult("r1", 1, "r3", tc.tool, core.OutcomeOK)
+		result.Class = tc.class
+		if err := store.Append(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		if log.syncs != before+tc.want {
+			t.Errorf("%s: %d syncs, want %d", tc.class, log.syncs-before, tc.want)
+		}
+	}
 }
 
 // TestAToolStartAndAResumptionAreSynced covers the durability rule's

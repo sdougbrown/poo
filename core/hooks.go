@@ -305,8 +305,10 @@ type StartDecision struct {
 
 // ToolCallInfo describes the call a tool hook is asked about.
 type ToolCallInfo struct {
-	// Spec is the tool's description.
+	// Spec is the advertised tool description with this call's class.
 	Spec ToolSpec
+	// ToolAction is the action the prepared call names, if any.
+	ToolAction string
 	// Prepared is the validated call, when the call got that far.
 	Prepared Prepared
 	// Arguments are the call's effective arguments (alias-normalized, with

@@ -269,7 +269,11 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 			continue
 		}
 		info, _ := opts.lookup(call.Tool)
-		if reason, replay := replayReason(info, call); replay && !call.Nested {
+		class := call.Class
+		if class == "" {
+			class = info.Class
+		}
+		if reason, replay := replayReason(class, info.Idempotent, call); replay && !call.Nested {
 			plan.ReplayCalls = append(plan.ReplayCalls, PlannedCall{
 				RunID:      call.RunID,
 				Turn:       call.Turn,
@@ -277,7 +281,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				CallID:     call.CallID,
 				Tool:       call.Tool,
 				Arguments:  call.Arguments,
-				Class:      info.Class,
+				Class:      class,
 				Idempotent: info.Idempotent,
 				Reason:     reason,
 			})
@@ -429,16 +433,13 @@ func claimCall(run *PendingRun, ask PendingAsk, claimed map[string]bool) (Pendin
 
 // replayReason says whether a pending call is run again, and why.
 //
-// A read-only call changes nothing and an idempotent tool's repetition is
-// safe, so both are replayed whatever the log says. A side-effecting call
-// that never started began no effect, so replaying it is the same as
-// running it once. Only a side-effecting call whose start record landed is
-// left to the model: the effect may have happened.
-func replayReason(info core.ToolInfo, call PendingCall) (string, bool) {
+// Legacy records rely on tool-wide idempotence. An explicit side-effecting
+// action must not run again after its start record lands.
+func replayReason(class core.ToolKind, idempotent bool, call PendingCall) (string, bool) {
 	switch {
-	case info.Class == core.ClassReadOnly:
+	case class == core.ClassReadOnly:
 		return PlanReasonReadOnly, true
-	case info.Idempotent:
+	case call.Class == "" && idempotent:
 		return PlanReasonIdempotent, true
 	case !call.Started:
 		return PlanReasonNotStarted, true
@@ -502,6 +503,7 @@ func appendCallResult(ctx context.Context, sink core.RecordSink, call PendingCal
 			Handle:     call.Handle,
 			CallID:     call.CallID,
 			Tool:       call.Tool,
+			Class:      call.Class,
 			Outcome:    outcome,
 			Text:       text,
 			IsError:    true,

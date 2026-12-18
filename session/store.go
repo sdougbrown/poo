@@ -718,8 +718,7 @@ func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) erro
 // run's outcome, where a resumed run picked up, and the effect that may
 // have happened.
 //
-// tools classifies the open session's tools. A tool the map does not name
-// has no class, so its result does not sync.
+// The session header supplies the class for results written without one.
 func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
 	switch r := rec.(type) {
 	case *core.RunStartedRecord, *core.RunSettledRecord:
@@ -731,7 +730,11 @@ func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
 		// it either.
 		return true
 	case *core.ToolResultRecord:
-		return tools[r.Tool] == core.ClassSideEffecting
+		class := r.Class
+		if class == "" {
+			class = tools[r.Tool]
+		}
+		return class == core.ClassSideEffecting
 	}
 	return false
 }

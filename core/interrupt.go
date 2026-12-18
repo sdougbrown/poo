@@ -153,7 +153,7 @@ func (s *Session) skipCalls(run *runState, turn int, calls []ToolCall, text stri
 func (s *Session) skipPlans(owner *callOwner, turn int, plans []callPlan, text string) {
 	s.sealRaceHook("skip")
 	for _, p := range plans {
-		callRecord, ok := s.claimSkippedCall(owner, turn, p.handle, p.call)
+		callRecord, ok := s.claimSkippedCall(owner, turn, p)
 		if !ok {
 			continue
 		}
@@ -164,6 +164,7 @@ func (s *Session) skipPlans(owner *callOwner, turn int, plans []callPlan, text s
 			Handle:     p.handle,
 			CallID:     p.call.CallID,
 			Tool:       p.call.Name,
+			Class:      callRecord.class,
 			Summary:    callRecord.summary,
 			Arguments:  recordArgs(p.call.Arguments),
 			Parent:     p.parent,
@@ -185,7 +186,9 @@ func (s *Session) skipPlans(owner *callOwner, turn int, plans []callPlan, text s
 // when the call already has an owner or the run is sealed, and the seal
 // then writes the call's record and its result. The returned call holds
 // the context the record is written under.
-func (s *Session) claimSkippedCall(owner *callOwner, turn int, handle string, call ToolCall) (*issuedCall, bool) {
+func (s *Session) claimSkippedCall(owner *callOwner, turn int, p callPlan) (*issuedCall, bool) {
+	handle, call := p.handle, p.call
+	class := callClass(s.opts.Tools[call.Name], p.prepared)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if owner.sealed {
@@ -208,6 +211,7 @@ func (s *Session) claimSkippedCall(owner *callOwner, turn int, handle string, ca
 	entry := &issuedCall{
 		handle:    handle,
 		tool:      call.Name,
+		class:     class,
 		id:        call.CallID,
 		turn:      turn,
 		arguments: call.Arguments,

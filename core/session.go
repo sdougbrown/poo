@@ -568,6 +568,8 @@ type issuedCall struct {
 	handle string
 	// tool is the name of the tool the model called.
 	tool string
+	// class stays with the claim, including when the seal writes its result.
+	class ToolKind
 	// id is the provider's id for the call.
 	id string
 	// turn is the turn the call belongs to.

@@ -716,6 +716,7 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 				Handle:     call.handle,
 				CallID:     call.id,
 				Tool:       call.tool,
+				Class:      call.class,
 				Summary:    call.summary,
 				Arguments:  recordArgs(call.arguments),
 				Parent:     call.parent,
@@ -732,7 +733,7 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 		}
 		// The call is already marked as settled, so the record is
 		// written directly.
-		s.writeResult(&run.callOwner, call.turn, call.handle, call.tool, call.id, ToolResult{
+		s.writeResult(&run.callOwner, call.turn, call.handle, call.tool, call.id, call.class, ToolResult{
 			Text:    text,
 			IsError: true,
 		}, outcome, afterToolOutcome{result: ToolResult{

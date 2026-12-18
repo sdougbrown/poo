@@ -504,6 +504,7 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 	cases := []struct {
 		name   string
 		tool   string
+		class  core.ToolKind
 		start  bool
 		reason string
 		// answered reports that the plan writes the call's result, and
@@ -512,6 +513,10 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 		outcome  core.Outcome
 		replay   bool
 	}{
+		{name: "read action on a writer", tool: "bash", class: core.ClassReadOnly, start: true, reason: PlanReasonReadOnly, replay: true},
+		{name: "unstarted write on a reader", tool: "read", class: core.ClassSideEffecting, reason: PlanReasonNotStarted, replay: true},
+		{name: "started write on a reader", tool: "read", class: core.ClassSideEffecting, start: true, answered: true, outcome: core.OutcomeInterrupted},
+		{name: "started write overrides static idempotence", tool: "write", class: core.ClassSideEffecting, start: true, answered: true, outcome: core.OutcomeInterrupted},
 		{name: "read-only call that started", tool: "read", start: true, reason: PlanReasonReadOnly, replay: true},
 		{name: "read-only call that did not start", tool: "read", reason: PlanReasonReadOnly, replay: true},
 		{name: "idempotent call that started", tool: "write", start: true, reason: PlanReasonIdempotent, replay: true},
@@ -528,6 +533,7 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 				assistantMessage("r1", 1, "call_1", tc.tool, false),
 				toolCallWithID("r1", 1, "r1", tc.tool, "call_1"),
 			}
+			recs[3].(*core.ToolCallRecord).Class = tc.class
 			if tc.start {
 				recs = append(recs, toolStarted("r1", 1, "r1", tc.tool, "call_1"))
 			}
@@ -541,6 +547,9 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 			}
 			if tc.replay {
 				call := plan.ReplayCalls[0]
+				if tc.class != "" && call.Class != tc.class {
+					t.Errorf("replay class = %q, want %q", call.Class, tc.class)
+				}
 				if call.Reason != tc.reason {
 					t.Errorf("the call is replayed because %q, want %q", call.Reason, tc.reason)
 				}
@@ -1156,7 +1165,9 @@ func TestDurableLoadPlansAContinuation(t *testing.T) {
 	dir, store := newTestStore(t)
 	ctx := context.Background()
 	header := durableHeader("s1")
-	recs := []core.Record{header, runStarted("r1"), toolCall("r1", 1, "r1", "read")}
+	call := toolCall("r1", 1, "r1", "bash")
+	call.Class = core.ClassReadOnly
+	recs := []core.Record{header, runStarted("r1"), call}
 	writeSession(t, dir, "s1", recs...)
 
 	loaded, err := store.Load(ctx, "s1")
@@ -1167,8 +1178,8 @@ func TestDurableLoadPlansAContinuation(t *testing.T) {
 		t.Fatal("the load planned nothing, want a continuation")
 	}
 	if len(loaded.Continuation.ReplayCalls) != 1 ||
-		loaded.Continuation.ReplayCalls[0].Reason != PlanReasonReadOnly {
-		t.Errorf("the plan replays %+v, want the header's read-only call",
+		loaded.Continuation.ReplayCalls[0].Reason != PlanReasonReadOnly || loaded.Continuation.ReplayCalls[0].Class != core.ClassReadOnly {
+		t.Errorf("the plan replays %+v, want the read-only action",
 			loaded.Continuation.ReplayCalls)
 	}
 	if loaded.Continuation.RunID != "r1" {
