@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/tool/bash"
@@ -66,11 +67,11 @@ func TestTheTwoStreamEnvelopeSharesTheCap(t *testing.T) {
 				if got := text(obs, bash.EnvelopeStderr); got != "y" {
 					t.Errorf("the stderr is %q, want it whole", got)
 				}
-				if got := text(obs, bash.EnvelopeOutputHead) + text(obs, bash.EnvelopeOutputTail); len(got) != 38 {
-					t.Errorf("the output keeps %d characters, want 38: %v", len(got), obs)
+				if got := text(obs, bash.EnvelopeOutputHead) + text(obs, bash.EnvelopeOutputTail); len(got) != 39 {
+					t.Errorf("the output keeps %d characters, want 39: %v", len(got), obs)
 				}
-				if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 62 {
-					t.Errorf("the observation elides %v characters, want 62", got)
+				if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 61 {
+					t.Errorf("the observation elides %v characters, want 61", got)
 				}
 			},
 		},
@@ -83,8 +84,8 @@ func TestTheTwoStreamEnvelopeSharesTheCap(t *testing.T) {
 				if got := text(obs, bash.EnvelopeOutput); got != "y" {
 					t.Errorf("the output is %q, want it whole", got)
 				}
-				if got := text(obs, bash.EnvelopeStderrHead) + text(obs, bash.EnvelopeStderrTail); len(got) != 38 {
-					t.Errorf("the stderr keeps %d characters, want 38: %v", len(got), obs)
+				if got := text(obs, bash.EnvelopeStderrHead) + text(obs, bash.EnvelopeStderrTail); len(got) != 39 {
+					t.Errorf("the stderr keeps %d characters, want 39: %v", len(got), obs)
 				}
 			},
 		},
@@ -94,9 +95,9 @@ func TestTheTwoStreamEnvelopeSharesTheCap(t *testing.T) {
 			stderr: strings.Repeat("y", 100),
 			cap:    40,
 			check: func(t *testing.T, obs map[string]any) {
-				for _, key := range []string{bash.EnvelopeOutputHead, bash.EnvelopeOutputTail, bash.EnvelopeStderrHead, bash.EnvelopeStderrTail} {
-					if got := text(obs, key); len(got) != 10 {
-						t.Errorf("the %s holds %d characters, want 10: %v", key, len(got), obs)
+				for key, want := range map[string]int{"output_head": 6, "output_tail": 14, "stderr_head": 6, "stderr_tail": 14} {
+					if got := text(obs, key); len(got) != want {
+						t.Errorf("the %s holds %d characters, want %d: %v", key, len(got), want, obs)
 					}
 				}
 			},
@@ -185,14 +186,7 @@ func TestTheTwoStreamEnvelopeCutsBetweenCharacters(t *testing.T) {
 	}
 }
 
-// TestTheCombinedStreamEnvelopeIsUnchanged covers the shape bash's own
-// observation has: bash captures stdout and stderr together, so its
-// envelope is the single-stream one, and it renders byte for byte as it
-// always has.
-//
-// The baseline renderer below is the shape before the two streams could
-// be captured apart; the envelope must match it in the text and in the
-// structured payload.
+// A complete stream without progress updates retains the original wire format.
 func TestTheCombinedStreamEnvelopeIsUnchanged(t *testing.T) {
 	zero, fail := 0, 3
 	cases := []bash.Observation{
@@ -219,6 +213,9 @@ func TestTheCombinedStreamEnvelopeIsUnchanged(t *testing.T) {
 		})
 	}
 	for i, o := range cases {
+		if strings.Contains(o.Output, "\r") || (o.Cap > 0 && utf8.RuneCountInString(o.Output) > o.Cap) {
+			continue
+		}
 		wantText, wantStructured := baselineEnvelope(o)
 		text, structured := bash.Envelope(o)
 		if text != wantText || string(structured) != string(wantStructured) {
@@ -246,7 +243,7 @@ func TestATimeoutCarriesTheTimeoutHint(t *testing.T) {
 		Output:   strings.Repeat("x", 100),
 		Cap:      40,
 	})
-	if got := text(observation(t, structured), bash.EnvelopeHint); got != bash.TimeoutHint {
+	if got := text(observation(t, structured), bash.EnvelopeHint); !strings.Contains(got, bash.TimeoutHint) {
 		t.Errorf("elided timeout hint is %q, want %q", got, bash.TimeoutHint)
 	}
 
@@ -293,10 +290,6 @@ func TestSignalFieldInEnvelope(t *testing.T) {
 // baselineEnvelope renders a single-stream observation the way bash's
 // envelope always has.
 func baselineEnvelope(o bash.Observation) (string, json.RawMessage) {
-	cap := o.Cap
-	if cap <= 0 {
-		cap = bash.ObservationCapMax
-	}
 	// A killed process has no exit code, so the field is null.
 	var code any
 	if o.ExitCode != nil {
@@ -306,25 +299,9 @@ func baselineEnvelope(o bash.Observation) (string, json.RawMessage) {
 		{bash.EnvelopeReturncode, code},
 		{bash.EnvelopeTimedOut, o.TimedOut},
 	}
-	outChars := utf8.RuneCountInString(o.Output)
-	if outChars <= cap {
-		fields = append(fields, baselineField{bash.EnvelopeOutput, o.Output})
-		if o.TimedOut {
-			fields = append(fields, baselineField{bash.EnvelopeHint, bash.TimeoutHint})
-		}
-	} else {
-		half := cap / 2
-		head, tail := baselineSplitRunes(o.Output, half)
-		hint := bash.ElisionHint
-		if o.TimedOut {
-			hint = bash.TimeoutHint
-		}
-		fields = append(fields,
-			baselineField{bash.EnvelopeOutputHead, head},
-			baselineField{bash.EnvelopeOutputTail, tail},
-			baselineField{bash.EnvelopeElidedChars, outChars - 2*half},
-			baselineField{bash.EnvelopeHint, hint},
-		)
+	fields = append(fields, baselineField{bash.EnvelopeOutput, o.Output})
+	if o.TimedOut {
+		fields = append(fields, baselineField{bash.EnvelopeHint, bash.TimeoutHint})
 	}
 	structured := map[string]any{}
 	for _, f := range fields {
@@ -357,46 +334,6 @@ func baselineRender(fields []baselineField) string {
 	return b.String()
 }
 
-// baselineSplitRunes cuts a string into its head and its tail, each
-// within a character budget, without splitting a rune.
-func baselineSplitRunes(s string, half int) (string, string) {
-	if half <= 0 {
-		return "", ""
-	}
-	if utf8.RuneCountInString(s) <= half {
-		return s, ""
-	}
-	return baselineHeadRunes(s, half), baselineTailRunes(s, half)
-}
-
-// baselineHeadRunes returns the first n characters of a string.
-func baselineHeadRunes(s string, n int) string {
-	count := 0
-	for i := range s {
-		if count == n {
-			return s[:i]
-		}
-		count++
-	}
-	return s
-}
-
-// baselineTailRunes returns the last n characters of a string.
-func baselineTailRunes(s string, n int) string {
-	end := len(s)
-	count := 0
-	for end > 0 {
-		_, size := utf8.DecodeLastRuneInString(s[:end])
-		end -= size
-		count++
-		if count == n {
-			break
-		}
-	}
-	return s[end:]
-}
-
-// baselineJSON encodes a value, falling back to an empty object.
 func baselineJSON(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -430,7 +367,7 @@ func TestACutCaptureEnvelope(t *testing.T) {
 			if truncated, _ := obs[bash.EnvelopeTruncated].(bool); !truncated {
 				t.Errorf("the envelope does not say the capture was cut: %v", obs)
 			}
-			if got := text(obs, bash.EnvelopeHint); got != bash.TruncationHint {
+			if got := text(obs, bash.EnvelopeHint); !strings.Contains(got, "capture limit") || !strings.Contains(got, "Redirect") {
 				t.Errorf("the hint is %q, want the truncation hint", got)
 			}
 			if _, ok := obs[bash.EnvelopeElidedChars]; ok != tc.elided {
@@ -452,20 +389,67 @@ func TestACutCaptureKeepsADisjointRollingTail(t *testing.T) {
 		Cap:        20,
 	})
 	obs := observation(t, structured)
-	if got := text(obs, bash.EnvelopeOutputHead); got != "prefix-012" {
-		t.Errorf("output_head is %q, want the prefix half", got)
+	if got := text(obs, bash.EnvelopeOutputHead); got != "prefix" {
+		t.Errorf("output_head is %q, want the prefix", got)
 	}
-	if got := text(obs, bash.EnvelopeOutputTail); got != "rror-line\n" {
+	if got := text(obs, bash.EnvelopeOutputTail); got != "st-error-line\n" {
 		t.Errorf("output_tail is %q, want the rolling suffix", got)
 	}
-	if got := text(obs, bash.EnvelopeHint); got != bash.RollingTailHint(10) {
-		t.Errorf("hint is %q, want RollingTailHint(10)", got)
+	if got := text(obs, bash.EnvelopeHint); got != bash.RollingTailHint(14) {
+		t.Errorf("hint is %q, want RollingTailHint(14)", got)
 	}
 	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 80 {
 		t.Errorf("elided_chars is %v, want the dropped middle count", got)
 	}
 	if _, ok := obs[bash.EnvelopeOutput]; ok {
 		t.Errorf("the observation kept output whole beside a rolling tail: %v", obs)
+	}
+}
+
+func TestCRProgressDoesNotCountAsElidedOutput(t *testing.T) {
+	// A stream without truncation reports its collapsed length exactly,
+	// even when the caller passes a pre-collapse character count.
+	raw := "old\rkept"
+	_, structured := bash.Envelope(bash.Observation{
+		Output:     raw,
+		TotalChars: utf8.RuneCountInString(raw),
+		Cap:        20,
+	})
+	obs := observation(t, structured)
+	if got := text(obs, bash.EnvelopeOutput); got != "kept" {
+		t.Errorf("output is %q, want the collapsed stream", got)
+	}
+	if _, ok := obs[bash.EnvelopeElidedChars]; ok {
+		t.Errorf("collapsed stream reports elision: %v", obs)
+	}
+
+	// A truncated stream with a rolling tail keeps the caller's total
+	// minus the runes CR collapse removed from the captured ends, so
+	// elided_chars counts only the dropped middle.
+	_, structured = bash.Envelope(bash.Observation{
+		Output:     "old\rkept",
+		OutputTail: "progress\rlast",
+		TotalChars: 100,
+		Truncated:  true,
+		Cap:        20,
+	})
+	obs = observation(t, structured)
+	if got := text(obs, bash.EnvelopeOutputHead); got != "kept" {
+		t.Errorf("output_head is %q, want the collapsed prefix", got)
+	}
+	if got := text(obs, bash.EnvelopeOutputTail); got != "last" {
+		t.Errorf("output_tail is %q, want the collapsed tail", got)
+	}
+	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 79 {
+		t.Errorf("elided_chars is %v, want 79 after removing CR-collapsed runes", got)
+	}
+
+	// A truncated prefix with no rolling tail still reports elision from
+	// the caller's whole-stream count.
+	_, structured = bash.Envelope(bash.Observation{Output: "head", Truncated: true, TotalChars: 100, Cap: 3})
+	obs = observation(t, structured)
+	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 97 {
+		t.Errorf("elided_chars is %v, want 97 from TotalChars", got)
 	}
 }
 
@@ -538,14 +522,14 @@ func TestAStderrRollingTailCoversTheSeparatelyCapturedStream(t *testing.T) {
 		Cap:              20,
 	})
 	obs := observation(t, structured)
-	if got := text(obs, bash.EnvelopeStderrHead); got != "err-prefix" {
-		t.Errorf("stderr_head is %q, want the captured stderr prefix half", got)
+	if got := text(obs, bash.EnvelopeStderrHead); got != "err-pr" {
+		t.Errorf("stderr_head is %q, want the captured stderr prefix", got)
 	}
-	if got := text(obs, bash.EnvelopeStderrTail); got != "derr-line\n" {
+	if got := text(obs, bash.EnvelopeStderrTail); got != "l-stderr-line\n" {
 		t.Errorf("stderr_tail is %q, want the stderr rolling suffix", got)
 	}
-	if got := text(obs, bash.EnvelopeHint); got != bash.StderrRollingTailHint(10) {
-		t.Errorf("hint is %q, want StderrRollingTailHint(10)", got)
+	if got := text(obs, bash.EnvelopeHint); got != bash.StderrRollingTailHint(14) {
+		t.Errorf("hint is %q, want StderrRollingTailHint(14)", got)
 	}
 	if got, _ := obs[bash.EnvelopeElidedChars].(float64); got != 480 {
 		t.Errorf("elided_chars is %v, want 480 from StderrTotalChars", got)
@@ -569,7 +553,7 @@ func TestABothStreamRollingTailCoversBothPairs(t *testing.T) {
 		Cap:              20,
 	})
 	obs := observation(t, structured)
-	want := bash.BothRollingTailHint(5, 5)
+	want := bash.BothRollingTailHint(7, 7)
 	if got := text(obs, bash.EnvelopeHint); got != want {
 		t.Errorf("hint is %q, want %q", got, want)
 	}
@@ -577,5 +561,92 @@ func TestABothStreamRollingTailCoversBothPairs(t *testing.T) {
 		if text(obs, key) == "" {
 			t.Errorf("%s is empty: %v", key, obs)
 		}
+	}
+}
+
+func TestElapsedOnlyForSlowCommandsThatDidNotTimeOut(t *testing.T) {
+	for _, tc := range []struct {
+		elapsed  time.Duration
+		timedOut bool
+		want     any
+	}{
+		{30*time.Second - time.Nanosecond, false, nil},
+		{30 * time.Second, false, 30.0},
+		{42270 * time.Millisecond, false, 42.3},
+		{42 * time.Second, true, nil},
+	} {
+		_, raw := bash.Envelope(bash.Observation{Elapsed: tc.elapsed, TimedOut: tc.timedOut})
+		if got := observation(t, raw)["elapsed_s"]; got != tc.want {
+			t.Errorf("elapsed_s at %s (timeout %v) = %v; want %v", tc.elapsed, tc.timedOut, got, tc.want)
+		}
+	}
+}
+
+func TestTimeoutDurationSurvivesTruncation(t *testing.T) {
+	for timeout, want := range map[time.Duration]string{5 * time.Second: "5s", 2 * time.Minute: "2m00s"} {
+		_, raw := bash.Envelope(bash.Observation{TimedOut: true, Timeout: timeout, Output: "prefix", Truncated: true, OutputTail: "tail"})
+		hint := text(observation(t, raw), "hint")
+		if !strings.Contains(hint, "after "+want) || !strings.Contains(hint, "milliseconds") || !strings.Contains(hint, "output_tail") {
+			t.Errorf("timeout %v: %q", timeout, hint)
+		}
+	}
+}
+
+func TestProgressUpdatesCollapseBeforeSharingTheBudget(t *testing.T) {
+	_, raw := bash.Envelope(bash.Observation{Output: "first\r\rlast\r\n\r\r\n", Stderr: "10%\r50%\r100%\r", Cap: 10})
+	obs := observation(t, raw)
+	if obs["output"] != "last\n\n" || obs["stderr"] != "100%" || obs["elided_chars"] != nil {
+		t.Errorf("progress updates consumed the budget: %s", raw)
+	}
+}
+
+func TestOmittedLinesIncludePartialLinesAndUnterminatedEnds(t *testing.T) {
+	_, raw := bash.Envelope(bash.Observation{Output: "🦄🦄🦄\n123456789\nabc\ndef\nghi", Cap: 15})
+	obs := observation(t, raw)
+	if obs["output_head"] != "🦄🦄🦄\n" || obs["output_tail"] != "def\nghi" || obs["elided_chars"] != float64(14) || !strings.Contains(text(obs, "hint"), "lines 2–3 of 5") {
+		t.Errorf("wrong line cuts: %s", raw)
+	}
+	_, raw = bash.Envelope(bash.Observation{Stderr: "x\n" + strings.Repeat("界", 50) + "\ny", Cap: 18})
+	obs = observation(t, raw)
+	if obs["stderr_head"] != "x\n界界界界" || obs["stderr_tail"] != strings.Repeat("界", 10)+"\ny" || !strings.Contains(text(obs, "hint"), "lines 2–2 of 3") {
+		t.Errorf("wrong partial line cuts: %s", raw)
+	}
+}
+
+func TestCRCollapseAcrossSplitClearsTruncationWhenStreamIsComplete(t *testing.T) {
+	_, raw := bash.Envelope(bash.Observation{
+		Output:           "AAA\r",
+		OutputTail:       "BBB\rCCC\n",
+		TotalChars:       12,
+		Stderr:           "warn\n",
+		StderrTotalChars: 5,
+		Truncated:        true,
+	})
+	obs := observation(t, raw)
+	if obs[bash.EnvelopeOutput] != "CCC\n" || obs[bash.EnvelopeStderr] != "warn\n" {
+		t.Errorf("unexpected streams: %s", raw)
+	}
+	if obs[bash.EnvelopeTruncated] != nil || obs[bash.EnvelopeHint] != nil {
+		t.Errorf("want no truncation or hint when both streams are complete: %s", raw)
+	}
+
+	_, raw = bash.Envelope(bash.Observation{
+		Output:           "AAA\r",
+		OutputTail:       "BBB\rCCC\n",
+		TotalChars:       12,
+		Stderr:           "err-head",
+		StderrTail:       "err-tail",
+		StderrTotalChars: 100,
+		Truncated:        true,
+	})
+	obs = observation(t, raw)
+	if obs[bash.EnvelopeOutput] != "CCC\n" {
+		t.Errorf("stdout did not collapse across the split: %s", raw)
+	}
+	if obs[bash.EnvelopeTruncated] != true {
+		t.Errorf("want truncated=true while stderr still dropped bytes: %s", raw)
+	}
+	if !strings.Contains(text(obs, bash.EnvelopeHint), "stderr_tail") {
+		t.Errorf("want stderr rolling-tail hint: %s", raw)
 	}
 }

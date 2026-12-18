@@ -502,6 +502,26 @@ func TestACappedStderrKeepsItsTailAndStatus(t *testing.T) {
 	}
 }
 
+func TestABashObservationNamesSavedFiles(t *testing.T) {
+	var out bytes.Buffer
+	r := newRenderer(&out)
+	r.toolResult("bash", "ok", aBashObservation(t, map[string]any{
+		"returncode":  0,
+		"timed_out":   false,
+		"output_head": "out head\n",
+		"output_file": "/tmp/poo-out.log",
+		"stderr_file": "/tmp/poo-err.log",
+		"truncated":   true,
+	}), 0)
+
+	rendered := ansi.Strip(out.String())
+	for _, want := range []string{"output_file: /tmp/poo-out.log", "stderr_file: /tmp/poo-err.log"} {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("the result lacks %q:\n%s", want, rendered)
+		}
+	}
+}
+
 // TestAResizedTerminalBoundsTheNextPreview covers the live width: a
 // terminal narrowed after a render clips the next summary and result.
 func TestAResizedTerminalBoundsTheNextPreview(t *testing.T) {

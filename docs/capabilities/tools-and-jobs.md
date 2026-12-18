@@ -40,8 +40,10 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 **Output & caps:**
 
 - stdout is the payload and stderr is diagnostics. Both streams are captured separately and share the observation cap, so diagnostics never corrupt the payload.
-- Captures up to **1 MiB** of the output prefix and keeps a rolling suffix of up to **64 KiB** from the command's actual end; excess output is drained and flagged with `truncated: true`.
-- Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`). Past the capture limit, `output_head` is the captured prefix and `output_tail` is the disjoint suffix from the command's actual end.
+- Each line keeps the last nonempty progress update after a carriage return. Each stream keeps a **1 MiB** prefix. Beyond that, `truncated: true` signals that the capture keeps only a rolling suffix of up to **64 KiB** after the prefix.
+- Observations share `min(30000, floor(0.06 × context_limit × 3.5))` characters. Long streams reserve one third for the head and two thirds for the tail, cutting at nearby line breaks when possible. `output_head` and `output_tail` (or `stderr_head` and `stderr_tail`) show the two ends. `elided_chars` counts omitted characters, and `hint` names omitted lines when known.
+- To inspect omitted output without repeating a command, use `grep`, `read`, or `sed` on `output_file` or `stderr_file`. The local executor saves each affected raw stream in a private temporary file, up to **64 MiB** per stream. Remove the file when finished. If reads are restricted, the executor is sandboxed, or a complete file is unavailable, redirect output to a workspace file instead.
+- Timeout hints report the duration. Other commands lasting at least 30 seconds report `elapsed_s` in seconds.
 - Returns a JSON envelope with `returncode` (`null` if killed or timed out), `timed_out`, and `signal` (such as `SIGKILL`) on signal death. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
 
 **Settings:**

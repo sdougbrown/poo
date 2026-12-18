@@ -342,6 +342,11 @@ func bashResult(text string) []inputField {
 			fields = append(fields, inputField{label: label, text: output, role: role})
 		}
 	}
+	for _, key := range []string{"output_file", "stderr_file"} {
+		if path, ok := result[key].(string); ok && path != "" {
+			fields = append(fields, inputField{label: key, text: path, role: "label"})
+		}
+	}
 	if count, ok := result["elided_chars"].(float64); ok && count > 0 {
 		fields = append(fields, inputField{text: fmt.Sprintf("… %.0f characters elided", count), role: "label"})
 	}

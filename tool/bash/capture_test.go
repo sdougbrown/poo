@@ -1,6 +1,7 @@
 package bash
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -181,5 +182,31 @@ func TestTheCaptureTailDropsAllLeadingContinuationBytes(t *testing.T) {
 	}
 	if !strings.HasSuffix(tail, "k") {
 		t.Errorf("the rolling tail is %q, want the stream's end", tail)
+	}
+}
+
+func TestProgressAcrossWritesCanReplaceAnOverflowingLine(t *testing.T) {
+	c := newCommandCapture(false)
+	c.limit = 12
+	for _, part := range []string{"ok\n01234567890123456789", "\r", "\r", "done\r", "\n"} {
+		c.Write([]byte(part))
+	}
+	if c.Truncated() || c.String() != "ok\ndone\n" || c.TotalRunes() != 8 || c.Tail() != "" {
+		t.Errorf("stale progress: %q / %q (%d characters)", c.String(), c.Tail(), c.TotalRunes())
+	}
+}
+
+func TestSpillCeilingDiscardsPartialLogButKeepsDraining(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	c := newCommandCapture(true)
+	c.spill.remaining = CaptureCap + 1
+	c.Write(make([]byte, CaptureCap+1))
+	c.Write([]byte("actual end"))
+	if name := c.finish(true); name != "" || !strings.HasSuffix(c.Tail(), "actual end") {
+		t.Errorf("partial log %q, tail %q", name, c.Tail())
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Errorf("unexpected files: %v %v", entries, err)
 	}
 }

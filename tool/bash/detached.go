@@ -44,10 +44,10 @@ func launchDetached(ctx context.Context, c exec.Command, stmt *syntax.Stmt, name
 		return result{}, err
 	}
 	if detached.Stderr != "" {
-		return result{stderr: detached.Stderr}, nil
+		return result{output: captureText(""), stderr: captureText(detached.Stderr)}, nil
 	}
 	code := detached.ExitCode
-	return result{exitCode: &code, output: detached.Output}, nil
+	return result{exitCode: &code, output: captureText(detached.Output), stderr: captureText("")}, nil
 }
 
 // LaunchDetached launches the command detached from the call's process

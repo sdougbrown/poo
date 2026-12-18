@@ -47,6 +47,8 @@ type bashObservation struct {
 	Stderr     json.RawMessage `json:"stderr"`
 	StderrHead json.RawMessage `json:"stderr_head"`
 	StderrTail json.RawMessage `json:"stderr_tail"`
+	OutputFile json.RawMessage `json:"output_file"`
+	StderrFile json.RawMessage `json:"stderr_file"`
 	Hint       json.RawMessage `json:"hint"`
 	Elided     *int            `json:"elided_chars"`
 	Returncode json.RawMessage `json:"returncode"`
@@ -125,7 +127,7 @@ func decodeBashObservation(text string) (bashObservation, bool) {
 	for _, raw := range []json.RawMessage{
 		obs.Output, obs.OutputHead, obs.OutputTail,
 		obs.Stderr, obs.StderrHead, obs.StderrTail,
-		obs.Hint,
+		obs.OutputFile, obs.StderrFile, obs.Hint,
 	} {
 		if _, ok := observationText(raw); !ok {
 			return bashObservation{}, false
@@ -178,6 +180,17 @@ func (o bashObservation) body(width int) []string {
 			lines = append(lines, "stderr:")
 		}
 		lines = append(lines, stderr...)
+	}
+	for _, saved := range []struct {
+		label string
+		raw   json.RawMessage
+	}{
+		{"output_file", o.OutputFile},
+		{"stderr_file", o.StderrFile},
+	} {
+		if path, _ := observationText(saved.raw); path != "" {
+			lines = append(lines, saved.label+": "+path)
+		}
 	}
 	for i, line := range lines {
 		lines[i] = clipLine(sanitize.Line(line), width)

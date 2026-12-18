@@ -15,12 +15,11 @@ import (
 // TestTheObservationCapCountsCharacters covers a cap in characters, not
 // bytes: a multi-byte rune does not eat three of them.
 func TestTheObservationCapCountsCharacters(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
 	tool := &bash.Tool{ObservationCap: 99, Timeout: 5 * time.Second}
 
-	// 100 euro signs: 100 characters, 300 bytes. The cap is 99, so the
-	// output must elide: the head and the tail each hold 49 characters
-	// (half the cap) and the middle holds the other two.
+	// 100 euro signs: 100 characters, 300 bytes. Only one must be elided.
 	res := call(t, tool, "for i in $(seq 1 100); do printf '€'; done", core.ToolEnv{
 		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
@@ -33,17 +32,17 @@ func TestTheObservationCapCountsCharacters(t *testing.T) {
 	}
 	head, _ := obs["output_head"].(string)
 	tail, _ := obs["output_tail"].(string)
-	if got := utf8.RuneCountInString(head); got != 49 {
-		t.Errorf("the head holds %d characters, want 49", got)
+	if got := utf8.RuneCountInString(head); got != 33 {
+		t.Errorf("the head holds %d characters, want 33", got)
 	}
-	if got := utf8.RuneCountInString(tail); got != 49 {
-		t.Errorf("the tail holds %d characters, want 49", got)
+	if got := utf8.RuneCountInString(tail); got != 66 {
+		t.Errorf("the tail holds %d characters, want 66", got)
 	}
 	// The elided count is in characters, not bytes.
-	if elided, _ := obs["elided_chars"].(float64); elided != 2 {
-		t.Errorf("elided_chars is %v, want 2", elided)
+	if elided, _ := obs["elided_chars"].(float64); elided != 1 {
+		t.Errorf("elided_chars is %v, want 1", elided)
 	}
-	// Every half is valid UTF-8: a cut never splits a rune.
+	// A cut never splits a rune.
 	if !utf8.ValidString(head) || !utf8.ValidString(tail) {
 		t.Errorf("the elided observation split a rune: head %q tail %q", head, tail)
 	}
@@ -52,6 +51,7 @@ func TestTheObservationCapCountsCharacters(t *testing.T) {
 // TestTheElidedCountIsInCharacters covers a long output whose middle is
 // elided: the count is in characters.
 func TestTheElidedCountIsInCharacters(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
 	tool := &bash.Tool{ObservationCap: 10, Timeout: 5 * time.Second}
 
@@ -87,6 +87,7 @@ func TestPrepareRejectsTrailingData(t *testing.T) {
 // buffer drops the rest, and the observation says the output is not
 // whole, even when what was kept fits under the observation cap.
 func TestACutCaptureSaysSo(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
 	tool := &bash.Tool{ObservationCap: core.NestedOutputCapChars, Timeout: 10 * time.Second}
 	env := core.ToolEnv{
@@ -110,6 +111,7 @@ func TestACutCaptureSaysSo(t *testing.T) {
 // final line leaves that line in output_tail, with truncated=true and
 // the rolling-tail hint.
 func TestAnOverflowingOutputKeepsTheCommandActualTail(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
 	tool := &bash.Tool{ObservationCap: core.NestedOutputCapChars, Timeout: 20 * time.Second}
 	env := core.ToolEnv{
@@ -126,9 +128,11 @@ func TestAnOverflowingOutputKeepsTheCommandActualTail(t *testing.T) {
 	if !strings.Contains(tail, "UNIQUE-FINAL-ERROR-7f3a") {
 		t.Errorf("output_tail is %q, want the command's final diagnostic", tail)
 	}
-	wantHint := bash.RollingTailHint(utf8.RuneCountInString(tail))
-	if got := obs[bash.EnvelopeHint]; got != wantHint {
-		t.Errorf("hint is %q, want the rolling-tail hint with the delivered bound %d", got, utf8.RuneCountInString(tail))
+	if got := text(obs, "hint"); !strings.Contains(got, "output_tail") || !strings.Contains(got, "lines 1–1 of 2") || strings.Contains(got, "Redirect") {
+		t.Errorf("wrong rolling-tail hint: %q", got)
+	}
+	if data, err := os.ReadFile(text(obs, "output_file")); err != nil || string(data) != strings.Repeat("a", 1400000)+"\nUNIQUE-FINAL-ERROR-7f3a\n" {
+		t.Errorf("saved %d bytes, want complete stream: %v", len(data), err)
 	}
 	if _, ok := obs[bash.EnvelopeOutput]; ok {
 		t.Errorf("the observation has a continuous output field: %v", obs)

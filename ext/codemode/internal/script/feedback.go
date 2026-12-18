@@ -37,6 +37,9 @@ func failure(r core.NestedResult) string {
 			Stderr     *string         `json:"stderr"`
 			StderrHead *string         `json:"stderr_head"`
 			StderrTail *string         `json:"stderr_tail"`
+			OutputFile *string         `json:"output_file"`
+			StderrFile *string         `json:"stderr_file"`
+			ElapsedS   *float64        `json:"elapsed_s"`
 			Elided     *int            `json:"elided_chars"`
 			Hint       *string         `json:"hint"`
 			Truncated  *bool           `json:"truncated"`

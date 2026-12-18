@@ -48,6 +48,11 @@ func NewCappedBuffer(limit int) *CappedBuffer {
 func (b *CappedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.write(p)
+	return len(p), nil
+}
+
+func (b *CappedBuffer) write(p []byte) {
 	b.countRunes(p)
 	n := 0
 	if len(b.buf) < b.limit {
@@ -61,7 +66,6 @@ func (b *CappedBuffer) Write(p []byte) (int, error) {
 		b.dropped = true
 		b.rollTail(p[n:])
 	}
-	return len(p), nil
 }
 
 // rollTail adds bytes to the bounded rolling suffix and drops the

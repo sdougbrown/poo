@@ -136,6 +136,25 @@ func TestBashResultsKeepStatusStreamsAndElision(t *testing.T) {
 	}
 }
 
+func TestBashResultsNameSavedFiles(t *testing.T) {
+	data, err := json.Marshal(map[string]any{
+		bash.EnvelopeReturncode: 0, bash.EnvelopeTruncated: true,
+		bash.EnvelopeOutputHead: "kept prefix",
+		bash.EnvelopeOutputFile: "/tmp/poo-out.log",
+		bash.EnvelopeStderrFile: "/tmp/poo-err.log",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &Call{Tool: "bash", Text: "[r1 · bash]\n" + string(data)}
+	got := drawn(call.Details(100, "* "))
+	for _, want := range []string{"output_file", "/tmp/poo-out.log", "stderr_file", "/tmp/poo-err.log"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestPreparedSummaryAndRegistryIdentity(t *testing.T) {
 	call := &Call{Tool: "read", Summary: "main.go lines 20–40", Arguments: `{"path":"main.go","offset":20,"limit":20}`}
 	if got := call.Head(100, "* "); !strings.Contains(got, "lines 20–40") {
