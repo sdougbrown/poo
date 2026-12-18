@@ -33,7 +33,7 @@ type readPolicy interface {
 // ExposeSource reports whether a file tool may include source text from
 // path in a result. Protected paths are refused before this runs, so the
 // gates mirror read's reachability (RestrictRead) and the policy's read
-// decision.
+// decision. It does not mirror read's binary-file (NUL-byte) refusal.
 func ExposeSource(env core.ToolEnv, path, abs string) bool {
 	if env.RestrictRead && !Reachable(env.PrepareEnv, abs) {
 		return false

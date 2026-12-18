@@ -512,13 +512,7 @@ func notFoundMessage(path, content, old string, expose bool, label string) strin
 			return fmt.Sprintf("edit: the old text was not found in %s (whitespace or indentation differs; re-read the file and copy the exact lines)", path)
 		}
 	}
-	lines := 0
-	if content != "" {
-		lines = strings.Count(content, "\n") + 1
-		if strings.HasSuffix(content, "\n") {
-			lines--
-		}
-	}
+	lines := fileio.LineCount(content)
 	return fmt.Sprintf("edit: the old text was not found in %s (%d lines); re-read the relevant lines and match the exact text", path, lines)
 }
 
@@ -652,7 +646,8 @@ func lineRange(start, end int) string {
 
 // canExposeSource reports whether the edit call may include source text
 // in its result or a failure. It shares the file tools' read-exposure
-// gate.
+// gate, which mirrors read's reachability and read policy but not read's
+// binary-file refusal.
 func canExposeSource(env core.ToolEnv, path, abs string) bool {
 	return fileio.ExposeSource(env, path, abs)
 }
