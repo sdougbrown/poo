@@ -392,6 +392,7 @@ func (c Checker) rules() []rule {
 				m + "/config/profile",
 				m + "/config/profile/base",
 				m + "/config/profile/code",
+				m + "/config/profile/lite",
 				m + "/config/profile/search",
 				m + "/core",
 				m + "/core/decide",

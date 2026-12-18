@@ -46,7 +46,7 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 | `--session-dir` | string | settings | Directory where session files are stored. |
 | `--user-prompt-file` | string | platform config `AGENTS.md` | File holding the user's own instructions. |
 | `--ephemeral` | bool | `false` | Run without writing a session to disk. |
-| `--profile` | string | settings / `code` | Profile to run under (for example `base`, `code`, `search`, or a custom profile). |
+| `--profile` | string | settings / `code` | Profile to run under (for example `base`, `search`, `lite`, `code`, or a custom profile). |
 | `--model` | string | settings / roles file | Catalog model for the `chat` role. Overrides only `chat`, resets inherited reasoning unless `--reasoning-effort` is given, and is mutually exclusive with the endpoint flags. |
 | `--roles-file` | string | settings | YAML or JSON roles file for launch role models, reasoning, and exact-profile entries. A relative path resolves against the invocation directory. |
 | `--feeds-path` | string (repeatable) | — | Additional feed manifest path. |

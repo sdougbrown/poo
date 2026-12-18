@@ -25,7 +25,7 @@ Not every customization requires writing Go. `poo` separates operational configu
    - [`mcp.json`](/capabilities/mcp-servers) manifests for MCP servers and resource feeds.
    - [`feeds`](/capabilities/feeds-and-daemon) manifests for long-lived command streams that deliver events into a session.
    - [`skills`](/capabilities/skills) directories (`SKILL.md`) for on-demand procedural guidance.
-2. **YAML profiles & prompt sections (no rebuild):** Shape behavior per project or role in `settings.yaml`. Compose profiles (`base`, `code`, `search`, or custom profiles), append or swap named prompt sections, and tune compaction strategies. You can also attach permission rules, asker chains, and `bwrap` sandboxing.
+2. **YAML profiles & prompt sections (no rebuild):** Shape behavior per project or role in `settings.yaml`. Compose profiles (`base`, `search`, `lite`, `code`, or custom profiles), append or swap named prompt sections, and tune compaction strategies. You can also attach permission rules, asker chains, and `bwrap` sandboxing.
 3. **Compile-time Go binary (`server.New`):** Use this layer when you need hard capability boundaries, custom tools, custom executors, or a bespoke wire server. Import `poo` as a library, wire your packages into `server.New`, and ship a single static binary. See [Build Your Own Binary](/extending/custom-binary).
 
 ## Stdlib-Only Core
