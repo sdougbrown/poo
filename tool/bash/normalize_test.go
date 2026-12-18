@@ -198,9 +198,11 @@ func TestBackgroundShorthandAcceptsCmdAlias(t *testing.T) {
 }
 
 // TestPrepareMissingCommandNamesAcceptedArguments covers the richer error
-// when neither command nor saved is supplied.
+// when neither command nor saved is supplied, and verifies the listed
+// parameters match the compiled tool schema.
 func TestPrepareMissingCommandNamesAcceptedArguments(t *testing.T) {
-	_, err := bash.New().Prepare(json.RawMessage(`{}`), core.PrepareEnv{})
+	tool := bash.New()
+	_, err := tool.Prepare(json.RawMessage(`{}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("empty bash call prepared")
 	}
@@ -217,6 +219,20 @@ func TestPrepareMissingCommandNamesAcceptedArguments(t *testing.T) {
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error %q does not carry %q", msg, want)
+		}
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(tool.Spec().Schema, &schema); err != nil {
+		t.Fatalf("unmarshal bash schema: %v", err)
+	}
+	for name, prop := range schema.Properties {
+		want := name + " (" + prop.Type
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q omits schema property %q", msg, want)
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -184,12 +185,7 @@ func New(opts ...Option) *Tool {
 	return t
 }
 
-// Spec describes the tool.
-func (t *Tool) Spec() core.ToolSpec {
-	return core.ToolSpec{
-		Name:        "bash",
-		Description: "Run a shell command in the working directory and return its output.",
-		Schema: json.RawMessage(`{
+var bashSchemaRaw = json.RawMessage(`{
   "type": "object",
   "properties": {
     "command": {"type": "string", "description": "The command to run with /bin/bash -c. Supply either command or saved, not both."},
@@ -199,9 +195,47 @@ func (t *Tool) Spec() core.ToolSpec {
     "timeout": {"type": "number", "description": "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."},
     "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
   }
-,"additionalProperties":false}`),
-		Class:      core.ClassSideEffecting,
-		PrimaryArg: "command",
+,"additionalProperties":false}`)
+
+// bashAcceptedArgs lists the bash tool's schema parameters with their types,
+// derived directly from bashSchemaRaw so errors stay in sync with Spec.
+var bashAcceptedArgs = func() string {
+	var schema struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(bashSchemaRaw, &schema); err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		typ := schema.Properties[name].Type
+		switch {
+		case name == "timeout" && typ != "":
+			parts = append(parts, fmt.Sprintf("%s (%s, ms)", name, typ))
+		case typ != "":
+			parts = append(parts, fmt.Sprintf("%s (%s)", name, typ))
+		default:
+			parts = append(parts, name)
+		}
+	}
+	return strings.Join(parts, ", ")
+}()
+
+// Spec describes the tool.
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        "bash",
+		Description: "Run a shell command in the working directory and return its output.",
+		Schema:      bashSchemaRaw,
+		Class:       core.ClassSideEffecting,
+		PrimaryArg:  "command",
 		// A command may be long, and the model may know it is long
 		// before it starts it.
 		Background: core.BackgroundAllowed,
@@ -396,7 +430,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("bash: %v", err)
 	}
 	if (a.Command == "") == (a.Saved == "") {
-		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved; bash accepts: command (string), saved (string), args (array), input (string), timeout (number, ms), description (string)")
+		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved; bash accepts: %s", bashAcceptedArgs)
 	}
 	var ref *core.ScriptRef
 	if a.Saved != "" {
