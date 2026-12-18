@@ -160,12 +160,48 @@ func TestAHookSeesNormalizedArgumentsWhileTheRecordKeepsTheRawCall(t *testing.T)
 	}
 }
 
-type aliasingTool struct{}
+// TestBackgroundAlwaysJobCompletionMatchesAdmissionArguments verifies that
+// after-tool hooks for a BackgroundAlways job receive the same normalized
+// arguments as admission hooks, without a phantom "background": true key.
+func TestBackgroundAlwaysJobCompletionMatchesAdmissionArguments(t *testing.T) {
+	before := &recordingBeforeTool{}
+	after := &readingAfterTool{}
+	tool := &aliasingTool{background: core.BackgroundAlways}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: "alias", Arguments: []byte(`{"old_string":"a","new_string":"b"}`)}}},
+		{text: "waiting"},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{result: "ignored"}, sink)
+	opts.Tools["alias"] = tool
+	opts.ToolOrder = append(opts.ToolOrder, "alias")
+	s := newTestSession(t, opts, core.WithBeforeTool(before), core.WithAfterTool(after))
+
+	runSession(t, s, "start")
+	if err := s.WaitJobs(context.Background()); err != nil {
+		t.Fatalf("WaitJobs: %v", err)
+	}
+
+	gotBefore := string(before.lastArguments())
+	gotAfter := string(after.arguments)
+	if gotAfter != gotBefore {
+		t.Fatalf("completion arguments %s != admission arguments %s", gotAfter, gotBefore)
+	}
+	if strings.Contains(gotAfter, "background") {
+		t.Fatalf("completion arguments %s unexpectedly carry a phantom background key", gotAfter)
+	}
+}
+
+type aliasingTool struct {
+	background core.Background
+}
 
 func (t *aliasingTool) Spec() core.ToolSpec {
 	return core.ToolSpec{
-		Name:   "alias",
-		Schema: json.RawMessage(`{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"],"additionalProperties":false}`),
+		Name:       "alias",
+		Background: t.background,
+		Schema:     json.RawMessage(`{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"],"additionalProperties":false}`),
 	}
 }
 

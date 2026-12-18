@@ -306,6 +306,11 @@ type jobState struct {
 	// stripped holds the normalized, background-stripped arguments so
 	// after-tool hooks see the same canonical arguments as admission.
 	stripped json.RawMessage
+	// background reports whether the model asked for the job (explicit
+	// background: true or shorthand), so completion hooks match admission
+	// without injecting a phantom key for BackgroundAlways or auto-promoted
+	// calls.
+	background bool
 	// shorthand holds the effective arguments of a shorthand request,
 	// so the completion hook composes the shape the admission hooks
 	// saw.
@@ -506,7 +511,7 @@ func WithJobs(o JobOptions) Option {
 // admission hooks saw, and a live call rides in when the job moves a
 // running call into the session's jobs: the move keys on the tool's
 // CanBackgroundRunningCall, not on any one tool.
-func (s *Session) startJob(run *runState, turn int, handle, callID, tool string, prepared Prepared, summary string, raw, stripped, shorthand json.RawMessage, live *liveCall) (jobID string, ok bool, winding bool, refusal string) {
+func (s *Session) startJob(run *runState, turn int, handle, callID, tool string, prepared Prepared, summary string, raw, stripped, shorthand json.RawMessage, background bool, live *liveCall) (jobID string, ok bool, winding bool, refusal string) {
 	// The job's bound is resolved before the lock: JobTimeout is a tool
 	// callback, and no tool callback runs under the session's mutex.
 	timeout := s.jobTimeoutFor(tool, prepared)
@@ -583,26 +588,27 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		script = user.ScriptUse()
 	}
 	job := &jobState{
-		id:        jobID,
-		handle:    handle,
-		callID:    callID,
-		tool:      tool,
-		runID:     run.id,
-		turn:      turn,
-		owner:     owner,
-		summary:   summary,
-		startedAt: time.Now(),
-		timeout:   timeout,
-		status:    JobRunning,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      make(chan struct{}),
-		prepared:  prepared,
-		arguments: cloneArguments(raw),
-		stripped:  cloneArguments(stripped),
-		shorthand: shorthand,
-		script:    script,
-		dupKey:    dupKey,
+		id:         jobID,
+		handle:     handle,
+		callID:     callID,
+		tool:       tool,
+		runID:      run.id,
+		turn:       turn,
+		owner:      owner,
+		summary:    summary,
+		startedAt:  time.Now(),
+		timeout:    timeout,
+		status:     JobRunning,
+		ctx:        ctx,
+		cancel:     cancel,
+		done:       make(chan struct{}),
+		prepared:   prepared,
+		arguments:  cloneArguments(raw),
+		stripped:   cloneArguments(stripped),
+		background: background,
+		shorthand:  shorthand,
+		script:     script,
+		dupKey:     dupKey,
 	}
 	s.jobs[jobID] = job
 	s.jobOrder = append(s.jobOrder, jobID)
@@ -951,7 +957,7 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 		result.Text = closedJobText(result.Text)
 	}
 
-	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, stripped: job.stripped, background: true, shorthand: job.shorthand, script: job.script})
+	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, stripped: job.stripped, background: job.background, shorthand: job.shorthand, script: job.script})
 	info.JobID = job.id
 	chain, hookErr := s.runAfterTool(completionCtx, job.runID, job.id, 0, info, result)
 
