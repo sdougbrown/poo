@@ -46,6 +46,7 @@ func structured(t *testing.T, res core.ToolResult) map[string]any {
 
 func TestOutputLargerThanTheCapIsElidedHeadAndTail(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
 	tool := &bash.Tool{ObservationCap: 200}
 
 	// 1000 numbered lines, so the head and the tail are both recognisable.
@@ -66,15 +67,15 @@ func TestOutputLargerThanTheCapIsElidedHeadAndTail(t *testing.T) {
 	if !strings.HasSuffix(tail, "line-1000\n") {
 		t.Errorf("the tail does not end the output: %q", tail[max(0, len(tail)-40):])
 	}
-	if len(head) > 100 || len(tail) > 100 {
-		t.Errorf("the head and tail are each half the cap, got %d and %d", len(head), len(tail))
+	if !strings.HasSuffix(head, "line-9\n") || !strings.HasPrefix(tail, "line-987\n") {
+		t.Errorf("cuts did not preserve whole lines: %q / %q", head, tail)
 	}
 	elided, _ := obs["elided_chars"].(float64)
 	if elided <= 0 {
 		t.Errorf("elided_chars is %v, want a positive count", elided)
 	}
-	if hint, _ := obs["hint"].(string); hint == "" {
-		t.Error("the elided observation has no hint")
+	if hint := text(obs, "hint"); !strings.Contains(hint, "lines 10–986 of 1000") {
+		t.Errorf("missing omitted lines in %q", hint)
 	}
 }
 
@@ -96,6 +97,9 @@ func TestATimeoutReturnsPartialOutputWithTimedOut(t *testing.T) {
 	timedOut, _ := obs["timed_out"].(bool)
 	if !timedOut {
 		t.Errorf("timed_out is %v, want true", obs["timed_out"])
+	}
+	if hint := text(obs, "hint"); !strings.Contains(hint, "after 300ms") {
+		t.Errorf("missing timeout in %q", hint)
 	}
 	output, _ := obs["output"].(string)
 	if !strings.Contains(output, "before-the-sleep") {
@@ -239,6 +243,7 @@ func atoi(t *testing.T, s string) int {
 }
 
 func TestAHugeOutputCommandDoesNotBlock(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	dir := t.TempDir()
 	tool := &bash.Tool{Timeout: 30 * time.Second}
 
@@ -507,6 +512,7 @@ func TestTheTimeoutComesFromTheSettingsOrTheTool(t *testing.T) {
 // cap wins, the settings fill an unset cap, and with neither the
 // default holds.
 func TestTheObservationCapChain(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
 	cases := []struct {
 		name       string
 		tool       bash.Tool

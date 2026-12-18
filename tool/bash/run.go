@@ -21,26 +21,20 @@ type result struct {
 	// timedOut reports that the command hit its timeout.
 	timedOut bool
 	// cancelled reports that the run's context ended the command.
-	cancelled bool
-	// output is the captured prefix, truncated to the capture cap.
-	output string
-	// stderr is the captured diagnostics prefix.
-	stderr string
-	// tail is the rolling suffix from the command's actual end when the
-	// capture overflowed, disjoint from output.
-	tail string
-	// stderrTail is the rolling diagnostics suffix when stderr overflowed.
-	stderrTail string
-	// totalChars is the whole stream's character count.
-	totalChars int
-	// stderrTotalChars is the whole diagnostics stream's character count.
-	stderrTotalChars int
-	// truncated reports that the capture cap dropped the middle of the
-	// output.
-	truncated bool
+	cancelled      bool
+	output, stderr *commandCapture
 	// stdinIncomplete reports that the command exited without reading all
 	// of the supplied input.
 	stdinIncomplete bool
+}
+
+// captureText wraps a static message in a non-spilling capture.
+func captureText(s string) *commandCapture {
+	c := newCommandCapture(false)
+	if s != "" {
+		_, _ = c.Write([]byte(s))
+	}
+	return c
 }
 
 // stopped is the result of a command the context ended before it ran.
@@ -51,6 +45,8 @@ func stopped(err error) result {
 	return result{
 		timedOut:  errors.Is(err, context.DeadlineExceeded),
 		cancelled: errors.Is(err, context.Canceled),
+		output:    captureText(""),
+		stderr:    captureText(""),
 	}
 }
 
@@ -99,32 +95,33 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	if stmt, detached, _ := backgroundStatement(command); detached != "" {
 		detacher, ok := executor.(exec.Detacher)
 		if !ok {
-			return result{stderr: "bash: detached services require the local executor; use a session job for bounded work"}, nil
+			return result{
+				output: captureText(""),
+				stderr: captureText("bash: detached services require the local executor; use a session job for bounded work"),
+			}, nil
 		}
 		return launchDetached(runCtx, c, stmt, detached, detacher)
 	}
-	buf := NewCappedBuffer(CaptureCap)
-	errBuf := NewCappedBuffer(CaptureCap)
+	spill := !env.RestrictRead && executor.Name() == "local"
+	buf := newCommandCapture(spill)
+	errBuf := newCommandCapture(spill)
 	if env.SetProgress != nil {
 		env.SetProgress(buf.String)
 	}
 	c.Stdin, c.Stderr = input, errBuf
 	proc, err := executor.Start(runCtx, c, buf)
 	if err != nil {
+		buf.finish(false)
+		errBuf.finish(false)
 		return result{}, err
 	}
 
 	code, waitErr := proc.Wait()
 
 	res := result{
-		output:           buf.String(),
-		stderr:           errBuf.String(),
-		tail:             buf.Tail(),
-		stderrTail:       errBuf.Tail(),
-		totalChars:       buf.TotalRunes(),
-		stderrTotalChars: errBuf.TotalRunes(),
-		truncated:        buf.Truncated() || errBuf.Truncated(),
-		stdinIncomplete:  !proc.Stopped() && errors.Is(waitErr, exec.ErrStdinIncomplete),
+		output:          buf,
+		stderr:          errBuf,
+		stdinIncomplete: !proc.Stopped() && errors.Is(waitErr, exec.ErrStdinIncomplete),
 	}
 	// A command that was killed has no exit code, and the model has to
 	// see that it failed.

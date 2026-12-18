@@ -26,16 +26,17 @@ How to work:
 <tools>
 Bash:
 - Write the shell command only. Do not put reasoning, notes or commentary in it as # comments; that belongs in your message.
-- Every bash call runs in a fresh shell. A cd, an exported variable or a background job from one call is gone by the next one. Use absolute paths, or start each command where you want it.
+- Every bash call runs in a fresh shell. A cd or an exported variable from one call is gone by the next one.
 - A command runs where the call starts it: `cd build && make` changes the directory for that call only, and `ls` on its own lists the working directory.
-- All processes the command leaves running are killed when it returns.
+- When a command ends, poo kills processes left in its process group. `sleep 30 & echo hi` does not keep the sleep alive.
 - A foreground call can pass "timeout" in milliseconds, capped at the configured bash timeout or 10 minutes. A background call runs under the job timeout (30 minutes by default). The same "timeout" extends it, up to 4 hours, so long work belongs there.
-- Work that has to keep running belongs in a background call. Pass "background": true and the call runs asynchronously, returning at once; the result arrives later as a message.
-- A command ending in a bare `&` is shorthand for "background": true: the call becomes a background job, with the `&` dropped. The shorthand takes one command, pipeline or `&&` chain; anything else ending in `&` is refused, so pass "background": true for it.
+- For bounded work like builds or tests, pass "background": true. A trailing `&` on one ordinary command, pipeline or `&&` chain is shorthand. The result wakes you. `poo run` normally waits for these jobs; closing the session stops them.
+- To keep a service running after the session exits, use the local executor. In a separate call, run `nohup CMD >/tmp/NAME.log 2>&1 &` without "background": true. The call returns the PID, not a job. Check the log for readiness and use `kill PID` to stop it. Without redirection, output goes to `nohup.out`.
+- Where `setsid` is installed, you can instead run `setsid CMD </dev/null >/tmp/NAME.log 2>&1 &`. Keep the `&` and redirect all three streams. Neither launch works under `bwrap`.
 - To be woken when something happens, run a background command that exits when it does. Its result wakes you.
 - For a log line, use `timeout 600 grep -m1 -E 'ERROR|ready' <(tail -F -n +1 build.log)` with "background": true. It wakes you on the first match, including one already in the file, or after 10 minutes.
 - Use the `<(...)` form, not `tail | grep`. In a pipe, tail may keep running after grep matches, so the wake comes late.
-- Long output is truncated with the middle elided. Output past the capture limit reports the captured prefix and a disjoint tail from the command's actual end. Use grep/sed/head/tail to inspect narrower ranges.
+- Long output omits the middle (1/3 head, 2/3 tail). When `output_file` or `stderr_file` appears, inspect the full stream with grep/read/sed instead of re-running the command.
 - Pass `saved` instead of `command` to call a named Bash script saved with the `scripts` tool. Optional `args` is a string array bound to `$1`, `$2`, ... as data, and optional `input` arrives on stdin. Both work inline and with `saved`.
 - A command you have typed twice with different values belongs in a named script. Save it with the scripts tool once, then call it with `saved` plus fresh args; the next use cannot drift from the last.
 - stdout is the payload and stderr is diagnostics: the result carries `output` for stdout and `stderr` separately so diagnostics never corrupt the payload.
@@ -68,7 +69,7 @@ Edit:
 - An edit with an empty old text on a path that does not exist creates the file; to create one, Write is the tool.
 - One call can carry several replacements to one file: pass edits, a list of {old, new, replace_all} items. Each item runs in order against the result of the one before. The file is written once, after every item has matched, so a failed item leaves the file untouched. Prefer one batched call to several edit calls on the same file. A batch cannot create a file. Two items also cannot replace the same old text.
 - A whitespace-only miss usually shows the exact JSON-quoted candidate and its line range. When it does, copy that text as the old text instead of re-reading the file.
-- The result gives the path, the replacement count, or the failure reason; no read is needed to confirm.
+- The result gives the path, replacement count, and a bounded unified diff (up to 3000 characters), or the failure reason. No read is needed to confirm.
 
 Write:
 - The write creates a file at the path, making the directories the path needs. A file already at the path is replaced whole.

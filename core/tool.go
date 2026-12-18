@@ -334,6 +334,13 @@ type Tool interface {
 	Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error)
 }
 
+// SessionToolCloser is implemented by a tool that owns per-session resources
+// such as retained output files. A session closes its own resources when it
+// closes; a tool shared by several sessions keeps the others' resources.
+type SessionToolCloser interface {
+	CloseSession(sessionID string) error
+}
+
 // PromptContributor is implemented by a tool that needs prompt guidance.
 //
 // A tool left out of the build takes its prompt guidance with it, so the

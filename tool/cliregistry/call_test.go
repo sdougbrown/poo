@@ -221,6 +221,32 @@ func TestTheObservationIsElided(t *testing.T) {
 	}
 }
 
+// TestCRProgressDoesNotInflateElidedChars covers a registered tool
+// whose CR progress updates overflow the capture limit: collapsing the
+// progress frames removes characters that were never elided output.
+func TestCRProgressDoesNotInflateElidedChars(t *testing.T) {
+	tool := execTool(t, []string{"/bin/sh", "-c", `head -c 1100000 /dev/zero | tr '\0' '\r'; printf 'done\n'`}, nil)
+	res, err := runCall(t, tool, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: bash.ObservationCapMax},
+	})
+	if err != nil {
+		t.Fatalf("running the tool: %v", err)
+	}
+	obs := observation(t, res)
+	if got, ok := obs[bash.EnvelopeElidedChars].(float64); ok {
+		t.Errorf("elided_chars is %v, want none: CR progress is not elided output: %v", got, obs)
+	}
+	if got, ok := obs[bash.EnvelopeTruncated].(bool); ok && got {
+		t.Errorf("truncated is true after CR collapse kept the complete stream: %v", obs)
+	}
+	if got, _ := obs[bash.EnvelopeOutput].(string); got != "done\n" {
+		t.Errorf("output is %q, want the complete collapsed line: %v", got, obs)
+	}
+	if hint, _ := obs[bash.EnvelopeHint].(string); hint != "" {
+		t.Errorf("hint is %q, want none when nothing was dropped: %v", hint, obs)
+	}
+}
+
 // floodManifest writes a registry with one tool that prints a long output.
 func floodManifest(t *testing.T) string {
 	t.Helper()

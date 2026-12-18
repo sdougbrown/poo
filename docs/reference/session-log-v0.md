@@ -1005,11 +1005,17 @@ The bash tool's payload is the observation the model reads, as JSON:
 | `returncode` | integer or null | The command's exit status. Null when the process was killed, which is the case for a timeout. |
 | `timed_out` | boolean | Whether the command hit its timeout. |
 | `signal` | string | The name of the signal that terminated the process, such as `SIGKILL`. Absent when the process exited normally, timed out, or was cancelled. |
+| `elapsed_s` | number | The command's wall time in seconds, rounded to 0.1 s. Present only above 30 s when the command did not time out. |
 | `output` | string | The output, when it fits under the observation cap. |
 | `output_head` | string | The head of the output, when it was elided. |
 | `output_tail` | string | The tail of the output, when it was elided. Past the capture limit it is a disjoint rolling suffix from the command's actual end. |
+| `stderr` | string | The error output, when it fits under the observation cap. |
+| `stderr_head` | string | The head of the error output, when it was elided. |
+| `stderr_tail` | string | The tail of the error output, when it was elided. Past the capture limit it is a disjoint rolling suffix from the stream's actual end. |
 | `elided_chars` | integer | The characters dropped from the middle. Absent when the output was not elided. |
 | `truncated` | boolean | True when the output passed the 1 MiB capture and the middle was dropped. Absent otherwise. |
+| `output_file` | string | Path to a temporary file holding the complete raw stdout stream. Present when output was omitted or truncated. |
+| `stderr_file` | string | Path to a temporary file holding the complete raw stderr stream. Present when error output was omitted or truncated. |
 | `hint` | string | How to see the elided middle, or the dropped end when `truncated` is set. Absent when the output was neither elided nor truncated. |
 
 The observation cap and `elided_chars` are counted in characters, not

@@ -2,6 +2,9 @@ package bash
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
 
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/envelope"
@@ -17,6 +20,10 @@ type Observation struct {
 	ExitCode *int
 	// TimedOut reports that the command hit its timeout.
 	TimedOut bool
+	// Timeout is the command's deadline relative to its start.
+	Timeout time.Duration
+	// Elapsed is the wall time spent running the command.
+	Elapsed time.Duration
 	// Signal names the signal that terminated the process (for example
 	// "SIGKILL"), empty when the process exited normally, timed out, or
 	// was cancelled.
@@ -38,8 +45,9 @@ type Observation struct {
 	// is disjoint from Output: never concatenate the two as continuous
 	// output.
 	OutputTail string
-	// TotalChars is the character count of the whole stdout stream when
-	// the caller knows it. Zero leaves the count to the captured prefix.
+	// TotalChars is the character count of the whole stdout stream before
+	// carriage-return progress collapse, when the caller knows it. Zero
+	// leaves the count to the captured prefix.
 	TotalChars int
 	// StderrTail is the rolling suffix of a separately captured stderr
 	// stream, disjoint from Stderr.
@@ -68,8 +76,7 @@ type Observation struct {
 // the observation says so with "truncated": true and its own hint. When
 // the capture supplies a rolling OutputTail from the command's actual
 // end, output_head is the captured prefix and output_tail is that
-// disjoint suffix. A timed-out command that was not truncated carries
-// TimeoutHint instead.
+// disjoint suffix.
 //
 // A command whose stderr is captured apart from its stdout carries it in
 // a field of its own, and the two streams share the cap: both stay whole
@@ -79,6 +86,11 @@ type Observation struct {
 // The cap and elided_chars are counted in characters, not bytes, and a
 // cut never splits a rune.
 func Envelope(o Observation) (string, json.RawMessage) {
+	text, structured, _ := renderObservation(o, nil, nil)
+	return text, structured
+}
+
+func renderObservation(o Observation, stdout, stderr *commandCapture) (string, json.RawMessage, []string) {
 	cap := o.Cap
 	if cap <= 0 {
 		cap = ObservationCapMax
@@ -96,113 +108,198 @@ func Envelope(o Observation) (string, json.RawMessage) {
 		fields = append(fields, field{Key: EnvelopeSignal, Value: o.Signal})
 	}
 
-	// The two streams share the cap, so one command's observation keeps
-	// its size whatever the command wrote.
-	outCap, errCap := streamCaps(o.Output, o.Stderr, cap)
-
-	elided := 0
-	var outTailBound, errTailBound int
-	var streamElided int
-	fields, streamElided, outTailBound = addStreamFields(fields,
-		EnvelopeOutput, EnvelopeOutputHead, EnvelopeOutputTail,
-		o.Output, o.OutputTail, o.TotalChars, outCap, o.Truncated)
-	elided += streamElided
-	if o.Stderr != "" {
-		fields, streamElided, errTailBound = addStreamFields(fields,
-			EnvelopeStderr, EnvelopeStderrHead, EnvelopeStderrTail,
-			o.Stderr, o.StderrTail, o.StderrTotalChars, errCap, o.Truncated)
-		elided += streamElided
+	if !o.TimedOut && o.Elapsed >= 30*time.Second {
+		fields = append(fields, field{Key: EnvelopeElapsedSeconds, Value: o.Elapsed.Round(100 * time.Millisecond).Seconds()})
 	}
-	if elided > 0 {
-		fields = append(fields, field{Key: EnvelopeElidedChars, Value: elided})
+	out := newStream(o.Output, o.OutputTail, o.TotalChars, stdout, o.Truncated)
+	errOut := newStream(o.Stderr, o.StderrTail, o.StderrTotalChars, stderr, o.Truncated)
+	outCap, errCap := streamCaps(out.size, errOut.size, cap)
+	fields = out.addStreamFields(fields, EnvelopeOutput, EnvelopeOutputHead, EnvelopeOutputTail, outCap)
+	if errOut.size > 0 {
+		fields = errOut.addStreamFields(fields, EnvelopeStderr, EnvelopeStderrHead, EnvelopeStderrTail, errCap)
+	}
+	if n := out.dropped + errOut.dropped; n > 0 {
+		fields = append(fields, field{Key: EnvelopeElidedChars, Value: n})
 	}
 	if o.StdinIncomplete {
 		fields = append(fields, field{Key: EnvelopeStdinIncomplete, Value: true})
 	}
-	switch {
-	case o.Truncated && o.OutputTail != "" && o.StderrTail != "":
-		fields = append(fields,
-			field{Key: EnvelopeTruncated, Value: true},
-			field{Key: EnvelopeHint, Value: BothRollingTailHint(outTailBound, errTailBound)},
-		)
-	case o.Truncated && o.OutputTail != "":
-		fields = append(fields,
-			field{Key: EnvelopeTruncated, Value: true},
-			field{Key: EnvelopeHint, Value: RollingTailHint(outTailBound)},
-		)
-	case o.Truncated && o.StderrTail != "":
-		fields = append(fields,
-			field{Key: EnvelopeTruncated, Value: true},
-			field{Key: EnvelopeHint, Value: StderrRollingTailHint(errTailBound)},
-		)
-	case o.Truncated:
-		fields = append(fields,
-			field{Key: EnvelopeTruncated, Value: true},
-			field{Key: EnvelopeHint, Value: TruncationHint},
-		)
-	case o.TimedOut:
-		fields = append(fields, field{Key: EnvelopeHint, Value: TimeoutHint})
-	case o.StdinIncomplete:
-		fields = append(fields, field{Key: EnvelopeHint, Value: StdinIncompleteHint})
-	case elided > 0:
-		fields = append(fields, field{Key: EnvelopeHint, Value: ElisionHint})
+	truncated := o.Truncated
+	if stdout == nil && stderr == nil && truncated && (out.recovered || errOut.recovered) {
+		truncated = out.stillTruncated() || errOut.stillTruncated()
 	}
-
-	return render(fields), mustJSON(fields)
+	if truncated {
+		fields = append(fields, field{Key: EnvelopeTruncated, Value: true})
+	}
+	outOmitted := out.dropped > 0 || stdout != nil && stdout.Truncated()
+	errOmitted := errOut.dropped > 0 || stderr != nil && stderr.Truncated()
+	outFile := stdout.finish(outOmitted)
+	errFile := stderr.finish(errOmitted)
+	var saved []string
+	var savedFiles []string
+	if outFile != "" {
+		saved = append(saved, EnvelopeOutputFile)
+		fields = append(fields, field{Key: EnvelopeOutputFile, Value: outFile})
+		savedFiles = append(savedFiles, outFile)
+	}
+	if errFile != "" {
+		saved = append(saved, EnvelopeStderrFile)
+		fields = append(fields, field{Key: EnvelopeStderrFile, Value: errFile})
+		savedFiles = append(savedFiles, errFile)
+	}
+	var hints []string
+	if o.TimedOut && (!truncated || o.Timeout > 0) {
+		hints = append(hints, TimeoutHintFor(o.Timeout))
+	} else if o.StdinIncomplete && !truncated {
+		hints = append(hints, StdinIncompleteHint)
+	}
+	var hint string
+	switch {
+	case truncated && out.rolling() && errOut.rolling():
+		hint = BothRollingTailHint(out.tailBound, errOut.tailBound)
+	case truncated && out.rolling():
+		hint = RollingTailHint(out.tailBound)
+	case truncated && errOut.rolling():
+		hint = StderrRollingTailHint(errOut.tailBound)
+	case truncated:
+		hint = TruncationHint
+	case out.dropped+errOut.dropped > 0:
+		hint = ElisionHint
+	}
+	if hint != "" {
+		hints = append(hints, strings.TrimSuffix(hint, " "+redirectHint))
+		for _, lines := range []string{out.lines, errOut.lines} {
+			if lines != "" {
+				hints = append(hints, lines)
+			}
+		}
+		if len(saved) > 0 {
+			hints = append(hints, "Use grep/read/sed on "+strings.Join(saved, " and ")+" without re-running the command.")
+		}
+		if len(saved) == 0 || outOmitted && outFile == "" || errOmitted && errFile == "" {
+			hints = append(hints, redirectHint)
+		}
+	}
+	if len(hints) > 0 {
+		fields = append(fields, field{Key: EnvelopeHint, Value: strings.Join(hints, " ")})
+	}
+	return render(fields), mustJSON(fields), savedFiles
 }
 
-// addStreamFields renders one stream's whole text, or its elided head and
-// tail, or its captured prefix and disjoint rolling suffix. It returns the
-// fields, the characters dropped from the middle, and the character budget
-// applied to the rolling suffix.
-func addStreamFields(fields []field, wholeKey, headKey, tailKey, prefix, tail string, totalChars, cap int, truncated bool) ([]field, int, int) {
-	prefixRunes := caps.RuneCount(prefix)
-	switch {
-	case truncated && tail != "":
-		// The prefix and rolling suffix are disjoint. Keep both ends
-		// without presenting the suffix as a continuation of the
-		// prefix. A small end keeps all it needs and lends the rest of
-		// its share to the other.
-		tailRunes := caps.RuneCount(tail)
-		headBudget := cap / 2
-		tailBudget := cap - headBudget
-		if prefixRunes < headBudget {
-			tailBudget += headBudget - prefixRunes
-			headBudget = prefixRunes
+type stream struct {
+	prefix, tail          string
+	size, total, newlines int
+	rawSize, rawTotal     int
+	dropped, tailBound    int
+	recovered             bool
+	lines                 string
+}
+
+func newStream(prefix, tail string, total int, capture *commandCapture, truncated bool) stream {
+	rawTotal := total
+	rawSize := caps.RuneCount(prefix) + caps.RuneCount(tail)
+	recovered := false
+	if capture != nil {
+		truncated = truncated || capture.Truncated()
+	} else {
+		rawPrefix, rawTail := prefix, tail
+		// When a caller's non-CR-folding capture overflowed its prefix
+		// buffer but its rolling tail still meets the prefix with no gap
+		// (rawTotal <= rawSize), collapse the joined stream once so a CR
+		// straddling the split is folded cleanly and nothing is lost.
+		if truncated && rawTotal > 0 && rawTotal <= rawSize {
+			joined := CollapseCarriageReturns(rawPrefix + rawTail)
+			if rawSize-caps.RuneCount(joined) > 0 {
+				prefix = joined
+				tail = ""
+				truncated = false
+				recovered = true
+			}
 		}
-		if tailRunes < tailBudget {
-			headBudget += tailBudget - tailRunes
-			tailBudget = tailRunes
+		if !recovered {
+			prefix, tail = CollapseCarriageReturns(prefix), CollapseCarriageReturns(tail)
+			// The caller's total counts characters before CR progress
+			// collapsed. Drop what collapse removed from the captured ends
+			// so elided_chars does not report those runes as dropped.
+			collapsed := (caps.RuneCount(rawPrefix) - caps.RuneCount(prefix)) + (caps.RuneCount(rawTail) - caps.RuneCount(tail))
+			total -= collapsed
 		}
-		if headBudget > prefixRunes {
-			headBudget = prefixRunes
-		}
-		head := caps.RunePrefix(prefix, headBudget)
-		tailOut := caps.RuneSuffix(tail, tailBudget)
-		fields = append(fields,
-			field{Key: headKey, Value: head},
-			field{Key: tailKey, Value: tailOut},
-		)
-		total := totalChars
-		if total <= 0 {
-			total = prefixRunes + tailRunes
-		}
-		dropped := total - caps.RuneCount(head) - caps.RuneCount(tailOut)
-		if dropped < 0 {
-			dropped = 0
-		}
-		return fields, dropped, tailBudget
-	case prefixRunes <= cap:
-		fields = append(fields, field{Key: wholeKey, Value: prefix})
-		return fields, 0, 0
-	default:
-		head, tailOut := caps.SplitRunes(prefix, cap/2)
-		fields = append(fields,
-			field{Key: headKey, Value: head},
-			field{Key: tailKey, Value: tailOut},
-		)
-		return fields, prefixRunes - 2*(cap/2), 0
 	}
+	size := caps.RuneCount(prefix) + caps.RuneCount(tail)
+	newlines := -1
+	if capture != nil {
+		newlines = capture.newlines
+	}
+	if !truncated {
+		total = size
+		newlines = strings.Count(prefix, "\n")
+	}
+	return stream{
+		prefix:    prefix,
+		tail:      tail,
+		size:      size,
+		total:     max(total, size),
+		rawSize:   rawSize,
+		rawTotal:  rawTotal,
+		newlines:  newlines,
+		recovered: recovered,
+	}
+}
+
+func (s stream) stillTruncated() bool {
+	if s.recovered {
+		return false
+	}
+	if s.tail == "" && ((s.rawSize == 0 && s.rawTotal == 0) || (s.rawTotal > 0 && s.rawTotal <= s.rawSize)) {
+		return false
+	}
+	return true
+}
+
+func (s stream) rolling() bool { return s.tail != "" }
+
+func (s *stream) addStreamFields(fields []field, wholeKey, headKey, tailKey string, cap int) []field {
+	if !s.rolling() && s.size <= cap {
+		return append(fields, field{Key: wholeKey, Value: s.prefix})
+	}
+	end := s.prefix
+	headBudget := cap / 3
+	if s.rolling() {
+		// Lend unused space to the other end when either side is short.
+		end = s.tail
+		headBudget = min(caps.RuneCount(s.prefix), max(headBudget, cap-caps.RuneCount(end)))
+	}
+	tailBudget := cap - headBudget
+	head := caps.RunePrefix(s.prefix, headBudget)
+	if len(head) < len(s.prefix) {
+		if i := strings.LastIndexByte(head, '\n'); i >= 0 && caps.RuneCount(head[:i]) >= headBudget/2 {
+			head = head[:i+1]
+		}
+	}
+	tail := ""
+	if tailBudget > 0 {
+		tail = caps.RuneSuffix(end, tailBudget)
+		if len(tail) < len(end) && end[len(end)-len(tail)-1] != '\n' {
+			if i := strings.IndexByte(tail, '\n'); i >= 0 && caps.RuneCount(tail[:i]) < tailBudget/2 {
+				tail = tail[i+1:]
+			}
+		}
+	}
+	s.tailBound = caps.RuneCount(tail)
+	s.dropped = s.total - caps.RuneCount(head) - s.tailBound
+	if s.newlines >= 0 && s.dropped > 0 {
+		first := 1 + strings.Count(head, "\n")
+		last := s.newlines - strings.Count(tail, "\n")
+		if len(tail) < len(end) && end[len(end)-len(tail)-1] != '\n' {
+			last++
+		}
+		total := s.newlines
+		if !strings.HasSuffix(end, "\n") {
+			total++
+		}
+		s.lines = fmt.Sprintf("%s omitted lines %d–%d of %d.", wholeKey, first, max(first, last), total)
+	}
+	return append(fields, field{Key: headKey, Value: head}, field{Key: tailKey, Value: tail})
 }
 
 // streamCaps divides the cap between the two streams.
@@ -210,10 +307,8 @@ func addStreamFields(fields []field, wholeKey, headKey, tailKey, prefix, tail st
 // A single stream may use the whole cap. Two streams stay whole when
 // they fit together; when they do not, the short one keeps what it
 // needs, up to half the cap, and the long one takes the rest.
-func streamCaps(output, stderr string, cap int) (int, int) {
-	outChars := caps.RuneCount(output)
-	errChars := caps.RuneCount(stderr)
-	if output == "" || stderr == "" || outChars+errChars <= cap {
+func streamCaps(outChars, errChars, cap int) (int, int) {
+	if outChars+errChars <= cap {
 		return cap, cap
 	}
 	shortCap := outChars

@@ -10,7 +10,7 @@ Bash:
 - To be woken when something happens, run a background command that exits when it does. Its result wakes you.
 - For a log line, use `timeout 600 grep -m1 -E 'ERROR|ready' <(tail -F -n +1 build.log)` with "background": true. It wakes you on the first match, including one already in the file, or after 10 minutes.
 - Use the `<(...)` form, not `tail | grep`. In a pipe, tail may keep running after grep matches, so the wake comes late.
-- Long output is truncated with the middle elided. Output past the capture limit reports the captured prefix and a disjoint tail from the command's actual end. Use grep/sed/head/tail to inspect narrower ranges.
+- Long output omits the middle (1/3 head, 2/3 tail). When `output_file` or `stderr_file` appears, inspect the full stream with grep/read/sed instead of re-running the command.
 - Pass `saved` instead of `command` to call a named Bash script saved with the `scripts` tool. Optional `args` is a string array bound to `$1`, `$2`, ... as data, and optional `input` arrives on stdin. Both work inline and with `saved`.
 - A command you have typed twice with different values belongs in a named script. Save it with the scripts tool once, then call it with `saved` plus fresh args; the next use cannot drift from the last.
 - stdout is the payload and stderr is diagnostics: the result carries `output` for stdout and `stderr` separately so diagnostics never corrupt the payload.

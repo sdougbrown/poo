@@ -1286,6 +1286,37 @@ func (s *Session) flushBounded(ctx context.Context) error {
 	}
 }
 
+// closeToolSessions releases the per-session resources of every tool that
+// owns some. Tools close in the offered order, with any tool outside the
+// order following in sorted order, so the close is deterministic.
+func (s *Session) closeToolSessions() []error {
+	var errs []error
+	seen := make(map[string]bool, len(s.opts.Tools))
+	names := make([]string, 0, len(s.opts.Tools))
+	for _, name := range s.opts.ToolOrder {
+		if _, ok := s.opts.Tools[name]; ok && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	var rest []string
+	for name := range s.opts.Tools {
+		if !seen[name] {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	names = append(names, rest...)
+	for _, name := range names {
+		if closer, ok := s.opts.Tools[name].(SessionToolCloser); ok {
+			if err := closer.CloseSession(s.opts.SessionID); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errs
+}
+
 // Close ends the session.
 //
 // Close cancels an active run and waits for its commit before fencing writes.
@@ -1360,6 +1391,9 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 			}
 		}
 	}
+	// Tools release their per-session resources after the jobs stop, and a
+	// closer that fails reports without holding anything up.
+	errs = append(errs, s.closeToolSessions()...)
 	// The fence refuses every write that has not registered yet, and the
 	// wait covers the ones that have, so no record follows the flush.
 	s.mu.Lock()

@@ -141,6 +141,35 @@ text("selected line");`,
 	}
 }
 
+func TestTextRendersBashEnvelopesWithSavedFilesAndElapsedTime(t *testing.T) {
+	const payload = `{"returncode":0,"timed_out":false,"output_head":"first\n","output_tail":"last\n","elided_chars":120,"truncated":true,"output_file":"/tmp/poo-out.log","stderr_file":"/tmp/poo-err.log","elapsed_s":42.3,"hint":"Read the saved files."}`
+	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+		Script: `await tools.bash({}).then(text);`,
+		Tools:  []core.ToolInfo{{Name: "bash"}},
+		Nested: nested(func(_ context.Context, _ []core.NestedCall) ([]core.NestedResult, error) {
+			return []core.NestedResult{{
+				Handle:     "r1",
+				Tool:       "bash",
+				Outcome:    core.OutcomeOK,
+				Text:       core.HandleLine("r1", "bash") + "\n" + payload,
+				Structured: json.RawMessage(payload),
+			}}, nil
+		}),
+	})
+	if err != nil || len(res.Output) != 1 {
+		t.Fatalf("run = %+v, %v", res, err)
+	}
+	got := res.Output[0]
+	for _, want := range []string{"output truncated", "elided 120 characters", "Read the saved files.", "first", "last"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, `"returncode"`) {
+		t.Errorf("bash envelope leaked into output: %q", got)
+	}
+}
+
 func TestRegisteredCommandCanSucceedWithNonzeroExit(t *testing.T) {
 	code := 3
 	recorded, payload := bash.Envelope(bash.Observation{ExitCode: &code, Output: "accepted"})

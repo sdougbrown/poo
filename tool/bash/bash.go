@@ -30,8 +30,7 @@ const (
 	DefaultTimeout = 120 * time.Second
 	// MaxCallTimeout is the ceiling for a caller-supplied timeout.
 	MaxCallTimeout = 10 * time.Minute
-	// CaptureCap is the size of the buffer the output is captured into,
-	// in bytes. Beyond it, output is read and discarded.
+	// CaptureCap is the maximum captured prefix in bytes per stream.
 	CaptureCap = 1 << 20
 	// KillGrace is how long the process group gets between SIGTERM and
 	// SIGKILL.
@@ -41,7 +40,8 @@ const (
 	// CharsPerToken is the plan's estimate of characters per token.
 	CharsPerToken = core.CharsPerToken
 	// ElisionHint tells the model how to see the elided middle.
-	ElisionHint = "Output too long. Use grep/sed/head/tail to inspect narrower ranges."
+	ElisionHint  = "Output too long. " + redirectHint
+	redirectHint = "Redirect it to a file and inspect narrower ranges."
 	// TimeoutHint tells the model how to handle a command that hit its timeout.
 	TimeoutHint = "Command timed out. Re-run with \"background\": true for long work, or narrow the command."
 )
@@ -53,26 +53,38 @@ const _ = uint(core.NestedOutputCapChars - CaptureCap)
 
 // TruncationHint tells the model how to see output past the capture
 // buffer, when the observation cannot include the command's actual end.
-var TruncationHint = fmt.Sprintf("Output passed the capture limit of %d bytes and the rest was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap)
+var TruncationHint = fmt.Sprintf("Output passed the capture limit of %d bytes and the rest was dropped. "+redirectHint, CaptureCap)
+
+// TimeoutHintFor includes the deadline that stopped the command.
+func TimeoutHintFor(d time.Duration) string {
+	if d <= 0 {
+		return TimeoutHint
+	}
+	duration := d.String()
+	if d >= time.Minute && d%time.Second == 0 {
+		duration = fmt.Sprintf("%dm%02ds", d/time.Minute, d%time.Minute/time.Second)
+	}
+	return fmt.Sprintf(`Command timed out after %s. Re-run with "background": true for long work, pass a larger "timeout" in milliseconds, or narrow the command.`, duration)
+}
 
 // RollingTailHint tells the model when output passed the capture limit
 // and output_tail holds a rolling suffix from the command's actual end.
 // tailBound is the character budget actually applied to output_tail in
 // the observation, not the capture buffer's larger rolling-suffix cap.
 func RollingTailHint(tailBound int) string {
-	return fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head is the captured prefix and output_tail is up to %d characters from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, tailBound)
+	return fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head is the captured prefix and output_tail is up to %d characters from the command's actual end; the middle was dropped. "+redirectHint, CaptureCap, tailBound)
 }
 
 // StderrRollingTailHint is RollingTailHint's stderr counterpart, used
 // when only stderr carries a rolling suffix.
 func StderrRollingTailHint(tailBound int) string {
-	return fmt.Sprintf("Stderr passed the capture limit of %d bytes. Stderr_head is the captured prefix and stderr_tail is up to %d characters from the command's actual end; the middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, tailBound)
+	return fmt.Sprintf("Stderr passed the capture limit of %d bytes. Stderr_head is the captured prefix and stderr_tail is up to %d characters from the command's actual end; the middle was dropped. "+redirectHint, CaptureCap, tailBound)
 }
 
 // BothRollingTailHint tells the model when both streams passed the
 // capture limit and carry disjoint rolling suffixes.
 func BothRollingTailHint(outBound, errBound int) string {
-	return fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head and stderr_head are the captured prefixes; output_tail and stderr_tail are up to %d and %d characters from each stream's actual end. The middle was dropped. Redirect it to a file and inspect narrower ranges.", CaptureCap, outBound, errBound)
+	return fmt.Sprintf("Output passed the capture limit of %d bytes. Output_head and stderr_head are the captured prefixes; output_tail and stderr_tail are up to %d and %d characters from each stream's actual end. The middle was dropped. "+redirectHint, CaptureCap, outBound, errBound)
 }
 
 // ObservationCap returns the cap on the observation shown to the model.
@@ -119,6 +131,11 @@ const (
 	// EnvelopeStderrTail is the field that holds the tail of an elided
 	// error output.
 	EnvelopeStderrTail = "stderr_tail"
+	// EnvelopeOutputFile and EnvelopeStderrFile name complete raw streams.
+	EnvelopeOutputFile = "output_file"
+	EnvelopeStderrFile = "stderr_file"
+	// EnvelopeElapsedSeconds reports the duration of slow commands.
+	EnvelopeElapsedSeconds = "elapsed_s"
 	// EnvelopeElidedChars is the field that holds the number of
 	// characters dropped from the middle.
 	EnvelopeElidedChars = "elided_chars"
@@ -157,6 +174,12 @@ type Tool struct {
 	Executor exec.Executor
 	// Scrub describes the environment the child gets.
 	Scrub Scrub
+	// spillMaxFiles and spillMaxBytes bound the kept spill files per
+	// session. Zero uses the defaults.
+	spillMaxFiles int
+	spillMaxBytes int64
+	// spills tracks the kept spill files by session.
+	spills *spillTracker
 }
 
 // Option configures a bash tool.
@@ -174,6 +197,16 @@ func WithExecutor(e exec.Executor) Option {
 // WithScrub gives the tool the rules for the child environment.
 func WithScrub(scrub Scrub) Option {
 	return func(t *Tool) { t.Scrub = scrub }
+}
+
+// WithSpillBudget bounds the kept spill files per session, evicting the
+// oldest files when either the file count or the total byte size would
+// pass the bound. A nonpositive bound uses the default.
+func WithSpillBudget(maxFiles int, maxBytes int64) Option {
+	return func(t *Tool) {
+		t.spillMaxFiles = maxFiles
+		t.spillMaxBytes = maxBytes
+	}
 }
 
 // New returns a bash tool.
@@ -555,25 +588,38 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		cap = ObservationCapMax
 	}
 
+	started := time.Now()
 	res, err := t.run(ctx, p.command, p.argData, p.input, env, timeout)
 	if err != nil {
 		return core.ToolResult{}, err
 	}
 
-	text, structured := Envelope(Observation{
+	elapsed := time.Since(started)
+	if deadline, ok := ctx.Deadline(); ok && (env.JobID != "" || deadline.Sub(started) < timeout) {
+		// A job or shorter enclosing deadline overrides the foreground timeout.
+		timeout = deadline.Sub(started).Round(time.Millisecond)
+	} else if env.JobID != "" {
+		timeout = elapsed.Round(time.Millisecond)
+	}
+	text, structured, saved := renderObservation(Observation{
 		ExitCode:         res.exitCode,
 		TimedOut:         res.timedOut,
+		Timeout:          timeout,
+		Elapsed:          elapsed,
 		Signal:           res.signal,
-		Output:           res.output,
-		Stderr:           res.stderr,
-		Truncated:        res.truncated,
-		OutputTail:       res.tail,
-		TotalChars:       res.totalChars,
-		StderrTail:       res.stderrTail,
-		StderrTotalChars: res.stderrTotalChars,
+		Output:           res.output.String(),
+		Stderr:           res.stderr.String(),
+		Truncated:        res.output.Truncated() || res.stderr.Truncated(),
+		OutputTail:       res.output.Tail(),
+		TotalChars:       res.output.TotalRunes(),
+		StderrTail:       res.stderr.Tail(),
+		StderrTotalChars: res.stderr.TotalRunes(),
 		StdinIncomplete:  res.stdinIncomplete,
 		Cap:              cap,
-	})
+	}, res.output, res.stderr)
+	for _, path := range saved {
+		t.recordSpill(env.SessionID, path)
+	}
 
 	return core.ToolResult{
 		Text:       text,
