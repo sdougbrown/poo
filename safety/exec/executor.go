@@ -123,6 +123,45 @@ type SignaledProcess interface {
 	Signal() string
 }
 
+// DetachedOptions holds what a detached launch needs from the executor.
+type DetachedOptions struct {
+	// Foreground runs the command in the foreground of the call and
+	// waits for it, instead of reaping it outside the call. A shell
+	// command that starts its own session sets it so the call's
+	// teardown cannot kill the service before it creates the session.
+	Foreground bool
+	// StdoutFile is the file the executor opens for standard output when
+	// the command names no stdout redirect. Empty leaves stdout on the
+	// null device.
+	StdoutFile string
+}
+
+// DetachedResult is what a detached launch produced.
+type DetachedResult struct {
+	// Output is the launch report, such as the detached process's PID.
+	Output string
+	// Stderr is a diagnostic for a launch that failed without an error.
+	Stderr string
+	// ExitCode is the command's exit status when the launch waited for
+	// the command in the foreground.
+	ExitCode int
+}
+
+// Detacher is optionally implemented by an Executor that can launch a
+// detached service: a command that outlives the call that started it.
+//
+// A detached launch never inherits capture pipes: unset streams on the
+// process use the null device, and the shell applies the caller's
+// redirects.
+type Detacher interface {
+	// LaunchDetached launches the command detached from the call's
+	// process group and returns the launch report. A context that has
+	// already ended starts nothing. When opts.Foreground is false, ctx
+	// bounds only the launch; the caller cancels it when the call returns,
+	// so the detached service must not be tied to ctx.
+	LaunchDetached(ctx context.Context, c Command, opts DetachedOptions) (DetachedResult, error)
+}
+
 // Masker expands the protected paths to mask.
 //
 // A sandbox asks it about every directory the sandbox mounts, not only the

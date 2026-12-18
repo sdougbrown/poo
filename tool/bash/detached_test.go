@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -44,7 +45,7 @@ func TestDetachedNohup(t *testing.T) {
 }
 
 func TestDetachedSetsid(t *testing.T) {
-	if _, err := exec.LookPath("setsid"); err != nil {
+	if _, err := osexec.LookPath("setsid"); err != nil {
 		t.Skip("setsid is not installed")
 	}
 	dir := t.TempDir()
@@ -138,5 +139,66 @@ func TestDetachedLaunchRequiresLocalExecutor(t *testing.T) {
 		if !res.IsError || !strings.Contains(res.Text, "local") {
 			t.Errorf("%q: want recoverable local-only error, got %s", command, res.Text)
 		}
+	}
+}
+
+// detachedExecutor records the launch a detached command hands it.
+type detachedExecutor struct {
+	instantExecutor
+	commands []exec.Command
+	options  []exec.DetachedOptions
+}
+
+func (e *detachedExecutor) LaunchDetached(ctx context.Context, c exec.Command, opts exec.DetachedOptions) (exec.DetachedResult, error) {
+	e.commands = append(e.commands, c)
+	e.options = append(e.options, opts)
+	return exec.DetachedResult{Output: "Detached PID 4242"}, nil
+}
+
+func TestDetachedLaunchUsesDetacher(t *testing.T) {
+	executor := &detachedExecutor{}
+	tool := bash.New(bash.WithExecutor(executor))
+	for _, tt := range []struct {
+		command string
+		opts    exec.DetachedOptions
+		argv    string
+	}{
+		{`nohup true &`, exec.DetachedOptions{StdoutFile: "nohup.out"}, `exec nohup true  2>&1 `},
+		{`nohup sleep 30 >test.log 2>&1 &`, exec.DetachedOptions{}, `exec nohup sleep 30 >test.log 2>&1  `},
+		{`setsid true &`, exec.DetachedOptions{Foreground: true}, `setsid true &`},
+	} {
+		executor.commands, executor.options = nil, nil
+		res := call(t, tool, tt.command, core.ToolEnv{})
+		if res.IsError || !strings.Contains(res.Text, "Detached PID 4242") {
+			t.Errorf("%q: want detached output, got %s", tt.command, res.Text)
+		}
+		if len(executor.options) != 1 {
+			t.Fatalf("%q: LaunchDetached called %d times, want 1", tt.command, len(executor.options))
+		}
+		if executor.options[0] != tt.opts {
+			t.Errorf("%q: options %+v, want %+v", tt.command, executor.options[0], tt.opts)
+		}
+		if got := executor.commands[0].Argv[2]; got != tt.argv {
+			t.Errorf("%q: argv %q, want %q", tt.command, got, tt.argv)
+		}
+	}
+}
+
+func TestDetachedLaunchRefusesStdinInput(t *testing.T) {
+	executor := &detachedExecutor{}
+	tool := bash.New(bash.WithExecutor(executor))
+	prep, err := tool.Prepare(json.RawMessage(`{"command":"nohup cat >out &","input":"hello"}`), core.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	res, err := tool.Call(context.Background(), prep, core.ToolEnv{})
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if !res.IsError || !strings.Contains(res.Text, "do not accept stdin input") {
+		t.Errorf("want stdin refusal, got %s", res.Text)
+	}
+	if len(executor.commands) != 0 {
+		t.Errorf("LaunchDetached called %d times on refused input, want 0", len(executor.commands))
 	}
 }
