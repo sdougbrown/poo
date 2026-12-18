@@ -35,7 +35,7 @@ tools:
 	if err := os.WriteFile(settings, []byte(body), 0o600); err != nil {
 		t.Fatalf("writing the settings: %v", err)
 	}
-	for _, profile := range []string{"base", "code", "search"} {
+	for _, profile := range []string{"base", "search", "lite", "code"} {
 		for _, command := range []string{"prompt", "serve", "run"} {
 			t.Run(profile+"/"+command, func(t *testing.T) {
 				args := []string{command, "--settings", settings, "--profile", profile}

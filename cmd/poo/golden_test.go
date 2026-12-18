@@ -16,7 +16,7 @@ import (
 // the search profile's prompt says nothing about bash: a read-only
 // build's prompt never mentions the tool it does not link.
 func TestThePromptIsGoldenForEachProfile(t *testing.T) {
-	for _, name := range []string{"base", "code", "search"} {
+	for _, name := range []string{"base", "search", "lite", "code"} {
 		t.Run(name, func(t *testing.T) {
 			got := promptFor(t, name)
 			golden := filepath.Join("testdata", "golden", "prompt-"+name+".txt")

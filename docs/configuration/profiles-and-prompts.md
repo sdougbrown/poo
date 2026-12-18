@@ -14,8 +14,9 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 | Profile | Tools | Unmatched side-effecting calls | Notes |
 | --- | --- | --- | --- |
 | `base` | none | policy default | Minimal contract; useful for pure chat or as a base for custom profiles. |
-| `code` | `bash`, `read`, `grep`, `history`, `edit`, `write`, `fetch`, `codemode`, `codegraph` | `allow` | Default profile. Ships coding-agent guidance in its `profile` section. |
 | `search` | `read`, `grep`, `history`, `codegraph` | `allow` | Read-only exploration profile. |
+| `lite` | `bash`, `read`, `grep`, `history`, `edit`, `write` | `allow` | Leaner coding profile between `search` and `code`. Omits `patch`, `fetch`, `codemode`, and `codegraph`. Ships its own concise `profile` section. |
+| `code` | `bash`, `read`, `grep`, `history`, `edit`, `write`, `patch`, `fetch`, `codemode`, `codegraph` | `allow` | Default profile. Ships coding-agent guidance in its `profile` section. |
 
 Additional tools are attached automatically when applicable:
 
