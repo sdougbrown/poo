@@ -65,19 +65,20 @@ thinking block's signature).
 | C3 | `{"role":"assistant","content":"…"}` | `Message{Role:assistant, Origin:model, ID:"m3", Content:[text]}` | the same message, without the id | **yes** — the id is poo's, not the API's |
 | C4 | `{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}]}` | `Content{kind:tool_call, tool_call_id:"call_1", name:"bash", arguments:{"command":"ls"}}` | the same call, with the arguments re-encoded as a JSON string | **yes, in value** — the wire carries the arguments as a *string*; poo holds the parsed value, so whitespace inside that string is not preserved |
 | C5 | `{"role":"tool","tool_call_id":"call_1","content":"out"}` | `Message{Role:tool, Origin:tool, Content:[{kind:tool_result, tool_call_id:"call_1", name:"bash", text:"out"}]}` | the same message | **yes**, except the two fields the wire has no room for: the tool's `name` (read back from the matching call) and `is_error` (conveyed in the text) |
-| C6 | `delta.reasoning_content` (a server extension, not in the spec) | `Content{kind:thinking, text}` | dropped | **no** — Chat Completions has no field that carries thinking back. The model keeps the thinking in the view; the request loses it. |
+| C6 | `delta.reasoning_content`, `delta.reasoning`, or `<think>…</think>` with `think_tags` | `Content{kind:thinking, text}` | `reasoning_content` on the assistant message | **yes for text** — poo joins thinking blocks in order, without preserving block boundaries or the original field name. |
 | C7 | `delta.tool_calls[]` fragments | `Content{kind:tool_call}` | reassembled | **yes** |
 | C8 | `usage.prompt_tokens`, `usage.completion_tokens`, `usage.prompt_tokens_details.cached_tokens`, `usage.prompt_cache_hit_tokens` | `UsageReport{InputTokens, OutputTokens, CacheReadTokens}` | — (response side) | **yes** — the cache read is `prompt_tokens_details.cached_tokens` when the details object is present, and `prompt_cache_hit_tokens` (the official DeepSeek API's own words for the same count) when it is not |
 | C9 | `finish_reason: "stop"｜"length"｜"tool_calls"｜"content_filter"` | `FinishReason` (`stop`, `length`, `tool_calls`, `refusal`) | the same | **yes** — the first three words map straight through; `content_filter` is the endpoint's refusal and reaches the core as `refusal` |
 | C10 | `tools[].function.{name,description,parameters}` | `ToolSpec{Name, Description, Schema}` | the same | **yes** |
 | C11 | `{"role":"assistant","content":null,"refusal":"…"}` — a refusal is a **top-level string** on the message, not a content part | `Content{kind:text}` | a plain string | **no** — see *Scope decisions* |
 
-Two asymmetries are worth naming because they are properties of the API, not
-of poo's model:
+Two details matter on replay:
 
-- **Thinking does not survive the request.** `reasoning_content` is an
-  extension many servers send and no server accepts back. A history that
-  carries thinking is a history the endpoint never sees again.
+- **Thinking stays separate from the answer.** poo sends `reasoning_content`
+  as a server extension alongside `content` or `tool_calls`. Without answer
+  text, poo omits `content` for tool calls and sends `content: ""` otherwise.
+  poo skips thinking marked with another API. The `opaque_reasoning` quirk
+  discards opaque reasoning deltas before they reach history.
 - **A tool result carries no error flag.** Chat Completions has no
   `is_error` on a tool message: the failure is in the text the model reads.
   poo keeps `is_error` in its own record and in the model's view, because

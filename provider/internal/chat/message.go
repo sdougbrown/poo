@@ -16,10 +16,11 @@ import (
 // only in a user message's parts, so an image a tool returned is sent in the
 // message that follows its result.
 type Message struct {
-	Role       string     `json:"role"`
-	Content    any        `json:"content,omitempty"`
-	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string     `json:"tool_call_id,omitempty"`
+	Role             string     `json:"role"`
+	Content          any        `json:"content,omitempty"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string     `json:"tool_call_id,omitempty"`
 }
 
 // ContentPart is one part of a message's parts array.
@@ -102,7 +103,7 @@ func Messages(msgs []core.Message) ([]Message, error) {
 func message(m core.Message) (Message, []ContentPart, error) {
 	cm := Message{Role: string(m.Role)}
 
-	var text strings.Builder
+	var text, thinking strings.Builder
 	var calls []ToolCall
 	var attachments []core.ContentBlock
 	toolResult := false
@@ -126,8 +127,9 @@ func message(m core.Message) (Message, []ContentPart, error) {
 		case core.ContentText:
 			text.WriteString(c.Text)
 		case core.ContentThinking:
-			// The wire shape has no separate thinking field, so thinking is
-			// dropped rather than merged into the answer.
+			if m.Role == core.RoleAssistant && c.Text != "" && (c.Provider == nil || c.Provider.API == core.APIChatCompletions) {
+				thinking.WriteString(c.Text)
+			}
 		case core.ContentToolCall:
 			var ct ToolCall
 			ct.Index = len(calls)
@@ -161,6 +163,7 @@ func message(m core.Message) (Message, []ContentPart, error) {
 		// A thinking-only turn lands here, so send an empty string.
 		cm.Content = ""
 	}
+	cm.ReasoningContent = thinking.String()
 	cm.ToolCalls = calls
 	parts, err := attachmentParts(attachments)
 	return cm, parts, err

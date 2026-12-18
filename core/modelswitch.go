@@ -341,6 +341,13 @@ func stripForeignBlocks(messages []Message, api API) []Message {
 				// away whole.
 				continue
 			}
+			if api == APIChatCompletions && block.Kind == ContentThinking {
+				// Chat Completions replays thinking as reasoning_content
+				// whenever it has no foreign companion. Dropping the
+				// companion would make another API's thinking look native
+				// and leak it into the request, so the whole block goes.
+				continue
+			}
 			// The visible block stays; only its companion goes.
 			block.Provider = nil
 			blocks = append(blocks, block)

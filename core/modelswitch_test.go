@@ -223,6 +223,111 @@ func TestTheSessionOmitsForeignBlocksAndRecordsTheOmission(t *testing.T) {
 	}
 }
 
+// TestASwitchToChatCompletionsOmitsForeignThinking covers the cross-API
+// guard: another API's thinking block is left out of the Chat Completions
+// view rather than replayed as reasoning_content, while the history and the
+// record keep it.
+func TestASwitchToChatCompletionsOmitsForeignThinking(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		api   core.API
+		block core.ProviderBlock
+	}{
+		{
+			name: "anthropic",
+			api:  core.APIAnthropicMessages,
+			block: core.ProviderBlock{
+				API:  core.APIAnthropicMessages,
+				Type: "thinking_signature",
+				Data: json.RawMessage(`"signature"`),
+			},
+		},
+		{
+			name: "responses",
+			api:  core.APIResponses,
+			block: core.ProviderBlock{
+				API:  core.APIResponses,
+				Type: "reasoning",
+				Data: json.RawMessage(`{"type":"reasoning","encrypted_content":"enc"}`),
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := pootest.NewTransport(
+				pootest.Turn{
+					Thinking: "the foreign reasoning",
+					Text:     "the answer",
+					Blocks:   []core.ProviderBlock{tc.block},
+				},
+				pootest.Turn{Text: "the second answer"},
+			)
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.Model.API = tc.api
+			s := newTestSession(t, opts)
+			runSession(t, s, "question")
+
+			if !hasForeignThinking(core.Messages(s), tc.block) {
+				t.Fatal("the view lost its own thinking before the switch")
+			}
+			rec := recordedAssistant(t, sink)
+			if !hasForeignThinking([]core.Message{{Content: rec.Content}}, tc.block) {
+				t.Fatalf("the recorded message lost its thinking: %+v", rec.Content)
+			}
+
+			if _, err := s.SetModel(chatModel("chat", 32768)); err != nil {
+				t.Fatalf("switching the model: %v", err)
+			}
+			for _, msg := range core.Messages(s) {
+				for _, block := range msg.Content {
+					if block.Kind == core.ContentThinking {
+						t.Errorf("the Chat Completions view keeps a thinking block: %+v", block)
+					}
+				}
+			}
+
+			history, ok := core.TurnSpanMessages(s, 1)
+			if !ok {
+				t.Fatal("the session holds no span for turn 1")
+			}
+			if !hasForeignThinking(history, tc.block) {
+				t.Errorf("the persisted history lost the thinking: %+v", history)
+			}
+
+			runSession(t, s, "another question")
+			requests := tr.Requests()
+			if len(requests) != 2 {
+				t.Fatalf("the transport got %d requests, want 2", len(requests))
+			}
+			assistant := assistantIn(t, requests[1].Messages)
+			if assistant.Text() != "the answer" {
+				t.Errorf("the assistant text is %q, want %q", assistant.Text(), "the answer")
+			}
+			for _, block := range assistant.Content {
+				if block.Kind == core.ContentThinking {
+					t.Errorf("the Chat Completions request carries thinking: %+v", block)
+				}
+			}
+		})
+	}
+}
+
+// hasForeignThinking reports whether a message list holds a thinking block
+// with the given provider companion.
+func hasForeignThinking(messages []core.Message, want core.ProviderBlock) bool {
+	for _, msg := range messages {
+		for _, block := range msg.Content {
+			if block.Kind != core.ContentThinking || block.Text == "" || block.Provider == nil {
+				continue
+			}
+			if block.Provider.API == want.API && block.Provider.Type == want.Type {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // TestTheSessionWarnsWhenTheViewDoesNotFitTheNewWindow covers the third
 // check: the history is never truncated, and the next run's gate settles
 // the run as context_exhausted.

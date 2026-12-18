@@ -7,12 +7,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 )
 
-// An assistant turn that carried only thinking serializes with no content and
-// no tool calls. The Chat Completions spec only makes content optional when
-// tool_calls are present, so strict servers reject the bare message with a
-// 400: Ollama answers "invalid message content type: <nil>". The wire sends
-// content "" for that shape instead.
-
+// Ollama rejects missing or null content when the assistant calls no tools.
 func TestAnAssistantMessageWithOnlyThinkingSendsEmptyContent(t *testing.T) {
 	msgs, err := Messages([]core.Message{{
 		Role: core.RoleAssistant,
@@ -32,7 +27,8 @@ func TestAnAssistantMessageWithOnlyThinkingSendsEmptyContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Content *string `json:"content"`
+		Content          *string `json:"content"`
+		ReasoningContent string  `json:"reasoning_content"`
 	}
 	if err := json.Unmarshal(wire, &got); err != nil {
 		t.Fatal(err)
@@ -42,6 +38,9 @@ func TestAnAssistantMessageWithOnlyThinkingSendsEmptyContent(t *testing.T) {
 	}
 	if *got.Content != "" {
 		t.Fatalf("want empty content, got %q in %s", *got.Content, wire)
+	}
+	if got.ReasoningContent != "half a thought, cut off" {
+		t.Errorf("missing thinking in %s", wire)
 	}
 }
 
@@ -75,4 +74,65 @@ func TestAnAssistantMessageWithToolCallsKeepsContentOmitted(t *testing.T) {
 	if len(got.ToolCalls) != 1 {
 		t.Fatalf("want 1 tool call, got %d in %s", len(got.ToolCalls), wire)
 	}
+}
+
+func TestAssistantThinkingReplaysAlongsideToolCalls(t *testing.T) {
+	got := wireMessage(t, core.RoleAssistant,
+		core.ContentBlock{Kind: core.ContentThinking, Text: "check the files"},
+		core.ContentBlock{Kind: core.ContentToolCall, ToolCallID: "call_1", Name: "ls", Arguments: json.RawMessage(`{}`)},
+	)
+	if _, present := got["content"]; present {
+		t.Errorf("want content omitted, got %v", got)
+	}
+	calls, _ := got["tool_calls"].([]any)
+	if len(calls) != 1 || got["reasoning_content"] != "check the files" {
+		t.Errorf("want thinking and one tool call, got %v", got)
+	}
+}
+
+func TestAssistantThinkingReplaysInOrderApartFromText(t *testing.T) {
+	got := wireMessage(t, core.RoleAssistant,
+		core.ContentBlock{Kind: core.ContentThinking, Text: "first"},
+		core.ContentBlock{Kind: core.ContentText, Text: "answer"},
+		core.ContentBlock{Kind: core.ContentThinking, Text: " second", Provider: &core.ProviderBlock{API: core.APIChatCompletions}},
+	)
+	if got["content"] != "answer" || got["reasoning_content"] != "first second" {
+		t.Errorf("want separate answer and thinking, got %v", got)
+	}
+}
+
+func TestForeignThinkingIsNotReplayed(t *testing.T) {
+	for _, api := range []core.API{core.APIAnthropicMessages, core.APIResponses} {
+		got := wireMessage(t, core.RoleAssistant,
+			core.ContentBlock{Kind: core.ContentThinking, Text: "foreign", Provider: &core.ProviderBlock{API: api}},
+			core.ContentBlock{Kind: core.ContentText, Text: "answer"},
+		)
+		if _, present := got["reasoning_content"]; present || got["content"] != "answer" {
+			t.Errorf("want only the answer from %s, got %v", api, got)
+		}
+	}
+}
+
+func TestUserThinkingIsNotReplayed(t *testing.T) {
+	got := wireMessage(t, core.RoleUser, core.ContentBlock{Kind: core.ContentThinking, Text: "private"})
+	if _, present := got["reasoning_content"]; present {
+		t.Errorf("user message carries thinking: %v", got)
+	}
+}
+
+func wireMessage(t *testing.T, role core.Role, blocks ...core.ContentBlock) map[string]any {
+	t.Helper()
+	msgs, err := Messages([]core.Message{{Role: role, Content: blocks}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(msgs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
