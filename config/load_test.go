@@ -25,6 +25,16 @@ func TestParseMatchesStrictFieldCasing(t *testing.T) {
 	}
 }
 
+func TestParseWarnsForTwoRuneUnknownKey(t *testing.T) {
+	s, err := config.Parse([]byte(`{"version":1,"未来":true}`), config.FormatJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if warnings := s.Warnings(); len(warnings) != 1 || !strings.Contains(warnings[0], `"未来"`) {
+		t.Errorf("want a warning for the two-rune key, got %v", warnings)
+	}
+}
+
 func TestParseWalksCaseInsensitiveFields(t *testing.T) {
 	s, err := config.Parse([]byte(`{"version":1,"ENDPOINTS":{"x":{"future_flag":true}}}`), config.FormatJSON)
 	if err != nil {

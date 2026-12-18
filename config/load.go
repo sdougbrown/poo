@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 	"gopkg.in/yaml.v3"
@@ -447,10 +448,10 @@ func nearestField(key string, known map[string]reflect.Type) (string, int) {
 // do with each other, such as ui and id, so a key of one or two letters
 // is never a typo, and a key of three is one only at one edit.
 func likelyTypo(key string, distance int) bool {
-	switch {
-	case len(key) >= 4:
+	switch n := utf8.RuneCountInString(key); {
+	case n >= 4:
 		return distance <= 2
-	case len(key) == 3:
+	case n == 3:
 		return distance <= 1
 	default:
 		return false

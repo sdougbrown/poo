@@ -32,6 +32,17 @@ func TestTheUIFollowsTheSettings(t *testing.T) {
 	}
 }
 
+func TestContinueChecksStrictSettingsBeforeChoosingUI(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"ui":"ghost","future_flag":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stderr := runCLI(t, "-c", "--settings", path, "--strict-settings")
+	if code != usageExitCode || !strings.Contains(stderr, "unknown_field") || !strings.Contains(stderr, "future_flag") {
+		t.Fatalf("want strict settings refusal before UI selection, got exit %d: %s", code, stderr)
+	}
+}
+
 // TestAnUnknownUIIsRefused covers a settings file that names an interface
 // the binary does not link: the refusal lists what it offers.
 func TestAnUnknownUIIsRefused(t *testing.T) {
