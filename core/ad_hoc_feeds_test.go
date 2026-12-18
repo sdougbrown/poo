@@ -54,7 +54,6 @@ func (r *adHocRunner) runner(command string, args []string, input *string) core.
 
 func TestAdHocFeedWakesOnceOnFirstMatchAndStops(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 4)}
-	runner.lines <- `{"text":"Build failed"}`
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"tail -F build.log","once":true}`)}}},
 		{text: "subscribed"},
@@ -86,9 +85,17 @@ func TestAdHocFeedWakesOnceOnFirstMatchAndStops(t *testing.T) {
 		}
 		t.Fatal("ad-hoc command did not start")
 	}
-	promptUntilSettled(t, s, "", nil)
-	waitFor(t, "the ad-hoc feed to stop", func() bool {
-		return sink.count("feed.unsubscribed") >= 1
+	waitFor(t, "the ad-hoc feed to start", func() bool {
+		return sink.count("feed.started") >= 1
+	})
+	// Emit while the session is idle so the match deterministically wakes
+	// a run, delivers once, unsubscribes, and lets the runner exit.
+	runner.lines <- `{"text":"Build failed"}`
+	waitForSink(t, sink, "the ad-hoc feed to wake once and stop", func() bool {
+		return sink.count("run.started") >= 2 &&
+			sink.count("run.settled") >= 2 &&
+			sink.count("feed.unsubscribed") >= 1 &&
+			sink.count("feed.ended") >= 1
 	})
 	if got := sink.count("feed.started"); got != 1 {
 		t.Errorf("feed.started = %d, want 1", got)
