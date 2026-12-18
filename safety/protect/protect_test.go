@@ -174,6 +174,88 @@ func TestASymlinkToAProtectedDirectoryIsProtected(t *testing.T) {
 	}
 }
 
+func TestMatchProtectsBothSpellingsOfASymlinkedDirectory(t *testing.T) {
+	dir := tempDir(t)
+	real := filepath.Join(dir, "real")
+	target := writeFile(t, real, "private.txt", "private")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name, glob, target string
+	}{
+		{"link named", filepath.Join(link, "**"), target},
+		{"target named", filepath.Join(real, "**"), filepath.Join(link, "private.txt")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			set, err := protect.Compile([]string{tc.glob})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !set.Match(tc.target) {
+				t.Errorf("glob %q did not protect %q", tc.glob, tc.target)
+			}
+		})
+	}
+}
+
+func TestEscapedSymlinkPrefixProtectsItsTarget(t *testing.T) {
+	dir := tempDir(t)
+	real := filepath.Join(dir, "real")
+	target := writeFile(t, real, "private.txt", "private")
+	if err := os.Symlink(real, filepath.Join(dir, "link[1]")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	set, err := protect.Compile([]string{filepath.Join(dir, `link\[1]`, "*.txt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !set.Match(target) {
+		t.Errorf("the set did not match %q", target)
+	}
+	masks, err := set.Expand(dir)
+	if err != nil || !slices.Equal(masks, []string{target}) {
+		t.Errorf("Expand returned %q, %v, want only %q", masks, err, target)
+	}
+}
+
+func TestMatchResolvesTheExistingPartOfAGlobPrefix(t *testing.T) {
+	dir := tempDir(t)
+	real := filepath.Join(dir, "real[1]")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	set, err := protect.Compile([]string{filepath.Join(link, "new", "subdir", "*.txt")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := writeFile(t, real, "new/subdir/private.txt", "private")
+	if !set.Match(target) {
+		t.Errorf("the set did not match %q", target)
+	}
+	for _, other := range []string{
+		writeFile(t, real, "new/subdir/public.md", "public"),
+		writeFile(t, dir, "real1/new/subdir/public.txt", "public"),
+	} {
+		if set.Match(other) {
+			t.Errorf("the set matched %q", other)
+		}
+	}
+	masks, err := set.Expand(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(masks, []string{target}) {
+		t.Errorf("Expand returned %q, want only %q", masks, target)
+	}
+}
+
 // TestExpandReturnsTheProtectedPathsUnderTheRoot covers the expansion:
 // the paths under the root that are protected, sorted.
 func TestExpandReturnsTheProtectedPathsUnderTheRoot(t *testing.T) {

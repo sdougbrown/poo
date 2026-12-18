@@ -3,8 +3,9 @@
 // The paths come from the operator's settings as globs. A glob is matched
 // against a path's resolved absolute form and the path as it was given,
 // so a symlink into a protected place is protected as well and a link
-// named by a glob is protected whatever its target is called. "**"
-// crosses the directory separators.
+// named by a glob is protected whatever its target is called. Matching
+// also uses the resolved literal prefix of each glob. "**" crosses the
+// directory separators.
 //
 // The package imports the standard library only, so the tools and a
 // sandboxing executor can share it.
@@ -32,8 +33,11 @@ type Set struct {
 	// globs holds the patterns as they were configured, with the home
 	// directory expanded.
 	globs []string
-	// patterns holds the patterns, split into path segments.
+	// patterns holds the configured patterns, split into path segments.
 	patterns [][]string
+	// aliases holds additional patterns for Match and Check. Expand
+	// resolves the configured patterns against the live filesystem.
+	aliases [][]string
 }
 
 // Compile builds a set from the configured globs.
@@ -75,7 +79,7 @@ func Compile(globs []string) (*Set, error) {
 			if _, err := path.Match(segment, ""); err != nil {
 				return nil, fmt.Errorf("protect: the glob %q is malformed: %w", glob, err)
 			}
-			if strings.ContainsAny(segment, "*?[") {
+			if _, literal := literalSegment(segment); !literal {
 				hasWildcard = true
 			}
 		}
@@ -86,6 +90,9 @@ func Compile(globs []string) (*Set, error) {
 		}
 		s.globs = append(s.globs, expanded)
 		s.patterns = append(s.patterns, segments)
+		if alias := resolveAlias(segments); alias != nil {
+			s.aliases = append(s.aliases, alias)
+		}
 	}
 	return s, nil
 }
@@ -123,15 +130,8 @@ func (s *Set) Match(target string) bool {
 // match reports whether the globs match a path by either spelling: as
 // given, and with its symlinks resolved.
 func (s *Set) match(abs, resolved string) bool {
-	for _, pattern := range s.patterns {
-		if matchSegments(pattern, splitPath(resolved)) {
-			return true
-		}
-		if matchSegments(pattern, splitPath(abs)) {
-			return true
-		}
-	}
-	return false
+	return matchesAny(s.patterns, resolved) || matchesAny(s.patterns, abs) ||
+		matchesAny(s.aliases, resolved) || matchesAny(s.aliases, abs)
 }
 
 // Expand returns the paths at or under root that are protected.
@@ -307,31 +307,67 @@ func Respell(root, resolved, path string) string {
 	return path
 }
 
+// A resolved prefix is a filesystem path, not glob syntax.
+var quoteGlobPrefix = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
+
+func resolveAlias(pattern []string) []string {
+	literal := fixedSegments(pattern)
+	for end := len(literal); end > 1; end-- {
+		prefix := filepath.FromSlash(strings.Join(literal[:end], "/"))
+		resolved, err := filepath.EvalSymlinks(prefix)
+		if err != nil {
+			continue
+		}
+		if resolved == prefix {
+			return nil
+		}
+		resolved = strings.TrimSuffix(filepath.ToSlash(resolved), "/")
+		return append(splitPath(quoteGlobPrefix.Replace(resolved)), pattern[end:]...)
+	}
+	return nil
+}
+
 // resolvePattern returns a pattern with its fixed prefix resolved.
 //
 // A pattern is matched against the paths a walk sees, and those are
 // resolved: a glob written through a symlink names the path it reaches.
 func resolvePattern(pattern []string) []string {
-	prefix := fixedPrefix(pattern)
-	if prefix == "/" {
-		// Nothing before the first wildcard, so there is no spelling
-		// to resolve.
-		return pattern
+	if alias := resolveAlias(pattern); alias != nil {
+		return alias
 	}
-	literal := fixedSegments(pattern)
-	out := splitPath(resolvePath(prefix))
-	return append(out, pattern[len(literal):]...)
+	return pattern
 }
 
-// fixedSegments returns the leading segments of a pattern that are
-// literal.
+// literalSegment removes path.Match escapes for filesystem lookups.
+func literalSegment(segment string) (string, bool) {
+	if !strings.ContainsRune(segment, '\\') {
+		return segment, !strings.ContainsAny(segment, "*?[")
+	}
+	var out strings.Builder
+	for i := 0; i < len(segment); i++ {
+		switch segment[i] {
+		case '*', '?', '[':
+			return "", false
+		case '\\':
+			i++
+			if i == len(segment) {
+				return "", false
+			}
+		}
+		out.WriteByte(segment[i])
+	}
+	return out.String(), true
+}
+
+// fixedSegments returns the leading literal segments in filesystem spelling.
 func fixedSegments(pattern []string) []string {
 	literal := make([]string, 0, len(pattern))
 	for _, segment := range pattern {
-		if segment == "**" || strings.ContainsAny(segment, "*?[") {
+		name, ok := literalSegment(segment)
+		if !ok {
 			break
 		}
-		literal = append(literal, segment)
+		literal = append(literal, name)
 	}
 	return literal
 }
