@@ -229,20 +229,18 @@ func TestDetachedLaunchRefusesBackgroundJob(t *testing.T) {
 }
 
 func TestDetachedLaunchRefusesStdinInput(t *testing.T) {
-	executor := &detachedExecutor{}
-	tool := bash.New(bash.WithExecutor(executor))
-	prep, err := tool.Prepare(json.RawMessage(`{"command":"nohup cat >out &","input":"hello"}`), core.PrepareEnv{})
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	res, err := tool.Call(context.Background(), prep, core.ToolEnv{})
-	if err != nil {
-		t.Fatalf("Call: %v", err)
-	}
-	if !res.IsError || !strings.Contains(res.Text, "do not accept stdin input") {
-		t.Errorf("want stdin refusal, got %s", res.Text)
-	}
-	if len(executor.commands) != 0 {
-		t.Errorf("LaunchDetached called %d times on refused input, want 0", len(executor.commands))
+	tool := bash.New(bash.WithExecutor(&detachedExecutor{}))
+	for _, command := range []string{`nohup cat >out &`, `setsid cat >out &`} {
+		raw, err := json.Marshal(map[string]any{"command": command, "input": "hello"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		prep, err := tool.Prepare(raw, core.PrepareEnv{})
+		if err == nil || prep != nil {
+			t.Fatalf("%q with input: got %v, %v; want Prepare refusal", command, prep, err)
+		}
+		if !strings.Contains(err.Error(), "do not accept stdin input") {
+			t.Errorf("%q: refusal %q does not explain stdin rejection", command, err)
+		}
 	}
 }

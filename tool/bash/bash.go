@@ -340,6 +340,11 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
 		return nil, err
 	}
+	if a.Input != nil {
+		if _, detached, _ := backgroundStatement(a.Command); detached != "" {
+			return nil, core.InvalidArgsf("bash: detached services do not accept stdin input")
+		}
+	}
 	return &prepared{command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
 }
 

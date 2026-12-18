@@ -97,9 +97,6 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		Env:  t.childEnv(env.Env),
 	}
 	if stmt, detached, _ := backgroundStatement(command); detached != "" {
-		if input != nil {
-			return result{stderr: "bash: detached services do not accept stdin input"}, nil
-		}
 		detacher, ok := executor.(exec.Detacher)
 		if !ok {
 			return result{stderr: "bash: detached services require the local executor; use a session job for bounded work"}, nil
