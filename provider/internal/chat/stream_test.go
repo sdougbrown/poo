@@ -109,3 +109,74 @@ func TestEveryChunkIsProgress(t *testing.T) {
 		t.Errorf("the stream marked progress %d times, want 2: one for each chunk", marks)
 	}
 }
+
+// TestFullMessageFallbackEmitsThinking covers servers that emit a final full
+// message chunk instead of deltas: reasoning_content and reasoning must still
+// surface as thinking deltas unless DropReasoning is set.
+func TestFullMessageFallbackEmitsThinking(t *testing.T) {
+	cases := []struct {
+		name          string
+		chunk         string
+		dropReasoning bool
+		wantThinking  string
+		wantText      string
+	}{
+		{
+			name:         "reasoning_content",
+			chunk:        `data: {"choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"check carefully","content":"done"},"finish_reason":"stop"}]}` + "\n\n" + "data: [DONE]\n\n",
+			wantThinking: "check carefully",
+			wantText:     "done",
+		},
+		{
+			name:         "reasoning",
+			chunk:        `data: {"choices":[{"index":0,"message":{"role":"assistant","reasoning":"alt field","content":"ok"},"finish_reason":"stop"}]}` + "\n\n" + "data: [DONE]\n\n",
+			wantThinking: "alt field",
+			wantText:     "ok",
+		},
+		{
+			name:          "drop_reasoning",
+			chunk:         `data: {"choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"hidden","content":"visible"},"finish_reason":"stop"}]}` + "\n\n" + "data: [DONE]\n\n",
+			dropReasoning: true,
+			wantThinking:  "",
+			wantText:      "visible",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := chat.NewReader(support.Stream{
+				Body:    io.NopCloser(strings.NewReader(tc.chunk)),
+				Reader:  bufio.NewReader(strings.NewReader(tc.chunk)),
+				Context: context.Background(),
+				Parent:  context.Background(),
+			}, chat.ReaderOptions{DropReasoning: tc.dropReasoning})
+			defer reader.Close()
+
+			var gotThinking, gotText strings.Builder
+			for {
+				item, err := reader.Next()
+				if err != nil {
+					if !errors.Is(err, io.EOF) {
+						t.Fatalf("Next: %v", err)
+					}
+					break
+				}
+				if item.Kind != "delta" || item.Delta == nil {
+					continue
+				}
+				switch item.Delta.Kind {
+				case "thinking":
+					gotThinking.WriteString(item.Delta.Text)
+				case "text":
+					gotText.WriteString(item.Delta.Text)
+				}
+			}
+			if gotThinking.String() != tc.wantThinking {
+				t.Errorf("thinking = %q, want %q", gotThinking.String(), tc.wantThinking)
+			}
+			if gotText.String() != tc.wantText {
+				t.Errorf("text = %q, want %q", gotText.String(), tc.wantText)
+			}
+		})
+	}
+}

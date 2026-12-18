@@ -320,7 +320,10 @@ func foreignBlocks(history []Message, api API) ([]OmittedBlock, error) {
 // A block the current model cannot read is left out of the request: the
 // history keeps it, and the switch that brought the new model recorded
 // the omission. A block that rides beside a visible one loses only the
-// payload, and the visible text stays.
+// payload, and the visible text stays — except when targeting Chat
+// Completions, where a foreign thinking block goes away whole because
+// that wire replays carried thinking as reasoning_content and a stripped
+// companion would make foreign thinking look native.
 func stripForeignBlocks(messages []Message, api API) []Message {
 	if api == "" {
 		return messages

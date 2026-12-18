@@ -37,9 +37,11 @@ type streamChunk struct {
 			} `json:"tool_calls"`
 		} `json:"delta"`
 		Message *struct {
-			Role      string `json:"role"`
-			Content   string `json:"content"`
-			ToolCalls []struct {
+			Role             string `json:"role"`
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+			ToolCalls        []struct {
 				Index    int    `json:"index"`
 				ID       string `json:"id"`
 				Type     string `json:"type"`
@@ -306,6 +308,8 @@ func (r *Reader) events(chunk streamChunk) ([]core.StreamItem, error) {
 		if choice.Message != nil {
 			delta.Role = choice.Message.Role
 			delta.Content = choice.Message.Content
+			delta.ReasoningContent = choice.Message.ReasoningContent
+			delta.Reasoning = choice.Message.Reasoning
 			delta.ToolCalls = choice.Message.ToolCalls
 		}
 
