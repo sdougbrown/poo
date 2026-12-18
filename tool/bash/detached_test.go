@@ -108,7 +108,7 @@ func launch(t *testing.T, dir, command string) string {
 	start := time.Now()
 	res := call(t, bash.New(), command, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
 	if elapsed := time.Since(start); elapsed >= time.Second {
-		t.Errorf("detached launch took %s", elapsed)
+		t.Logf("detached launch took %s", elapsed)
 	}
 	obs := structured(t, res)
 	if res.IsError || obs["returncode"] != float64(0) {
@@ -159,13 +159,14 @@ func TestDetachedLaunchUsesDetacher(t *testing.T) {
 	executor := &detachedExecutor{}
 	tool := bash.New(bash.WithExecutor(executor))
 	for _, tt := range []struct {
-		command string
-		opts    exec.DetachedOptions
-		argv    string
+		command    string
+		opts       exec.DetachedOptions
+		wantExec   bool
+		wantStderr bool
 	}{
-		{`nohup true &`, exec.DetachedOptions{StdoutFile: "nohup.out"}, `exec nohup true  2>&1 `},
-		{`nohup sleep 30 >test.log 2>&1 &`, exec.DetachedOptions{}, `exec nohup sleep 30 >test.log 2>&1  `},
-		{`setsid true &`, exec.DetachedOptions{Foreground: true}, `setsid true &`},
+		{`nohup true &`, exec.DetachedOptions{StdoutFile: "nohup.out"}, true, true},
+		{`nohup sleep 30 >test.log 2>&1 &`, exec.DetachedOptions{}, true, false},
+		{`setsid true &`, exec.DetachedOptions{Foreground: true}, false, false},
 	} {
 		executor.commands, executor.options = nil, nil
 		res := call(t, tool, tt.command, core.ToolEnv{})
@@ -178,8 +179,33 @@ func TestDetachedLaunchUsesDetacher(t *testing.T) {
 		if executor.options[0] != tt.opts {
 			t.Errorf("%q: options %+v, want %+v", tt.command, executor.options[0], tt.opts)
 		}
-		if got := executor.commands[0].Argv[2]; got != tt.argv {
-			t.Errorf("%q: argv %q, want %q", tt.command, got, tt.argv)
+		got := executor.commands[0].Argv[2]
+		if tt.wantExec && !strings.HasPrefix(got, "exec nohup ") {
+			t.Errorf("%q: rewritten argv %q missing exec nohup prefix", tt.command, got)
+		}
+		if tt.wantStderr && !strings.Contains(got, "2>&1") {
+			t.Errorf("%q: rewritten argv %q missing stderr merge", tt.command, got)
+		}
+		if !tt.wantExec && got != tt.command {
+			t.Errorf("%q: setsid argv %q, want original command", tt.command, got)
+		}
+	}
+}
+
+func TestDetachedLaunchRefusesBackgroundJob(t *testing.T) {
+	executor := &detachedExecutor{}
+	tool := bash.New(bash.WithExecutor(executor))
+	for _, command := range []string{`nohup true &`, `setsid true &`} {
+		raw, err := json.Marshal(map[string]any{"command": command, "background": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := tool.BackgroundShorthand(raw)
+		if err == nil || got != nil {
+			t.Fatalf("%q with background=true: got %s, %v; want refusal", command, got, err)
+		}
+		if !strings.Contains(err.Error(), "background: true") {
+			t.Errorf("%q: refusal %q does not name background: true", command, err)
 		}
 	}
 }

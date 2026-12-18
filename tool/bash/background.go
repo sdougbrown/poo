@@ -16,8 +16,15 @@ func (t *Tool) BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error)
 		return nil, nil
 	}
 	stmt, detached, err := backgroundStatement(command)
-	if err != nil || stmt == nil || detached != "" {
+	if err != nil || stmt == nil {
 		return nil, err
+	}
+	if detached != "" {
+		var bg bool
+		if rawBg, ok := args[core.BackgroundArgName]; ok && json.Unmarshal(rawBg, &bg) == nil && bg {
+			return nil, core.InvalidArgsf("bash: detached services cannot run with background: true; omit background: true or use a regular session job")
+		}
+		return nil, nil
 	}
 	if problem := listProblem(stmt); problem != "" {
 		return nil, refusal(problem)
