@@ -269,6 +269,12 @@ func checkPermissionRules(field string, rules []Rule) error {
 	for i, rule := range rules {
 		where := fmt.Sprintf("%s[%d]", field, i)
 		switch {
+		case rule.ToolAction != "" && (rule.Tool == "" || rule.Class != ""):
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   where + ".tool_action",
+				Message: "tool_action requires a tool and cannot match a class",
+			}
 		case rule.Tool == "" && rule.Class == "":
 			return &Error{
 				Code:    CodeInvalid,

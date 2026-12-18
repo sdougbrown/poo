@@ -83,7 +83,9 @@ const (
 type Rule struct {
 	// Tool is the name of the tool the rule matches, exactly.
 	Tool string
-	// Class is the class of the tools the rule matches.
+	// ToolAction restricts a named tool to one prepared action.
+	ToolAction string `json:"tool_action,omitempty"`
+	// Class is the effective class of the calls the rule matches.
 	Class core.ToolKind
 	// CommandPrefix matches the prefix of the call's primary argument:
 	// the command of a bash call, or the argument the tool names —
@@ -281,6 +283,8 @@ func New(opts Options) (*Policy, error) {
 func checkRule(index int, rule Rule) error {
 	where := fmt.Sprintf("rule %d", index)
 	switch {
+	case rule.ToolAction != "" && (rule.Tool == "" || rule.Class != ""):
+		return fmt.Errorf("perm: %s: tool_action requires a tool and cannot match a class", where)
 	case rule.Tool == "" && rule.Class == "":
 		return fmt.Errorf("perm: %s matches neither a tool nor a class", where)
 	case rule.Tool != "" && rule.Class != "":
@@ -555,7 +559,7 @@ func (p *Policy) match(info core.ToolCallInfo) (Rule, bool) {
 // matchesTool reports whether the rule matches the call's tool.
 func (r Rule) matchesTool(info core.ToolCallInfo) bool {
 	if r.Tool != "" {
-		return r.Tool == info.Spec.Name
+		return r.Tool == info.Spec.Name && (r.ToolAction == "" || r.ToolAction == info.ToolAction)
 	}
 	return r.Class != "" && r.Class == info.Spec.Class
 }

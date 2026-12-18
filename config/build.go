@@ -3911,6 +3911,7 @@ func (r *Runtime) resolvePolicy(opts BuildOptions, workingDir string) error {
 		}
 		rules = append(rules, perm.Rule{
 			Tool:            rule.Tool,
+			ToolAction:      rule.ToolAction,
 			Class:           poo.ToolKind(rule.Class),
 			CommandPrefix:   rule.CommandPrefix,
 			CommandContains: rule.CommandContains,
