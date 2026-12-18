@@ -4,4 +4,4 @@ Edit:
 - An edit with an empty old text on a path that does not exist creates the file; to create one, Write is the tool.
 - One call can carry several replacements to one file: pass edits, a list of {old, new, replace_all} items. Each item runs in order against the result of the one before. The file is written once, after every item has matched, so a failed item leaves the file untouched. Prefer one batched call to several edit calls on the same file. A batch cannot create a file. Two items also cannot replace the same old text.
 - A whitespace-only miss usually shows the exact JSON-quoted candidate and its line range. When it does, copy that text as the old text instead of re-reading the file.
-- The result gives the path, the replacement count, and a bounded unified diff of the changed lines (up to 3000 characters), or the failure reason; no read is needed to confirm.
+- The result gives the path, replacement count, and a bounded unified diff (up to 3000 characters), or the failure reason. No read is needed to confirm.
