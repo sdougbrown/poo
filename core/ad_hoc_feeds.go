@@ -96,7 +96,7 @@ func (o AdHocFeedOptions) maxDeliveries() int {
 
 func (o AdHocFeedOptions) maxWakes() int {
 	if o.MaxWakes <= 0 {
-		return 0
+		return DefaultAdHocMaxWakes
 	}
 	return o.MaxWakes
 }
