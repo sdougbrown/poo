@@ -529,8 +529,8 @@ cli_registry:
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
 | `feeds.ad_hoc.enabled` | `bool` | `false` | Allow the model to subscribe to an agent-supplied Bash command. |
 | `feeds.ad_hoc.max_deliveries` | `int` (`>= 1`) | `256` | Session-wide delivery budget across ad-hoc feed sources. |
-| `feeds.ad_hoc.max_wakes` | `int` (`>= 1`) | `8` | Session-wide unattended wake budget across ad-hoc feed sources. |
-| `feeds.ad_hoc.lifetime_s` | `int` (`>= 1`) | `1800` | Per-instance lifetime ceiling, clamped to 1800 seconds. |
+| `feeds.ad_hoc.max_wakes` | `int` (`>= 0`) | `0` | Session-wide unattended wake budget across ad-hoc feed sources (`0` = unlimited). |
+| `feeds.ad_hoc.lifetime_s` | `int` (`>= 0`) | `0` | Per-instance lifetime cap in seconds (`0` = session-lived; no built-in ceiling). |
 
 ### `mcp`
 

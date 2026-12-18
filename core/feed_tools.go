@@ -131,8 +131,7 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 		// UntilJob is the job whose end stops the instance, and empty when
 		// the call names none.
 		UntilJob string `json:"until_job"`
-		// Once asks the instance to stop after its first input. Ad-hoc
-		// feeds default to true when omitted.
+		// Once asks the instance to stop after its first input.
 		Once *bool `json:"once"`
 		// Command is an inline Bash command to subscribe to.
 		Command string `json:"command"`
@@ -183,13 +182,7 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 	if a.Feed == "" && strings.TrimSpace(source) == "" {
 		return nil, InvalidArgsf("%s: the ad-hoc command is empty", SubscribeFeedToolName)
 	}
-	once := true
-	if a.Once != nil {
-		once = *a.Once
-	}
-	if a.Feed != "" {
-		once = a.Once != nil && *a.Once
-	}
+	once := a.Once != nil && *a.Once
 	var prompt *FeedFilterPrompt
 	hasMinNoProbability := false
 	if a.Prompt != nil || a.MinNoProbability != nil || a.Data != nil {
@@ -241,7 +234,11 @@ func (t *SubscribeFeedTool) Call(ctx context.Context, in Prepared, env ToolEnv) 
 	label, _ := FeedInstance(Origin(instance))
 	text := fmt.Sprintf("The feed %s %s, and the jobs tool lists it as %s. Its messages arrive as the feed emits them. If nothing else is left to do, end your turn to wait for them instead of sleeping or polling.", label, state, instance)
 	if p.sub.adHoc {
-		text += fmt.Sprintf(" The ad-hoc feed stops after %s at most, and never restarts.", AdHocFeedLifetime)
+		if limit := t.session.opts.AdHoc.lifetime(); limit > 0 {
+			text += fmt.Sprintf(" The ad-hoc feed stops after %s at most, and never restarts.", limit)
+		} else {
+			text += " The ad-hoc feed runs until cancelled or the session closes, and never restarts."
+		}
 	}
 	if p.sub.end.untilJob != "" {
 		text += fmt.Sprintf(" The instance stops when the job %s ends.", p.sub.end.untilJob)

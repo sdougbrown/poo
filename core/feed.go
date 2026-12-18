@@ -380,7 +380,8 @@ const (
 	// FeedInterrupted means the process stopped during the attempt. Only
 	// a recovery writes it.
 	FeedInterrupted FeedOutcome = "interrupted"
-	// FeedExpired means an ad-hoc feed reached its lifetime ceiling.
+	// FeedExpired means an ad-hoc feed reached its lifetime cap or wake
+	// budget.
 	FeedExpired FeedOutcome = "expired"
 	// FeedCutoff means an ad-hoc feed reached its delivery budget.
 	FeedCutoff FeedOutcome = "cutoff"
@@ -800,7 +801,7 @@ func (s *Session) runFeed(f *feedState) {
 		restart := s.endFeedAttempt(f, outcome, err, delay)
 		s.flushAdHocCutoffNotice(f)
 		if f.adHoc != nil && outcome == FeedExpired && !errors.Is(context.Cause(f.ctx), errAdHocWakeLimit) {
-			s.notifyAdHoc(f, "The ad-hoc feed reached its lifetime ceiling and stopped.")
+			s.notifyAdHoc(f, "The ad-hoc feed reached its lifetime cap and stopped.")
 		}
 		if outcome == FeedSuspended {
 			// A suspended feed runs no attempt and no restart: the report

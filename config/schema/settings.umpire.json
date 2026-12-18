@@ -720,15 +720,15 @@
       "type": "check",
       "field": "feeds.ad_hoc.max_wakes",
       "op": "min",
-      "value": 1,
-      "reason": "feeds.ad_hoc.max_wakes must be at least 1"
+      "value": 0,
+      "reason": "feeds.ad_hoc.max_wakes must not be negative"
     },
     {
       "type": "check",
       "field": "feeds.ad_hoc.lifetime_s",
       "op": "min",
-      "value": 1,
-      "reason": "feeds.ad_hoc.lifetime_s must be at least 1 second"
+      "value": 0,
+      "reason": "feeds.ad_hoc.lifetime_s must not be negative"
     },
     {
       "type": "check",

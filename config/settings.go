@@ -802,12 +802,14 @@ type FeedAdHoc struct {
 	// Enabled lets the model subscribe to a command it supplies. False
 	// by default: only configured feeds are exposed.
 	Enabled *bool `json:"enabled,omitempty"`
-	// MaxDeliveries and MaxWakes are finite session budgets shared by
-	// all ad-hoc sources. Zero takes the core defaults, never unlimited.
+	// MaxDeliveries is a finite session delivery budget shared by all
+	// ad-hoc sources, and zero takes the core default.
 	MaxDeliveries *int `json:"max_deliveries,omitempty"`
-	MaxWakes      *int `json:"max_wakes,omitempty"`
-	// LifetimeS caps one ad-hoc subscription's lifetime, in seconds,
-	// clamped to the core's 30-minute ceiling.
+	// MaxWakes is the session wake budget shared by all ad-hoc sources;
+	// zero is unlimited.
+	MaxWakes *int `json:"max_wakes,omitempty"`
+	// LifetimeS caps one ad-hoc subscription's lifetime, in seconds;
+	// zero is session-lived and a positive value is never clamped.
 	LifetimeS *int `json:"lifetime_s,omitempty"`
 }
 

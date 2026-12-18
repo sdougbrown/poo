@@ -12,18 +12,16 @@ import (
 
 // AdHocFeedDefaults bound agent-supplied feed commands.
 const (
-	// AdHocFeedLifetime is the fixed ceiling an ad-hoc feed may run.
-	AdHocFeedLifetime = 30 * time.Minute
 	// DefaultAdHocMaxDeliveries is the cross-source delivery budget when
 	// the operator sets none.
 	DefaultAdHocMaxDeliveries = 256
 	// DefaultAdHocMaxWakes is the session wake budget for ad-hoc feeds
-	// when the operator sets none.
-	DefaultAdHocMaxWakes = 8
+	// when the operator sets none. Zero means unlimited.
+	DefaultAdHocMaxWakes = 0
 )
 
 var (
-	errAdHocExpired   = errors.New("the ad-hoc feed reached its lifetime ceiling")
+	errAdHocExpired   = errors.New("the ad-hoc feed reached its lifetime cap")
 	errAdHocCutoff    = errors.New("the ad-hoc feed reached the session's delivery budget")
 	errAdHocWakeLimit = errors.New("the ad-hoc feed reached the session's wake budget")
 )
@@ -44,7 +42,7 @@ const AdHocFeedName = "adhoc"
 
 // Ad-hoc feed end reasons, recorded with feed.ended.
 const (
-	// AdHocReasonExpired reports the lifetime ceiling.
+	// AdHocReasonExpired reports the lifetime cap.
 	AdHocReasonExpired = "expired"
 	// AdHocReasonCancelled reports cancel_job or an end condition.
 	AdHocReasonCancelled = "cancelled"
@@ -65,14 +63,16 @@ const (
 // AdHocFeedOptions configure agent-supplied feed commands.
 //
 // Disabled by default: only configured feeds are exposed unless the
-// operator opts in. MaxDeliveries and MaxWakes are finite session
-// budgets; a zero budget takes the default, never unlimited.
+// operator opts in. MaxDeliveries is a finite session budget and takes
+// the default when zero; MaxWakes is a finite session wake budget and
+// zero is unlimited. Lifetime caps one ad-hoc instance; zero is
+// session-lived.
 type AdHocFeedOptions struct {
 	Enabled       bool
 	MaxDeliveries int
 	MaxWakes      int
-	// Lifetime caps one ad-hoc instance. Zero takes AdHocFeedLifetime;
-	// a larger value is clamped to it.
+	// Lifetime caps one ad-hoc instance. Zero or negative is session-lived;
+	// a positive value is an explicit cap and is never clamped.
 	Lifetime time.Duration
 	// Runner builds a feed runner for a resolved Bash command, its
 	// arguments and its stdin, using the session's executor, sandbox and
@@ -81,8 +81,8 @@ type AdHocFeedOptions struct {
 }
 
 func (o AdHocFeedOptions) lifetime() time.Duration {
-	if o.Lifetime <= 0 || o.Lifetime > AdHocFeedLifetime {
-		return AdHocFeedLifetime
+	if o.Lifetime <= 0 {
+		return 0
 	}
 	return o.Lifetime
 }
@@ -96,7 +96,7 @@ func (o AdHocFeedOptions) maxDeliveries() int {
 
 func (o AdHocFeedOptions) maxWakes() int {
 	if o.MaxWakes <= 0 {
-		return DefaultAdHocMaxWakes
+		return 0
 	}
 	return o.MaxWakes
 }
@@ -111,7 +111,8 @@ func (s *Session) adHocFeedsAvailable() bool {
 
 // adHocFeed is the per-instance metadata of an agent-supplied feed.
 type adHocFeed struct {
-	// deadline is when the instance stops on its own.
+	// deadline is when the instance stops on its own; zero when it is
+	// session-lived.
 	deadline time.Time
 	// cutoff reports that the delivery budget stopped this instance and
 	// its cutoff report was queued once.
@@ -231,12 +232,17 @@ func (s *Session) notifyAdHoc(f *feedState, text string) {
 	})
 }
 
-// startAdHocDeadline cancels an ad-hoc instance at its lifetime ceiling.
+// startAdHocDeadline cancels an ad-hoc instance at its explicit lifetime
+// cap. A session-lived instance starts no timer.
 func (s *Session) startAdHocDeadline(f *feedState) {
 	if f.adHoc == nil {
 		return
 	}
-	f.adHoc.deadline = time.Now().Add(s.opts.AdHoc.lifetime())
+	limit := s.opts.AdHoc.lifetime()
+	if limit <= 0 {
+		return
+	}
+	f.adHoc.deadline = time.Now().Add(limit)
 	ctx := f.ctx
 	cancel := f.cancel
 	deadline := f.adHoc.deadline
@@ -328,11 +334,12 @@ func (s *Session) cancelFeedLocked(f *feedState, cause error) {
 	f.cancel(cause)
 }
 
-// adHocWakeAllowedLocked reports whether the session's finite wake budget
-// admits a queued result. Session-owned notices are never gated, so the
-// notice reporting a spent budget is itself delivered. When the budget is
-// spent, the source is stopped and a single wake-limit notice is left for
-// the caller to queue after releasing the lock. The caller holds s.mu.
+// adHocWakeAllowedLocked reports whether the session's wake budget admits
+// a queued result. A zero budget is unlimited. Session-owned notices are
+// never gated, so the notice reporting a spent budget is itself
+// delivered. When the budget is spent, the source is stopped and a single
+// wake-limit notice is left for the caller to queue after releasing the
+// lock. The caller holds s.mu.
 //
 // The budget is not charged here: a wake that is held or a run that never
 // starts must not consume it. The successful-start path charges it.
@@ -344,7 +351,7 @@ func (s *Session) adHocWakeAllowedLocked(result jobResult) bool {
 	if f == nil || f.adHoc == nil {
 		return true
 	}
-	if s.adHocWakes >= s.opts.AdHoc.maxWakes() {
+	if limit := s.opts.AdHoc.maxWakes(); limit > 0 && s.adHocWakes >= limit {
 		if !s.adHocWakeNoticed {
 			s.adHocWakeNoticed = true
 			s.adHocWakeNotice = f

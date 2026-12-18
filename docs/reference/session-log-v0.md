@@ -533,7 +533,7 @@ nonzero, or wrote something other than a record, so the attempt ended and
 the feed did not restart, whatever its restart policy says. The `error`
 names the fault.
 
-`expired` means an ad-hoc feed reached its lifetime ceiling or wake budget
+`expired` means an ad-hoc feed reached its lifetime cap or wake budget
 and was stopped, and `cutoff` means an ad-hoc feed reached the session's
 delivery budget and was stopped.
 
