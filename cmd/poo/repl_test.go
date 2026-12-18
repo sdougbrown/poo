@@ -263,8 +263,10 @@ func TestTheReplRefusesTwoWaysToReopenAtOnce(t *testing.T) {
 	sessionDir := filepath.Join(base, "sessions")
 	// The broken settings are the settings' own refusal: a file that
 	// will not load is a refusal, like the flags, not a store failure.
+	// The key is a misspelling of one the settings have, which the
+	// lenient load still refuses.
 	broken := filepath.Join(base, "broken.json")
-	if err := os.WriteFile(broken, []byte(`{"version":1,"no_such_key":true}`), 0o644); err != nil {
+	if err := os.WriteFile(broken, []byte(`{"version":1,"sesssion":{"dir":"x"}}`), 0o644); err != nil {
 		t.Fatalf("writing the broken settings: %v", err)
 	}
 
@@ -294,7 +296,7 @@ func TestTheReplRefusesTwoWaysToReopenAtOnce(t *testing.T) {
 		{
 			name:     "continue and settings that will not load",
 			args:     []string{"repl", "--continue"},
-			want:     "no_such_key",
+			want:     "sesssion",
 			settings: broken,
 		},
 		{

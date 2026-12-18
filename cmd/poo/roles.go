@@ -38,6 +38,7 @@ func handleRoles(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo roles: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo roles", settings)
 	overrides, err := o.overrides()
 	if err != nil {
 		fmt.Fprintf(stderr, "poo roles: %v\n", err)

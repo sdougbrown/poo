@@ -102,19 +102,28 @@ profiles:
     system_prompt:
       replace: "Not supported in profiles."
 `
-	for _, source := range []string{"inline", "file"} {
-		t.Run(source, func(t *testing.T) {
-			dir := t.TempDir()
-			extra := profiles
-			if source == "file" {
-				writeProfilesFixture(t, filepath.Join(dir, "profiles.yaml"), profiles)
-				extra = "\nprofiles_files: [profiles.yaml]\n"
-			}
-			if _, err := loadSettingsWithExtra(t, dir, extra); err == nil || !strings.Contains(err.Error(), `unknown field "replace"`) {
-				t.Fatalf("load error = %v; want unknown field replace", err)
-			}
-		})
-	}
+	// A profiles file is read on its own, and strictly: a key the file's
+	// profiles do not have fails the load.
+	t.Run("file", func(t *testing.T) {
+		dir := t.TempDir()
+		writeProfilesFixture(t, filepath.Join(dir, "profiles.yaml"), profiles)
+		if _, err := loadSettingsWithExtra(t, dir, "\nprofiles_files: [profiles.yaml]\n"); err == nil || !strings.Contains(err.Error(), `unknown field "replace"`) {
+			t.Fatalf("load error = %v; want unknown field replace", err)
+		}
+	})
+	// The settings' own profiles are the settings' own keys: a key the
+	// profile does not have is an unknown key the lenient load warns
+	// about, the way it warns about any other.
+	t.Run("inline", func(t *testing.T) {
+		dir := t.TempDir()
+		settings, err := loadSettingsWithExtra(t, dir, profiles)
+		if err != nil {
+			t.Fatalf("load error = %v; want the settings to load", err)
+		}
+		if len(settings.Warnings()) != 1 || !strings.Contains(settings.Warnings()[0], `unknown key "profiles.comma.system_prompt.replace"`) {
+			t.Errorf("the load recorded %v, want the replace key's warning", settings.Warnings())
+		}
+	})
 }
 
 func TestProfilesFilesDeclareProfilesTheSettingsSelect(t *testing.T) {

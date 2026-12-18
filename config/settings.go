@@ -2,8 +2,10 @@
 // pieces a session needs.
 //
 // The settings are a file: JSON, TOML or YAML, normalized to JSON and
-// decoded strictly into a Settings struct. Every key is optional unless
-// the plan marks it required, and an unknown key is an error.
+// decoded into a Settings struct. Every key is optional unless the plan
+// marks it required. A key the settings do not have is a warning, and a
+// key that reads as a misspelling of one is an error; ParseStrict
+// refuses every unknown key.
 //
 // The decoded settings are checked twice. The generated check knows the
 // rules that cross fields, and the hand-written checks in checks.go know
@@ -173,7 +175,19 @@ type Settings struct {
 	// models file names folded over it, in either shape. It is empty when neither
 	// contributed, so it says what the file added and not whether a file was read.
 	modelsFileLayer catalog.FileSettings
+	// warnings are the notes the load recorded: a key the settings do not
+	// have, kept because a newer poo may name it.
+	warnings []string
 }
+
+// Warnings returns the notes the load recorded about the settings.
+//
+// The notes name the keys the settings do not have, which the load
+// ignored: an older binary reading a file a newer release wrote keeps
+// loading it, and hears what it did not understand. A build forwards
+// them to the runtime's own warnings, and a command that does not build
+// prints them itself.
+func (s *Settings) Warnings() []string { return s.warnings }
 
 // AuthReadonlyEnabled reports whether the settings turn the read-only mode
 // on. The flag is a pointer, so an absent key is not a false one: the mode is

@@ -738,6 +738,11 @@ func Build(opts BuildOptions) (*Runtime, error) {
 	runtime.Build = opts.Build
 	runtime.mcpLauncher = opts.MCPLauncher
 	runtime.lspLauncher = opts.LSPLauncher
+	// The load's notes are the runtime's: a command prints them with the
+	// rest, and the ones the decode kept name the keys it ignored.
+	for _, warning := range settings.Warnings() {
+		runtime.warn(warning)
+	}
 
 	definitions, resolvedProfiles, err := runtime.resolveProfileDefinitions(opts)
 	if err != nil {

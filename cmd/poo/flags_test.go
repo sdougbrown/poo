@@ -894,3 +894,30 @@ func TestTheTruncationRetryFlagIsValidatedAndReachesTheLimit(t *testing.T) {
 		t.Errorf("the settings hold %v, want the limit left unset", settings.Limits.TruncationRetries)
 	}
 }
+
+// TestTheStrictSettingsFlagEnforcesStrictDecoding covers
+// --strict-settings: a settings file that names a key poo does not know
+// loads with a warning on stderr, and the flag turns the warning into a
+// failure.
+func TestTheStrictSettingsFlagEnforcesStrictDecoding(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, "settings.yaml")
+	settings := "version: 1\ntools:\n  bash:\n    future_flag: true\n"
+	if err := os.WriteFile(settingsPath, []byte(settings), 0o644); err != nil {
+		t.Fatalf("writing the settings: %v", err)
+	}
+	code, stderr := runCLI(t, "mcp", "list", "--settings", settingsPath)
+	if code != 0 {
+		t.Fatalf("poo mcp list exited with %d: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, `settings: unknown key "tools.bash.future_flag" (ignored; upgrade poo or check spelling)`) {
+		t.Errorf("stderr is %q, want the unknown key's warning", stderr)
+	}
+	code, stderr = runCLI(t, "mcp", "list", "--settings", settingsPath, "--strict-settings")
+	if code == 0 {
+		t.Fatalf("poo mcp list --strict-settings exited with %d: %s", code, stderr)
+	}
+	if !strings.Contains(stderr, "unknown_field") {
+		t.Errorf("stderr is %q, want the unknown-field failure", stderr)
+	}
+}

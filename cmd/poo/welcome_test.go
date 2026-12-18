@@ -197,8 +197,10 @@ func TestABareFrontDoorWithoutSettingsAsksForATerminal(t *testing.T) {
 func TestAFrontDoorWithSettingsSkipsTheWelcome(t *testing.T) {
 	isolatedConfigHome(t)
 	project := t.TempDir()
+	// The key is a misspelling of one the settings have: a load that
+	// refuses, not one that warns.
 	settings := filepath.Join(project, "settings.json")
-	if err := os.WriteFile(settings, []byte(`{"version":1,"no_such_key":true}`), 0o644); err != nil {
+	if err := os.WriteFile(settings, []byte(`{"version":1,"sesssion":{"dir":"x"}}`), 0o644); err != nil {
 		t.Fatalf("writing the settings: %v", err)
 	}
 	t.Setenv("POO_SETTINGS", settings)
@@ -211,7 +213,7 @@ func TestAFrontDoorWithSettingsSkipsTheWelcome(t *testing.T) {
 	if strings.Contains(stderr, "Welcome to poo.") {
 		t.Errorf("the welcome flow ran over a settings file discovery found")
 	}
-	if !strings.Contains(stderr, "no_such_key") {
+	if !strings.Contains(stderr, "sesssion") {
 		t.Errorf("the refusal is %q, want the load's own diagnostic", stderr)
 	}
 }

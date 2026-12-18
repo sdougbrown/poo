@@ -5,7 +5,7 @@ description: Complete key-by-key reference for poo settings files across JSON, Y
 
 # Settings Reference
 
-Every key in a poo settings file is optional except `version`. Unknown keys are rejected at load time. See [Settings Discovery](/configuration/settings-discovery) for file lookup order, supported formats, and relative path resolution rules.
+Every key in a poo settings file is optional except `version`. A key poo does not know is ignored with a warning on stderr. A key that nearly spells a known one fails the load as a likely typo, and `--strict-settings` refuses every unknown key. See [Settings Discovery](/configuration/settings-discovery) for file lookup order, supported formats, unknown-key handling, and relative path resolution rules.
 
 ## Top-Level Metadata & Interface
 

@@ -48,9 +48,15 @@ All three formats normalize to the same canonical JSON representation before dec
 
 YAML scalar keys are read as their text. An unquoted `true:` or `false:` and an unquoted integer key such as `0:` become the strings `"true"`, `"false"`, and `"0"`. A key written either way names the same setting. Two keys in one mapping that spell the same text, such as `True:` and `"true":`, are refused. The normalization applies to every settings YAML file, hooks included.
 
-## Strict Unknown-Key Rejection
+## Unknown-Key Handling
 
-Settings are decoded strictly (`DisallowUnknownFields`). Any unrecognized key—or a key with the wrong value type—fails the load and names the offending field.
+A key poo does not know is not a failure, so a settings file a newer release wrote still loads on an older binary. The decode walks the document against the settings schema:
+
+- **Known keys** are checked strictly. A key with the wrong value type fails the load, and the schema and runtime checks below still apply to every known key.
+- **A likely typo** fails the load and names the nearest known key. A key of four or more characters is a typo when two edits or fewer separate it from a known key on the same struct. Three characters need one edit. For example, `decider.timeot_s` fails next to `timeout_ms`.
+- **Any other unknown key** is ignored. Poo records a warning on stderr: `settings: unknown key "tools.bash.detach" (ignored; upgrade poo or check spelling)`. Map keys of the operator's own—endpoint, model, role, profile, and hook names, or the literal variables under `tools.env.set`—are never checked.
+
+`--strict-settings` turns the warning back into a failure. Every key the settings do not know fails the load with the `unknown_field` error, whichever it reads as. Use it in CI or on a node where a drift between settings and binary should stop the run.
 
 Validation runs in two stages after decoding:
 

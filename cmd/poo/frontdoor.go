@@ -117,7 +117,7 @@ func frontDoorSettings(settingsFile, workingDir string) (string, *config.Setting
 	if err != nil {
 		return "", nil, err
 	}
-	return resolveSettings(settingsFile, wd)
+	return resolveSettings(settingsFile, wd, false)
 }
 
 // frontDoorOptions reads the alias's words the way the repl reads them,

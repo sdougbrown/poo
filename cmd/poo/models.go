@@ -43,6 +43,7 @@ func handleModels(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo models: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo models", settings)
 	// The command asks, so the discovery layer comes from a reprobe and
 	// the cached layer is not built: the ask applies it once, and does
 	// not warn twice when the cache is unreadable. The wire's

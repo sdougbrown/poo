@@ -53,6 +53,7 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 | `--mcp-path` | string (repeatable) | — | Additional MCP manifest path. |
 | `--lsp-path` | string (repeatable) | — | Additional language-server manifest path. |
 | `--cli-registry-path` | string (repeatable) | — | Additional CLI registry manifest path. |
+| `--strict-settings` | bool | `false` | Fail on any settings key poo does not know, including keys a newer release would accept. Without it, unknown keys load with a warning on stderr. |
 
 ## Endpoint Flags
 

@@ -39,7 +39,7 @@ func (o *authImportOptions) bind(inv clicontract.Invocation) {
 func handleAuthImportPi(ctx context.Context, inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o authImportOptions
 	o.bind(inv)
-	settingsPath, settings, err := resolveSettings(o.settingsFile, "")
+	settingsPath, settings, err := resolveSettings(o.settingsFile, "", false)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo auth import: %v\n", err)
 		return exit{usageExitCode}

@@ -81,7 +81,7 @@ func TestTheUIReadsTheSettingsTheCommandResolves(t *testing.T) {
 	}
 
 	broken := filepath.Join(project, "broken.json")
-	if err := os.WriteFile(broken, []byte(`{"version":1,"no_such_key":true}`), 0o644); err != nil {
+	if err := os.WriteFile(broken, []byte(`{"version":1,"sesssion":true}`), 0o644); err != nil {
 		t.Fatalf("writing the settings: %v", err)
 	}
 	t.Setenv("POO_SETTINGS", broken)
@@ -103,7 +103,7 @@ func TestACommandReadsTheProjectSettings(t *testing.T) {
 	// that loaded the discovered file refuses it, and a command that
 	// never found it runs on the defaults.
 	if err := os.WriteFile(filepath.Join(project, ".poo", "settings.json"),
-		[]byte(`{"version":1,"no_such_key":true}`), 0o644); err != nil {
+		[]byte(`{"version":1,"sesssion":true}`), 0o644); err != nil {
 		t.Fatalf("writing the settings: %v", err)
 	}
 	t.Chdir(project)
@@ -114,7 +114,7 @@ func TestACommandReadsTheProjectSettings(t *testing.T) {
 	if code != 2 {
 		t.Errorf("the command exited %d, want 2 for the discovered settings' refusal", code)
 	}
-	if !strings.Contains(stderr, "no_such_key") {
+	if !strings.Contains(stderr, "sesssion") {
 		t.Errorf("the refusal does not name the discovered file's key: %q", stderr)
 	}
 }
@@ -218,7 +218,7 @@ func TestTheFrontDoorReadsTheFlagsOnItsLine(t *testing.T) {
 		t.Fatalf("writing the user's settings: %v", err)
 	}
 	pinned := filepath.Join(base, "pinned.json")
-	if err := os.WriteFile(pinned, []byte(`{"version":1,"no_such_key":true}`), 0o644); err != nil {
+	if err := os.WriteFile(pinned, []byte(`{"version":1,"sesssion":true}`), 0o644); err != nil {
 		t.Fatalf("writing the pinned settings: %v", err)
 	}
 	// The broken project's settings are the discovery a run that finds
@@ -228,7 +228,7 @@ func TestTheFrontDoorReadsTheFlagsOnItsLine(t *testing.T) {
 		t.Fatalf("writing the broken project directory: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(brokenProject, ".poo", "settings.json"),
-		[]byte(`{"version":1,"no_such_key":true}`), 0o644); err != nil {
+		[]byte(`{"version":1,"sesssion":true}`), 0o644); err != nil {
 		t.Fatalf("writing the broken project's settings: %v", err)
 	}
 	sub := filepath.Join(project, "sub")
@@ -269,12 +269,12 @@ func TestTheFrontDoorReadsTheFlagsOnItsLine(t *testing.T) {
 		{
 			name: "the settings file the line names",
 			args: []string{"-c", "--settings", pinned},
-			want: "no_such_key",
+			want: "sesssion",
 		},
 		{
 			name: "a single-dash settings file",
 			args: []string{"-c", "-settings", pinned},
-			want: "no_such_key",
+			want: "sesssion",
 		},
 		{
 			// The alias's own settings resolution: a line that names a
@@ -284,7 +284,7 @@ func TestTheFrontDoorReadsTheFlagsOnItsLine(t *testing.T) {
 			// the front door's prefix, not the repl's.
 			name:          "the alias's own settings resolution",
 			args:          []string{"-c", "--settings", pinned},
-			want:          "no_such_key",
+			want:          "sesssion",
 			wantPrefix:    "poo: ",
 			notWantPrefix: "poo repl: ",
 		},

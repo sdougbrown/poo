@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -65,19 +68,34 @@ func LoadDefaults() (*Settings, error) {
 
 // Load reads the settings file at path, decodes it and checks it.
 //
-// The file's name says its format. A file that does not decode, or
-// that holds a key the settings do not have, is a failure.
+// The file's name says its format. A file that does not decode is a
+// failure, and so is a key the settings do not have when it reads as a
+// misspelling; a genuinely unknown key is a warning the settings keep
+// for their reader, so a file a newer release wrote still loads here.
+// LoadStrict is the reader that refuses it.
 //
 // The file's own directory answers for its relative paths: a models_file,
 // a system_prompt.base_file and a finish.schema_file resolve against it,
 // and a models.json beside the settings file is imported when the
 // settings name none.
 func Load(path string) (*Settings, error) {
+	return readFile(path, false)
+}
+
+// LoadStrict reads the settings file at path and refuses every key the
+// settings do not have, even one a newer release would accept.
+func LoadStrict(path string) (*Settings, error) {
+	return readFile(path, true)
+}
+
+// readFile reads the settings file at path and decodes it, strictly or
+// not; see Parse for what the two words mean.
+func readFile(path string, strict bool) (*Settings, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("config: reading %s: %w", path, err)
 	}
-	settings, err := parse(data, FormatFor(path), filepath.Dir(path))
+	settings, err := parse(data, FormatFor(path), filepath.Dir(path), strict)
 	if err != nil {
 		return nil, fmt.Errorf("config: %s: %w", path, err)
 	}
@@ -86,15 +104,24 @@ func Load(path string) (*Settings, error) {
 
 // Parse decodes the settings in the given format and checks them.
 //
-// The document is normalized to JSON and decoded strictly: an unknown
-// key is an error, and so is a key of the wrong shape.
+// The document is normalized to JSON and decoded: a key the settings do
+// not have is not a failure unless it reads as a misspelling of one —
+// a key a newer poo names is a warning the settings keep, and a key a
+// neighbor nearly spells fails the load. A key of the wrong shape is
+// still an error, as is a value the checks refuse.
 //
 // A document held in memory has no directory of its own, so the relative paths
 // it names resolve against the working directory: a relative models file,
 // prompt base file and finish schema. No models file is discovered beside
 // it. Load is the reader that knows where the file came from.
 func Parse(data []byte, format Format) (*Settings, error) {
-	return parse(data, format, "")
+	return parse(data, format, "", false)
+}
+
+// ParseStrict decodes the settings in the given format and refuses every
+// key the settings do not have, even one a newer release would accept.
+func ParseStrict(data []byte, format Format) (*Settings, error) {
+	return parse(data, format, "", true)
 }
 
 // parse decodes and checks one document.
@@ -102,7 +129,9 @@ func Parse(data []byte, format Format) (*Settings, error) {
 // dir is the directory the document was read from, and empty for a document
 // that was not read from a file: a models file beside it is imported when the
 // settings name none, so a document with no directory discovers nothing.
-func parse(data []byte, format Format, dir string) (*Settings, error) {
+// strict says the load refuses a key the settings do not have, even one
+// a newer poo would accept.
+func parse(data []byte, format Format, dir string, strict bool) (*Settings, error) {
 	normalized, err := Normalize(data, format)
 	if err != nil {
 		return nil, err
@@ -118,9 +147,22 @@ func parse(data []byte, format Format, dir string) (*Settings, error) {
 	normalized = aliasKey(normalized, "pi_models_file", "models_file")
 	var settings Settings
 	decoder := json.NewDecoder(bytes.NewReader(normalized))
-	decoder.DisallowUnknownFields()
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
 	if err := decoder.Decode(&settings); err != nil {
 		return nil, decodeError(err)
+	}
+	if !strict {
+		// The strict decode refuses the keys it does not know, so the
+		// walk is the lenient decode's own: a key the settings do not
+		// have is either a misspelling, and the load fails, or a key a
+		// newer release names, and the settings carry it as a warning.
+		warnings, err := unknownFields(normalized)
+		if err != nil {
+			return nil, err
+		}
+		settings.warnings = warnings
 	}
 	settings.Permission.askersNamed = namesAskers(normalized)
 	// The profiles files are read here, where the document's directory is
@@ -257,6 +299,181 @@ func namesAskers(document []byte) bool {
 		return false
 	}
 	return named.Permission.Askers != nil
+}
+
+// unknownFields walks the normalized document against the Settings
+// schema and returns the keys the schema does not have.
+//
+// A key a known field nearly spells is a likely typo, and the walk
+// fails with the key and its nearest neighbor; the rest come back as
+// the warnings the settings carry. A document that does not decode has
+// nothing to add: the decode already failed on it.
+func unknownFields(document []byte) ([]string, error) {
+	var value any
+	if err := json.Unmarshal(document, &value); err != nil {
+		return nil, nil
+	}
+	var warnings []string
+	if err := walkFields(value, reflect.TypeOf(Settings{}), "", &warnings); err != nil {
+		return nil, err
+	}
+	return warnings, nil
+}
+
+// walkFields walks one decoded value against its schema type, naming
+// the keys it finds by the path that reaches them.
+//
+// A struct level matches its keys against the struct's JSON field names
+// and descends into the fields the names pick. A map's own keys are the
+// operator's — endpoint names, model names, role names — so they are
+// never checked, and the walk descends into the values: a struct inside
+// a map is still a struct the keys of which the settings know. A
+// slice's elements are walked one by one.
+func walkFields(value any, t reflect.Type, path string, warnings *[]string) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		fields, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		known := jsonFields(t)
+		for _, key := range slices.Sorted(maps.Keys(fields)) {
+			full := key
+			if path != "" {
+				full = path + "." + key
+			}
+			if fieldType, named := known[key]; named {
+				if err := walkFields(fields[key], fieldType, full, warnings); err != nil {
+					return err
+				}
+				continue
+			}
+			closest, distance := nearestField(key, known)
+			if likelyTypo(key, distance) {
+				return &Error{
+					Code:    CodeUnknownField,
+					Field:   full,
+					Message: fmt.Sprintf("the settings do not have this key; did you mean %q?", closest),
+				}
+			}
+			*warnings = append(*warnings, fmt.Sprintf("settings: unknown key %q (ignored; upgrade poo or check spelling)", full))
+		}
+	case reflect.Map:
+		items, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		elem := t.Elem()
+		for _, key := range slices.Sorted(maps.Keys(items)) {
+			full := key
+			if path != "" {
+				full = path + "." + key
+			}
+			if err := walkFields(items[key], elem, full, warnings); err != nil {
+				return err
+			}
+		}
+	case reflect.Slice:
+		items, ok := value.([]any)
+		if !ok {
+			return nil
+		}
+		elem := t.Elem()
+		for i, item := range items {
+			if err := walkFields(item, elem, fmt.Sprintf("%s.%d", path, i), warnings); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// jsonFields returns the JSON names a struct decodes, with each name's
+// field type. An unexported field takes no part: the decode does not
+// see it.
+func jsonFields(t reflect.Type) map[string]reflect.Type {
+	fields := make(map[string]reflect.Type, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+		name := field.Name
+		if tag, tagged := field.Tag.Lookup("json"); tagged {
+			name, _, _ = strings.Cut(tag, ",")
+			if name == "-" {
+				continue
+			}
+		}
+		if name != "" {
+			fields[name] = field.Type
+		}
+	}
+	return fields
+}
+
+// nearestField returns the known name an unknown key is closest to, and
+// the edit distance between them.
+func nearestField(key string, known map[string]reflect.Type) (string, int) {
+	closest := ""
+	best := len(key) + 1
+	for name := range known {
+		if distance := editDistance(key, name); distance < best {
+			closest, best = name, distance
+		}
+	}
+	return closest, best
+}
+
+// likelyTypo reports whether an unknown key reads as a misspelling of a
+// known one, at the edit distance the walk measured.
+//
+// A key of four letters or more is a typo when two edits or fewer
+// separate it from a known name. A shorter key is held tighter: at two
+// or three letters a single edit separates names that have nothing to
+// do with each other, such as ui and id, so a key of one or two letters
+// is never a typo, and a key of three is one only at one edit.
+func likelyTypo(key string, distance int) bool {
+	switch {
+	case len(key) >= 4:
+		return distance <= 2
+	case len(key) == 3:
+		return distance <= 1
+	default:
+		return false
+	}
+}
+
+// editDistance is the Levenshtein distance between two words: the fewest
+// insertions, deletions and replacements that turn one into the other.
+func editDistance(from, to string) int {
+	fromRunes := []rune(from)
+	toRunes := []rune(to)
+	previous := make([]int, len(toRunes)+1)
+	current := make([]int, len(toRunes)+1)
+	for j := range previous {
+		previous[j] = j
+	}
+	for i, a := range fromRunes {
+		current[0] = i + 1
+		for j, b := range toRunes {
+			cost := current[j] + 1
+			if deletion := previous[j+1] + 1; deletion < cost {
+				cost = deletion
+			}
+			if substitution := previous[j] + 1; a != b && substitution < cost {
+				cost = substitution
+			} else if a == b && previous[j] < cost {
+				cost = previous[j]
+			}
+			current[j+1] = cost
+		}
+		previous, current = current, previous
+	}
+	return previous[len(toRunes)]
 }
 
 // unknownField matches the field a strict decode did not recognize.
