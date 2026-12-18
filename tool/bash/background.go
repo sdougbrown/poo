@@ -10,6 +10,9 @@ import (
 
 // BackgroundShorthand translates a single asynchronous list into a job request.
 func (t *Tool) BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error) {
+	// Normalize aliases first so a trailing & under cmd or script is still
+	// recognized; the core runs NormalizeArgs after this hook.
+	raw = t.NormalizeArgs(raw)
 	var args map[string]json.RawMessage
 	var command string
 	if json.Unmarshal(raw, &args) != nil || json.Unmarshal(args["command"], &command) != nil {

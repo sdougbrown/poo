@@ -26,6 +26,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/caps"
+	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/safety/protect"
 )
 
@@ -92,6 +93,12 @@ type args struct {
 	Path    string `json:"path,omitempty"`
 	Glob    string `json:"glob,omitempty"`
 	Mode    string `json:"mode,omitempty"`
+}
+
+// NormalizeArgs rewrites common cross-harness path aliases to grep's canonical
+// path key when path is absent.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	return jsonutil.RewriteAliases(raw, jsonutil.PathAliases)
 }
 
 // prepared is a validated grep call.

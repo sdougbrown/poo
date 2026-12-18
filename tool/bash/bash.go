@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -313,6 +314,81 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 	return p.CanonicalKey()
 }
 
+// commandAliases are the cross-harness spellings of bash's command key.
+var commandAliases = map[string]string{
+	"cmd":    "command",
+	"script": "command",
+}
+
+// timeoutSecondsAliases are the cross-harness spellings of a timeout in
+// seconds.
+var timeoutSecondsAliases = []string{"timeout_seconds", "timeoutSeconds", "timeout_sec"}
+
+// NormalizeArgs rewrites common cross-harness argument aliases to bash's
+// canonical schema keys. A numeric-string timeout becomes a number, and a
+// seconds-based timeout alias becomes milliseconds under timeout. A value that
+// cannot be converted is left in place for schema validation to refuse.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	return jsonutil.RewriteObject(raw, normalizeArgs)
+}
+
+func normalizeArgs(m map[string]any) bool {
+	changed := jsonutil.RewriteAliasMap(m, commandAliases)
+	if v, ok := m["timeout"]; ok {
+		if s, isString := v.(string); isString {
+			if f, ok := parseFiniteNumber(s); ok {
+				m["timeout"] = f
+				changed = true
+			}
+		}
+	}
+	for _, alias := range timeoutSecondsAliases {
+		v, ok := m[alias]
+		if !ok {
+			continue
+		}
+		if _, present := m["timeout"]; present {
+			continue
+		}
+		seconds, ok := finiteNumber(v)
+		if !ok || seconds <= 0 {
+			continue
+		}
+		ms := seconds * 1000
+		if math.IsInf(ms, 0) || math.IsNaN(ms) {
+			continue
+		}
+		m["timeout"] = ms
+		delete(m, alias)
+		changed = true
+	}
+	return changed
+}
+
+// finiteNumber reads a JSON number or numeric string as a finite float64.
+func finiteNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
+		}
+		return n, true
+	case string:
+		return parseFiniteNumber(n)
+	}
+	return 0, false
+}
+
+// parseFiniteNumber parses a numeric string, rejecting NaN, infinities and
+// anything that does not parse.
+func parseFiniteNumber(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
 // Prepare validates the arguments.
 func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
@@ -320,7 +396,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("bash: %v", err)
 	}
 	if (a.Command == "") == (a.Saved == "") {
-		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved")
+		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved; bash accepts: command (string), saved (string), args (array), input (string), timeout (number, ms), description (string)")
 	}
 	var ref *core.ScriptRef
 	if a.Saved != "" {
