@@ -510,6 +510,7 @@ func (s *Session) forkFunc(run *runState) ForkFunc {
 		s.mu.Lock()
 		rendered := run.lastRendered
 		has := run.hasRendered
+		model := s.opts.Model
 		// The fork's own size is the view it re-sends plus what it
 		// appends, measured the way the run's requests are.
 		chars := s.historyCharsLocked()
@@ -532,7 +533,7 @@ func (s *Session) forkFunc(run *runState) ForkFunc {
 			return Reply{}, err
 		}
 		defer reader.Close()
-		return s.readSideReply(ctx, run, reader, chars+estimateHistoryChars(appended))
+		return s.readSideReply(ctx, run, reader, chars+estimateHistoryChars(appended), model.API)
 	}
 }
 
@@ -571,7 +572,7 @@ func (s *Session) askFunc(run *runState) AskFunc {
 			return Reply{}, err
 		}
 		defer reader.Close()
-		return s.readSideReply(ctx, run, reader, estimateHistoryChars(messages))
+		return s.readSideReply(ctx, run, reader, estimateHistoryChars(messages), model.API)
 	}
 }
 
@@ -584,8 +585,8 @@ func (s *Session) askFunc(run *runState) AskFunc {
 // usage is charged the estimate a turn would get, measured the same way
 // and so in the same unit: a fork re-sends the whole conversation, so
 // counting it as free would hide the cost of compacting.
-func (s *Session) readSideReply(ctx context.Context, run *runState, reader StreamReader, requestChars int) (Reply, error) {
-	resp, err := readResponse(ctx, reader, nil, run.id, 0, run.requests, nil)
+func (s *Session) readSideReply(ctx context.Context, run *runState, reader StreamReader, requestChars int, api API) (Reply, error) {
+	resp, err := readResponse(ctx, reader, nil, run.id, 0, run.requests, api, nil)
 	if err != nil {
 		return Reply{}, err
 	}

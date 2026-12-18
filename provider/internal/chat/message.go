@@ -127,7 +127,7 @@ func message(m core.Message) (Message, []ContentPart, error) {
 		case core.ContentText:
 			text.WriteString(c.Text)
 		case core.ContentThinking:
-			if m.Role == core.RoleAssistant && c.Text != "" && (c.Provider == nil || c.Provider.API == core.APIChatCompletions) {
+			if m.Role == core.RoleAssistant && c.Text != "" && c.Provider != nil && c.Provider.API == core.APIChatCompletions {
 				thinking.WriteString(c.Text)
 			}
 		case core.ContentToolCall:

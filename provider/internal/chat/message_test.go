@@ -12,8 +12,9 @@ func TestAnAssistantMessageWithOnlyThinkingSendsEmptyContent(t *testing.T) {
 	msgs, err := Messages([]core.Message{{
 		Role: core.RoleAssistant,
 		Content: []core.ContentBlock{{
-			Kind: core.ContentThinking,
-			Text: "half a thought, cut off",
+			Kind:     core.ContentThinking,
+			Text:     "half a thought, cut off",
+			Provider: &core.ProviderBlock{API: core.APIChatCompletions},
 		}},
 	}})
 	if err != nil {
@@ -78,7 +79,7 @@ func TestAnAssistantMessageWithToolCallsKeepsContentOmitted(t *testing.T) {
 
 func TestAssistantThinkingReplaysAlongsideToolCalls(t *testing.T) {
 	got := wireMessage(t, core.RoleAssistant,
-		core.ContentBlock{Kind: core.ContentThinking, Text: "check the files"},
+		core.ContentBlock{Kind: core.ContentThinking, Text: "check the files", Provider: &core.ProviderBlock{API: core.APIChatCompletions}},
 		core.ContentBlock{Kind: core.ContentToolCall, ToolCallID: "call_1", Name: "ls", Arguments: json.RawMessage(`{}`)},
 	)
 	if _, present := got["content"]; present {
@@ -92,7 +93,7 @@ func TestAssistantThinkingReplaysAlongsideToolCalls(t *testing.T) {
 
 func TestAssistantThinkingReplaysInOrderApartFromText(t *testing.T) {
 	got := wireMessage(t, core.RoleAssistant,
-		core.ContentBlock{Kind: core.ContentThinking, Text: "first"},
+		core.ContentBlock{Kind: core.ContentThinking, Text: "first", Provider: &core.ProviderBlock{API: core.APIChatCompletions}},
 		core.ContentBlock{Kind: core.ContentText, Text: "answer"},
 		core.ContentBlock{Kind: core.ContentThinking, Text: " second", Provider: &core.ProviderBlock{API: core.APIChatCompletions}},
 	)
@@ -110,6 +111,16 @@ func TestForeignThinkingIsNotReplayed(t *testing.T) {
 		if _, present := got["reasoning_content"]; present || got["content"] != "answer" {
 			t.Errorf("want only the answer from %s, got %v", api, got)
 		}
+	}
+}
+
+func TestUntaggedThinkingIsNotReplayed(t *testing.T) {
+	got := wireMessage(t, core.RoleAssistant,
+		core.ContentBlock{Kind: core.ContentThinking, Text: "unmarked"},
+		core.ContentBlock{Kind: core.ContentText, Text: "answer"},
+	)
+	if _, present := got["reasoning_content"]; present || got["content"] != "answer" {
+		t.Errorf("want only the answer from an untagged thinking block, got %v", got)
 	}
 }
 
