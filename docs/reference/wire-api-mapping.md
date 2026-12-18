@@ -111,6 +111,13 @@ assistant message into a message item plus one item per call, in order. The
 order is preserved, because the API matches a call to its output by position
 as well as by id.
 
+A function call's `arguments` is a string the API caps at 1,048,576 bytes. A
+longer string makes every later request that replays the call fail. poo keeps
+the recorded arguments and bounds only the wire form. Within the limit, the
+arguments go as they stand. Above it, valid JSON is compacted when the
+compacted form fits. Otherwise the arguments become the placeholder
+`{"_omitted":true,"reason":"arguments exceeded Responses wire limit","original_bytes":N}`.
+
 ## Anthropic Messages
 
 `POST /v1/messages`.
