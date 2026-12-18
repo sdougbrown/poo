@@ -117,6 +117,49 @@ func TestArgNormalizerRewritesAliasesBeforeValidation(t *testing.T) {
 	}
 }
 
+// TestAHookSeesNormalizedArgumentsWhileTheRecordKeepsTheRawCall covers
+// the policy seam: the argument normalizer rewrites aliases before
+// preparation, and a before-tool hook reads the arguments the call runs
+// with, while the tool.call record keeps the model's raw arguments.
+func TestAHookSeesNormalizedArgumentsWhileTheRecordKeepsTheRawCall(t *testing.T) {
+	hook := &recordingBeforeTool{}
+	tool := &aliasingTool{}
+	tr := oneCallTurns(core.ToolCall{CallID: "c1", Name: "alias", Arguments: []byte(`{"old_string":"a","new_string":"b"}`)})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{result: "ignored"}, sink)
+	opts.Tools["alias"] = tool
+	opts.ToolOrder = append(opts.ToolOrder, "alias")
+	s := newTestSession(t, opts, core.WithBeforeTool(hook))
+
+	runSession(t, s, "start")
+
+	seen := hook.lastArguments()
+	var hookArgs struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	if err := json.Unmarshal(seen, &hookArgs); err != nil {
+		t.Fatalf("the hook saw %s: %v", seen, err)
+	}
+	if hookArgs.Old != "a" || hookArgs.New != "b" {
+		t.Fatalf("the hook saw %s, want the normalized keys", seen)
+	}
+	if strings.Contains(string(seen), "old_string") || strings.Contains(string(seen), "new_string") {
+		t.Fatalf("the hook saw the raw alias keys in %s", seen)
+	}
+	var raw string
+	for _, rec := range sink.allRecords() {
+		call, ok := rec.(*core.ToolCallRecord)
+		if !ok || call.Tool != "alias" {
+			continue
+		}
+		raw = string(call.Arguments)
+	}
+	if !strings.Contains(raw, "old_string") || !strings.Contains(raw, "new_string") {
+		t.Fatalf("the tool.call record holds %q, want the model's raw arguments", raw)
+	}
+}
+
 type aliasingTool struct{}
 
 func (t *aliasingTool) Spec() core.ToolSpec {

@@ -309,7 +309,9 @@ type ToolCallInfo struct {
 	Spec ToolSpec
 	// Prepared is the validated call, when the call got that far.
 	Prepared Prepared
-	// Arguments are the call's raw arguments, as the model wrote them.
+	// Arguments are the call's effective arguments (alias-normalized, with
+	// a background request in its advertised shape). The tool.call record
+	// keeps the model's raw arguments.
 	//
 	// The arguments are what a policy rule matches a command against,
 	// and what a doom loop's exact key is built from.

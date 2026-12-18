@@ -303,6 +303,9 @@ type jobState struct {
 	// arguments are the call's raw arguments, so the completion hook
 	// sees the call the admission hooks saw.
 	arguments json.RawMessage
+	// stripped holds the normalized, background-stripped arguments so
+	// after-tool hooks see the same canonical arguments as admission.
+	stripped json.RawMessage
 	// shorthand holds the effective arguments of a shorthand request,
 	// so the completion hook composes the shape the admission hooks
 	// saw.
@@ -596,6 +599,7 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		done:      make(chan struct{}),
 		prepared:  prepared,
 		arguments: cloneArguments(raw),
+		stripped:  cloneArguments(stripped),
 		shorthand: shorthand,
 		script:    script,
 		dupKey:    dupKey,
@@ -947,7 +951,7 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 		result.Text = closedJobText(result.Text)
 	}
 
-	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, shorthand: job.shorthand, script: job.script})
+	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, stripped: job.stripped, background: true, shorthand: job.shorthand, script: job.script})
 	info.JobID = job.id
 	chain, hookErr := s.runAfterTool(completionCtx, job.runID, job.id, 0, info, result)
 
