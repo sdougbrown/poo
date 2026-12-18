@@ -19,8 +19,10 @@ func launchDetached(ctx context.Context, c exec.Command, stmt *syntax.Stmt, name
 	if name == "setsid" {
 		opts.Foreground = true
 	} else {
-		// exec keeps the reported PID through Bash, nohup and the service.
-		// Replace only the parsed operator, leaving quoting and args to Bash.
+		// stmt.Semicolon is the trailing '&' operator: slicing [:end] and
+		// [end+1:] strips '&' so "exec nohup ..." runs in the foreground of
+		// the Setsid shell, replacing bash -> nohup -> service in-place with
+		// the same PID that cmd.Process.Pid reports.
 		command := c.Argv[2]
 		start := stmt.Cmd.(*syntax.CallExpr).Args[0].Pos().Offset()
 		end := stmt.Semicolon.Offset()

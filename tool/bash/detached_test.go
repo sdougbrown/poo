@@ -18,10 +18,13 @@ import (
 )
 
 func TestDetachedNohup(t *testing.T) {
-	for _, tt := range []struct{ command, log, want string }{
-		{`nohup sleep 30 >test.log 2>&1 &`, "test.log", ""},
-		{`nohup sh -c 'echo out; echo err >&2; exec sleep 30' &`, "nohup.out", "out\nerr\n"},
-		{`nohup sh -c 'echo out; echo err >&2; exec sleep 30' >'test log' & # service`, "test log", "out\nerr\n"},
+	for _, tt := range []struct {
+		command, log, want string
+		checkPID           bool
+	}{
+		{command: `nohup sleep 30 >test.log 2>&1 &`, log: "test.log", want: ""},
+		{command: `nohup sh -c 'echo $$ >pid; echo out; echo err >&2; exec sleep 30' &`, log: "nohup.out", want: "out\nerr\n", checkPID: true},
+		{command: `nohup sh -c 'echo out; echo err >&2; exec sleep 30' >'test log' & # service`, log: "test log", want: "out\nerr\n"},
 	} {
 		t.Run(tt.log, func(t *testing.T) {
 			dir := t.TempDir()
@@ -30,6 +33,15 @@ func TestDetachedNohup(t *testing.T) {
 			pid := atoi(t, number)
 			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 			waitForLog(t, filepath.Join(dir, tt.log), tt.want)
+			if tt.checkPID {
+				raw, err := os.ReadFile(filepath.Join(dir, "pid"))
+				if err != nil {
+					t.Fatalf("reading service pid: %v", err)
+				}
+				if got := atoi(t, strings.TrimSpace(string(raw))); got != pid {
+					t.Errorf("service PID = %d, want reported PID %d (exec should replace shell in-place)", got, pid)
+				}
+			}
 			if !processAlive(pid) {
 				t.Errorf("detached process %d did not survive the call", pid)
 			}
@@ -180,8 +192,14 @@ func TestDetachedLaunchUsesDetacher(t *testing.T) {
 			t.Errorf("%q: options %+v, want %+v", tt.command, executor.options[0], tt.opts)
 		}
 		got := executor.commands[0].Argv[2]
-		if tt.wantExec && !strings.HasPrefix(got, "exec nohup ") {
-			t.Errorf("%q: rewritten argv %q missing exec nohup prefix", tt.command, got)
+		if tt.wantExec {
+			if !strings.HasPrefix(got, "exec nohup ") {
+				t.Errorf("%q: rewritten argv %q missing exec nohup prefix", tt.command, got)
+			}
+			// '&' must be stripped (only "2>&1" may contain '&') so exec replaces bash in-place.
+			if strings.Contains(strings.ReplaceAll(got, "2>&1", ""), "&") {
+				t.Errorf("%q: rewritten argv %q still carries background operator", tt.command, got)
+			}
 		}
 		if tt.wantStderr && !strings.Contains(got, "2>&1") {
 			t.Errorf("%q: rewritten argv %q missing stderr merge", tt.command, got)
