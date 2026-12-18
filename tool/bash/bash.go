@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -183,12 +185,7 @@ func New(opts ...Option) *Tool {
 	return t
 }
 
-// Spec describes the tool.
-func (t *Tool) Spec() core.ToolSpec {
-	return core.ToolSpec{
-		Name:        "bash",
-		Description: "Run a shell command in the working directory and return its output.",
-		Schema: json.RawMessage(`{
+var bashSchemaRaw = json.RawMessage(`{
   "type": "object",
   "properties": {
     "command": {"type": "string", "description": "The command to run with /bin/bash -c. Supply either command or saved, not both."},
@@ -198,9 +195,47 @@ func (t *Tool) Spec() core.ToolSpec {
     "timeout": {"type": "number", "description": "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."},
     "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
   }
-,"additionalProperties":false}`),
-		Class:      core.ClassSideEffecting,
-		PrimaryArg: "command",
+,"additionalProperties":false}`)
+
+// bashAcceptedArgs lists the bash tool's schema parameters with their types,
+// derived directly from bashSchemaRaw so errors stay in sync with Spec.
+var bashAcceptedArgs = func() string {
+	var schema struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(bashSchemaRaw, &schema); err != nil {
+		return ""
+	}
+	names := make([]string, 0, len(schema.Properties))
+	for name := range schema.Properties {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		typ := schema.Properties[name].Type
+		switch {
+		case name == "timeout" && typ != "":
+			parts = append(parts, fmt.Sprintf("%s (%s, ms)", name, typ))
+		case typ != "":
+			parts = append(parts, fmt.Sprintf("%s (%s)", name, typ))
+		default:
+			parts = append(parts, name)
+		}
+	}
+	return strings.Join(parts, ", ")
+}()
+
+// Spec describes the tool.
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        "bash",
+		Description: "Run a shell command in the working directory and return its output.",
+		Schema:      bashSchemaRaw,
+		Class:       core.ClassSideEffecting,
+		PrimaryArg:  "command",
 		// A command may be long, and the model may know it is long
 		// before it starts it.
 		Background: core.BackgroundAllowed,
@@ -313,6 +348,81 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 	return p.CanonicalKey()
 }
 
+// commandAliases are the cross-harness spellings of bash's command key.
+var commandAliases = map[string]string{
+	"cmd":    "command",
+	"script": "command",
+}
+
+// timeoutSecondsAliases are the cross-harness spellings of a timeout in
+// seconds.
+var timeoutSecondsAliases = []string{"timeout_seconds", "timeoutSeconds", "timeout_sec"}
+
+// NormalizeArgs rewrites common cross-harness argument aliases to bash's
+// canonical schema keys. A numeric-string timeout becomes a number, and a
+// seconds-based timeout alias becomes milliseconds under timeout. A value that
+// cannot be converted is left in place for schema validation to refuse.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	return jsonutil.RewriteObject(raw, normalizeArgs)
+}
+
+func normalizeArgs(m map[string]any) bool {
+	changed := jsonutil.RewriteAliasMap(m, commandAliases)
+	if v, ok := m["timeout"]; ok {
+		if s, isString := v.(string); isString {
+			if f, ok := parseFiniteNumber(s); ok {
+				m["timeout"] = f
+				changed = true
+			}
+		}
+	}
+	for _, alias := range timeoutSecondsAliases {
+		v, ok := m[alias]
+		if !ok {
+			continue
+		}
+		if _, present := m["timeout"]; present {
+			continue
+		}
+		seconds, ok := finiteNumber(v)
+		if !ok || seconds <= 0 {
+			continue
+		}
+		ms := seconds * 1000
+		if math.IsInf(ms, 0) || math.IsNaN(ms) {
+			continue
+		}
+		m["timeout"] = ms
+		delete(m, alias)
+		changed = true
+	}
+	return changed
+}
+
+// finiteNumber reads a JSON number or numeric string as a finite float64.
+func finiteNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
+		}
+		return n, true
+	case string:
+		return parseFiniteNumber(n)
+	}
+	return 0, false
+}
+
+// parseFiniteNumber parses a numeric string, rejecting NaN, infinities and
+// anything that does not parse.
+func parseFiniteNumber(s string) (float64, bool) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
+}
+
 // Prepare validates the arguments.
 func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
@@ -320,7 +430,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("bash: %v", err)
 	}
 	if (a.Command == "") == (a.Saved == "") {
-		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved")
+		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved; bash accepts: %s", bashAcceptedArgs)
 	}
 	var ref *core.ScriptRef
 	if a.Saved != "" {

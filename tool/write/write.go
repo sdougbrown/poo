@@ -14,6 +14,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/safety/protect"
 )
 
@@ -46,6 +47,20 @@ func (t *Tool) Spec() core.ToolSpec {
 type args struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
+}
+
+// argAliases are the cross-harness spellings write accepts beside its schema
+// keys.
+var argAliases = jsonutil.WithPathAliases(map[string]string{
+	"contents": "content",
+	"text":     "content",
+	"data":     "content",
+})
+
+// NormalizeArgs rewrites common cross-harness argument aliases to write's
+// canonical schema keys when the canonical key is absent.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	return jsonutil.RewriteAliases(raw, argAliases)
 }
 
 // prepared is a validated write call.

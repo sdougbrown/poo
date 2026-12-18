@@ -108,11 +108,20 @@ func (s *Session) callPolicy(ctx context.Context, owner *callOwner, h PolicyHook
 // toolCallInfo describes a call to the hooks that ask about it.
 //
 // The counts are the doom loop's, and the policy slot reads them when
-// it is asked about a call.
+// it is asked about a call. The arguments are the ones the call runs
+// with: aliases are normalized and the reserved background argument is
+// dropped, while a background request reads back in its advertised
+// shape. The tool.call record keeps the model's original arguments.
 func (s *Session) toolCallInfo(turn int, handle, tool string, prepared Prepared, plan callPlan) ToolCallInfo {
 	counts := s.repeatCountFor(handle)
 	args := plan.call.Arguments
-	if plan.shorthand != nil {
+	switch {
+	case len(plan.stripped) > 0:
+		args = plan.stripped
+		if plan.background {
+			args = backgroundAsked(args)
+		}
+	case plan.shorthand != nil:
 		args = backgroundAsked(plan.shorthand)
 	}
 	if plan.script != nil {

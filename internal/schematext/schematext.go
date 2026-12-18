@@ -66,7 +66,17 @@ func issueMessage(name string, schema map[string]any, issue schema.StructuralIss
 		if last == "" {
 			return ""
 		}
-		return fmt.Sprintf("%q is required", last)
+		msg := fmt.Sprintf("%q is required", last)
+		parentSegments := segments[:len(segments)-1]
+		accepted := PropertySignatures(schemaPointerAt(schema, parentSegments))
+		if accepted == "" {
+			return msg
+		}
+		who := name
+		if len(parentSegments) > 0 {
+			who = name + "." + strings.Join(parentSegments, ".")
+		}
+		return fmt.Sprintf("%s; %s accepts: %s", msg, who, accepted)
 	case "additionalProperties":
 		parent := schemaPointerAt(schema, segments[:len(segments)-1])
 		accepted := PropertyNames(parent)
@@ -118,6 +128,44 @@ func issueMessage(name string, schema map[string]any, issue schema.StructuralIss
 			return ""
 		}
 		return subject + limitMessage(issue.Code, bound)
+	}
+	return ""
+}
+
+// PropertySignatures lists a schema object's properties in name order with
+// their types, required ones marked, e.g. "path* (string), offset (integer)".
+// It returns an empty string when the schema declares no properties.
+func PropertySignatures(schema map[string]any) string {
+	if schema == nil {
+		return ""
+	}
+	names, marks := propertyNamesAndMarks(schema)
+	out := make([]string, 0, len(names))
+	for i, name := range names {
+		entry := name + marks[i]
+		if kind := propertyType(schema, name); kind != "" {
+			entry += " (" + kind + ")"
+		}
+		out = append(out, entry)
+	}
+	return strings.Join(out, ", ")
+}
+
+// propertyType returns a property's declared type, resolving a local reference
+// and naming a tagged union's object shape the way the type clause does.
+func propertyType(schema map[string]any, name string) string {
+	node := schemaPointerAt(schema, []string{name})
+	if node == nil {
+		return ""
+	}
+	if kind, ok := node["type"].(string); ok && kind != "" {
+		return kind
+	}
+	if _, tagged := node["oneOf"]; tagged {
+		return "object"
+	}
+	if _, ok := node["items"]; ok {
+		return "array"
 	}
 	return ""
 }

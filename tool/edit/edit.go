@@ -20,6 +20,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/diff"
 	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/safety/protect"
 	readtool "github.com/sdougbrown/poo/tool/read"
 )
@@ -175,66 +176,42 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 	return args
 }
 
-// coerceStringAliases rewrites the RL-trained old_string/new_string
-// aliases to the canonical keys in one argument object, top-level or a
-// batch item. It reports whether it changed the map.
-func coerceStringAliases(m map[string]any) bool {
-	changed := false
-	if v, ok := m["old_string"]; ok {
-		if _, hasOld := m["old"]; !hasOld {
-			m["old"] = v
-			delete(m, "old_string")
-			changed = true
-		}
-	}
-	if v, ok := m["new_string"]; ok {
-		if _, hasNew := m["new"]; !hasNew {
-			m["new"] = v
-			delete(m, "new_string")
-			changed = true
-		}
-	}
-	return changed
+// stringAliases are the cross-harness spellings of edit's old/new keys. They
+// apply at the top level and inside each batch item.
+var stringAliases = map[string]string{
+	"old_string": "old",
+	"old_str":    "old",
+	"oldText":    "old",
+	"new_string": "new",
+	"new_str":    "new",
+	"newText":    "new",
 }
 
-// NormalizeArgs coerces common RL-trained aliases ("old_string" -> "old",
-// "new_string" -> "new") when the canonical key is absent.
+// argAliases adds the standard path spellings to the top-level old/new
+// aliases.
+var argAliases = jsonutil.WithPathAliases(stringAliases)
+
+// NormalizeArgs rewrites common cross-harness argument aliases to edit's
+// canonical schema keys when the canonical key is absent, both at the top
+// level and inside each edits item.
 func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return raw
-	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-		return raw
-	}
-	changed := coerceStringAliases(m)
-	// The same aliases reach the tool inside a batch's items, and one
-	// helper owns the rule at both levels.
-	if items, ok := m["edits"].([]any); ok {
-		itemsChanged := false
-		for i, item := range items {
+	return jsonutil.RewriteObject(raw, func(m map[string]any) bool {
+		changed := jsonutil.RewriteAliasMap(m, argAliases)
+		items, ok := m["edits"].([]any)
+		if !ok {
+			return changed
+		}
+		for _, item := range items {
 			im, ok := item.(map[string]any)
 			if !ok {
 				continue
 			}
-			if coerceStringAliases(im) {
-				items[i] = im
-				itemsChanged = true
+			if jsonutil.RewriteAliasMap(im, stringAliases) {
+				changed = true
 			}
 		}
-		if itemsChanged {
-			m["edits"] = items
-			changed = true
-		}
-	}
-	if !changed {
-		return raw
-	}
-	out, err := json.Marshal(m)
-	if err != nil {
-		return raw
-	}
-	return out
+		return changed
+	})
 }
 
 // Prepare validates the arguments.

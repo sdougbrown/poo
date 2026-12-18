@@ -18,6 +18,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/safety/protect"
 )
 
@@ -122,6 +123,21 @@ type args struct {
 	Path   string `json:"path"`
 	Offset int    `json:"offset,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
+}
+
+// argAliases are the cross-harness spellings read accepts beside its schema
+// keys.
+var argAliases = jsonutil.WithPathAliases(map[string]string{
+	"start_line": "offset",
+	"line":       "offset",
+	"lines":      "limit",
+	"max_lines":  "limit",
+})
+
+// NormalizeArgs rewrites common cross-harness argument aliases to read's
+// canonical schema keys when the canonical key is absent.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	return jsonutil.RewriteAliases(raw, argAliases)
 }
 
 // prepared is a validated read call.

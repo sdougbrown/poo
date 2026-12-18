@@ -126,7 +126,7 @@ func (s *Session) BackgroundCall(runID, handle string) (string, error) {
 	live := issued.live
 	s.mu.Unlock()
 	p := live.plan
-	id, ok, winding, refusal := s.startJob(run, live.turn, handle, p.call.CallID, p.call.Name, p.prepared, p.summary, p.call.Arguments, p.stripped, p.shorthand, live)
+	id, ok, winding, refusal := s.startJob(run, live.turn, handle, p, live)
 	if winding {
 		return "", ErrNotRunning
 	}
@@ -242,7 +242,7 @@ resolve:
 			job = moved
 		case <-autoCh:
 			autoCh = nil
-			if _, ok, _, _ := s.startJob(owner.run, turn, plan.handle, plan.call.CallID, plan.call.Name, plan.prepared, plan.summary, plan.call.Arguments, plan.stripped, plan.shorthand, c); ok {
+			if _, ok, _, _ := s.startJob(owner.run, turn, plan.handle, plan, c); ok {
 				c.autoPromoted = true
 				c.autoAfter = autoBg
 				job = <-c.transfer

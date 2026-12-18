@@ -117,12 +117,91 @@ func TestArgNormalizerRewritesAliasesBeforeValidation(t *testing.T) {
 	}
 }
 
-type aliasingTool struct{}
+// TestAHookSeesNormalizedArgumentsWhileTheRecordKeepsTheRawCall covers
+// the policy seam: the argument normalizer rewrites aliases before
+// preparation, and a before-tool hook reads the arguments the call runs
+// with, while the tool.call record keeps the model's raw arguments.
+func TestAHookSeesNormalizedArgumentsWhileTheRecordKeepsTheRawCall(t *testing.T) {
+	hook := &recordingBeforeTool{}
+	tool := &aliasingTool{}
+	tr := oneCallTurns(core.ToolCall{CallID: "c1", Name: "alias", Arguments: []byte(`{"old_string":"a","new_string":"b"}`)})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{result: "ignored"}, sink)
+	opts.Tools["alias"] = tool
+	opts.ToolOrder = append(opts.ToolOrder, "alias")
+	s := newTestSession(t, opts, core.WithBeforeTool(hook))
+
+	runSession(t, s, "start")
+
+	seen := hook.lastArguments()
+	var hookArgs struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	if err := json.Unmarshal(seen, &hookArgs); err != nil {
+		t.Fatalf("the hook saw %s: %v", seen, err)
+	}
+	if hookArgs.Old != "a" || hookArgs.New != "b" {
+		t.Fatalf("the hook saw %s, want the normalized keys", seen)
+	}
+	if strings.Contains(string(seen), "old_string") || strings.Contains(string(seen), "new_string") {
+		t.Fatalf("the hook saw the raw alias keys in %s", seen)
+	}
+	var raw string
+	for _, rec := range sink.allRecords() {
+		call, ok := rec.(*core.ToolCallRecord)
+		if !ok || call.Tool != "alias" {
+			continue
+		}
+		raw = string(call.Arguments)
+	}
+	if !strings.Contains(raw, "old_string") || !strings.Contains(raw, "new_string") {
+		t.Fatalf("the tool.call record holds %q, want the model's raw arguments", raw)
+	}
+}
+
+// TestBackgroundAlwaysJobCompletionMatchesAdmissionArguments verifies that
+// after-tool hooks for a BackgroundAlways job receive the same normalized
+// arguments as admission hooks, without a phantom "background": true key.
+func TestBackgroundAlwaysJobCompletionMatchesAdmissionArguments(t *testing.T) {
+	before := &recordingBeforeTool{}
+	after := &readingAfterTool{}
+	tool := &aliasingTool{background: core.BackgroundAlways}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: "alias", Arguments: []byte(`{"old_string":"a","new_string":"b"}`)}}},
+		{text: "waiting"},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{result: "ignored"}, sink)
+	opts.Tools["alias"] = tool
+	opts.ToolOrder = append(opts.ToolOrder, "alias")
+	s := newTestSession(t, opts, core.WithBeforeTool(before), core.WithAfterTool(after))
+
+	runSession(t, s, "start")
+	if err := s.WaitJobs(context.Background()); err != nil {
+		t.Fatalf("WaitJobs: %v", err)
+	}
+
+	gotBefore := string(before.lastArguments())
+	gotAfter := string(after.arguments)
+	if gotAfter != gotBefore {
+		t.Fatalf("completion arguments %s != admission arguments %s", gotAfter, gotBefore)
+	}
+	if strings.Contains(gotAfter, "background") {
+		t.Fatalf("completion arguments %s unexpectedly carry a phantom background key", gotAfter)
+	}
+}
+
+type aliasingTool struct {
+	background core.Background
+}
 
 func (t *aliasingTool) Spec() core.ToolSpec {
 	return core.ToolSpec{
-		Name:   "alias",
-		Schema: json.RawMessage(`{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"],"additionalProperties":false}`),
+		Name:       "alias",
+		Background: t.background,
+		Schema:     json.RawMessage(`{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"],"additionalProperties":false}`),
 	}
 }
 
