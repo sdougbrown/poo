@@ -244,6 +244,8 @@ type Session struct {
 	scripts map[string]*scriptDef
 	// scriptMu serializes script modifications with their record writes.
 	scriptMu chan struct{}
+	// scriptsNoticeQueued marks a pending library refresh for the next run.
+	scriptsNoticeQueued bool
 	// adHocDeliveries counts queued inputs from agent-supplied feeds,
 	// across all such sources, for the session's delivery budget.
 	adHocDeliveries int

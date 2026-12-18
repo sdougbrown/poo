@@ -72,7 +72,7 @@ A record that someone produced also carries an `origin`:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `origin` | string | Who produced the record: `"user"`, `"model"`, `"tool"`, `"system"`, `"job"`, `"steer"`, `"interrupt"`, `"follow_up"`, `"compaction"`, `"feed:<name>"`, `"feed:<name>[<field>=<value>]"` or `"hook:<name>"`. **Absent** on the records that no one produced: the session's own header, a run's boundaries, the usage accounting. |
+| `origin` | string | Who produced the record: `"user"`, `"model"`, `"tool"`, `"system"`, `"job"`, `"steer"`, `"interrupt"`, `"follow_up"`, `"compaction"`, `"notice"`, `"feed:<name>"`, `"feed:<name>[<field>=<value>]"` or `"hook:<name>"`. **Absent** on the records that no one produced: the session's own header, a run's boundaries, the usage accounting. |
 
 ## Record names
 
@@ -224,7 +224,7 @@ list the model sees: nothing is trimmed, rewritten or summarised.
 |---|---|---|
 | `run_id` | string | The run the message belongs to. |
 | `turn` | integer | The turn the message belongs to. `0` for the run's input. |
-| `origin` | string | Who produced the message: `"user"`, `"model"`, `"tool"`, `"system"`, `"job"`, `"steer"`, `"interrupt"`, `"follow_up"`, `"compaction"`, `"feed:<name>"`, `"feed:<name>[<field>=<value>]"` or `"hook:<name>"`. |
+| `origin` | string | Who produced the message: `"user"`, `"model"`, `"tool"`, `"system"`, `"job"`, `"steer"`, `"interrupt"`, `"follow_up"`, `"compaction"`, `"notice"`, `"feed:<name>"`, `"feed:<name>[<field>=<value>]"` or `"hook:<name>"`. |
 | `role` | string | The message's role: `"system"`, `"user"`, `"assistant"` or `"tool"`. |
 | `content` | array of objects | The message's content blocks. |
 | `attachments` | array of objects | The files the message carries, each holding `modality`, `media_type`, `size` and `hash`, so a reader of the log never hashes the bytes again. Absent when the message carries none. |

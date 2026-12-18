@@ -276,6 +276,7 @@ Automatically registered by the core whenever the session offers `bash` or `code
 - `action: "inspect"` prints one definition's source and hash.
 - `action: "remove"` removes a name; a later save continues its revision numbering.
 - Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time, so a replaced definition affects only future calls, and permission checks and hook evidence see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
+- After a library change, the next run starts with a `notice` listing live names, engines, and revisions. Removing the last script announces an empty library. The system prompt does not change. The next run refreshes the notice after provider window compaction.
 
 ## `jobs` and `cancel_job`
 
