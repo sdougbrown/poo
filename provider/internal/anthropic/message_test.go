@@ -191,3 +191,141 @@ func TestAPdfRidesAsADocument(t *testing.T) {
 		t.Errorf("the document's media type is %q", block.Source.MediaType)
 	}
 }
+
+func TestParallelToolResultImagesStayInsideTheirOwnResult(t *testing.T) {
+	first := core.ToolResultMessage("toolu_1", "read", "read: a.png (image, 1 bytes)", false, []core.Attachment{{
+		Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1},
+	}})
+	second := core.ToolResultMessage("toolu_2", "read", "read: b.jpg (image, 1 bytes)", false, []core.Attachment{{
+		Modality: core.ModalityImage, MediaType: "image/jpeg", Data: []byte{2},
+	}})
+	msgs := []core.Message{first, second}
+
+	messages, _, err := anthropic.Messages(msgs)
+	if err != nil {
+		t.Fatalf("converting: %v", err)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("the messages are %d, want one merged answer", len(messages))
+	}
+	answer := messages[0]
+	if answer.Role != "user" || len(answer.Content) != 2 {
+		t.Fatalf("the answer is a %q message with %d blocks, want two tool_result blocks", answer.Role, len(answer.Content))
+	}
+	wantIDs := []string{"toolu_1", "toolu_2"}
+	wantTypes := []string{"image/png", "image/jpeg"}
+	wantLabels := []string{"read: a.png (image, 1 bytes)", "read: b.jpg (image, 1 bytes)"}
+	for i, block := range answer.Content {
+		if block.Type != "tool_result" || block.ToolUseID != wantIDs[i] {
+			t.Fatalf("block %d is %+v, want tool_result %s", i, block, wantIDs[i])
+		}
+		parts, ok := block.Content.([]anthropic.Block)
+		if !ok {
+			t.Fatalf("block %d content is %T, want []anthropic.Block", i, block.Content)
+		}
+		if len(parts) != 2 {
+			t.Fatalf("block %d holds %d content parts, want text and image", i, len(parts))
+		}
+		if parts[0].Type != "text" || parts[0].Text != wantLabels[i] {
+			t.Errorf("block %d's first part is %+v, want label %q", i, parts[0], wantLabels[i])
+		}
+		if parts[1].Type != "image" || parts[1].Source == nil || parts[1].Source.MediaType != wantTypes[i] {
+			t.Errorf("block %d's second part is %+v, want image %s", i, parts[1], wantTypes[i])
+		}
+	}
+}
+
+func TestATextOnlyToolResultStaysAPlainString(t *testing.T) {
+	result := core.ToolResultMessage("toolu_1", "get_weather", "sunny", false, nil)
+	msgs := []core.Message{{Role: core.RoleTool, Content: result.Content}}
+
+	messages, _, err := anthropic.Messages(msgs)
+	if err != nil {
+		t.Fatalf("converting: %v", err)
+	}
+	if len(messages) != 1 || len(messages[0].Content) != 1 {
+		t.Fatalf("the messages are %+v, want one tool_result", messages)
+	}
+	content := messages[0].Content[0].Content
+	if got, ok := content.(string); !ok || got != "sunny" {
+		t.Errorf("text-only tool_result content is %#v, want plain string %q", content, "sunny")
+	}
+}
+
+func TestAnUnsupportedAudioAttachmentLeavesTheToolResultAPlainString(t *testing.T) {
+	result := core.ToolResultMessage("toolu_1", "read", "read: clip.wav", false, []core.Attachment{{
+		Modality: core.ModalityAudio, MediaType: "audio/wav", Data: []byte{1, 2, 3},
+	}})
+	msgs := []core.Message{{Role: core.RoleTool, Content: result.Content}}
+
+	messages, _, err := anthropic.Messages(msgs)
+	if err != nil {
+		t.Fatalf("converting: %v", err)
+	}
+	if len(messages) != 1 || len(messages[0].Content) != 1 {
+		t.Fatalf("the messages are %+v, want one tool_result", messages)
+	}
+	content := messages[0].Content[0].Content
+	if got, ok := content.(string); !ok || got != "read: clip.wav" {
+		t.Errorf("tool_result content is %#v, want plain string %q", content, "read: clip.wav")
+	}
+}
+
+func TestAUserMessageImageAndPdfStayTopLevelBlocks(t *testing.T) {
+	msgs := []core.Message{{
+		Role: core.RoleUser,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentText, Text: "look"},
+			{Kind: core.ContentImage, MediaType: "image/png", Data: []byte{1}},
+			{Kind: core.ContentImage, MediaType: "application/pdf", Data: []byte{2}},
+		},
+	}}
+	messages, _, err := anthropic.Messages(msgs)
+	if err != nil {
+		t.Fatalf("converting: %v", err)
+	}
+	if len(messages) != 1 || len(messages[0].Content) != 3 {
+		t.Fatalf("the user message is %+v, want text, image, and document top level", messages)
+	}
+	wantTypes := []string{"text", "image", "document"}
+	for i, want := range wantTypes {
+		if messages[0].Content[i].Type != want {
+			t.Errorf("block %d type is %q, want %q", i, messages[0].Content[i].Type, want)
+		}
+	}
+}
+
+func TestAToolResultPdfStaysTopLevelWhileImagesNest(t *testing.T) {
+	pdfRes := core.Message{
+		Role: core.RoleTool,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentToolResult, ToolCallID: "toolu_1", Name: "read", Text: "read: doc.pdf (pdf, 2 bytes)"},
+			{Kind: core.ContentImage, MediaType: "application/pdf", Data: []byte("by")},
+		},
+	}
+	imgRes := core.ToolResultMessage("toolu_2", "read", "read: shot.png (image, 1 bytes)", false, []core.Attachment{{
+		Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1},
+	}})
+
+	messages, _, err := anthropic.Messages([]core.Message{pdfRes, imgRes})
+	if err != nil {
+		t.Fatalf("converting: %v", err)
+	}
+	if len(messages) != 1 || len(messages[0].Content) != 3 {
+		t.Fatalf("got %+v, want two tool_result blocks plus one top-level document block", messages)
+	}
+	// First tool_result keeps plain string content (PDF is NOT nested inside tool_result).
+	if got, ok := messages[0].Content[0].Content.(string); !ok || got != "read: doc.pdf (pdf, 2 bytes)" {
+		t.Errorf("pdf tool_result content = %#v, want plain string", messages[0].Content[0].Content)
+	}
+	// Second tool_result nests its image.
+	parts, ok := messages[0].Content[1].Content.([]anthropic.Block)
+	if !ok || len(parts) != 2 || parts[1].Type != "image" {
+		t.Errorf("image tool_result content = %#v, want nested text+image", messages[0].Content[1].Content)
+	}
+	// Top-level trailing document block carries the PDF.
+	doc := messages[0].Content[2]
+	if doc.Type != "document" || doc.Source == nil || doc.Source.MediaType != "application/pdf" {
+		t.Errorf("trailing block = %+v, want top-level application/pdf document", doc)
+	}
+}
