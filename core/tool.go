@@ -180,6 +180,10 @@ type ToolSettings struct {
 	CodemodeTimeoutS int
 	// CodemodeScriptMaxBytes is the longest script a run accepts.
 	CodemodeScriptMaxBytes int
+	// CodemodeMaxScriptDepth bounds saved script nesting below the top-level script.
+	CodemodeMaxScriptDepth int
+	// CodemodeMaxScriptCalls bounds saved script calls per run.
+	CodemodeMaxScriptCalls int
 	// CodemodeOutputCapChars is the most printed text a codemode run
 	// keeps.
 	CodemodeOutputCapChars int

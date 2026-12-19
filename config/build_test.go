@@ -262,6 +262,8 @@ tools:
     engine: starlark
     timeout_s: 17
     script_max_bytes: 2048
+    max_script_depth: 12
+    max_script_calls: 120
     output_cap_chars: 4096
     exec_steps: 250000
 `), config.FormatYAML)
@@ -277,11 +279,26 @@ tools:
 	}{
 		{"timeout_s", got.CodemodeTimeoutS, 17},
 		{"script_max_bytes", got.CodemodeScriptMaxBytes, 2048},
+		{"max_script_depth", got.CodemodeMaxScriptDepth, 12},
+		{"max_script_calls", got.CodemodeMaxScriptCalls, 120},
 		{"output_cap_chars", got.CodemodeOutputCapChars, 4096},
 		{"exec_steps", got.CodemodeExecSteps, 250000},
 	} {
 		if field.got != field.want {
 			t.Errorf("tools.codemode.%s reached the session as %d, want %d", field.name, field.got, field.want)
+		}
+	}
+}
+
+func TestCodemodeScriptLimitsDefaultToTheEngine(t *testing.T) {
+	for _, extra := range []string{"", "\ntools:\n  codemode:\n    max_script_depth: 0\n    max_script_calls: 0\n"} {
+		settings, err := config.Parse([]byte(theModelSettings+extra), config.FormatYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := build(t, settings, config.Overrides{}).Options.Settings
+		if got.CodemodeMaxScriptDepth != 0 || got.CodemodeMaxScriptCalls != 0 {
+			t.Errorf("%q overrides engine defaults: depth %d, calls %d", extra, got.CodemodeMaxScriptDepth, got.CodemodeMaxScriptCalls)
 		}
 	}
 }

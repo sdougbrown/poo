@@ -653,6 +653,10 @@ type Codemode struct {
 	TimeoutS *int `json:"timeout_s,omitempty"`
 	// ScriptMaxBytes is the longest script a run accepts.
 	ScriptMaxBytes *int `json:"script_max_bytes,omitempty"`
+	// MaxScriptDepth bounds saved script nesting below the top-level script.
+	MaxScriptDepth *int `json:"max_script_depth,omitempty"`
+	// MaxScriptCalls bounds saved script calls per run.
+	MaxScriptCalls *int `json:"max_script_calls,omitempty"`
 	// OutputCapChars is the most printed text a run keeps.
 	OutputCapChars *int `json:"output_cap_chars,omitempty"`
 	// ExecSteps is the Starlark execution budget.
