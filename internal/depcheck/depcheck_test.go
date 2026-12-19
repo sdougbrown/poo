@@ -12,7 +12,7 @@ import (
 )
 
 // TestRepoImports checks the poo module itself: the core package may import
-// the standard library plus poo/prompt, poo/decide and poo/scopeschema,
+// the standard library plus prompt, decide, scopeschema and jobspec,
 // poo/prompt, poo/prompt/agentsmd, poo/decide and poo/wire/protocol may
 // import the standard library only, and poo/provider/catalog may import the
 // standard library and the core package. perm may add protect, the shared
@@ -202,6 +202,7 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/ext/skill/mention (does not exist yet)",
 		m + "/internal/caps (does not exist yet)",
 		m + "/internal/feedrecord (does not exist yet)",
+		m + "/internal/jobspec (does not exist yet)",
 		m + "/internal/jsonutil (does not exist yet)",
 		m + "/internal/schematext (does not exist yet)",
 		m + "/internal/scopeschema (does not exist yet)",
