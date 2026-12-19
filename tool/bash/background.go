@@ -10,27 +10,41 @@ import (
 
 // BackgroundShorthand translates a single asynchronous list into a job request.
 func (t *Tool) BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error) {
-	// Normalize aliases first so a trailing & under cmd or script is still
-	// recognized; the core runs NormalizeArgs after this hook.
+	intent, err := t.ClassifyBackground(raw)
+	return intent.Effective, err
+}
+
+// ClassifyBackground recognizes aliases before the core normalizes the call.
+func (t *Tool) ClassifyBackground(raw json.RawMessage) (core.BackgroundIntent, error) {
+	var intent core.BackgroundIntent
 	raw = t.NormalizeArgs(raw)
 	var args map[string]json.RawMessage
 	var command string
 	if json.Unmarshal(raw, &args) != nil || json.Unmarshal(args["command"], &command) != nil {
-		return nil, nil
+		return intent, nil
 	}
-	stmt, detached, err := backgroundStatement(command)
+	stmt, name, err := backgroundStatement(command)
 	if err != nil || stmt == nil {
-		return nil, err
+		return intent, err
 	}
-	if detached != "" {
-		var bg bool
-		if rawBg, ok := args[core.BackgroundArgName]; ok && json.Unmarshal(rawBg, &bg) == nil && bg {
-			return nil, core.InvalidArgsf("bash: detached services cannot run with background: true; omit background: true or use a regular session job")
+	switch name {
+	case "setsid":
+		if string(args[core.BackgroundArgName]) == "true" {
+			return intent, core.InvalidArgsf("bash: setsid cannot run with background: true")
 		}
-		return nil, nil
-	}
-	if problem := listProblem(stmt); problem != "" {
-		return nil, refusal(problem)
+		return intent, nil
+	case "nohup":
+		if _, present := args[core.BackgroundArgName]; present {
+			return intent, core.InvalidArgsf("bash: omit background: true or false for a nohup service")
+		}
+		if input := args["input"]; input != nil && string(input) != "null" {
+			return intent, core.InvalidArgsf("bash: services do not accept stdin input")
+		}
+		intent.Service = true
+	default:
+		if problem := listProblem(stmt); problem != "" {
+			return intent, refusal(problem)
+		}
 	}
 	operator := int(stmt.Semicolon.Offset())
 	withoutOperator := *stmt
@@ -48,11 +62,11 @@ func (t *Tool) BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error)
 	}
 	effective := command[:end] + trail
 	args["command"], _ = json.Marshal(effective)
-	return json.Marshal(args)
+	intent.Effective, err = json.Marshal(args)
+	return intent, err
 }
 
-// Only a single, literal top-level call can opt out of job management
-// and process group teardown. A pipeline or a list never qualifies.
+// Only a single literal top-level call qualifies for service handling.
 func backgroundStatement(command string) (*syntax.Stmt, string, error) {
 	if !strings.Contains(command, "&") {
 		return nil, "", nil
@@ -77,7 +91,7 @@ func backgroundStatement(command string) (*syntax.Stmt, string, error) {
 
 const (
 	jobAdvice    = `bash: cannot turn this trailing & into a job; put the work in a separate call with "background": true and omit the trailing &`
-	detachAdvice = `bash: use "background": true for a session job, or launch a detached service in its own call with nohup CMD >/tmp/name.log 2>&1 & or setsid CMD </dev/null >/tmp/name.log 2>&1 &`
+	detachAdvice = `bash: use "background": true for a session job, or launch a service in its own call with nohup CMD >/tmp/name.log 2>&1 & or setsid CMD </dev/null >/tmp/name.log 2>&1 &`
 )
 
 // refusal is the argument error a list the shell cannot hand to a job

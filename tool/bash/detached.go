@@ -2,6 +2,7 @@ package bash
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	osexec "os/exec"
@@ -12,30 +13,9 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// launchDetached rewrites a detached shell command and hands it to an
-// executor that implements exec.Detacher.
-func launchDetached(ctx context.Context, c exec.Command, stmt *syntax.Stmt, name string, detacher exec.Detacher) (result, error) {
-	opts := exec.DetachedOptions{}
-	if name == "setsid" {
-		opts.Foreground = true
-	} else {
-		// stmt.Semicolon is the trailing '&' operator: slicing [:end] and
-		// [end+1:] strips '&' so "exec nohup ..." runs in the foreground of
-		// the Setsid shell, replacing bash -> nohup -> service in-place with
-		// the same PID that cmd.Process.Pid reports.
-		command := c.Argv[2]
-		start := stmt.Cmd.(*syntax.CallExpr).Args[0].Pos().Offset()
-		end := stmt.Semicolon.Offset()
-		stdout, stderr := outputRedirects(stmt)
-		merge := " "
-		if !stderr {
-			merge = " 2>&1 "
-		}
-		c.Argv[2] = command[:start] + "exec " + command[start:end] + merge + command[end+1:]
-		if !stdout {
-			opts.StdoutFile = "nohup.out"
-		}
-	}
+// setsid runs the original shell in the foreground so it can start a new session.
+func launchDetached(ctx context.Context, c exec.Command, detacher exec.Detacher) (result, error) {
+	opts := exec.DetachedOptions{Foreground: true}
 	detached, err := detacher.LaunchDetached(ctx, c, opts)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -68,29 +48,53 @@ func (l *Local) LaunchDetached(ctx context.Context, c exec.Command, opts exec.De
 		return exec.DetachedResult{}, nil
 	}
 
+	cmd, err := startSetsidCmd(ctx, c, opts.StdoutFile)
+	if err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) && pathErr.Op == "open" {
+			return exec.DetachedResult{Stderr: err.Error()}, nil
+		}
+		return exec.DetachedResult{}, err
+	}
+	go cmd.Wait()
+	return exec.DetachedResult{Output: detachedReceipt(cmd.Process.Pid, opts.StdoutFile)}, nil
+}
+
+func detachedReceipt(pid int, stdoutFile string) string {
+	output := fmt.Sprintf("Detached PID %d", pid)
+	if stdoutFile != "" {
+		output += " (log: " + stdoutFile + ")"
+	}
+	return output
+}
+
+// Unset streams use the null device: neither launch can inherit a capture pipe.
+func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*osexec.Cmd, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cmd := osexec.Command(c.Argv[0], c.Argv[1:]...)
 	cmd.Dir, cmd.Env = c.Dir, c.Env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if opts.StdoutFile != "" {
-		log, err := os.OpenFile(filepath.Join(c.Dir, opts.StdoutFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK, 0600)
+	if stdoutFile != "" {
+		path := stdoutFile
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(c.Dir, path)
+		}
+		log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK, 0600)
 		if err != nil {
-			return exec.DetachedResult{Stderr: err.Error()}, nil
+			return nil, err
 		}
 		defer log.Close()
 		cmd.Stdout = log
 	}
 	if err := ctx.Err(); err != nil {
-		return exec.DetachedResult{}, err
+		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
-		return exec.DetachedResult{}, err
+		return nil, err
 	}
-	output := fmt.Sprintf("Detached PID %d", cmd.Process.Pid)
-	if opts.StdoutFile != "" {
-		output += " (log: " + opts.StdoutFile + ")"
-	}
-	go cmd.Wait() // Reap without tying the service to the call's context.
-	return exec.DetachedResult{Output: output}, nil
+	return cmd, nil
 }
 
 func outputRedirects(stmt *syntax.Stmt) (stdout, stderr bool) {

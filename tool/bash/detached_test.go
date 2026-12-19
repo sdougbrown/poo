@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
@@ -28,7 +27,11 @@ func TestDetachedNohup(t *testing.T) {
 	} {
 		t.Run(tt.log, func(t *testing.T) {
 			dir := t.TempDir()
-			output := launch(t, dir, tt.command)
+			sess, _, _ := serviceSession(t, dir, bash.New(), tt.command, false)
+			output, err := sess.DetachJob(t.Context(), "j1")
+			if err != nil {
+				t.Fatal(err)
+			}
 			number, _, _ := strings.Cut(strings.TrimPrefix(output, "Detached PID "), " ")
 			pid := atoi(t, number)
 			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
@@ -65,42 +68,6 @@ func TestDetachedSetsid(t *testing.T) {
 	t.Cleanup(func() { killEscaped(t, pidFile) })
 	launch(t, dir, `setsid sh -c 'echo $$ >pid; echo ready; exec sleep 30' </dev/null >srv.log 2>&1 &`)
 	waitForLog(t, filepath.Join(dir, "srv.log"), "ready\n")
-	checkService(t, pidFile)
-}
-
-func TestDetachedNohupOutlivesSession(t *testing.T) {
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "pid")
-	t.Cleanup(func() { killEscaped(t, pidFile) })
-	sess, err := core.New(core.Options{
-		Transport: pootest.NewTransport(
-			pootest.Turn{Calls: []pootest.Call{{
-				ID: "c1", Name: "bash",
-				Arguments: json.RawMessage(`{"command":"nohup sh -c 'echo $$ >pid; echo ready; exec sleep 30' &"}`),
-			}}},
-			pootest.Turn{Text: "started"},
-		),
-		Tools:      map[string]core.Tool{"bash": bash.New(bash.WithExecutor(bash.NewLocal()))},
-		ToolOrder:  []string{"bash"},
-		SessionID:  "detached",
-		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
-		WorkingDir: dir,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if _, err = sess.Prompt(ctx, "start the service"); err == nil {
-		_, err = sess.Wait(ctx)
-	}
-	if err == nil {
-		err = sess.WaitJobs(ctx)
-	}
-	if closeErr := sess.Close(); err != nil || closeErr != nil {
-		t.Fatalf("run: %v, close: %v", err, closeErr)
-	}
-	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\n")
 	checkService(t, pidFile)
 }
 
@@ -146,11 +113,10 @@ func waitForLog(t *testing.T, path, want string) {
 
 func TestDetachedLaunchRequiresLocalExecutor(t *testing.T) {
 	tool := bash.New(bash.WithExecutor(instantExecutor{}))
-	for _, command := range []string{"nohup true &", "setsid true &"} {
-		res := call(t, tool, command, core.ToolEnv{})
-		if !res.IsError || !strings.Contains(res.Text, "local") {
-			t.Errorf("%q: want recoverable local-only error, got %s", command, res.Text)
-		}
+	command := "setsid true &"
+	res := call(t, tool, command, core.ToolEnv{})
+	if !res.IsError || !strings.Contains(res.Text, "local") {
+		t.Errorf("%q: want recoverable local-only error, got %s", command, res.Text)
 	}
 }
 
@@ -170,43 +136,10 @@ func (e *detachedExecutor) LaunchDetached(ctx context.Context, c exec.Command, o
 func TestDetachedLaunchUsesDetacher(t *testing.T) {
 	executor := &detachedExecutor{}
 	tool := bash.New(bash.WithExecutor(executor))
-	for _, tt := range []struct {
-		command    string
-		opts       exec.DetachedOptions
-		wantExec   bool
-		wantStderr bool
-	}{
-		{`nohup true &`, exec.DetachedOptions{StdoutFile: "nohup.out"}, true, true},
-		{`nohup sleep 30 >test.log 2>&1 &`, exec.DetachedOptions{}, true, false},
-		{`setsid true &`, exec.DetachedOptions{Foreground: true}, false, false},
-	} {
-		executor.commands, executor.options = nil, nil
-		res := call(t, tool, tt.command, core.ToolEnv{})
-		if res.IsError || !strings.Contains(res.Text, "Detached PID 4242") {
-			t.Errorf("%q: want detached output, got %s", tt.command, res.Text)
-		}
-		if len(executor.options) != 1 {
-			t.Fatalf("%q: LaunchDetached called %d times, want 1", tt.command, len(executor.options))
-		}
-		if executor.options[0] != tt.opts {
-			t.Errorf("%q: options %+v, want %+v", tt.command, executor.options[0], tt.opts)
-		}
-		got := executor.commands[0].Argv[2]
-		if tt.wantExec {
-			if !strings.HasPrefix(got, "exec nohup ") {
-				t.Errorf("%q: rewritten argv %q missing exec nohup prefix", tt.command, got)
-			}
-			// '&' must be stripped (only "2>&1" may contain '&') so exec replaces bash in-place.
-			if strings.Contains(strings.ReplaceAll(got, "2>&1", ""), "&") {
-				t.Errorf("%q: rewritten argv %q still carries background operator", tt.command, got)
-			}
-		}
-		if tt.wantStderr && !strings.Contains(got, "2>&1") {
-			t.Errorf("%q: rewritten argv %q missing stderr merge", tt.command, got)
-		}
-		if !tt.wantExec && got != tt.command {
-			t.Errorf("%q: setsid argv %q, want original command", tt.command, got)
-		}
+	const command = "setsid true &"
+	res := call(t, tool, command, core.ToolEnv{})
+	if res.IsError || !strings.Contains(res.Text, "Detached PID 4242") || len(executor.options) != 1 || !executor.options[0].Foreground || executor.commands[0].Argv[2] != command {
+		t.Fatalf("setsid launch: %+v, %+v", res, executor)
 	}
 }
 

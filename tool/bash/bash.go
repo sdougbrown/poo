@@ -483,9 +483,12 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
 		return nil, err
 	}
-	if a.Input != nil {
-		if _, detached, _ := backgroundStatement(a.Command); detached != "" {
-			return nil, core.InvalidArgsf("bash: detached services do not accept stdin input")
+	if _, name, _ := backgroundStatement(a.Command); name != "" {
+		if a.Input != nil {
+			return nil, core.InvalidArgsf("bash: services do not accept stdin input")
+		}
+		if name == "nohup" {
+			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
 		}
 	}
 	return &prepared{command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
@@ -571,6 +574,19 @@ func (t *Tool) JobTimeout(in core.Prepared, _ core.ToolSettings) time.Duration {
 	return p.jobTimeout
 }
 
+func (t *Tool) executor() exec.Executor {
+	if t.Executor == nil {
+		return NewLocal()
+	}
+	return t.Executor
+}
+
+// CanDetachService reports whether the executor can release a contained service.
+func (t *Tool) CanDetachService() bool {
+	_, ok := t.executor().(exec.ServiceStarter)
+	return ok
+}
+
 // Call runs the command.
 func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(*prepared)
@@ -590,6 +606,9 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 
 	started := time.Now()
 	res, err := t.run(ctx, p.command, p.argData, p.input, env, timeout)
+	if errors.Is(err, core.ErrJobDetached) {
+		return core.ToolResult{Text: res.detachedReceipt}, core.ErrJobDetached
+	}
 	if err != nil {
 		return core.ToolResult{}, err
 	}
