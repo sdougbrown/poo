@@ -2118,7 +2118,7 @@ To guard against runaway autonomous loops, set `jobs.max_unattended_wakes` in se
 
 ## Managing feeds
 
-Use `feeds` to manage model feeds. A session with only always-on feeds omits `subscribe`. View feeds alone do not enable the tool.
+Use `feeds` to manage model feeds. A session with only always-on feeds and no ad-hoc feeds omits `subscribe`. View feeds alone do not enable the tool.
 
 | Action | Example | Result |
 | --- | --- | --- |
@@ -4460,6 +4460,8 @@ permission:
 This policy allows listing and inspection, asks before cancellation and denies detachment. The `list`, `inspect` and `cancel` actions are `read_only`, as cancellation was with `cancel_job`. Only `detach` is `side_effecting`. To require confirmation or block cancellation, set `action: ask` or `action: deny` on a `tool_action: cancel` rule.
 
 A `tool: feeds` rule covers `list`, `inspect`, `subscribe` and `cancel`. Use `tool_action` to select one. All four are `read_only`. An [ad-hoc feed](/capabilities/feeds-and-daemon) also needs permission for its Bash call. Check both tools' rules: `jobs` can also list, inspect and cancel feeds.
+
+Existing `tool: subscribe_feed` rules fail config loading because the binary no longer links `subscribe_feed`. Replace them with `tool: feeds` and `tool_action: subscribe`, keeping the same `action`. Session replay migrates recorded calls only, not settings files.
 
 Omitting `action` in `jobs {}` or `feeds {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
 
@@ -7982,7 +7984,7 @@ A session log holds one session. Creation is exclusive. If the file exists, the 
 ## Where a session's log lives
 
 A logged session's log is `<dir>/<session_id>.jsonl`, and its lock is
-`<dir>/<session_id>.lock`. An exclusive `flock` blocks other processes from creation or load until the session closes. The kernel releases it if the holder dies. The lock file is never deleted, and a
+`<dir>/<session_id>.lock`. An exclusive `flock` is held until the session closes and refuses a second process while the session is live. The kernel releases it if the holder dies. The lock file is never deleted, and a
 lock file with no log beside it is a harmless leftover.
 
 The store builds the log in a temporary file and renames it into place. An interrupted build leaves only the temporary file. Pruning removes it once it ages out.
@@ -8417,7 +8419,7 @@ One instance's attempts never overlap, so the attempt's end is the next
 own `"feed:<name>"`, or `"feed:<name>[<field>=<value>]"` for an instance the
 model started with `feeds` and `action: "subscribe"`.
 
-When `feeds` is available, restore replays pending `subscribe_feed` calls as `feeds` with `action: "subscribe"`. The recorded header and original calls stay unchanged.
+On durable continuation, when `feeds` offers `subscribe`, restore replays pending `subscribe_feed` calls as `feeds` with `action: "subscribe"`. The recorded header and original calls stay unchanged.
 
 | Field | Type | Meaning |
 |---|---|---|

@@ -3,6 +3,7 @@ package core_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,18 +120,30 @@ func runMigration(t *testing.T, opts core.Options, records ...core.Record) []cor
 
 func TestLegacySubscribeFeedReplay(t *testing.T) {
 	const old = "subscribe_feed"
-	for _, tc := range []struct{ name, args, wantErr string }{
-		{"pending", `{"feed":"git-feedback","scope":{"url":"https://example.test"},"once":true}`, ""},
-		{"conflicting action", `{"action":"list","feed":"git-feedback"}`, "conflicting subscription action"},
-		{"not an object", `[]`, "expected a subscription object"},
+	for _, tc := range []struct {
+		name, args, wantErr string
+		alwaysOnOnly        bool
+	}{
+		{name: "pending", args: `{"feed":"git-feedback","scope":{"url":"https://example.test"},"once":true}`},
+		{name: "always-on only", args: `{"feed":"git-feedback","scope":{"url":"https://example.test"}}`, wantErr: `must be one of: "list", "inspect", "cancel"`, alwaysOnOnly: true},
+		{name: "conflicting action", args: `{"action":"list","feed":"git-feedback"}`, wantErr: "conflicting subscription action"},
+		{name: "not an object", args: `[]`, wantErr: "expected a subscription object"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := resumeOptions(t, scripted([]fakeResponse{{text: "done"}}))
-			opts.Feeds = []core.FeedSpec{theOptionalFeedSpec(waitingFeed, "")}
+			if tc.alwaysOnOnly {
+				opts.Feeds = []core.FeedSpec{{Name: "events", Run: waitingFeed}}
+			} else {
+				opts.Feeds = []core.FeedSpec{theOptionalFeedSpec(waitingFeed, "")}
+			}
 			header := resumeHeader(t, &resumeTool{name: old, class: core.ClassReadOnly})
 			call := callRecord("r1", 1, "r1", "c1", old, tc.args)
 			call.Class = core.ClassReadOnly
 			recs := runMigration(t, opts, header, startedRun("r1"), userMessage("r1", 0, "work"), assistantCall("r1", 1, callBlock("c1", old, tc.args)), call)
+			created := namedRecords(recs, "session.created")
+			if len(created) != 1 || !slices.ContainsFunc(created[0].(*core.SessionCreatedRecord).Tools, func(info core.ToolInfo) bool { return info.Name == old }) {
+				t.Fatalf("header was not preserved: %+v", created)
+			}
 			calls := namedRecords(recs, "tool.call")
 			results := namedRecords(recs, "tool.result")
 			if len(calls) != 1 || len(results) != 1 {
@@ -144,8 +157,16 @@ func TestLegacySubscribeFeedReplay(t *testing.T) {
 			if r.Tool != core.FeedsToolName || r.IsError != (tc.wantErr != "") || !strings.Contains(r.Text, tc.wantErr) {
 				t.Fatalf("result: %+v", r)
 			}
-			if tc.wantErr == "" && (!strings.Contains(r.Text, "feed:git-feedback") || !strings.Contains(r.Text, "first input")) {
-				t.Fatalf("subscription: %+v", r)
+			subscribed := namedRecords(recs, "feed.subscribed")
+			if tc.wantErr == "" {
+				if !strings.Contains(r.Text, "feed:git-feedback") || !strings.Contains(r.Text, "first input") {
+					t.Fatalf("subscription: %+v", r)
+				}
+				if len(subscribed) != 1 || !strings.Contains(string(subscribed[0].Meta().Origin), "feed:git-feedback") {
+					t.Fatalf("feed.subscribed records: %+v", subscribed)
+				}
+			} else if len(subscribed) != 0 {
+				t.Fatalf("unexpected subscription on failed replay: %+v", subscribed)
 			}
 		})
 	}

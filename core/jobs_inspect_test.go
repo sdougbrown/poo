@@ -200,7 +200,8 @@ func TestJobsInspectFeed(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}}}
-	runSession(t, newTestSession(t, opts), "start")
+	s := newTestSession(t, opts)
+	runSession(t, s, "start")
 	results := toolResults(sink, "jobs")
 	if len(results) != 4 || !strings.Contains(results[0].Text, "feed:events") || !strings.Contains(results[3].Text, "feed:events was cancelled") {
 		t.Fatalf("jobs results: %v", results)
@@ -212,6 +213,14 @@ func TestJobsInspectFeed(t *testing.T) {
 			}
 		}
 	}
+	waitFor(t, "feed cancelled before session close", func() bool {
+		for _, rec := range sink.allRecords() {
+			if e, ok := rec.(*core.FeedEndedRecord); ok && e.Outcome == core.FeedCancelled {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestJobsInspectPermissionsAndUnknownTargets(t *testing.T) {

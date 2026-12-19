@@ -9,7 +9,7 @@ A session log holds one session. Creation is exclusive. If the file exists, the 
 ## Where a session's log lives
 
 A logged session's log is `<dir>/<session_id>.jsonl`, and its lock is
-`<dir>/<session_id>.lock`. An exclusive `flock` blocks other processes from creation or load until the session closes. The kernel releases it if the holder dies. The lock file is never deleted, and a
+`<dir>/<session_id>.lock`. An exclusive `flock` is held until the session closes and refuses a second process while the session is live. The kernel releases it if the holder dies. The lock file is never deleted, and a
 lock file with no log beside it is a harmless leftover.
 
 The store builds the log in a temporary file and renames it into place. An interrupted build leaves only the temporary file. Pruning removes it once it ages out.
@@ -444,7 +444,7 @@ One instance's attempts never overlap, so the attempt's end is the next
 own `"feed:<name>"`, or `"feed:<name>[<field>=<value>]"` for an instance the
 model started with `feeds` and `action: "subscribe"`.
 
-When `feeds` is available, restore replays pending `subscribe_feed` calls as `feeds` with `action: "subscribe"`. The recorded header and original calls stay unchanged.
+On durable continuation, when `feeds` offers `subscribe`, restore replays pending `subscribe_feed` calls as `feeds` with `action: "subscribe"`. The recorded header and original calls stay unchanged.
 
 | Field | Type | Meaning |
 |---|---|---|

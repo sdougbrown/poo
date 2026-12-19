@@ -36,6 +36,8 @@ This policy allows listing and inspection, asks before cancellation and denies d
 
 A `tool: feeds` rule covers `list`, `inspect`, `subscribe` and `cancel`. Use `tool_action` to select one. All four are `read_only`. An [ad-hoc feed](/capabilities/feeds-and-daemon) also needs permission for its Bash call. Check both tools' rules: `jobs` can also list, inspect and cancel feeds.
 
+Existing `tool: subscribe_feed` rules fail config loading because the binary no longer links `subscribe_feed`. Replace them with `tool: feeds` and `tool_action: subscribe`, keeping the same `action`. Session replay migrates recorded calls only, not settings files.
+
 Omitting `action` in `jobs {}` or `feeds {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
 
 For tools that match commands or URLs, you can also narrow the rule by argument:

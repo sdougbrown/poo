@@ -182,7 +182,7 @@ To guard against runaway autonomous loops, set `jobs.max_unattended_wakes` in se
 
 ## Managing feeds
 
-Use `feeds` to manage model feeds. A session with only always-on feeds omits `subscribe`. View feeds alone do not enable the tool.
+Use `feeds` to manage model feeds. A session with only always-on feeds and no ad-hoc feeds omits `subscribe`. View feeds alone do not enable the tool.
 
 | Action | Example | Result |
 | --- | --- | --- |
