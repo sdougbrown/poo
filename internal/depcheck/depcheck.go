@@ -1,7 +1,7 @@
 // Package depcheck enforces the poo dependency rules on non-test imports.
 //
 //   - the core package may import the standard library, plus the prompt,
-//     decide and scopeschema packages
+//     decide, scopeschema and jobspec packages
 //   - the prompt, prompt/agentsmd, decide and wire/protocol packages may
 //     import the standard library only
 //   - the skill package may import the standard library, the prompt package,
@@ -70,6 +70,7 @@
 //     the core's
 //   - the scopeschema package may import the standard library only, for it
 //     holds the rules a feed's scope schema answers to
+//   - jobspec holds the job action rules and may import only the standard library
 //   - the mcp/manifest package may import the standard library, the exec
 //     package and the feed package, plus the packages outside the module
 //     that hold a cli registry: an mcp manifest's resource feed carries a
@@ -164,7 +165,7 @@ type rule struct {
 func (c Checker) rules() []rule {
 	m := c.ModulePath
 	return []rule{
-		{path: m + "/core", allowed: []string{m + "/core/prompt", m + "/core/decide", m + "/internal/schematext", m + "/internal/scopeschema", m + "/internal/jsonutil", "github.com/sdougbrown/cli-registry/schema"}},
+		{path: m + "/core", allowed: []string{m + "/core/prompt", m + "/core/decide", m + "/internal/schematext", m + "/internal/scopeschema", m + "/internal/jobspec", m + "/internal/jsonutil", "github.com/sdougbrown/cli-registry/schema"}},
 		{path: m + "/core/prompt"},
 		{path: m + "/core/prompt/agentsmd"},
 		{path: m + "/ext/skill", allowed: []string{m + "/core/prompt", m + "/ext/skill/mention"}, external: true},
@@ -288,6 +289,7 @@ func (c Checker) rules() []rule {
 		// package may reach the SDK through it.
 		{path: m + "/ext/mcp", allowed: []string{m + "/core", m + "/safety/exec", m + "/ext/feed", m + "/ext/mcp/manifest", m + "/ext/mcp/wire"}, external: true},
 		{path: m + "/internal/scopeschema"},
+		{path: m + "/internal/jobspec"},
 		{
 			path: m + "/server",
 			allowed: []string{

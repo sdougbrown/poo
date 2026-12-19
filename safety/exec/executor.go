@@ -110,6 +110,35 @@ type Process interface {
 	Stopped() bool
 }
 
+// ErrProcessDetached is Wait's result when a service leaves containment.
+var ErrProcessDetached = errors.New("exec: process detached")
+
+// ServiceOptions configures a contained service launch.
+type ServiceOptions struct {
+	// StdoutFile receives standard output. Empty selects the null device.
+	StdoutFile string
+}
+
+// ServiceProcess runs under session teardown until Detach commits.
+type ServiceProcess interface {
+	Process
+	// Detach holds the process lock, verifies the service is still running
+	// and calls onCommit with the receipt. An error aborts promotion and
+	// leaves teardown armed. Success disarms teardown before waking Wait
+	// with (0, ErrProcessDetached); the executor still reaps the leader.
+	Detach(onCommit func(receipt string) error) (string, error)
+	// DetachedReceipt returns the committed receipt, or "" before commit.
+	DetachedReceipt() string
+}
+
+// ServiceStarter starts a service in a new session (Setsid), without pipes
+// and with stdin on the null device. Unless Detach commits, cancellation
+// and natural leader exit both tear down the process group. Descendants
+// that explicitly leave the group escape this teardown.
+type ServiceStarter interface {
+	StartService(ctx context.Context, c Command, opts ServiceOptions) (ServiceProcess, error)
+}
+
 // SignaledProcess is optionally implemented by a Process that can report
 // the signal that terminated the command.
 type SignaledProcess interface {

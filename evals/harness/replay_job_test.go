@@ -36,6 +36,20 @@ func TestReplayDeliversAJobResultInAWokenRun(t *testing.T) {
 	}
 }
 
+func TestReplaySkipsDetachedService(t *testing.T) {
+	log, err := ParseLog(writeLog(t,
+		`{"record":"session.created","seq":1,"format":"poo-session-v0","session_id":"s"}`,
+		`{"record":"job.ended","seq":2,"job":"j1","tool":"bash","outcome":"ok","cause":"detached","text":"private receipt"}`,
+		`{"record":"job.ended","seq":3,"job":"j2","tool":"bash","outcome":"error","input_id":"s-ji1","text":"service crashed"}`,
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := replayJobResults(log); len(got) != 1 || got[0].JobID != "j2" || got[0].Text != "service crashed" {
+		t.Fatalf("pending results: %+v", got)
+	}
+}
+
 // TestAJobResultsImageDecodesFromTheLog covers the log's own tag: a picture
 // written by the runner is read back by a replay, so a rename of the field
 // cannot silently empty every recorded result.

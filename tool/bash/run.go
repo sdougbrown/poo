@@ -3,6 +3,8 @@ package bash
 import (
 	"context"
 	"errors"
+	"mvdan.cc/sh/v3/syntax"
+	"strings"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
@@ -26,6 +28,7 @@ type result struct {
 	// stdinIncomplete reports that the command exited without reading all
 	// of the supplied input.
 	stdinIncomplete bool
+	detachedReceipt string
 }
 
 // captureText wraps a static message in a non-spilling capture.
@@ -65,10 +68,7 @@ func (t *Tool) childEnv(base []string) []string {
 // deadline is the job's timeout: the per-call timeout does not apply to
 // a job, or a long command would never finish.
 func (t *Tool) run(ctx context.Context, command string, args []string, input *string, env core.ToolEnv, timeout time.Duration) (result, error) {
-	executor := t.Executor
-	if executor == nil {
-		executor = NewLocal()
-	}
+	executor := t.executor()
 
 	runCtx := ctx
 	if env.JobID == "" {
@@ -92,15 +92,18 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		Dir:  env.WorkingDir,
 		Env:  t.childEnv(env.Env),
 	}
-	if stmt, detached, _ := backgroundStatement(command); detached != "" {
+	if _, name, _ := backgroundStatement(command); name == "setsid" {
 		detacher, ok := executor.(exec.Detacher)
 		if !ok {
 			return result{
 				output: captureText(""),
-				stderr: captureText("bash: detached services require the local executor; use a session job for bounded work"),
+				stderr: captureText("bash: setsid requires the local executor; use nohup CMD >./name.log 2>&1 & for a contained service"),
 			}, nil
 		}
-		return launchDetached(runCtx, c, stmt, detached, detacher)
+		return launchDetached(runCtx, c, detacher)
+	}
+	if starter, ok := executor.(exec.ServiceStarter); env.Service && ok {
+		return runService(runCtx, c, starter, env)
 	}
 	spill := !env.RestrictRead && executor.Name() == "local"
 	buf := newCommandCapture(spill)
@@ -117,7 +120,10 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	}
 
 	code, waitErr := proc.Wait()
+	return processResult(runCtx, proc, buf, errBuf, code, waitErr), nil
+}
 
+func processResult(runCtx context.Context, proc exec.Process, buf, errBuf *commandCapture, code int, waitErr error) result {
 	res := result{
 		output:          buf,
 		stderr:          errBuf,
@@ -143,5 +149,63 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 			res.signal = sp.Signal()
 		}
 	}
+	return res
+}
+
+// Replace the shell in-place so the service keeps the PID named by Detach.
+func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter, env core.ToolEnv) (result, error) {
+	command := c.Argv[2]
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) != 1 {
+		return result{}, core.InvalidArgsf("bash: expected a single nohup service")
+	}
+	stmt := file.Stmts[0]
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Args) == 0 || call.Args[0].Lit() != "nohup" || stmt.Background {
+		return result{}, core.InvalidArgsf("bash: expected a foreground nohup command")
+	}
+	start := call.Args[0].Pos().Offset()
+	end := serviceMergeOffset(stmt, call)
+	stdout, stderr := outputRedirects(stmt)
+	opts := exec.ServiceOptions{}
+	if !stdout {
+		opts.StdoutFile = "nohup.out"
+	}
+	merge := ""
+	if !stderr {
+		merge = " 2>&1"
+	}
+	c.Argv[2] = command[:start] + "exec " + command[start:end] + merge + command[end:]
+	proc, err := starter.StartService(ctx, c, opts)
+	if err != nil {
+		return result{}, err
+	}
+	if env.SetDetach != nil {
+		env.SetDetach(proc.Detach)
+	}
+	code, waitErr := proc.Wait()
+	if errors.Is(waitErr, exec.ErrProcessDetached) {
+		return result{detachedReceipt: proc.DetachedReceipt()}, core.ErrJobDetached
+	}
+	res := processResult(ctx, proc, captureText(""), captureText(""), code, waitErr)
+	if opts.StdoutFile != "" && !proc.Stopped() && (res.exitCode == nil || *res.exitCode != 0) {
+		res.stderr = captureText("Service log: " + opts.StdoutFile)
+	}
 	return res, nil
+}
+
+// serviceMergeOffset returns the byte offset right after the command and its
+// redirections (before any terminator, trailing comment, or heredoc body).
+func serviceMergeOffset(stmt *syntax.Stmt, call *syntax.CallExpr) uint {
+	end := call.End().Offset()
+	for _, r := range stmt.Redirs {
+		pos := r.End()
+		if r.Hdoc != nil {
+			pos = r.Word.End()
+		}
+		if off := pos.Offset(); off > end {
+			end = off
+		}
+	}
+	return end
 }

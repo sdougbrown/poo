@@ -633,7 +633,7 @@ func (s *FileStore) decodeRecords(lines [][]byte) ([]core.Record, error) {
 //
 // The record is written as one write of the line and its newline. A run's
 // boundaries, a run's resumption, and a side-effecting tool's start and
-// result are synced before the append returns: those are the records a
+// result, and service detachments are synced before append returns: records a
 // crash must not lose.
 func (s *FileStore) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
@@ -729,6 +729,8 @@ func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
 		// record says where the run picked up, and a crash must not lose
 		// it either.
 		return true
+	case *core.JobEndedRecord:
+		return r.Cause == core.CauseDetached
 	case *core.ToolResultRecord:
 		class := r.Class
 		if class == "" {

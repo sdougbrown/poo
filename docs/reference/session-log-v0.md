@@ -91,7 +91,7 @@ A record that someone produced also carries an `origin`:
 | `input.dropped` | Once per input that never reaches the model. |
 | `input.held` | Once per round of job results that were held instead of delivered. |
 | `job.started` | Once per background job, when it is accepted. |
-| `job.ended` | Once per background job, when it finishes. |
+| `job.ended` | Once per background job, when it finishes or detaches. |
 | `feed.started` | Once per attempt of a feed, when the attempt starts. |
 | `feed.ended` | Once per attempt of a feed, when the attempt ends. |
 | `tool.started` | Once per side-effecting tool call, when the call starts. |
@@ -468,8 +468,7 @@ the tool it runs.
 
 ## `job.ended`
 
-A background job finished. The record carries the result the model
-reads, so a held result survives a crash and a load can deliver it.
+A job finished or the session released a service. The record preserves held results across crashes. For `cause: "detached"`, the process continues outside the session. The `jobs` call returns the detachment receipt instead of queuing a job result.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -479,10 +478,10 @@ reads, so a held result survives a crash and a load can deliver it.
 | `tool` | string | The name of the tool the job ran. |
 | `run_id` | string | The run that started the job. |
 | `outcome` | string | How the job ended: `"ok"`, `"error"`, `"cancelled"` or `"interrupted"`. |
-| `cause` | string | Why the job ended, when something else ended it. Absent unless the cause is `"session_closed"`. |
+| `cause` | string | Why the job ended, when something else ended it. Optional: `"session_closed"` or `"detached"`. |
 | `timed_out` | boolean | `true` when the job hit the jobs timeout. Absent when it did not. |
 | `fatal` | boolean | `true` when the job failed with a fatal error. A run that receives the result settles `tool_fatal`. Absent when the job did not. |
-| `input_id` | string | The id the queued result is delivered under. |
+| `input_id` | string | The id the queued result is delivered under. Empty for detached services. |
 | `text` | string | The result the model reads. |
 | `attachments` | array of objects | The files the result carries, each holding `modality`, `media_type` and `data` (base64), so a held result survives a restart with what it carried. Absent when the result carries none. An earlier build wrote this field as `images`, holding only `media_type` and `data`; a reader takes those as images. |
 | `ended_at` | string | RFC 3339, UTC. |
@@ -525,7 +524,7 @@ start again on its own.
 | `ended_at` | string | RFC 3339, UTC. |
 
 `exited` means the runner returned without an error, and `failed` means
-it returned an error or panicked. `cancelled` means `cancel_job` stopped
+it returned an error or panicked. `cancelled` means the `jobs` cancel action stopped
 the attempt, and `session_closed` means the session closed under it, or
 its store broke. `interrupted` is written by a load, never by a live
 session: the process stopped during the attempt.

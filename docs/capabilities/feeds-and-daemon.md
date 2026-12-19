@@ -73,7 +73,7 @@ View-feed rules:
 - **Stdout protocol:** each non-blank line is one JSON object of the form `{"data": <JSON>}`. `data: null` is valid.
 - **Line failures:** missing `data`, `text` or `image` present, invalid JSON, or a value over **64 KiB** fails the attempt. With `restart: true`, the feed row shows `restarting` with `last_error`. Otherwise it shows `faulted`. Every failure goes to the operator log; the model never sees it.
 - **No log leakage:** state values update live state only. They never appear in the event log, wire notifications, or session record log.
-- **Model isolation:** view feeds never appear in the system prompt, `jobs`, `cancel_job`, or `subscribe_feed`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
+- **Model isolation:** view feeds never appear in the system prompt, `jobs`, or `subscribe_feed`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
 - **Provenance:** a view feed loads only from a manifest the operator trusts: the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`) or a path `feeds.paths` names. poo skips view entries from other sources, such as `feeds.commands` manifests or MCP resources, and warns you which file it skipped. Model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops the user feeds directory loading unless `feeds.paths` names it.
 - **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
@@ -163,7 +163,7 @@ Set `"restart": true` to restart a command feed after its process exits or hits 
 
 - Backoff starts at **1s** and doubles on each consecutive exit or failure, capped at **60s**.
 - An attempt that stays up for **60s or longer** resets the backoff timer.
-- `cancel_job` and session close always cancel any pending restart.
+- Stopping a feed or closing the session cancels any pending restart.
 - **Exception:** if a [command filter](#command-filter-external-script) fails, the feed is **suspended** and does not restart regardless of `restart`.
 
 ## Idle wake behavior
@@ -180,9 +180,9 @@ Whenever a run starts (from a `wake` feed, a background job, or client input), i
 
 To guard against runaway autonomous loops, set `jobs.max_unattended_wakes` in settings to cap consecutive woken runs with no client input in between (`0` disables the cap).
 
-## Optional feeds (`subscribe_feed` and `cancel_job`)
+## Optional feeds (`subscribe_feed` and `jobs`)
 
-A feed marked `"optional": true` does not start when the session opens. Instead, the model starts instances on demand with `subscribe_feed` and stops them with `cancel_job`.
+A feed marked `"optional": true` does not start when the session opens. The model starts instances on demand with `subscribe_feed`. To stop one, call `jobs` with `action: "cancel"` and its job ID.
 
 Optional feeds can declare a `scope` — string fields (with optional regex `pattern`s) that the model supplies when subscribing and that bind into `env` via `scope:<field>`:
 
@@ -218,8 +218,8 @@ How subscriptions work:
 - **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
 - **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`. An instance with an end condition carries it after the scope, separated by `;` (see [End conditions](#end-conditions)).
 - **Idempotency:** subscribing to the same feed, scope and end condition reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
-- **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
-- **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
+- **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). Stop one before starting a ninth subscription.
+- **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. To stop `feed:inbox`, for example, pass `{"action":"cancel","job":"feed:inbox"}` to `jobs`. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
 - **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again). A restored instance with `once` starts over with its first input still to come. An instance with `until_job` is not restored, because a running job does not survive a reload.
 
 ### End conditions
@@ -235,7 +235,7 @@ How subscriptions work:
 
 A call may set both, and the instance then stops on whichever comes first. The end condition is part of the instance's identity, spelled in the label's brackets after the scope, separated by `;`: `timer[schedule=5m;once;until_job=j3]`, `feed:inbox[once]`. The same feed, scope and end condition reaches the existing instance; a different end condition is a different instance and counts toward the instance cap.
 
-Stopping an instance this way is the cancel it would get from `cancel_job`: `feed.unsubscribed` is recorded before the instance stops, and nothing already queued is withdrawn. A tick that arrived before the job ended is delivered beside the job's result.
+As with the `jobs` cancel action, the session records `feed.unsubscribed` before the instance stops. Queued messages remain available. A tick that arrived before the job ended is delivered beside the job's result.
 
 ### Ad-hoc feeds
 
@@ -249,7 +249,7 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accep
 - **One source.** Supply exactly one of `feed`, `command` or `saved`. `saved` resolves a Bash definition saved with the `scripts` tool, with the same `args` and `input` as a Bash call. `codemode` is excluded.
 - **Protocol.** Each stdout line is one feed record, the same JSON object a command feed writes. Stderr is diagnostic and goes to the session log.
 - **Authority.** Ad-hoc sources are off by default. They require the `bash` tool and the same permission check, executor, sandbox and environment as a Bash call. A prompt is refused.
-- **Lifetime.** An ad-hoc instance is session-lived by default: it runs until `cancel_job`, an end condition, or session close, never restarts, and is never restored on resume. `once` defaults to `false`. A positive `feeds.ad_hoc.lifetime_s` caps one instance's lifetime; there is no built-in ceiling.
+- **Lifetime.** An ad-hoc instance runs until cancellation, an end condition or session close. It never restarts or resumes. `once` defaults to `false`. A positive `feeds.ad_hoc.lifetime_s` caps one instance's lifetime; there is no built-in ceiling.
 - **Budgets.** `feeds.ad_hoc.max_deliveries` (default `256`) and `feeds.ad_hoc.max_wakes` (default `0`, unlimited) bound deliveries and idle wakes across all ad-hoc sources in a session. When a configured budget is reached, the source stops and queues one notice. The session's `jobs.max_unattended_wakes` still bounds unattended wakes.
 - **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
 
@@ -282,7 +282,7 @@ A check-in timer adds an end condition, so it stops when the work it watches is 
 
 That instance wakes the model once in ten minutes, unless `j3` ends first. If the job ends first, the timer stops by itself and the job's own result is the wake. A recurring schedule without `once` or `until_job` stays for recurring work.
 
-The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error; `cancel_job` stops the instance, and a durable session restores an instance that has no `until_job`.
+The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error. Use the `jobs` cancel action to stop it. A durable session restores an instance that has no `until_job`.
 
 The name `timer` is reserved. A feed manifest or MCP resource feed that uses it is refused when the session is built.
 

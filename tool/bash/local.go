@@ -224,7 +224,7 @@ func (p *localProcess) Wait() (int, error) {
 
 		// Nothing may outlive the call: SIGTERM the group, then
 		// SIGKILL it once the grace period is up.
-		p.terminateGroup()
+		terminateGroup(p.pgid)
 
 		// A descendant may still hold a pipe open. Wait for the
 		// drains, then close the pipes so the goroutines cannot hang.
@@ -233,7 +233,7 @@ func (p *localProcess) Wait() (int, error) {
 			select {
 			case <-drained:
 			case <-deadline:
-				p.killGroup(syscall.SIGKILL)
+				killGroup(p.pgid, syscall.SIGKILL)
 				exec.FlushPipes(p.pipes)
 				<-drained
 			}
@@ -286,7 +286,7 @@ func (p *localProcess) Kill() {
 	}
 	p.stopping = true
 	p.mu.Unlock()
-	p.terminateGroup()
+	terminateGroup(p.pgid)
 }
 
 // terminateGroup kills the process group and returns when the group is
@@ -295,21 +295,21 @@ func (p *localProcess) Kill() {
 // The group gets SIGTERM, then SIGKILL after the grace period. The wait
 // is bounded, so the call cannot hang on a process that ignores
 // SIGTERM.
-func (p *localProcess) terminateGroup() {
-	p.killGroup(syscall.SIGTERM)
+func terminateGroup(pgid int) {
+	killGroup(pgid, syscall.SIGTERM)
 	deadline := time.Now().Add(KillGrace)
 	for time.Now().Before(deadline) {
-		if !p.groupAlive() {
+		if !groupAlive(pgid) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	p.killGroup(syscall.SIGKILL)
+	killGroup(pgid, syscall.SIGKILL)
 	// The kill is not instant, and a caller that checks for survivors
 	// right after the call has to find none.
 	deadline = time.Now().Add(KillGrace)
 	for time.Now().Before(deadline) {
-		if !p.groupAlive() {
+		if !groupAlive(pgid) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -317,22 +317,22 @@ func (p *localProcess) terminateGroup() {
 }
 
 // groupAlive reports whether any process is left in the group.
-func (p *localProcess) groupAlive() bool {
-	if p.pgid <= 0 {
+func groupAlive(pgid int) bool {
+	if pgid <= 0 {
 		return false
 	}
 	// Signal 0 checks for existence without disturbing the process.
-	return syscall.Kill(-p.pgid, syscall.Signal(0)) == nil
+	return syscall.Kill(-pgid, syscall.Signal(0)) == nil
 }
 
 // killGroup signals a whole process group. A group that is already gone
 // is not an error.
-func (p *localProcess) killGroup(sig syscall.Signal) {
-	if p.pgid <= 0 {
+func killGroup(pgid int, sig syscall.Signal) {
+	if pgid <= 0 {
 		return
 	}
 	// A negative pid signals the process group.
-	_ = syscall.Kill(-p.pgid, sig)
+	_ = syscall.Kill(-pgid, sig)
 }
 
 // exitCode returns the command's exit code.

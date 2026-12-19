@@ -20,7 +20,7 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 
 Additional tools are attached automatically when applicable:
 
-- `jobs`, `cancel_job`, and `subscribe_feed` are added by the core for its built-in timer feed and for any feed or background-capable tool the session offers.
+- The core adds `jobs` and `subscribe_feed` for its built-in timer feed.
 - `finish` is added when `finish.schema_file` is configured.
 
 ## Visibility by profile
@@ -52,7 +52,7 @@ tools:
 ```
 
 - Naming a tool the active profile does not offer is ignored.
-- Naming a tool the binary does not link, or a core-managed tool (`jobs`, `cancel_job`, `finish`), is an error.
+- Naming a tool the binary does not link, or a core-managed tool (`jobs`, `finish`), is an error.
 - Disabling every tool a selected profile offers is an error, and such a profile is omitted from the binary's profile list.
 
 ## Named profiles
@@ -276,7 +276,7 @@ session:
 
 ## Inspecting the rendered prompt
 
-Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `cancel_job`, `subscribe_feed`, `scripts`) and their sections are not in the preview:
+Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `subscribe_feed`, `scripts`) and their sections are not in the preview:
 
 ```bash
 poo prompt --profile code --project-prompt

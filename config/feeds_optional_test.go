@@ -152,7 +152,7 @@ func TestTheTimerOffersSubscribeFeedWithoutAManifestFeed(t *testing.T) {
 	}
 	// The job tools are still offered: the feed is listed and stopped
 	// through them.
-	for _, name := range []string{"jobs", "cancel_job"} {
+	for _, name := range []string{"jobs"} {
 		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 			t.Errorf("the profile does not offer %q for a feed", name)
 		}

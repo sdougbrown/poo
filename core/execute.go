@@ -63,6 +63,7 @@ type callPlan struct {
 	// background reports that the call asked to run in the background:
 	// the model's reserved argument, or the tool's shorthand request.
 	background bool
+	service    bool
 	// shorthand holds the effective arguments when the tool rewrites a
 	// background shorthand. The call keeps the original for the record.
 	shorthand json.RawMessage
@@ -360,7 +361,7 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 	// that read the list either. The list is read once for the batch.
 	var runningJobs []string
 	if !nested {
-		runningJobs = s.jobsRunningFor(owner.id)
+		runningJobs = s.blockingJobsRunningFor(owner.id)
 	}
 	var plans []callPlan
 	for i, call := range calls {
@@ -413,32 +414,34 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	plan.background = asked
 	plan.stripped = stripped
 	if !nested && s.backgroundModeOf(call.Name) == BackgroundAllowed {
-		if sh, ok := tool.(BackgroundShorthander); ok {
-			effective, err := sh.BackgroundShorthand(call.Arguments)
-			if err != nil {
-				plan.invalid, plan.prepareErr, plan.complete = true, err, !truncated
+		var intent BackgroundIntent
+		var err error
+		switch t := tool.(type) {
+		case BackgroundClassifier:
+			intent, err = t.ClassifyBackground(call.Arguments)
+		case BackgroundShorthander:
+			intent.Effective, err = t.BackgroundShorthand(call.Arguments)
+		}
+		if err != nil {
+			plan.invalid, plan.prepareErr, plan.complete = true, err, !truncated
+			return plan
+		}
+		if intent.Service || intent.Effective != nil {
+			if present && !asked {
+				plan.invalid = true
+				plan.prepareErr = InvalidArgsf(`the call asks for a background job but also sets %q: false; remove one of them`, BackgroundArgName)
+				plan.complete = !truncated
 				return plan
 			}
-			if effective != nil {
-				// A non-nil shorthand asks for the job, so the core
-				// decides the reserved argument itself: it refuses a
-				// shorthand request beside an explicit "background":
-				// false, and strips the reserved argument from the
-				// effective call.
-				if present && !asked {
-					plan.invalid = true
-					plan.prepareErr = InvalidArgsf(`the call asks for a background job but also sets %q: false; remove one of them`, BackgroundArgName)
-					plan.complete = !truncated
-					return plan
-				}
-				_, _, plan.stripped, err = backgroundArg(effective)
+			if intent.Effective != nil {
+				_, _, plan.stripped, err = backgroundArg(intent.Effective)
 				if err != nil {
 					plan.invalid, plan.prepareErr, plan.complete = true, err, !truncated
 					return plan
 				}
-				plan.background = true
-				plan.shorthand = effective
 			}
+			plan.background = true
+			plan.service, plan.shorthand = intent.Service, intent.Effective
 		}
 	}
 	// Normalize known argument aliases before schema validation and Prepare.
@@ -456,6 +459,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		return plan
 	}
 	prepEnv := s.prepareEnv()
+	prepEnv.Background = plan.background
 	if !nested {
 		prepEnv.RunningJobs = runningJobs
 	}
@@ -536,7 +540,7 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) bool {
 // the replayed batch belongs to the run that resumes, so only that run's
 // jobs arm the tools that read the list.
 func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedAsk) []callPlan {
-	runningJobs := s.jobsRunningFor(runID)
+	runningJobs := s.blockingJobsRunningFor(runID)
 	plans := make([]callPlan, 0, len(calls)+len(asks))
 	for _, call := range calls {
 		if call.Handle == "" {
@@ -949,7 +953,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if !s.startCall(owner, handle) {
 		return
 	}
-	if call.Name != JobsToolName {
+	if call.Name != JobsToolName || callAction(plan.prepared) != "list" {
 		s.clearJobsPollKey()
 	}
 
@@ -1105,12 +1109,18 @@ func (s *Session) startJobCall(owner *callOwner, turn int, handle string, call T
 		return
 	}
 
-	s.recordJobReceipt(owner, turn, handle, call, jobID, plan.shorthand)
+	s.recordJobReceipt(owner, turn, plan, jobID)
 }
 
-func (s *Session) recordJobReceipt(owner *callOwner, turn int, handle string, call ToolCall, jobID string, shorthand json.RawMessage) {
+func (s *Session) recordJobReceipt(owner *callOwner, turn int, plan callPlan, jobID string) {
+	handle, call := plan.handle, plan.call
 	text := fmt.Sprintf(StartedText, jobID, call.Name)
-	if shorthand != nil {
+	if plan.service {
+		text = fmt.Sprintf(`Started service %s (%s). It stops when the session closes. Stop it with jobs(action="cancel", job=%q).`, jobID, call.Name, jobID)
+		if s.canDetachTools[call.Name] {
+			text += fmt.Sprintf(` To keep it running after close, use jobs(action="detach", job=%q).`, jobID)
+		}
+	} else if plan.shorthand != nil {
 		text += " The trailing & requested this job."
 	}
 	s.recordJobReceiptText(owner, turn, handle, call, jobID, text)
@@ -1260,9 +1270,10 @@ func (s *Session) recordResult(owner *callOwner, turn int, handle, tool, callID 
 // The chain runs before the result is recorded or emitted, so the
 // record, the event and the model all see the same sanitized result. A
 // hook that fails settles the run with hook_error, and the call keeps
-// the result the tool gave.
+// the result the tool gave unless it could disclose a detach receipt.
 func (s *Session) recordToolResult(owner *callOwner, turn int, handle, tool, callID string, info ToolCallInfo, result ToolResult, outcome Outcome) afterToolOutcome {
 	out, err := s.runAfterTool(hookCompletionContext(owner.ctx), owner.id, "", turn, info, result)
+	outcome, out, err, _ = applyDetachDisclosure(tool, info.ToolAction, "", outcome, out, err)
 	if err != nil {
 		s.addCandidate(owner, newCandidate(ReasonHookError, SettleDetail{
 			Source: hookFailureSource(err, "after_tool"),

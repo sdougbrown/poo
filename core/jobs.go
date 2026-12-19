@@ -1,17 +1,20 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/sdougbrown/poo/internal/jobspec"
 )
 
 // A job is a background tool call. It belongs to the session, not to the
 // run that started it: an interrupt, a cancel and every settle stop a
-// run's synchronous work and never its jobs. Only cancel_job, the job
+// run's synchronous work and never its jobs. Only explicit cancellation, the job
 // timeout and closing the session stop a job.
 //
 // The job's result arrives later as an input, and the input is what the
@@ -25,7 +28,7 @@ type JobOptions struct {
 	// MaxRunning is how many jobs may run at once, per session. Zero
 	// means DefaultMaxRunning.
 	MaxRunning int
-	// Timeout bounds one job. Zero means DefaultJobTimeout.
+	// Timeout bounds one non-service job. Zero means DefaultJobTimeout.
 	Timeout time.Duration
 	// AutoBackground moves a running foreground backgroundable call into a
 	// background job after this duration. Zero disables auto-backgrounding.
@@ -73,7 +76,7 @@ const (
 	// A subscription is the model's to make, and each distinct scope value
 	// starts a process of its own, so without a cap a prompt-injected loop
 	// could grow the session's processes without bound. A call beyond the
-	// cap is refused, and stopping an instance with cancel_job makes room.
+	// cap is refused, and stopping an instance with jobs makes room.
 	MaxFeedInstances = 8
 )
 
@@ -86,7 +89,7 @@ const (
 	StartedText = "[started job %s · %s; it keeps running after this turn ends. " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If nothing else is left to do, end your turn now instead of sleeping, polling, or running no-ops]"
 	// AutoPromotedText is the model-facing text of a foreground call that
 	// was automatically promoted to a background job.
-	AutoPromotedText = "[auto-promoted to job %s · %s after %s; it keeps running after this turn ends (timeout %s). " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If it looks stuck, cancel it with cancel_job; otherwise continue independent work or end your turn now instead of sleeping, polling, or running no-ops]"
+	AutoPromotedText = "[auto-promoted to job %s · %s after %s; it keeps running after this turn ends (timeout %s). " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If it looks stuck, use jobs with action: \"cancel\"; otherwise continue independent work or end your turn now instead of sleeping, polling, or running no-ops]"
 	// TooManyJobsText is the model-facing text of a call that found no
 	// free job slot.
 	TooManyJobsText = "too many jobs running; cancel one or end your turn: a job's result arrives as a message"
@@ -256,6 +259,8 @@ type InputHeldRecord struct {
 
 // jobState is one job the session knows about.
 type jobState struct {
+	service bool
+	detach  *jobDetachState
 	// id is the job's identifier, e.g. "j3".
 	id string
 	// handle is the handle of the tool call the job came from.
@@ -500,10 +505,9 @@ func WithJobs(o JobOptions) Option {
 // The job.started record is written before the goroutine starts, so a
 // log shows the job was accepted even when it never ran.
 //
-// The refusal result carries the model-facing text of a call the
-// admission refuses as a duplicate of a running job. An empty refusal
-// with a false ok is the slot exhaustion, or a session that is closed
-// or broken; the caller renders its own text for that.
+// The refusal result explains a duplicate call or a service-only slot
+// limit to the model. An empty refusal lets the caller report its own
+// capacity or session error.
 //
 // The raw and stripped arguments both ride in: the job keeps the raw
 // call for its records and its completion hooks, the duplicate key
@@ -518,7 +522,10 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 	raw, stripped, shorthand, background := plan.call.Arguments, plan.stripped, plan.shorthand, plan.background
 	// The job's bound is resolved before the lock: JobTimeout is a tool
 	// callback, and no tool callback runs under the session's mutex.
-	timeout := s.jobTimeoutFor(tool, prepared)
+	var timeout time.Duration
+	if !plan.service {
+		timeout = s.jobTimeoutFor(tool, prepared)
+	}
 	// The slot is reserved under the lock, and the job is registered
 	// there too, so a job that is admitted is a job the session knows
 	// about. A run that is winding down admits nothing: no new effect
@@ -537,8 +544,17 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 		return "", false, false, ErrCallNotBackgroundable.Error()
 	}
 	if s.runningJobCountLocked() >= s.jobLimit() {
+		if live == nil && s.blockingJobCountLocked() == 0 {
+			refusal = "too many jobs running; cancel a service to free a slot"
+			for _, job := range s.jobs {
+				if !job.ended && job.detach != nil {
+					refusal = "too many jobs running; cancel a service or detach a local service to free a slot"
+					break
+				}
+			}
+		}
 		s.mu.Unlock()
-		return "", false, false, ""
+		return "", false, false, refusal
 	}
 	// The duplicate key keys the call's data, not the request's
 	// envelope. The stripped arguments carry no reserved background
@@ -546,8 +562,15 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 	// need not ask are the same job to the tool.
 	dupKey := exactKeyOf(tool, prepared, stripped)
 	if dup := s.duplicateJobLocked(dupKey); dup != "" {
+		refusal = fmt.Sprintf(DuplicateJobText, tool, dup)
+		if job := s.jobs[dup]; job.service {
+			refusal = fmt.Sprintf("the same %s call is already running as service %s; cancel it", tool, dup)
+			if job.detach != nil {
+				refusal += " or detach it to keep it running outside the session"
+			}
+		}
 		s.mu.Unlock()
-		return "", false, false, fmt.Sprintf(DuplicateJobText, tool, dup)
+		return "", false, false, refusal
 	}
 	if live != nil {
 		// The live call reserved its job's id when it went live, so the
@@ -592,6 +615,7 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 		script = user.ScriptUse()
 	}
 	job := &jobState{
+		service:    plan.service,
 		id:         jobID,
 		handle:     handle,
 		callID:     callID,
@@ -613,6 +637,9 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 		shorthand:  shorthand,
 		script:     script,
 		dupKey:     dupKey,
+	}
+	if plan.service && s.canDetachTools[tool] {
+		job.detach = &jobDetachState{ready: make(chan struct{}), done: make(chan struct{})}
 	}
 	s.jobs[jobID] = job
 	s.jobOrder = append(s.jobOrder, jobID)
@@ -653,8 +680,8 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 		s.mu.Unlock()
 		s.removeJob(jobID)
 		cancel(errFinalizing)
+		close(job.done)
 		if live != nil {
-			close(job.done)
 			live.transfer <- nil
 		}
 		if errors.Is(err, errDeliveryAbandoned) || errors.Is(err, errCallRecordSealed) || winding {
@@ -740,10 +767,14 @@ func (s *Session) removeJob(jobID string) {
 // runningJobCountLocked returns how many jobs are running.
 //
 // The caller holds the session's lock.
-func (s *Session) runningJobCountLocked() int {
+func (s *Session) runningJobCountLocked() int { return s.jobCountLocked(false) }
+
+func (s *Session) blockingJobCountLocked() int { return s.jobCountLocked(true) }
+
+func (s *Session) jobCountLocked(blockingOnly bool) int {
 	n := 0
 	for _, id := range s.jobOrder {
-		if job, ok := s.jobs[id]; ok && !job.ended {
+		if job, ok := s.jobs[id]; ok && !job.ended && !(blockingOnly && job.service) {
 			n++
 		}
 	}
@@ -818,6 +849,9 @@ func (s *Session) onIdle() OnIdle {
 // it is cancelled, or when the session closes.
 func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 	defer close(job.done)
+	if job.detach != nil {
+		defer job.detach.markReady(nil)
+	}
 	// A panic in a tool must not bring the process down: the foreground
 	// path settles a panicking tool as tool_fatal, and a job gets the
 	// same treatment — exactly one job.ended, with the panic as the
@@ -841,7 +875,9 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 
 	ctx, cancel := context.WithCancelCause(job.ctx)
 	defer cancel(nil)
-	defer s.armTimeout(job.timeout, cancel)()
+	if !job.service {
+		defer s.armTimeout(job.timeout, cancel)()
+	}
 
 	// A side-effecting job's call is on the log before the tool runs, on
 	// the job's own goroutine: the record is durable before the job's
@@ -863,6 +899,19 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 }
 
 func (s *Session) completeJobCall(job *jobState, ctx context.Context, result ToolResult, err error) {
+	detached := errors.Is(err, ErrJobDetached)
+	if job.detach != nil {
+		// Claim completion before reading cancellation or running hooks. A
+		// detach already committed by the executor keeps its receipt.
+		job.detach.tryClaim(claimCompleted)
+		if receipt, ok := job.detach.detachedReceipt(); ok {
+			result.Text, detached = receipt, true
+		}
+	}
+	if detached {
+		s.completeJob(job, ToolResult{Text: result.Text}, OutcomeOK, false, false, CauseDetached)
+		return
+	}
 	// The partial output is kept even when the close writes the record:
 	// the close stopped the job, but what it produced is still its
 	// result.
@@ -929,9 +978,8 @@ func (s *Session) completeJobCall(job *jobState, ctx context.Context, result Too
 
 // completeJob runs a job's after-tool chain once and records its end.
 //
-// The chain runs on a context of its own, so a cancellation, a timeout
-// or a session close cannot discard its decision. The caller names the
-// cause when the close owns the completion.
+// The chain outlives job cancellation and timeout. Close may interrupt
+// the chain, in which case a detached service has no public receipt.
 func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome, timedOut, fatal bool, cause Cause) {
 	s.mu.Lock()
 	if job.ended || job.completing {
@@ -946,7 +994,7 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 	completionCtx := job.completionCtx
 	completionDone := job.completionDone
 	prepared := job.prepared
-	closing := cause != "" || s.jobCtx.Err() != nil
+	closing := s.jobCtx.Err() != nil
 	s.mu.Unlock()
 	// The chain's terminal record is written before this closes: the
 	// close waits for it before its final flush.
@@ -965,11 +1013,14 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 	info.JobID = job.id
 	chain, hookErr := s.runAfterTool(completionCtx, job.runID, job.id, 0, info, result)
 
-	s.mu.Lock()
-	job.completing = false
-	s.mu.Unlock()
-
-	if hookErr != nil {
+	if cause == CauseDetached {
+		var withheld bool
+		outcome, chain, _, withheld = applyDetachDisclosure(job.tool, "", cause, outcome, chain, hookErr)
+		if withheld {
+			s.finishJob(job, outcome, chain, false, false, cause)
+			return
+		}
+	} else if hookErr != nil {
 		// The failure belongs to the job: no run owns it, so it is
 		// not a hook_error.
 		s.finishJob(job, OutcomeError, afterToolOutcome{result: ToolResult{Text: hookErr.Error(), IsError: true}}, false, fatal, cause)
@@ -1007,6 +1058,10 @@ func stoppedText(partial string, err error, reason string) string {
 func (s *Session) jobToolEnv(job *jobState) ToolEnv {
 	env := s.toolEnvFor(job.runID, job.handle)
 	env.JobID = job.id
+	env.Service = job.service
+	if job.detach != nil {
+		env.SetDetach = job.detach.markReady
+	}
 	// A tool that orchestrates others gets a seam of its own, owned by
 	// the job: the calls it makes are recorded against the job's handle,
 	// and they keep running after the run that started the job settled.
@@ -1102,7 +1157,7 @@ func (s *Session) jobEnded(job *jobState, inputID string, outcome Outcome, cause
 	return rec, payload
 }
 
-// finishJob records a job's outcome and queues its result.
+// finishJob records a job's outcome. Detached services have no queued result.
 //
 // The result is queued on the session's job queue, and the queue is
 // acted on by the delivery rules: a run that is open takes it at the
@@ -1122,7 +1177,17 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 		s.mu.Unlock()
 		return
 	}
+	job.completing = false
 	job.ended = true
+	// A panic or close may have bypassed the completion chain after commit.
+	if job.detach != nil && cause != CauseDetached {
+		if _, detached := job.detach.detachedReceipt(); detached {
+			cause, outcome, timedOut, fatal = CauseDetached, OutcomeOK, false, false
+			out = afterToolOutcome{interrupted: true}
+		}
+	}
+	outcome, out, _, _ = applyDetachDisclosure(job.tool, "", cause, outcome, out, nil)
+	interrupted := out.interrupted
 	// The instances that subscribed to this job's end are collected in the
 	// critical section that ends the job, and stopped once the lock is
 	// released: a subscription that checks the job here or later finds it
@@ -1131,9 +1196,13 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	jobOutcome := jobOutcomeOf(outcome)
 	job.status = string(jobOutcome)
 	s.jobCompletions++
-	s.inputSeq++
-	inputSeq := s.inputSeq
-	inputID := jobInputID(s.opts.SessionID, inputSeq)
+	var inputSeq int
+	var inputID string
+	if cause != CauseDetached {
+		s.inputSeq++
+		inputSeq = s.inputSeq
+		inputID = jobInputID(s.opts.SessionID, inputSeq)
+	}
 	runID := job.runID
 	handle := job.handle
 	tool := job.tool
@@ -1161,7 +1230,11 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	// The hook-processed result is what gets recorded and emitted, so a
 	// held result never leaks what a hook would have redacted.
 	rec, payload := s.jobEnded(job, inputID, jobOutcome, cause, timedOut, fatal, text, out)
-	if err := s.writeClaimed(hookCompletionContext(job.ctx), rec, gate); err != nil {
+	err := s.writeClaimed(hookCompletionContext(job.ctx), rec, gate)
+	if cause == CauseDetached && job.detach != nil {
+		defer job.detach.finish(text, jobOutcome, interrupted, err)
+	}
+	if err != nil {
 		// The store refused the job's end. The session is broken at
 		// once: the wakes stop, and the run that is still open gets
 		// the store_error candidate.
@@ -1170,6 +1243,9 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 		return
 	}
 	s.events.emit(EventJobEnded, payload)
+	if cause == CauseDetached {
+		return
+	}
 
 	s.queueJobResult(jobResult{
 		id:          inputID,
@@ -2188,13 +2264,27 @@ func (s *Session) jobsRunningFor(runID string) []string {
 }
 
 func (s *Session) jobsRunningForLocked(runID string) []string {
+	return s.runningForLocked(runID, false)
+}
+
+func (s *Session) blockingJobsRunningFor(runID string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.blockingJobsRunningForLocked(runID)
+}
+
+func (s *Session) blockingJobsRunningForLocked(runID string) []string {
+	return s.runningForLocked(runID, true)
+}
+
+func (s *Session) runningForLocked(runID string, blockingOnly bool) []string {
 	var out []string
 	for _, id := range s.jobOrder {
 		job, ok := s.jobs[id]
 		if !ok || job.ended {
 			continue
 		}
-		if job.runID != runID {
+		if job.runID != runID || (blockingOnly && job.service) {
 			continue
 		}
 		out = append(out, job.id)
@@ -2217,12 +2307,12 @@ func (s *Session) runningJobIDs() []string {
 	return out
 }
 
-// runHasRunningJob reports that a job the run started is still running.
+// runHasRunningJob reports that a bounded job the run started is still running.
 //
 // Only the run's own jobs hold it open: the jobs of an earlier run wake
 // the session or are held, and they never keep a run open.
 func (s *Session) runHasRunningJob(run *runState) bool {
-	return len(s.jobsRunningFor(run.id)) > 0
+	return len(s.blockingJobsRunningFor(run.id)) > 0
 }
 
 // enterWaiting moves the run into the waiting state.
@@ -2369,7 +2459,7 @@ func (s *Session) cancelJob(jobID string) error {
 	}
 	s.mu.Lock()
 	job, ok := s.jobs[jobID]
-	if !ok || job.ended {
+	if !ok || job.ended || (job.service && job.completing) || (job.detach != nil && !job.detach.tryClaim(claimCancelled)) {
 		s.mu.Unlock()
 		return ErrUnknownJob
 	}
@@ -2400,14 +2490,20 @@ var ErrJobCancelled = errors.New("poo: the job was cancelled")
 
 // closeJobs stops every running job and waits for the teardown.
 //
-// A job that has no job.ended gets one, with the outcome cancelled and
-// the cause session_closed, and the queued results are recorded as held:
+// Except for a committed detachment, a job that has no job.ended gets
+// a session_closed cancellation, and queued results are recorded as held:
 // they are delivered by a later load, never in the closing process.
 func (s *Session) closeJobs() {
 	s.mu.Lock()
 	jobs := make([]*jobState, 0, len(s.jobs))
 	for _, id := range s.jobOrder {
 		if job, ok := s.jobs[id]; ok {
+			if job.detach != nil && !job.ended {
+				job.detach.tryClaim(claimClosed)
+				if _, detached := job.detach.detachedReceipt(); detached && job.completionCancel != nil {
+					job.completionCancel()
+				}
+			}
 			jobs = append(jobs, job)
 		}
 	}
@@ -2508,6 +2604,13 @@ func (s *Session) writeJobEndedOnClose(job *jobState) {
 		s.mu.Unlock()
 		return
 	}
+	if job.detach != nil {
+		if _, detached := job.detach.detachedReceipt(); detached {
+			s.mu.Unlock()
+			s.finishJob(job, OutcomeOK, afterToolOutcome{interrupted: true}, false, false, CauseDetached)
+			return
+		}
+	}
 	if job.completing {
 		// The chain outlived the close's bound. The close takes the job
 		// and writes a terminal record with no unredacted payload: the
@@ -2535,7 +2638,8 @@ type jobSummary struct {
 	// Status is "running", "restarting", "suspended" or "held". A feed is
 	// "restarting" while it waits for its next attempt, and a held row
 	// is a result or an input that waits for the next run.
-	Status string `json:"status"`
+	Status  string `json:"status"`
+	Service bool   `json:"service,omitempty"`
 	// ElapsedMS is how long the job has been running, in milliseconds.
 	ElapsedMS int64 `json:"elapsed_ms"`
 }
@@ -2561,6 +2665,7 @@ func (s *Session) jobSummaries() []jobSummary {
 			Tool:      job.tool,
 			Summary:   job.summary,
 			Status:    JobRunning,
+			Service:   job.service,
 			ElapsedMS: time.Since(job.startedAt).Milliseconds(),
 		})
 	}
@@ -2703,92 +2808,80 @@ func withBackgroundSchema(schema json.RawMessage) json.RawMessage {
 	return out
 }
 
-// jobToolNames are the names of the tools the core registers for the
-// model.
-const (
-	// JobsToolName is the name of the tool that lists the jobs.
-	JobsToolName = "jobs"
-	// CancelJobToolName is the name of the tool that stops a job.
-	CancelJobToolName = "cancel_job"
-)
+// JobsToolName is the session's job management tool.
+const JobsToolName = "jobs"
 
-// JobTool is one of the core's own job tools.
-//
-// The tools are read-only: they only look at the session's jobs, and the
-// one that cancels a job stops work this session started.
-//
-// A consumer does not build one: the core registers the tools when a
-// linked tool may run in the background. The type is exported so a
-// prompt builder can ask the tool for its section.
-type JobTool struct {
-	// session is the session the tool belongs to.
-	session *Session
-	// name is the tool's name.
-	name string
+// JobTool manages the session's background jobs and feeds.
+type JobTool struct{ session *Session }
+
+func (t *JobTool) canDetach() bool { return t.session != nil && t.session.canDetach }
+
+// JobsToolClass reports the static class for the actions a profile offers.
+func JobsToolClass(canDetach bool) ToolKind {
+	if jobspec.HasSideEffects(canDetach) {
+		return ClassSideEffecting
+	}
+	return ClassReadOnly
 }
 
-// Spec describes the tool.
+// Spec describes every action the session offers. Prepare narrows the class per call.
 func (t *JobTool) Spec() ToolSpec {
-	switch t.name {
-	case CancelJobToolName:
-		return ToolSpec{
-			Name:        CancelJobToolName,
-			Description: "Stop one background job. Its partial output is delivered as its result.",
-			Schema: json.RawMessage(`{
+	canDetach := t.canDetach()
+	actions, _ := json.Marshal(jobspec.AllowedActions(canDetach))
+	return ToolSpec{Name: JobsToolName, Class: JobsToolClass(canDetach),
+		Description: "Manage background jobs. List running jobs and held results without polling, or choose an action and a job identifier.",
+		Schema: json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "properties": {
-    "job": {"type": "string", "description": "The job's identifier, for example \"j3\"."}
+    "action": {"type":"string", "enum":%s, "description":"Defaults to list."},
+    "job": {"type":"string", "description":"Required except for list, for example j3."}
   },
-  "required": ["job"]
-,"additionalProperties":false}`),
-			Class: ClassReadOnly,
-		}
-	default:
-		return ToolSpec{
-			Name:        JobsToolName,
-			Description: "List the background jobs that are running, and the results that are held. Do not poll it to wait: a job's result arrives as a message.",
-			Schema: json.RawMessage(`{
-  "type": "object",
-  "properties": {}
-,"additionalProperties":false}`),
-			Class: ClassReadOnly,
-		}
-	}
+  "additionalProperties":false
+}`, actions))}
 }
 
 // Prepare decodes the call's arguments.
-func (t *JobTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, error) {
-	if t.name == CancelJobToolName {
-		var a struct {
-			JobID string `json:"job"`
-		}
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &a); err != nil {
-				return nil, InvalidArgsf("%s: %v", t.name, err)
-			}
-		}
-		if a.JobID == "" {
-			return nil, InvalidArgsf("%s: the job is required", t.name)
-		}
-		return &jobPrepared{job: a.JobID}, nil
+func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
+	var a struct {
+		Action *string `json:"action"`
+		Job    *string `json:"job"`
 	}
-	return &jobPrepared{}, nil
+	if len(raw) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&a); err != nil {
+			return nil, InvalidArgsf("jobs: %v", err)
+		}
+		if len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
+			return nil, InvalidArgsf("jobs: trailing data")
+		}
+	}
+	action, job, err := jobspec.Validate(a.Action, a.Job, t.canDetach())
+	if err != nil {
+		return nil, InvalidArgsf("jobs: %v", err)
+	}
+	class := ClassReadOnly
+	if jobspec.ActionIsSideEffecting(action) {
+		class = ClassSideEffecting
+	}
+	return &jobPrepared{action: action, job: job, class: class}, nil
 }
 
 // Call runs the tool.
 func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error) {
-	if t.name == CancelJobToolName {
-		p, ok := in.(*jobPrepared)
-		if !ok {
-			return ToolResult{}, InvalidArgsf("%s: the call was not prepared", t.name)
-		}
-		err := t.session.cancelJob(p.job)
-		if err != nil {
-			// The job is unknown or already finished. The failure is
-			// recoverable: the model sees the message and carries on.
+	p, ok := in.(*jobPrepared)
+	if !ok {
+		return ToolResult{}, InvalidArgsf("jobs: the call was not prepared")
+	}
+	switch p.action {
+	case "cancel":
+		if err := t.session.cancelJob(p.job); err != nil {
 			return ToolResult{}, err
 		}
 		return ToolResult{Text: fmt.Sprintf("The job %s was cancelled.", p.job)}, nil
+	case "detach":
+		receipt, err := t.session.detachJob(ctx, p.job)
+		return ToolResult{Text: receipt}, err
 	}
 	if refusal := t.session.checkJobsPoll(env.RunID); refusal != "" {
 		return ToolResult{}, InvalidArgsf("%s", refusal)
@@ -2798,20 +2891,19 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		return ToolResult{Text: "There are no background jobs."}, nil
 	}
 	var b strings.Builder
-	hasRunning := false
 	for _, s := range summaries {
+		if s.Service {
+			s.Status += " (service)"
+		}
 		if s.Tool == FeedToolName {
 			// A feed has no call to describe: its line names the feed
 			// and what it is doing.
 			fmt.Fprintf(&b, "%s · %s · %s · %dms\n", s.JobID, s.Tool, s.Status, s.ElapsedMS)
 			continue
 		}
-		if s.Status == JobRunning {
-			hasRunning = true
-		}
 		fmt.Fprintf(&b, "%s · %s · %s · %s · %dms\n", s.JobID, s.Tool, s.Status, s.Summary, s.ElapsedMS)
 	}
-	if hasRunning {
+	if len(t.session.blockingJobsRunningFor(env.RunID)) > 0 {
 		fmt.Fprintf(&b, "%s\n", RunningJobsHintText)
 	}
 	return ToolResult{Text: b.String()}, nil
@@ -2823,12 +2915,12 @@ func JobWaitAdvice(runningJobs []string) string {
 	if len(runningJobs) == 1 {
 		id := runningJobs[0]
 		return fmt.Sprintf(
-			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
+			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
 			EndTurnWaitsText, id, id, id,
 		)
 	}
 	return fmt.Sprintf(
-		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
+		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
 		EndTurnWaitsText,
 	)
 }
@@ -2844,7 +2936,7 @@ func (s *Session) clearJobsPollKey() {
 func (s *Session) checkJobsPoll(runID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	running := s.jobsRunningForLocked(runID)
+	running := s.blockingJobsRunningForLocked(runID)
 	if len(running) == 0 {
 		s.lastJobsPollKey = ""
 		return ""
@@ -2868,12 +2960,18 @@ func (s *Session) checkJobsPoll(runID string) string {
 
 // jobPrepared is a prepared job-tool call.
 type jobPrepared struct {
-	// job is the job the call names.
-	job string
+	action, job string
+	class       ToolKind
 }
 
-// Summary describes the call.
-func (p *jobPrepared) Summary() string { return p.job }
+func (p *jobPrepared) CallClass() ToolKind { return p.class }
+func (p *jobPrepared) CallAction() string  { return p.action }
+func (p *jobPrepared) Summary() string {
+	if p.job == "" {
+		return p.action
+	}
+	return p.action + " " + p.job
+}
 
 // jobPayload renders the job results a woken run carries, for the
 // run.started event.

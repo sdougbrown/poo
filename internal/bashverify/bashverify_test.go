@@ -385,11 +385,11 @@ func TestPrepareRejectsUnknownFields(t *testing.T) {
 	}
 }
 
-// TestABackgroundJobIsStoppedByCancelJob covers the job rules:
+// TestCancellingABackgroundJobStopsItsDescendants covers the job rules:
 // a background call returns at once, the job's process survives the end
-// of the turn and the cancellation of the run, and cancel_job leaves no
+// of the turn and the cancellation of the run, and cancelling the job leaves no
 // descendant behind.
-func TestABackgroundJobIsStoppedByCancelJob(t *testing.T) {
+func TestCancellingABackgroundJobStopsItsDescendants(t *testing.T) {
 	for _, c := range executorCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -409,8 +409,8 @@ func TestABackgroundJobIsStoppedByCancelJob(t *testing.T) {
 					Arguments: json.RawMessage(`{"command":"echo waiting; sleep 30"}`),
 				}}},
 				pootest.Turn{Calls: []pootest.Call{{
-					Name:      "cancel_job",
-					Arguments: json.RawMessage(`{"job":"j1"}`),
+					Name:      "jobs",
+					Arguments: json.RawMessage(`{"action":"cancel","job":"j1"}`),
 				}}},
 				pootest.Turn{Text: "the job is cancelled"},
 			)

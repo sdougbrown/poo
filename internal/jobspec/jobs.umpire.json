@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "conditions": {
+    "can_detach": { "type": "boolean" },
+    "allow_side_effects": { "type": "boolean" }
+  },
+  "fields": {
+    "list": { "isEmpty": "boolean" },
+    "cancel": { "isEmpty": "boolean" },
+    "detach": { "isEmpty": "boolean" },
+    "detach_effect": { "isEmpty": "boolean" },
+    "job": { "isEmpty": "string" },
+    "job_target": { "isEmpty": "boolean" }
+  },
+  "rules": [
+    {
+      "type": "requires",
+      "field": "detach",
+      "when": { "op": "cond", "condition": "can_detach" },
+      "reason": "detaching services is not permitted in this environment"
+    },
+    {
+      "type": "requires",
+      "field": "detach_effect",
+      "when": { "op": "cond", "condition": "allow_side_effects" },
+      "reason": "detach is a side-effecting action"
+    },
+    {
+      "type": "disables",
+      "when": { "op": "present", "field": "list" },
+      "targets": ["job"],
+      "reason": "jobs action \"list\" does not accept a job identifier"
+    },
+    {
+      "type": "requires",
+      "field": "job_target",
+      "when": { "op": "present", "field": "job" },
+      "reason": "jobs action requires a non-empty job identifier"
+    }
+  ]
+}

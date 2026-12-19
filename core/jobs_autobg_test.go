@@ -132,7 +132,7 @@ func TestAutoBackgroundPromotesLongForegroundCallWithProgress(t *testing.T) {
 	for _, want := range []string{
 		"auto-promoted to job j1 · work after 100ms",
 		"Output so far:\ncompiling step 1\ncompiling step 2",
-		"cancel_job",
+		`action: "cancel"`,
 	} {
 		if !strings.Contains(receipt, want) {
 			t.Errorf("receipt = %q, want substring %q", receipt, want)

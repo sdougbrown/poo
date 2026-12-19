@@ -1343,6 +1343,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 		s.mu.Unlock()
 		return err
 	}
+	s.closing.Store(true)
 	s.closed = true
 	run := s.run
 	s.publishRunLocked()

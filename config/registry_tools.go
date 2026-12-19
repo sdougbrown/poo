@@ -3,7 +3,6 @@ package config
 import (
 	"slices"
 
-	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/ext/cli"
 )
@@ -32,14 +31,12 @@ type generatedToolset interface {
 // name constants poo adds by itself, so a tool the binary gains is
 // reserved with it.
 func reservedToolNames(opts BuildOptions) []string {
-	names := make([]string, 0, len(opts.Tools)+6)
+	names := make([]string, 0, len(opts.Tools)+len(coreToolNames)+2)
 	for name := range opts.Tools {
 		names = append(names, name)
 	}
-	return append(names,
-		profile.JobsToolName, profile.CancelJobToolName,
-		core.SubscribeFeedToolName, core.FinishToolName,
-		core.ScriptsToolName, cli.CallToolName, cli.FindToolName)
+	names = append(names, coreToolNames...)
+	return append(names, "cancel_job", cli.CallToolName, cli.FindToolName)
 }
 
 // elevatedRegistryTools returns the catalog's entries as tools of their own,

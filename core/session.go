@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/poo/core/decide"
@@ -140,6 +141,8 @@ type Session struct {
 	leaseStop chan struct{}
 	// closed reports that the session is closing or closed.
 	closed bool
+	// closing publishes the same boundary to executor callbacks that cannot take mu.
+	closing atomic.Bool
 	// closeDone publishes closeErr when teardown ends.
 	closeDone chan struct{}
 	closeErr  error
@@ -184,6 +187,9 @@ type Session struct {
 	// jobOrder is the job ids in start order, so a list of jobs is
 	// stable.
 	jobOrder []string
+	// Service capabilities are immutable after tool registration.
+	canDetachTools map[string]bool
+	canDetach      bool
 	// jobSeq numbers the session's jobs.
 	jobSeq int
 	// lastJobsPollKey records the run and running-job snapshot of the last

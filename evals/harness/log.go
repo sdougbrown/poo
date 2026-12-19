@@ -77,10 +77,11 @@ type LogRecord struct {
 	Text      string          `json:"text"`
 
 	// The job's fields.
-	JobID   string `json:"job"`
-	InputID string `json:"input_id"`
-	Fatal   bool   `json:"fatal"`
-	Mode    string `json:"mode"`
+	JobID   string     `json:"job"`
+	Cause   core.Cause `json:"cause"`
+	InputID string     `json:"input_id"`
+	Fatal   bool       `json:"fatal"`
+	Mode    string     `json:"mode"`
 	// Attachments are the files a job's result carries, so a replay delivers
 	// what the recording did.
 	Attachments []core.Attachment `json:"attachments,omitempty"`

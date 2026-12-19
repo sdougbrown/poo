@@ -23,7 +23,7 @@ func TestTheCallToolAnswersEveryBuiltInToolWithTheCorrection(t *testing.T) {
 	}
 	tool := cliregistry.NewCall(catalog)
 
-	names := []string{profile.JobsToolName, profile.CancelJobToolName, core.SubscribeFeedToolName, core.FinishToolName}
+	names := []string{profile.JobsToolName, core.SubscribeFeedToolName, core.FinishToolName}
 	for name := range pooOptions(nil, config.Overrides{}, "").Tools {
 		names = append(names, name)
 	}

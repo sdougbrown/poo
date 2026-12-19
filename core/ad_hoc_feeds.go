@@ -44,7 +44,7 @@ const AdHocFeedName = "adhoc"
 const (
 	// AdHocReasonExpired reports the lifetime cap.
 	AdHocReasonExpired = "expired"
-	// AdHocReasonCancelled reports cancel_job or an end condition.
+	// AdHocReasonCancelled reports jobs (action: "cancel") or an end condition.
 	AdHocReasonCancelled = "cancelled"
 	// AdHocReasonCommandFailed reports the command exited nonzero.
 	AdHocReasonCommandFailed = "command_failed"

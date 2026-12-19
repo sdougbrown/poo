@@ -143,7 +143,7 @@ func TestARunningFeedIsListedWithTheJobs(t *testing.T) {
 	}
 }
 
-// TestCancelJobStopsAFeed covers the stop: cancel_job ends the attempt as
+// TestCancelJobStopsAFeed covers the stop: cancellation ends the attempt as
 // cancelled, and a feed that asked to be restarted is not.
 func TestCancelJobStopsAFeed(t *testing.T) {
 	tr := scripted([]fakeResponse{{text: "the answer"}})
@@ -436,7 +436,7 @@ func TestAFeedsWakeOverridesTheSessionsHold(t *testing.T) {
 }
 
 // TestAFeedOnlySessionOffersTheJobTools covers the registration: a
-// session with no tool of its own still offers jobs and cancel_job when
+// session with no tool of its own still offers jobs when
 // it runs a feed, because the feed is listed and stopped through them.
 func TestAFeedOnlySessionOffersTheJobTools(t *testing.T) {
 	tr := scripted([]fakeResponse{{text: "the answer"}})
@@ -464,9 +464,6 @@ func TestAFeedOnlySessionOffersTheJobTools(t *testing.T) {
 	}
 	if !names[core.JobsToolName] {
 		t.Error("the model was not offered the jobs tool")
-	}
-	if !names[core.CancelJobToolName] {
-		t.Error("the model was not offered the cancel_job tool")
 	}
 }
 

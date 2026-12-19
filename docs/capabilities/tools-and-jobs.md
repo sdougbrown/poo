@@ -20,13 +20,12 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
-| `jobs` | `read_only` | — | No | List running jobs, held results, and feeds |
-| `cancel_job` | `read_only` | — | No | Stop a running job or feed |
+| `jobs` | `read_only` (list, cancel), `side_effecting` (detach) | — | No | List jobs and feeds, stop one, or detach a local service |
 | `scripts` | `side_effecting` | — | No | Save, list, inspect and remove named scripts for this session |
 
 ## `bash`
 
-Runs a shell command via `/bin/bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the group (`SIGTERM`, then `SIGKILL` after a 2-second grace period). For example, `sleep 30 & echo hi` prints `hi` but leaves no running `sleep`. To keep a server running, [detach it](#detached-services).
+Runs a shell command via `/bin/bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the group (`SIGTERM`, then `SIGKILL` after a 2-second grace period). For example, `sleep 30 & echo hi` prints `hi` but leaves no running `sleep`. To keep a server running, [start a service job](#service-jobs).
 
 **Arguments:**
 
@@ -34,7 +33,7 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 - `saved` (string): Name of a Bash script saved with the `scripts` tool. The saved source runs with the same arguments and stdin as an inline command.
 - `args` (string[], optional): Arguments bound to `$1`, `$2`, ... as data, never as source text.
 - `input` (string, optional): Text written to the command's stdin. Omitted reads the null device.
-- `timeout` (number, optional): Timeout in milliseconds. A foreground call is clamped to 10 minutes (`600000` ms), and can shorten — never exceed — `tools.bash.timeout_s`; it defaults to 120 seconds when unconfigured. A background call runs under `jobs.timeout_s`, and this value extends it up to 4 hours.
+- `timeout` (number, optional): Timeout in milliseconds. Foreground calls default to 120 seconds and cannot exceed `tools.bash.timeout_s` or 10 minutes. For bounded background jobs, this value can extend `jobs.timeout_s` up to 4 hours.
 - `description` (string, optional): Human-readable summary for the event stream and transcript. Permission asks always show the raw `command` plus any positional `args` and `input`, never `description`.
 
 **Output & caps:**
@@ -284,15 +283,15 @@ Automatically registered by the core whenever the session offers `bash` or `code
 - Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time, so a replaced definition affects only future calls, and permission checks and hook evidence see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
 - After a library change, the next run starts with a `notice` listing live names, engines, and revisions. Removing the last script announces an empty library. The system prompt does not change. The next run refreshes the notice after provider window compaction.
 
-## `jobs` and `cancel_job`
+## `jobs`
 
-Automatically registered by the core whenever a session has backgroundable tools or feeds (cannot be removed via `tools.disabled`):
+Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs` and `subscribe_feed` available even without manifest feeds. You cannot remove them with `tools.disabled`.
 
-- `jobs` (no arguments): Lists all running background jobs, held job results, and session feeds (`feed:<name>` or `feed:<name>[scope]`) with status and elapsed time.
-- `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
-- `subscribe_feed`: starts a configured optional feed, or an agent-supplied Bash `command`/`saved` source when the operator enables `feeds.ad_hoc.enabled`.
+- **List** (`{}` or `{"action":"list"}`): Show running jobs, held results and feeds with their IDs, status and elapsed time.
+- **Cancel** (`{"action":"cancel","job":"j3"}`): Stop a job and receive its partial output. Use a feed ID such as `feed:inbox` to stop a running or suspended feed.
+- **Detach** (`{"action":"detach","job":"j3"}`): Release a running local service from the session and return its process ID (PID).
 
-The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds. `subscribe_feed` takes the optional `until_job` and `once` arguments that end the instance by itself. Ad-hoc `command`/`saved` sources default to recurring, run until `cancel_job`, an end condition, or session close, and never restart.
+Use [`subscribe_feed`](/capabilities/feeds-and-daemon) to start an optional feed or an ad-hoc Bash source when `feeds.ad_hoc.enabled` permits one. Set `once` or `until_job` to stop the feed automatically.
 
 ---
 
@@ -317,32 +316,36 @@ Use a session job for bounded work such as builds or tests. In `bash`, `go test 
 - A negation (`! cmd &`), whose `!` bash would drop.
 - A `coproc`, a nested `&`, or a here-document.
 
-`disown` cannot keep a process alive after the call. Use a session job or [detach the service](#detached-services) instead.
+`disown` cannot keep a process alive after the call. Use a session job or [start a service job](#service-jobs) instead.
 
 **Job lifetime and delivery:**
 
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
-- A job runs under `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's own `timeout` extends it, up to 4 hours; it never shortens the session's bound. A watcher or listener that needs longer still belongs in a feed rather than a job.
+- Bounded jobs use `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's `timeout` can extend this limit up to 4 hours but cannot shorten it.
 - To check on a job before it exits, the model subscribes the timer feed to it. `subscribe_feed` takes `until_job`, which stops the instance when that job ends, and `once`, which stops it after its first input; a check-in timer sets both. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
-- While one or more of the run's background jobs are running, `bash` refuses leading `sleep` commands of 15 seconds or more (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`) and standalone no-op stalls (`true`, `:`, literal-only `echo`/`printf` with no redirect or pipe), and `jobs` refuses back-to-back repeated polls when the running job set has not changed. Each refusal names the running jobs, clarifies that ending the turn waits instead of exiting, and points to `subscribe_feed` (`once: true`, `until_job`) for timed check-ins. A sleep inside a script, loop, or pipeline is left alone, and no check applies when no jobs are running.
-- A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
+- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` also refuses consecutive polls when the set of blocking jobs hasn't changed. End the turn to wait for results, or use `subscribe_feed` for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
+- Jobs belong to the session. They survive the end of a turn and run cancellation. Closing the session stops all jobs still under its control.
 
-### Detached services
+### Service jobs
 
-For a server that must outlive the session, use the local executor. Run one of these commands alone in a `bash` call, without `"background": true`:
+To run a server across turns, send a separate `bash` call without `background` or `input`:
 
-- `nohup CMD >/tmp/NAME.log 2>&1 &` works on Linux and macOS. Replace `CMD` with the server command and `NAME` with a log name.
-- `setsid CMD </dev/null >/tmp/NAME.log 2>&1 &` works where `setsid` is installed. Redirect all three streams and keep the `&`. Without it, the shell can wait for the server.
+```json
+{"command":"nohup python3 -m http.server 8000 --bind 127.0.0.1 >server.log 2>&1 &"}
+```
 
-Neither command creates a session job. `poo run` does not wait for the service, and closing the session does not stop it. The [sandbox](/operations/sandbox) and other non-local executors refuse both launches.
+The call returns a job ID. Check `server.log` for readiness. Service jobs have no `jobs.timeout_s` deadline and do not keep a run open. Use `jobs` with `action: "cancel"` to stop the server. Closing the session also stops it, including when `poo run` exits.
 
-For `nohup`, `poo` starts a new OS session and returns the detached process ID (PID). By default, stdin reads from `/dev/null`, stdout appends to `nohup.out` in the working directory, and stderr follows stdout. Explicit redirects take precedence. A successful launch does not mean the service is ready. Check the log and use `kill PID` to stop the process.
+- **`local`:** Output defaults to `nohup.out`. To keep the service after session close, call `jobs` with `action: "detach"` and its job ID. Save the returned PID and use `kill PID` to stop the process. The session no longer tracks it or delivers an exit result.
+- **[`bwrap`](/operations/sandbox):** The service stays inside its sandbox. You cannot detach it. Write logs in the working directory because each call gets a fresh `/tmp`.
+
+For immediate detachment on `local` where `setsid` is installed, run `setsid CMD </dev/null >/tmp/NAME.log 2>&1 &` instead. Redirect all three streams and keep the trailing `&`. This form creates no job. Do not pass `background: true`, even for a saved script.
 
 ### Promoting a running call (`/bg` and auto-background)
 
-In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running detaches it into a background job without restarting the process. Foreground backgroundable calls also auto-promote after `jobs.auto_background_s` seconds (default `120`, `0` disables). A promoted `bash` or `call_cli` call reports a tail of the output captured so far; a promoted `call_mcp` call has no captured output to report:
+In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running moves it into a background job without restarting the process. Foreground backgroundable calls also auto-promote after `jobs.auto_background_s` seconds (default `120`, `0` disables). A promoted `bash` or `call_cli` call reports a tail of the output captured so far; a promoted `call_mcp` call has no captured output to report:
 
 - The promoted job survives run cancellation.
 - **Extended timeout**: A promoted `bash` call gets twice its foreground timeout, capped at the job's timeout (`jobs.timeout_s`, or the call's own ask when that is longer). If that bound has already elapsed when the move lands, it gets one foreground timeout more, still capped. Pass `background: true` at launch when a command needs the full job timeout.
@@ -352,7 +355,7 @@ In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp`
 ```yaml
 jobs:
   max_running: 64           # default: 64 concurrent jobs per session
-  timeout_s: 1800           # default: 1800s (30 minutes) per job
+  timeout_s: 1800           # default: 1800s (30 minutes) per bounded job
   auto_background_s: 120    # default: 120s (0 disables auto-promotion)
   on_idle: wake             # wake (default) or hold
   max_unattended_wakes: 0   # default: 0 (unlimited)
@@ -361,7 +364,7 @@ jobs:
 | Setting | Default | Behavior |
 |---|---|---|
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
-| `jobs.timeout_s` | `1800` | Per-job wall-clock timeout in seconds (30 minutes). A `bash` call's own `timeout` extends it, up to 4 hours; the ask is capped, not the setting, so a longer configured timeout stands. |
+| `jobs.timeout_s` | `1800` | Wall-clock limit in seconds for bounded jobs. Service jobs have no deadline. A `bash` call can extend the limit up to 4 hours without reducing a longer configured timeout. |
 | `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. A promoted `bash` call extends its timeout to 2× the foreground bound, or one foreground bound more if that has already elapsed, capped at the job's timeout. |
 | `jobs.on_idle` | `wake` | What happens when a job result arrives while the session is idle. `wake` starts a new run with the result; `hold` queues it until the next run starts. |
 | `jobs.max_unattended_wakes` | `0` | Maximum consecutive woken runs with no client input in between (`0` = no limit). Once reached, subsequent results are held (`wake_limit`) until the user sends input. |

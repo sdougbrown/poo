@@ -276,7 +276,7 @@ func TestASelectedResourceFeedShapesTheProfileTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
 		if !offered[name] {
 			t.Errorf("the profile does not offer the %q tool for the core's timer", name)
 		}
@@ -315,7 +315,7 @@ profile: watcher
 		}
 	}
 	for _, profile := range []string{"watcher", "plain", "quiet"} {
-		for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
+		for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
 			if !offered[profile][name] {
 				t.Errorf("the %s listing offers no %q for the core's timer", profile, name)
 			}
@@ -327,7 +327,7 @@ profile: watcher
 	for _, tool := range runtime.Profile.Tools {
 		session[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
 		if !session[name] {
 			t.Errorf("the session offers no %q for the core's timer", name)
 		}
@@ -490,7 +490,7 @@ func TestAListingDropsACollidingResourceFeed(t *testing.T) {
 	// The manifest's own feeds are the session's whatever the profile
 	// selects, so the job tools stay; what the collision costs the profile
 	// is its server's resource feed, and the warning says so.
-	for _, name := range []string{"jobs", "cancel_job"} {
+	for _, name := range []string{"jobs"} {
 		if !offered["watcher"][name] {
 			t.Errorf("the listing does not offer the %q tool for the watcher profile, and the settings' feed manifest holds feeds the session runs", name)
 		}
@@ -498,7 +498,7 @@ func TestAListingDropsACollidingResourceFeed(t *testing.T) {
 	if !listedProfiles["mixed"] {
 		t.Fatal("the listing does not offer the mixed profile")
 	}
-	for _, name := range []string{"jobs", "cancel_job"} {
+	for _, name := range []string{"jobs"} {
 		if !offered["mixed"][name] {
 			t.Errorf("the listing does not offer the %q tool for the mixed profile, and its notes server declares a feed no manifest feed holds", name)
 		}

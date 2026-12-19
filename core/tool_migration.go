@@ -17,7 +17,33 @@ type ToolMigration struct {
 	RewriteArgs        func(json.RawMessage) (json.RawMessage, error)
 }
 
-var coreToolMigrations []ToolMigration
+var coreToolMigrations = []ToolMigration{
+	{From: "cancel_job", To: JobsToolName, FromClass: ClassReadOnly, ToClass: ClassSideEffecting, RewriteArgs: rewriteCancelJobArgs},
+	{From: JobsToolName, To: JobsToolName, FromClass: ClassReadOnly, ToClass: ClassSideEffecting, RewriteArgs: rewriteListArgs},
+}
+
+func rewriteCancelJobArgs(raw json.RawMessage) (json.RawMessage, error) {
+	var a struct {
+		Job string `json:"job"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	return json.Marshal(map[string]string{"action": "cancel", "job": a.Job})
+}
+
+func rewriteListArgs(raw json.RawMessage) (json.RawMessage, error) {
+	var args map[string]json.RawMessage
+	if len(raw) != 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+	}
+	if len(args) != 0 {
+		return nil, nil
+	}
+	return json.RawMessage(`{"action":"list"}`), nil
+}
 
 func (s *Session) indexToolMigrations() error {
 	for _, m := range s.opts.ToolMigrations {
@@ -27,7 +53,11 @@ func (s *Session) indexToolMigrations() error {
 			}
 		}
 	}
-	for _, m := range slices.Concat(coreToolMigrations, s.opts.ToolMigrations) {
+	migrations := s.opts.ToolMigrations
+	if _, linked := s.opts.Tools[JobsToolName]; linked {
+		migrations = slices.Concat(coreToolMigrations, migrations)
+	}
+	for _, m := range migrations {
 		if s.toolMigrations == nil {
 			s.toolMigrations = make(map[string]ToolMigration)
 		}

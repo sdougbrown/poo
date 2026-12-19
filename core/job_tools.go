@@ -13,7 +13,7 @@ import "fmt"
 var coreToolNames = map[string]struct{}{
 	FinishToolName:        {},
 	JobsToolName:          {},
-	CancelJobToolName:     {},
+	"cancel_job":          {}, // Retired core name: legacy calls must replay through jobs.
 	SubscribeFeedToolName: {},
 	ScriptsToolName:       {},
 }
@@ -47,21 +47,19 @@ func nestedCallable(name string, spec ToolSpec) bool {
 // linked tool may be registered, and compiles the schemas every call
 // is held to.
 //
-// The job tools are registered whenever a tool declares that it may run
-// in the background, and whenever the session runs a feed: a model that
-// can start a job needs a way to see them and a way to stop them, and a
-// feed is listed and stopped through the same two tools. The subscribe
-// tool is registered beside them when the session loads a feed only a
-// subscription starts. A session with neither offers none of them.
-// Its schemas still compile: a call is held to its tool's schema
-// whether or not the job tools are offered.
+// Sessions with background tools or feeds offer jobs to list and stop
+// them. Optional feeds also offer subscribe_feed.
 //
 // A tool whose own schema defines the reserved background argument
 // cannot be registered: the core would not know whether the model meant
 // the tool's argument or its own.
 func (s *Session) registerJobTools() error {
 	hasBackground := false
+	s.canDetachTools = make(map[string]bool)
 	for name, tool := range s.opts.Tools {
+		if name == JobsToolName || name == "cancel_job" {
+			return fmt.Errorf("poo: the tool %q is the core's own", name)
+		}
 		if tool == nil {
 			return fmt.Errorf("poo: the tool %q is nil", name)
 		}
@@ -79,6 +77,10 @@ func (s *Session) registerJobTools() error {
 		}
 		if spec.Background != BackgroundNever {
 			hasBackground = true
+			if d, ok := tool.(DetachableTool); ok && d.CanDetachService() {
+				s.canDetachTools[name] = true
+				s.canDetach = true
+			}
 		}
 	}
 	if !hasBackground && !s.hasModelFeeds() && !s.adHocFeedsAvailable() {
@@ -87,18 +89,11 @@ func (s *Session) registerJobTools() error {
 		}
 		return s.compileToolSchemas()
 	}
-	if _, taken := s.opts.Tools[JobsToolName]; taken {
-		return fmt.Errorf("poo: the tool %q is the core's own", JobsToolName)
-	}
-	if _, taken := s.opts.Tools[CancelJobToolName]; taken {
-		return fmt.Errorf("poo: the tool %q is the core's own", CancelJobToolName)
-	}
 	if s.opts.Tools == nil {
 		s.opts.Tools = make(map[string]Tool, 2)
 	}
-	s.opts.Tools[JobsToolName] = &JobTool{session: s, name: JobsToolName}
-	s.opts.Tools[CancelJobToolName] = &JobTool{session: s, name: CancelJobToolName}
-	s.opts.ToolOrder = append(s.opts.ToolOrder, JobsToolName, CancelJobToolName)
+	s.opts.Tools[JobsToolName] = &JobTool{session: s}
+	s.opts.ToolOrder = append(s.opts.ToolOrder, JobsToolName)
 	if err := s.registerSubscribeTool(); err != nil {
 		return err
 	}

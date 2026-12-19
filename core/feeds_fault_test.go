@@ -280,7 +280,7 @@ func TestResubscribingASuspendedFeedStartsItAgain(t *testing.T) {
 	}
 }
 
-// TestCancelStopsASuspendedFeed covers cancel_job on a feed its filter
+// TestCancelStopsASuspendedFeed covers jobs (action: "cancel") on a feed its filter
 // suspended: it stops like any other job, and a subscription starts it
 // again.
 func TestCancelStopsASuspendedFeed(t *testing.T) {
