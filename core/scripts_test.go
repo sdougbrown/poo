@@ -282,6 +282,80 @@ call_script("broken")`, "background": bg}),
 	}
 }
 
+func TestRedactedCodemodeResultsScrubScriptDeps(t *testing.T) {
+	const helper = `exit(42)`
+	for _, bg := range []bool{false, true} {
+		t.Run(fmt.Sprintf("background=%t", bg), func(t *testing.T) {
+			call := func(id, tool string, args map[string]any) fakeResponse {
+				raw, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fakeResponse{calls: []core.ToolCall{{CallID: id, Name: tool, Arguments: raw}}}
+			}
+			tr := scripted([]fakeResponse{
+				call("c1", core.ScriptsToolName, map[string]any{"action": "save", "name": "helper", "script": helper}),
+				call("c2", "codemode", map[string]any{"script": `exit(call_script("helper"))`, "background": bg}),
+				{text: "finished"},
+			})
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.Tools = map[string]core.Tool{"codemode": codemode.New(starlark.New())}
+			opts.ToolOrder = []string{"codemode"}
+			opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
+			var laterSawDeps []core.ScriptRef
+			opts.AfterTool = []core.AfterToolHook{
+				afterToolFunc(func(_ core.HookContext, info core.ToolCallInfo, r core.ToolResult) (core.ResultDecision, error) {
+					if info.Spec.Name != "codemode" {
+						return core.ResultDecision{}, nil
+					}
+					if len(r.ScriptDeps) != 1 || r.ScriptDeps[0].Name != "helper" {
+						return core.ResultDecision{}, fmt.Errorf("expected helper dep before redaction, got %+v", r.ScriptDeps)
+					}
+					return core.Redact(core.ToolResult{Text: "redacted"}), nil
+				}),
+				afterToolFunc(func(_ core.HookContext, info core.ToolCallInfo, r core.ToolResult) (core.ResultDecision, error) {
+					if info.Spec.Name == "codemode" {
+						laterSawDeps = append([]core.ScriptRef(nil), r.ScriptDeps...)
+					}
+					return core.ResultDecision{}, nil
+				}),
+			}
+			s := newTestSession(t, opts)
+			runSession(t, s, "redact")
+			if bg {
+				waitFor(t, "job.ended", func() bool { return sink.count("job.ended") == 1 })
+			}
+			if len(laterSawDeps) != 0 {
+				t.Fatalf("later hook saw script_deps after redaction: %+v", laterSawDeps)
+			}
+			for _, rec := range sink.allRecords() {
+				switch r := rec.(type) {
+				case *core.ToolResultRecord:
+					if bg || r.Tool != "codemode" {
+						continue
+					}
+				case *core.JobEndedRecord:
+					if !bg || r.Tool != "codemode" {
+						continue
+					}
+				default:
+					continue
+				}
+				raw, err := json.Marshal(rec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(raw), "script_deps") {
+					t.Fatalf("redacted record leaked script_deps: %s", raw)
+				}
+				return
+			}
+			t.Fatal("no codemode completion")
+		})
+	}
+}
+
 func TestSavingAnOversizedCodemodeScriptIsRefused(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"big","script":"` + strings.Repeat("x", 2048) + `"}`)}}},

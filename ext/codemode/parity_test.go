@@ -214,7 +214,8 @@ exit(65)`)
 				{"not a string", `1`, "string"},
 				{"source cap", `"big"`, "script_max_bytes"},
 				{"return cap", `"huge"`, "1048576"},
-				{"non-JSON", `"empty", {"f": print}`, ""},
+				{"non-JSON args", `"empty", {"f": print}`, ""},
+				{"non-JSON input", `"empty", null, {"f": print}`, ""},
 			} {
 				t.Run(c.name, func(t *testing.T) {
 					opts := base
@@ -222,10 +223,31 @@ exit(65)`)
 						opts.Scripts = nil
 					}
 					opts.Limits.ScriptMaxBytes = 150
-					opts.Script = code(`return scripts.call(`+c.arg+`);`, `call_script(`+c.arg+`)`)
+					arg := c.arg
+					if tc.name == "starlark" && c.name == "non-JSON input" {
+						arg = `"empty", None, {"f": print}`
+					}
+					opts.Script = code(`return scripts.call(`+arg+`);`, `call_script(`+arg+`)`)
 					res, err := tc.engine.Run(t.Context(), opts)
 					if err == nil || !strings.Contains(err.Error(), c.failure) || (len(res.ScriptDeps) > 0) != (c.name == "return cap") {
 						t.Fatalf("unexpected error %v or dependencies %v", err, res.ScriptDeps)
+					}
+				})
+			}
+			for _, neg := range []struct {
+				name   string
+				limits codemode.Limits
+				want   string
+			}{
+				{"negative depth", codemode.Limits{MaxScriptDepth: -1}, "max_script_depth"},
+				{"negative calls", codemode.Limits{MaxScriptCalls: -1}, "max_script_calls"},
+			} {
+				t.Run(neg.name, func(t *testing.T) {
+					opts := base
+					opts.Script = code(`return 1;`, `exit(1)`)
+					opts.Limits = neg.limits
+					if _, err := tc.engine.Run(t.Context(), opts); err == nil || !strings.Contains(err.Error(), neg.want) {
+						t.Fatalf("%s: got %v", neg.name, err)
 					}
 				})
 			}

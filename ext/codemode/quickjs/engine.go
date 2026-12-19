@@ -239,8 +239,8 @@ const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
     if (!delete globalThis[name]) throw new Error("could not remove " + name);
   }
   const encode = JSON.stringify, decode = JSON.parse, stringify = String, ToolPromise = Promise;
-  globalThis.args = argsJSON === null ? null : decode(argsJSON);
-  globalThis.input = inputJSON === null ? null : decode(inputJSON);
+  const topArgs = argsJSON === null ? null : decode(argsJSON);
+  const topInput = inputJSON === null ? null : decode(inputJSON);
   const all = ToolPromise.all.bind(ToolPromise), rejected = ToolPromise.reject.bind(ToolPromise);
   const observe = Function.prototype.call.bind(ToolPromise.prototype.then);
   const isArray = Array.isArray, prototypeOf = Object.getPrototypeOf;
@@ -411,9 +411,11 @@ const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
       if (typeof name !== "string" || !name.length) throw new TypeError("a saved script needs a non-empty string name");
       if (depth >= maxDepth) throw new Error("saved script depth exceeds tools.codemode.max_script_depth (" + maxDepth + ")");
       const a = clone(args), i = clone(input), body = resolveScript(name);
-      // Unwind the JS stack before a recursive call enters its next frame.
+      // Unwind the JS stack and let a synchronous return settle before entering the next frame.
+      await 0;
       await 0;
       requireActive();
+      if (!childActive()) throw new Error("a saved script cannot call scripts after returning");
       const raw = await run(body, a, i, depth + 1);
       return raw === undefined ? null : decode(raw);
     };
@@ -439,7 +441,7 @@ const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
     return encoded;
   };
   active = true;
-  return run(source, globalThis.args, globalThis.input, 0);
+  return run(source, topArgs, topInput, 0);
 })`
 
 func stringArg(this *qjs.This) (string, error) {
