@@ -1734,7 +1734,7 @@ type feedSubscription struct {
 // lands: a record the store refuses, or a close that fences the write,
 // leaves no instance behind for the session's own state to call active.
 //
-// A new instance is refused once the session runs MaxFeedInstances of them:
+// A new instance is refused once the session reaches its instance cap:
 // the instances are processes, and a call with a fresh scope value each time
 // is the one way a model can start them without bound. A call that reaches an
 // instance already there is never refused, so the cap costs no idempotence.
@@ -1822,9 +1822,9 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			// The instances a session runs at once are capped: a call is the
 			// model's to make, and one subscribed with a fresh scope value each
 			// time would otherwise start a process per value without bound.
-			if running := s.listedFeedCountLocked(); running >= MaxFeedInstances {
+			if limit := s.opts.MaxFeedInstances; s.listedFeedCountLocked() >= limit {
 				s.mu.Unlock()
-				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with jobs (action: \"cancel\") first", SubscribeFeedToolName, MaxFeedInstances)
+				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with jobs (action: \"cancel\") first", SubscribeFeedToolName, limit)
 			}
 			f = s.newFeedState(spec, values, sub.end)
 			if sub.adHoc {

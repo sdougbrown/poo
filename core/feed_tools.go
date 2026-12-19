@@ -34,8 +34,12 @@ type subscribeFeedSectionData struct {
 // without ad-hoc feeds.
 func compileSubscribeFeedSection(adHoc bool) *prompt.Template {
 	return prompt.MustCompile(SubscribeFeedToolName, subscribeFeedSectionText, func(e prompt.Env) any {
+		limit := e.MaxFeedInstances
+		if limit <= 0 {
+			limit = MaxFeedInstances
+		}
 		return subscribeFeedSectionData{
-			MaxInstances:  MaxFeedInstances,
+			MaxInstances:  limit,
 			OptionalFeeds: e.OptionalFeeds,
 			AdHoc:         adHoc,
 		}

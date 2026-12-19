@@ -51,6 +51,8 @@ type Env struct {
 	// A section that names them tells the model what it may ask for, and
 	// what each feed's scope means.
 	OptionalFeeds []Feed
+	// MaxFeedInstances is the session's cap on concurrent model feed instances.
+	MaxFeedInstances int
 	// Variant is the name of the prompt variant the prompt renders in.
 	//
 	// A section that offers an alternative for that name renders the

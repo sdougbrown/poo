@@ -789,7 +789,9 @@ type CLIRegistry struct {
 
 // Feeds are the feed manifests' settings.
 type Feeds struct {
-	Filter FeedFilter `json:"filter,omitempty"`
+	// MaxInstances limits concurrent model feed instances. Zero uses the core default.
+	MaxInstances int        `json:"max_instances,omitempty"`
+	Filter       FeedFilter `json:"filter,omitempty"`
 	// AdHoc holds the operator's policy for agent-supplied feed
 	// commands. It is off unless enabled here.
 	AdHoc FeedAdHoc `json:"ad_hoc,omitempty"`

@@ -872,6 +872,9 @@ type Options struct {
 	// The session starts every feed when it is built, and a restored
 	// session starts them once the results it queued are on the queue.
 	Feeds []FeedSpec
+	// MaxFeedInstances limits new subscriptions. Nonpositive values
+	// use the package default, MaxFeedInstances.
+	MaxFeedInstances int
 	// AdHoc configures agent-supplied feed commands. Disabled by default.
 	AdHoc AdHocFeedOptions
 	// continuation is the plan a durable session's restore carries out,
@@ -984,6 +987,9 @@ func constructSession(opts Options) (*Session, error) {
 	// not the one the declared ones wait for.
 	if err := checkFeeds(opts.Feeds); err != nil {
 		return nil, &ErrSessionInit{Cause: err}
+	}
+	if opts.MaxFeedInstances <= 0 {
+		opts.MaxFeedInstances = MaxFeedInstances
 	}
 	if opts.MaxContinuations <= 0 {
 		opts.MaxContinuations = DefaultMaxContinuations

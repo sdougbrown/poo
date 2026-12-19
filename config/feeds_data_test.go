@@ -11,6 +11,14 @@ import (
 	"github.com/sdougbrown/poo/ext/feed"
 )
 
+func TestNegativeFeedInstanceCapIsInvalid(t *testing.T) {
+	_, err := Parse([]byte("version: 1\nfeeds:\n  max_instances: -1\n"), FormatYAML)
+	var failure *Error
+	if !errors.As(err, &failure) || failure.Code != CodeInvalid || failure.Field != "feeds.max_instances" {
+		t.Fatalf("got %v, want an invalid feeds.max_instances error", err)
+	}
+}
+
 // stateFields decodes a filter state's serialized form, so a test reads
 // exactly what the decision model would be sent.
 func stateFields(t *testing.T, state feedDecisionState) map[string]json.RawMessage {
