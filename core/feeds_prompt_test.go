@@ -34,11 +34,11 @@ func promptAnswer(context.Context, any, string, []decide.Question) ([]decide.Ans
 	return nil, decide.ErrDeferred
 }
 
-// subscribePromptCall is a subscribe_feed call that names a prompt, the
+// subscribePromptCall is a feeds call that names a prompt, the
 // empty string being the clear.
 func subscribePromptCall(callID, feed, question string) core.ToolCall {
-	raw, _ := json.Marshal(map[string]any{"feed": feed, "prompt": question})
-	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+	raw, _ := json.Marshal(map[string]any{"action": "subscribe", "feed": feed, "prompt": question})
+	return core.ToolCall{CallID: callID, Name: core.FeedsToolName, Arguments: raw}
 }
 
 // logBuffer is a writer a test can read while the session's log dispatcher
@@ -101,7 +101,7 @@ func TestASubscribeThatOverridesTheManifestsQuestionSaysSo(t *testing.T) {
 		runSession(t, s, prompt)
 	}
 
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 4 {
 		t.Fatalf("the session recorded %d subscribe results, want 4", len(results))
 	}
@@ -404,16 +404,16 @@ func TestTheFilterPromptTakesTheUpperBound(t *testing.T) {
 	}
 }
 
-// subscribeDataCall is a subscribe_feed call that names a prompt and the
+// subscribeDataCall is a feeds call that names a prompt and the
 // data keys the question is asked with. A call whose prompt is empty is
 // the refusal case.
 func subscribeDataCall(callID, feed, question string, data []string) core.ToolCall {
-	raw, _ := json.Marshal(map[string]any{"feed": feed, "prompt": question, "data": data})
-	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+	raw, _ := json.Marshal(map[string]any{"action": "subscribe", "feed": feed, "prompt": question, "data": data})
+	return core.ToolCall{CallID: callID, Name: core.FeedsToolName, Arguments: raw}
 }
 
 // TestTheToolCallCarriesTheCallsData covers the production path: a scripted
-// subscribe_feed call naming a prompt plus its data keys reports the prompt
+// feeds call naming a prompt plus its data keys reports the prompt
 // the tool's own decoding built, and a call naming data with no prompt is
 // refused.
 func TestTheToolCallCarriesTheCallsData(t *testing.T) {
@@ -433,7 +433,7 @@ func TestTheToolCallCarriesTheCallsData(t *testing.T) {
 	runSession(t, s, "subscribe with data")
 	runSession(t, s, "subscribe with data and no prompt")
 
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 2 {
 		t.Fatalf("the session recorded %d subscribe results, want 2", len(results))
 	}

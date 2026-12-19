@@ -155,21 +155,23 @@ func RequeueAtFront(s *Session, inputID string) {
 	}
 }
 
+func (s *Session) FeedsToolForTest() Tool { return s.opts.Tools[FeedsToolName] }
+
 // SubscribeFeed starts one instance of an optional feed, the way the
-// subscribe_feed tool does, and reports the instance and whether this call
+// feeds tool does, and reports the instance and whether this call
 // started it.
 func SubscribeFeed(s *Session, feed string, scope map[string]string) (string, bool, error) {
 	return s.subscribeFeed(feedSubscription{feed: feed, scope: scope})
 }
 
 // SubscribeFeedWithEnd starts one instance of an optional feed with the
-// end condition the call names, the way the subscribe_feed tool does.
+// end condition the call names, the way the feeds tool does.
 func SubscribeFeedWithEnd(s *Session, feed string, scope map[string]string, once bool, untilJob string) (string, bool, error) {
 	return s.subscribeFeed(feedSubscription{feed: feed, scope: scope, end: feedEnd{once: once, untilJob: untilJob}})
 }
 
 // SubscribeFeedWithPrompt starts one instance of an optional feed and sets
-// the filter prompt the call names, the way the subscribe_feed tool does.
+// the filter prompt the call names, the way the feeds tool does.
 func SubscribeFeedWithPrompt(s *Session, feed string, scope map[string]string, prompt *FeedFilterPrompt) (string, bool, error) {
 	hasMinNoProbability := prompt != nil && prompt.MinNoProbability != 0
 	return s.subscribeFeed(feedSubscription{feed: feed, scope: scope, prompt: prompt, hasMinNoProbability: hasMinNoProbability})

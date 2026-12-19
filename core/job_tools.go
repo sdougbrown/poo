@@ -3,19 +3,19 @@ package core
 import "fmt"
 
 // coreToolNames is the set of tool names the core owns: the job tools
-// it registers below, the subscribe tool it registers for an optional
-// feed, and the finish tool the consumer links.
+// it registers below, the feeds tool it registers for model feeds, and the finish tool the consumer links.
 //
 // A nested call may not run any of them: the job tools are the run's own
-// way of reaching its jobs, the subscribe tool starts a feed that outlives
+// way of reaching its jobs, the feeds tool starts a feed that outlives
 // the call, and the finish tool would settle the run out from under the
 // script that called it.
 var coreToolNames = map[string]struct{}{
-	FinishToolName:        {},
-	JobsToolName:          {},
-	"cancel_job":          {}, // Retired core name: legacy calls must replay through jobs.
-	SubscribeFeedToolName: {},
-	ScriptsToolName:       {},
+	FinishToolName:   {},
+	JobsToolName:     {},
+	"cancel_job":     {}, // Retired core name: legacy calls must replay through jobs.
+	FeedsToolName:    {},
+	"subscribe_feed": {}, // Retired core name: legacy calls must replay through feeds.
+	ScriptsToolName:  {},
 }
 
 // nestedRefusal reports why a codemode script may not call a tool by
@@ -48,7 +48,7 @@ func nestedCallable(name string, spec ToolSpec) bool {
 // is held to.
 //
 // Sessions with background tools or feeds offer jobs to list and stop
-// them. Optional feeds also offer subscribe_feed.
+// them. Model feeds also have a dedicated feeds tool.
 //
 // A tool whose own schema defines the reserved background argument
 // cannot be registered: the core would not know whether the model meant
@@ -57,7 +57,7 @@ func (s *Session) registerJobTools() error {
 	hasBackground := false
 	s.canDetachTools = make(map[string]bool)
 	for name, tool := range s.opts.Tools {
-		if name == JobsToolName || name == "cancel_job" {
+		if _, reserved := coreToolNames[name]; reserved && name != FinishToolName && name != ScriptsToolName {
 			return fmt.Errorf("poo: the tool %q is the core's own", name)
 		}
 		if tool == nil {
@@ -83,7 +83,8 @@ func (s *Session) registerJobTools() error {
 			}
 		}
 	}
-	if !hasBackground && !s.hasModelFeeds() && !s.adHocFeedsAvailable() {
+	hasFeeds := s.hasModelFeeds() || s.adHocFeedsAvailable()
+	if !hasBackground && !hasFeeds {
 		if err := s.registerScriptTool(); err != nil {
 			return err
 		}
@@ -94,8 +95,9 @@ func (s *Session) registerJobTools() error {
 	}
 	s.opts.Tools[JobsToolName] = &JobTool{session: s}
 	s.opts.ToolOrder = append(s.opts.ToolOrder, JobsToolName)
-	if err := s.registerSubscribeTool(); err != nil {
-		return err
+	if hasFeeds {
+		s.opts.Tools[FeedsToolName] = &FeedsTool{session: s}
+		s.opts.ToolOrder = append(s.opts.ToolOrder, FeedsToolName)
 	}
 	if err := s.registerScriptTool(); err != nil {
 		return err

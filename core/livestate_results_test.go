@@ -802,8 +802,8 @@ func TestAnOptionalFeedAppearsOnlyWhenActivated(t *testing.T) {
 		tr := scripted([]fakeResponse{
 			{calls: []core.ToolCall{{
 				CallID:    "c1",
-				Name:      core.SubscribeFeedToolName,
-				Arguments: json.RawMessage(`{"feed":"watch"}`),
+				Name:      core.FeedsToolName,
+				Arguments: json.RawMessage(`{"action":"subscribe","feed":"watch"}`),
 			}}},
 			{text: "done"},
 		})
@@ -872,8 +872,8 @@ func TestAnOptionalFeedAppearsOnlyWhenActivated(t *testing.T) {
 		tr := scripted([]fakeResponse{
 			{calls: []core.ToolCall{{
 				CallID:    "c1",
-				Name:      core.SubscribeFeedToolName,
-				Arguments: json.RawMessage(`{"feed":"watch","scope":{"room":"lobby"}}`),
+				Name:      core.FeedsToolName,
+				Arguments: json.RawMessage(`{"action":"subscribe","feed":"watch","scope":{"room":"lobby"}}`),
 			}}},
 			{text: "subscribed"},
 			{text: "next run"},

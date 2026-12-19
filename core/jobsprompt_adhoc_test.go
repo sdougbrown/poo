@@ -28,7 +28,7 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 			notWant: []string{
 				"ad-hoc feed",
 				"For a one-shot condition",
-				"`subscribe_feed` with `command`",
+				"feeds (action: \"subscribe\") with `command`",
 			},
 		},
 		{
@@ -72,7 +72,7 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 					`"once": true`,
 					"stops it after the first record",
 					"runs until cancelled or the session closes",
-					"`subscribe_feed` with `command`",
+					"feeds (action: \"subscribe\") with `command`",
 				} {
 					if !strings.Contains(prompt, want) {
 						t.Errorf("the ad-hoc Waiting guidance does not say %q:\n%s", want, prompt)

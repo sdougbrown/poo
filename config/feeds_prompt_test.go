@@ -18,7 +18,7 @@ import (
 )
 
 // The agent filter prompt: the question the model sets on a feed instance
-// with subscribe_feed, which replaces the manifest's question while it is
+// with feeds, which replaces the manifest's question while it is
 // set.
 
 // promptDecider answers the feed's filter question from the test's table,
@@ -106,12 +106,12 @@ func promptFeedSession(t *testing.T, name string, entry map[string]any, decider 
 // subscribePromptTurn is one scripted turn that subscribes to a feed with
 // the arguments given beside the feed's name.
 func subscribePromptTurn(name string, args map[string]any) pootest.Turn {
-	call := map[string]any{"feed": name}
+	call := map[string]any{"action": "subscribe", "feed": name}
 	for key, value := range args {
 		call[key] = value
 	}
 	raw, _ := json.Marshal(call)
-	return pootest.Turn{Calls: []pootest.Call{{Name: core.SubscribeFeedToolName, Arguments: raw, ID: "c1"}}}
+	return pootest.Turn{Calls: []pootest.Call{{Name: core.FeedsToolName, Arguments: raw, ID: "c1"}}}
 }
 
 // ackTurn is the turn that ends a run after the tool call.
@@ -219,11 +219,11 @@ func queuedFeedTexts(sink *pootest.Sink) []string {
 }
 
 // subscribeResults returns the results the session recorded for the
-// subscribe_feed tool, in order.
+// feeds tool, in order.
 func subscribeResults(sink *pootest.Sink) []*core.ToolResultRecord {
 	var out []*core.ToolResultRecord
 	for _, rec := range sink.Records() {
-		if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == core.SubscribeFeedToolName {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == core.FeedsToolName {
 			out = append(out, r)
 		}
 	}

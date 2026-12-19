@@ -102,7 +102,7 @@ func (o AdHocFeedOptions) maxWakes() int {
 }
 
 // adHocFeedsAvailable reports whether this session offers agent-supplied
-// feed commands. The subscribe tool and the job tools share one gate, so
+// feed commands. The feeds and jobs tools share one gate, so
 // the model cannot start feed instances it cannot list or stop.
 func (s *Session) adHocFeedsAvailable() bool {
 	_, bash := s.opts.Tools[ScriptEngineBash]

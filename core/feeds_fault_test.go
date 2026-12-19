@@ -256,8 +256,8 @@ func TestResubscribingASuspendedFeedStartsItAgain(t *testing.T) {
 		return ok
 	})
 	text, _, _ := deliveredMessage(sink)
-	if !strings.Contains(text, core.SubscribeFeedToolName) {
-		t.Errorf("the report %q does not name %s", text, core.SubscribeFeedToolName)
+	if !strings.Contains(text, core.FeedsToolName) {
+		t.Errorf("the report %q does not name %s", text, core.FeedsToolName)
 	}
 	if !strings.Contains(text, `url="`+url+`"`) {
 		t.Errorf("the report %q does not name the scope the instance runs with", text)
@@ -271,7 +271,7 @@ func TestResubscribingASuspendedFeedStartsItAgain(t *testing.T) {
 	// The second call starts the suspended instance again.
 	promptUntilSettled(t, s, "start it again", nil)
 	waitForSink(t, sink, "the instance's second attempt", func() bool { return len(feedStarts(sink)) >= 2 })
-	result := toolResults(sink, core.SubscribeFeedToolName)
+	result := toolResults(sink, core.FeedsToolName)
 	if len(result) != 2 || result[1].IsError {
 		t.Fatalf("the calls' results are %+v, want two that succeeded", result)
 	}

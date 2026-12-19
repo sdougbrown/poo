@@ -49,8 +49,8 @@ func optionalRunManifest(t *testing.T, name, script, description string, env map
 
 // subscribeFeedTurn is one scripted turn that subscribes to a feed.
 func subscribeFeedTurn(name, url string) pootest.Turn {
-	args, _ := json.Marshal(map[string]any{"feed": name, "scope": map[string]string{"url": url}})
-	return pootest.Turn{Calls: []pootest.Call{{Name: core.SubscribeFeedToolName, Arguments: args, ID: "c1"}}}
+	args, _ := json.Marshal(map[string]any{"action": "subscribe", "feed": name, "scope": map[string]string{"url": url}})
+	return pootest.Turn{Calls: []pootest.Call{{Name: core.FeedsToolName, Arguments: args, ID: "c1"}}}
 }
 
 // TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes covers the
@@ -84,9 +84,9 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 		t.Errorf("the feed's scope is %+v, want one url field", scope)
 	}
 	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool {
-		return tool.Name == core.SubscribeFeedToolName && tool.Class == core.ClassReadOnly
+		return tool.Name == core.FeedsToolName && tool.Class == core.ClassReadOnly
 	}) {
-		t.Errorf("the profile does not offer %s: %+v", core.SubscribeFeedToolName, runtime.Profile.Tools)
+		t.Errorf("the profile does not offer %s: %+v", core.FeedsToolName, runtime.Profile.Tools)
 	}
 
 	transport := pootest.NewTransport(
@@ -136,7 +136,7 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 
 // TestTheTimerOffersSubscribeFeedWithoutAManifestFeed covers the core's
 // side of the offer: a build that loads only an always-on feed still
-// offers the subscribe tool for the timer feed.
+// offers the feeds tool for the timer feed.
 func TestTheTimerOffersSubscribeFeedWithoutAManifestFeed(t *testing.T) {
 	manifest := feedRunManifest(t, "chat", "chat", "Messages from the fixture feed.", nil)
 	settings, err := config.Parse([]byte(theFeedsSettings(manifest)), config.FormatYAML)
@@ -146,9 +146,9 @@ func TestTheTimerOffersSubscribeFeedWithoutAManifestFeed(t *testing.T) {
 	runtime := build(t, settings, config.Overrides{})
 	defer runtime.Store.Close()
 	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool {
-		return tool.Name == core.SubscribeFeedToolName
+		return tool.Name == core.FeedsToolName
 	}) {
-		t.Errorf("the profile offers no %s for the timer feed: %+v", core.SubscribeFeedToolName, runtime.Profile.Tools)
+		t.Errorf("the profile offers no %s for the timer feed: %+v", core.FeedsToolName, runtime.Profile.Tools)
 	}
 	// The job tools are still offered: the feed is listed and stopped
 	// through them.

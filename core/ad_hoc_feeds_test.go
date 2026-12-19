@@ -55,7 +55,7 @@ func (r *adHocRunner) runner(command string, args []string, input *string) core.
 func TestAdHocFeedWakesOnceOnFirstMatchAndStops(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 4)}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"tail -F build.log","once":true}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"tail -F build.log","once":true}`)}}},
 		{text: "subscribed"},
 		{text: "handled the failure"},
 	})
@@ -77,7 +77,7 @@ func TestAdHocFeedWakesOnceOnFirstMatchAndStops(t *testing.T) {
 			t.Errorf("runner got %+v", got)
 		}
 	case <-time.After(2 * time.Second):
-		for _, r := range toolResults(sink, core.SubscribeFeedToolName) {
+		for _, r := range toolResults(sink, core.FeedsToolName) {
 			t.Logf("subscribe result: outcome=%s err=%v text=%s", r.Outcome, r.IsError, r.Text)
 		}
 		for _, rec := range sink.allRecords() {
@@ -120,7 +120,7 @@ func TestAdHocFeedWakesOnceOnFirstMatchAndStops(t *testing.T) {
 
 func TestAdHocFeedIsRefusedWhenDisabled(t *testing.T) {
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"echo hi"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"echo hi"}`)}}},
 		{text: "done"},
 	})
 	sink := &recordingSink{}
@@ -129,12 +129,12 @@ func TestAdHocFeedIsRefusedWhenDisabled(t *testing.T) {
 	opts.ToolOrder = append(opts.ToolOrder, "bash")
 	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: (&adHocRunner{}).runner}
 	opts.AdHoc.Enabled = false
-	// A disabled session still offers subscribe_feed only when an
+	// A disabled session still offers feeds only when an
 	// optional feed exists; call the tool directly here through a timer
 	// feed session to prove the refusal.
 	s := newTestSession(t, opts, core.WithFeeds(core.TimerFeed()))
 	runSession(t, s, "try an ad-hoc feed")
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "ad-hoc feeds are disabled") {
 		t.Fatalf("result = %+v, want disabled refusal", results)
 	}
@@ -146,7 +146,7 @@ func TestAdHocFeedDeliveryBudgetCutsOffAFlood(t *testing.T) {
 		runner.lines <- fmt.Sprintf(`{"text":"line %d"}`, i)
 	}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"yes","once":false}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"yes","once":false}`)}}},
 		{text: "subscribed"},
 	})
 	sink := &recordingSink{}
@@ -194,7 +194,7 @@ func TestAdHocFeedDeliveryBudgetCutsOffAFlood(t *testing.T) {
 func TestAdHocFeedWakeBudgetStopsAndNoticeIsDelivered(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 4)}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"watch","once":false}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"watch","once":false}`)}}},
 		{text: "subscribed"},
 		{text: "handled first"},
 		{text: "handled notice"},
@@ -250,7 +250,7 @@ func TestAdHocFeedWakeBudgetStopsAndNoticeIsDelivered(t *testing.T) {
 func TestAdHocFeedDefaultsRecurringSessionLivedAndUnlimitedWakes(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 16)}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"watch"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"watch"}`)}}},
 		{text: "subscribed"},
 		{text: "handled"},
 	})
@@ -266,7 +266,7 @@ func TestAdHocFeedDefaultsRecurringSessionLivedAndUnlimitedWakes(t *testing.T) {
 	waitFor(t, "the ad-hoc feed to start", func() bool {
 		return sink.count("feed.started") >= 1
 	})
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || !strings.Contains(results[0].Text, "runs until cancelled or the session closes") {
 		t.Errorf("subscribe result = %+v, want the session-lived lifetime text", results)
 	}
@@ -300,7 +300,7 @@ func TestAdHocFeedDefaultsRecurringSessionLivedAndUnlimitedWakes(t *testing.T) {
 func TestAdHocFeedExplicitLifetimeCapStops(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 1)}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"wait","once":false}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"wait","once":false}`)}}},
 		{text: "subscribed"},
 	})
 	sink := &recordingSink{}
@@ -311,7 +311,7 @@ func TestAdHocFeedExplicitLifetimeCapStops(t *testing.T) {
 	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Lifetime: 50 * time.Millisecond, Runner: runner.runner}
 	s := newTestSession(t, opts)
 	runSession(t, s, "wait forever")
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || !strings.Contains(results[0].Text, "stops after 50ms at most") {
 		t.Errorf("subscribe result = %+v, want the explicit lifetime cap text", results)
 	}
@@ -332,7 +332,7 @@ func TestAdHocFeedExplicitLifetimeCapStops(t *testing.T) {
 func TestAdHocFeedHeldWakeDoesNotSpendBudget(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 8)}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"watch","once":false}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"watch","once":false}`)}}},
 		{text: "subscribed"},
 		{text: "handled"},
 		{text: "handled"},
@@ -378,7 +378,7 @@ func TestAdHocFeedSavedScriptAndInputReachRunner(t *testing.T) {
 	input := "hello stdin"
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"watch_build","command":"watch-loop"}`)}}},
-		{calls: []core.ToolCall{{CallID: "c2", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"saved":"watch_build","args":["build.log"],"input":"hello stdin","once":true}`)}}},
+		{calls: []core.ToolCall{{CallID: "c2", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","saved":"watch_build","args":["build.log"],"input":"hello stdin","once":true}`)}}},
 		{text: "subscribed"},
 	})
 	sink := &recordingSink{}
@@ -405,8 +405,10 @@ func TestAdHocFeedSavedScriptAndInputReachRunner(t *testing.T) {
 }
 
 func TestSubscribeFeedRefusesSavedScriptWithoutRegistry(t *testing.T) {
-	tool := &core.SubscribeFeedTool{}
-	_, err := tool.Prepare(json.RawMessage(`{"saved":"watch_build"}`), core.PrepareEnv{})
+	opts := testOptions(t, scripted(nil), &echoTool{}, &recordingSink{})
+	s := newTestSession(t, opts, core.WithFeeds(theOptionalFeedSpec(waitingFeed, "")))
+	tool := s.FeedsToolForTest()
+	_, err := tool.Prepare(json.RawMessage(`{"action":"subscribe","saved":"watch_build"}`), core.PrepareEnv{})
 	if err == nil || !strings.Contains(err.Error(), "saved scripts are not available") {
 		t.Fatalf("Prepare = %v, want the saved-scripts refusal", err)
 	}
@@ -424,7 +426,7 @@ func (denyBashPolicy) BeforeTool(_ core.HookContext, info core.ToolCallInfo) (co
 func TestAdHocFeedRefusedByPermissionPolicy(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 1)}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"echo hi"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"echo hi"}`)}}},
 		{text: "done"},
 	})
 	sink := &recordingSink{}
@@ -435,7 +437,7 @@ func TestAdHocFeedRefusedByPermissionPolicy(t *testing.T) {
 	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: runner.runner}
 	s := newTestSession(t, opts)
 	runSession(t, s, "try denied ad-hoc feed")
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "bash is denied") {
 		t.Fatalf("result = %+v, want policy refusal", results)
 	}
@@ -446,7 +448,7 @@ func TestAdHocFeedRefusedByPermissionPolicy(t *testing.T) {
 
 func TestDisablingAdHocLeavesConfiguredFeedSubscriptionsUnchanged(t *testing.T) {
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"feed":"git-feedback","scope":{"url":"https://github.com/a/b/pull/1"},"once":true}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","feed":"git-feedback","scope":{"url":"https://github.com/a/b/pull/1"},"once":true}`)}}},
 		{text: "done"},
 	})
 	sink := &recordingSink{}
@@ -455,7 +457,7 @@ func TestDisablingAdHocLeavesConfiguredFeedSubscriptionsUnchanged(t *testing.T) 
 	opts.ToolOrder = append(opts.ToolOrder, "bash")
 	s := newTestSession(t, opts, core.WithFeeds(theOptionalFeedSpec(waitingFeed, "")))
 	runSession(t, s, "subscribe configured feed")
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || results[0].IsError {
 		t.Fatalf("configured subscription = %+v, want success", results)
 	}
@@ -476,7 +478,7 @@ func (denyBashPrefixHook) BeforeTool(_ core.HookContext, info core.ToolCallInfo)
 func TestAdHocFeedRunsBeforeToolHooks(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 1)}
 	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(`{"command":"echo hi"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"echo hi"}`)}}},
 		{text: "done"},
 	})
 	sink := &recordingSink{}
@@ -487,7 +489,7 @@ func TestAdHocFeedRunsBeforeToolHooks(t *testing.T) {
 	opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: runner.runner}
 	s := newTestSession(t, opts)
 	runSession(t, s, "try hook-denied ad-hoc feed")
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "before-tool hook denies bash") {
 		t.Fatalf("result = %+v, want hook refusal", results)
 	}
@@ -512,7 +514,7 @@ func TestThePromptNamesAdHocFeedsOnlyWhenEnabled(t *testing.T) {
 		runSession(t, s, "hello")
 		return systemPromptOf(t, tr.Requests()[0])
 	}
-	const phrase = "subscribe_feed also takes a `command` or `saved` Bash source"
+	const phrase = "The subscribe action also takes a `command` or `saved` Bash source"
 	if got := build(false); strings.Contains(got, phrase) {
 		t.Errorf("the prompt names ad-hoc sources with ad-hoc feeds disabled:\n%s", got)
 	}

@@ -525,7 +525,7 @@ func TestAListingFollowsTheProfileWord(t *testing.T) {
 // TestEveryListingOffersTheCoreTimer covers the picker's feeds side: the
 // manifest set a profile's word resolves still decides which manifest
 // feeds the session loads, but every listing offers the job tools and the
-// subscribe tool for the core's timer. The session runs the base profile
+// feeds tool for the core's timer. The session runs the base profile
 // with the defaults on, and the quiet variant turns them off; both
 // listings keep the timer's tools.
 func TestEveryListingOffersTheCoreTimer(t *testing.T) {
@@ -550,7 +550,7 @@ func TestEveryListingOffersTheCoreTimer(t *testing.T) {
 		for _, tool := range listed.Tools {
 			offered[tool.Name] = true
 		}
-		for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
+		for _, name := range []string{"jobs", core.FeedsToolName} {
 			if !offered[name] {
 				t.Errorf("the %s profile's listing offers no %q for the timer", listed.Name, name)
 			}

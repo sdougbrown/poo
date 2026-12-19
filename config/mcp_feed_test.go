@@ -402,7 +402,7 @@ func TestMCPFeedNeedsASubscribingServer(t *testing.T) {
 }
 
 // TestAnMCPResourceFeedKeepsTheTimerTools covers the offering: the core's
-// timer makes the job tools and the subscribe tool available, while a
+// timer makes the jobs and feeds tools available, while a
 // resource feed stays one the session starts itself and never optional.
 func TestAnMCPResourceFeedKeepsTheTimerTools(t *testing.T) {
 	binary := fixtureServer(t)
@@ -423,7 +423,7 @@ func TestAnMCPResourceFeedKeepsTheTimerTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, want := range []string{"jobs", core.SubscribeFeedToolName} {
+	for _, want := range []string{"jobs", core.FeedsToolName} {
 		if !offered[want] {
 			t.Errorf("the profile offers no %s for the core's timer", want)
 		}

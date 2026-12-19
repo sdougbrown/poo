@@ -55,7 +55,7 @@ func TestTheBuildOffersTheCoreTimer(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", core.FeedsToolName} {
 		if !offered[name] {
 			t.Errorf("the profile offers no %q for the timer", name)
 		}
@@ -115,7 +115,7 @@ func TestAMCPFeedCannotUseTheTimerName(t *testing.T) {
 }
 
 // TestTheSessionPromptNamesTheTimer covers the model-facing side: the
-// subscribe_feed section lists the timer and the schedule forms it takes,
+// feeds section lists the timer and the schedule forms it takes,
 // because the section renders the optional feeds the session offers.
 func TestTheSessionPromptNamesTheTimer(t *testing.T) {
 	settings, err := config.Parse([]byte(theModelSettings), config.FormatYAML)

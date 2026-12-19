@@ -20,7 +20,7 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 
 Additional tools are attached automatically when applicable:
 
-- The core adds `jobs` and `subscribe_feed` for its built-in timer feed.
+- The core adds `jobs` and `feeds` for its built-in timer feed.
 - `finish` is added when `finish.schema_file` is configured.
 
 ## Visibility by profile
@@ -276,7 +276,7 @@ session:
 
 ## Inspecting the rendered prompt
 
-Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `subscribe_feed`, `scripts`) and their sections are not in the preview:
+Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `feeds`, `scripts`) and their sections are not in the preview:
 
 ```bash
 poo prompt --profile code --project-prompt

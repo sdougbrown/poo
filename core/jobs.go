@@ -2930,12 +2930,12 @@ func JobWaitAdvice(runningJobs []string) string {
 	if len(runningJobs) == 1 {
 		id := runningJobs[0]
 		return fmt.Sprintf(
-			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
+			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have feeds and need a timed check-in before %s finishes, use feeds (action: \"subscribe\") for the timer feed with once: true and until_job: %q and end your turn",
 			EndTurnWaitsText, id, id, id,
 		)
 	}
 	return fmt.Sprintf(
-		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
+		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have feeds and need a timed check-in before a job finishes, use feeds (action: \"subscribe\") for the timer feed with once: true and until_job and end your turn",
 		EndTurnWaitsText,
 	)
 }

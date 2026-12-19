@@ -4,53 +4,24 @@ A poo session log is an append-only JSONL file: one JSON object per line,
 in the order the records were produced. This document is the contract a
 consumer parses.
 
-A session log holds one session. The file is created exclusively, so a run
-pointed at a log that already exists fails before it sends a request rather
-than appending a second session to the log.
+A session log holds one session. Creation is exclusive. If the file exists, the run fails before sending a request rather than appending a second session.
 
 ## Where a session's log lives
 
 A logged session's log is `<dir>/<session_id>.jsonl`, and its lock is
-`<dir>/<session_id>.lock`. The lock is an exclusive `flock`, taken when the
-session is created or loaded and held until the session is closed: a second
-process is refused while the session is live, and the kernel releases the
-lock when the holding process dies. The lock file is never deleted, and a
+`<dir>/<session_id>.lock`. An exclusive `flock` is held until the session closes and refuses a second process while the session is live. The kernel releases it if the holder dies. The lock file is never deleted, and a
 lock file with no log beside it is a harmless leftover.
 
-The log is built in a temporary file and renamed into place, so a session
-that was cut short during its construction is never a session: the
-temporary file is left behind, and a prune removes it once it is old.
+The store builds the log in a temporary file and renames it into place. An interrupted build leaves only the temporary file. Pruning removes it once it ages out.
 
-A log that was cut short in the middle of a record is truncated when the
-session is loaded: the bytes after the last newline are not a record. The
-load then recovers the session, appending the records that resolve what
-the session left open: an `interrupted` result, and the message that
-carries it, for every tool call without one, a denied
-`permission.answered` for every ask without an answer, a `run.settled`
-with the reason `interrupted` for every run that never settled, a
-`job.ended` with the outcome `interrupted` for every job that never
-ended, a `feed.ended` with the outcome `interrupted` for every feed
-attempt that never ended, an `input.delivered` for every input whose
-`message` names it in `input_id` but has no `input.delivered` after it, and
-an `input.dropped` with the reason `interrupted` for every input that
-never reached the model. The recovery
+On load, the store truncates any incomplete final record. Bytes after the last newline do not form a record. Recovery appends records for unfinished work. Each outstanding tool call gets an `interrupted` result and its message. Each unanswered ask gets a denied `permission.answered`. An unsettled run gets `run.settled` with reason `interrupted`. Unfinished jobs and feed attempts get `job.ended` and `feed.ended` respectively, with outcome `interrupted`. If a `message` names an input in `input_id` but lacks a subsequent `input.delivered`, recovery adds that record. Inputs that never reached the model get `input.dropped` with reason `interrupted`. The recovery
 appends only what is missing, so loading a session twice writes nothing
 twice.
 
 A delivery write that outlives the finalization's wait is a stalled
-store. The finalization gives a delivery's message and fate their own
-record budgets before that decision, so a delivery within both budgets
-is not a stall; the wait remains bounded at two record budgets. When the
-store does stall, the session breaks, the store failure is the run's
-reason (or a losing candidate when the run was cancelled), and the
-input's fate is left to the records that land and to a load, which
-applies the two rules above.
+store. Finalization gives the message and its fate separate record budgets before deciding. A delivery within both budgets is not a stall. The wait cannot exceed two budgets. A stall breaks the session. The store failure becomes the run's reason unless cancellation wins. The records that land determine the input's fate on load under the two rules above.
 
-The finalization and the close each attempt a bounded flush. A store
-that is still stalled at the bound is reported by the close's
-`ErrCloseStalled`; records it has not stored or flushed cannot be
-recovered, so a load applies the rules above only to what the store
-holds.
+The finalization and the close each attempt a bounded flush. If the stall persists at the bound, close reports `ErrCloseStalled`. A load applies those rules only to stored records. It cannot recover records the store never wrote or flushed.
 
 The first record is always `session.created`, and it carries
 `"format": "poo-session-v0"`. A consumer that does not recognise the format
@@ -112,9 +83,7 @@ A record that someone produced also carries an `origin`:
 | `permission.answered` | Once per permission ask, when the answer arrives. |
 | `run.settled` | Once per run, when the run ends. |
 
-The fields of the records grow over time. A consumer must tolerate a field
-it does not recognise: the fields below are the ones the current core
-writes, and a later stage adds more.
+The fields of the records grow over time. Consumers must tolerate unknown fields. The current core writes the fields below, but later versions may add more.
 
 ## `session.created`
 
@@ -146,9 +115,7 @@ The first record of a log.
 | `decider` | object | The decision model. Absent when the session had none. |
 
 A role holds model info: its `name`, its `model_id`, its `endpoint`,
-its `api`, its `ops`, its `context_limit` and its `input_limit`. The roles
-are the ones the session ran with, not the ones the current settings would
-pick: a session loaded by another binary keeps the roles it was made with.
+its `api`, its `ops`, its `context_limit` and its `input_limit`. A session loaded by another binary keeps its original roles. Current settings do not override them.
 
 `context_limit` is the whole window the prompt and the answer share, and
 `input_limit` is the largest prompt the endpoint accepts, absent when it
@@ -170,9 +137,7 @@ so a consumer that measures a prompt reads both.
 | `endpoint` | string | The endpoint, without credentials. Absent when empty. Renamed from `base_url` before v1; older logs carry `base_url`. |
 | `max_output` | integer | The model's output-token limit. Absent when unknown. |
 
-The `endpoint` never carries credentials: a URL that names a user and a
-password is written without its userinfo, so a consumer can read the log
-without picking up a secret.
+The `endpoint` never carries credentials. The log omits userinfo from URLs that include a username and password.
 
 Each entry of `tools` holds:
 
@@ -276,16 +241,12 @@ A `provider` block holds:
 | `data` | any | The payload, verbatim. The core never interprets it. |
 | `required` | boolean | `true` when a request cannot be made without the payload. Absent when false. |
 
-A `provider` payload may also ride as the `provider` field of a `thinking`
-block: an Anthropic thinking block is one block on the wire, with a text
-part and a signature, and poo keeps the two together.
+A `thinking` block can also carry a `provider` field. This keeps an Anthropic thinking block's text and signature together, as they appear on the wire.
 
 ## `system_prompt`
 
 The prompt a run rendered, whole. A prompt that differs from the previous
-one is written; an unchanged one is not. The record is what a restored
-session takes: the prompt is never rendered from the sections again, so a
-session that was recorded under another prompt keeps that prompt.
+one is written; an unchanged one is not. A restored session uses the recorded prompt. It does not render the sections again.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -312,17 +273,11 @@ a log shows what the model asked for even when the tool never finished.
 | `parent` | string | The handle of the call that made this one, for a call a running tool made through the nested seam. The model-made call a script ran under, so a reader can walk the calls one script made. **Absent** on a call the model made. A nested call that never ran carries the parent and no `mode`, like any other call that did not run. |
 | `script` | object | The saved script definition the call resolved, when it used one: `name`, `engine`, `revision` and `sha256` of the resolved source. Absent for inline calls. |
 
-A nested call's result is recorded but never becomes a `message`: the
-model never saw the call, and the log's contract — the messages in the
-log are the same list the model sees — keeps holding. It goes back to
+A nested call's result never becomes a `message`. The model never saw the call, so the log records the result outside the model's history. It goes back to
 the tool that made the call instead, after the same before-tool and
-after-tool hooks a model-made call goes through. The recovery's message
-rule leaves a call that names a `parent` out of the history, so a torn
-tail's nested calls are closed without polluting it either.
+after-tool hooks a model-made call goes through. Recovery also excludes calls with a `parent` from history when closing nested calls after a torn tail.
 
-A nested call's tool runs under a cap of 1,048,576 characters
-(`poo.NestedOutputCapChars`) and not the session's context-relative
-caps, since its output never reaches the model directly. The tool that
+Nested calls use a fixed cap of 1,048,576 characters (`poo.NestedOutputCapChars`) instead of the session's context-relative caps. Their output never reaches the model directly. The tool that
 made the call reads the whole result. The record's `text` and the
 `tool.result` event's `text` are held to the session's observation cap,
 with the rest counted in `elided_chars`. A cut `text` ends with a line
@@ -373,20 +328,14 @@ A `hooks` entry holds:
 | `text` | string | The text the hook added or substituted. Absent when the chain was redacted, and absent when the hook kept the result. |
 
 An `error` outcome is recoverable: the model saw the text and the run
-continued. A bash call that hit its timeout is an `error` outcome, because
-the model has to see that the command failed rather than read its partial
-output as a finished command.
+continued. A Bash timeout yields `error` so the model cannot mistake partial output for a completed command.
 
 The `started` outcome belongs to a background job: the call returned at
 once and its result arrives later as a message. The `denied`, `skipped`,
 `cancelled` and `interrupted` outcomes arrive with the later stages that
 produce them.
 
-An `interrupted` outcome is written by a load, never by a live run: the
-call was cut short, its outcome is unknown, and the model is told so. The
-result is the model-facing text of the call, and the message that carries
-it answers the call the model made, so a session that is loaded again asks
-the model nothing it cannot answer.
+Only a load writes `interrupted`. It tells the model the call stopped with an unknown outcome. The message carries the result text and answers the model's call. After a reload, the model still sees a matching answer.
 
 ## `input.queued`
 
@@ -410,9 +359,7 @@ fate is in the records.
 
 An input that reached the model.
 
-The `message` that delivers the input is the delivery's commit point:
-once that record is in the log the input has reached the model, and a
-store that refuses this record does not undo the delivery. The load
+The input's `message` commits delivery. Once that record lands, the input has reached the model. Refusing this subsequent record does not undo delivery. The load
 writes the missing record from the message.
 
 | Field | Type | Meaning |
@@ -495,20 +442,20 @@ names the attempt.
 One instance's attempts never overlap, so the attempt's end is the next
 `feed.ended` of the same origin. The `origin` is the instance's: the feed's
 own `"feed:<name>"`, or `"feed:<name>[<field>=<value>]"` for an instance the
-model started with `subscribe_feed`.
+model started with `feeds` and `action: "subscribe"`.
+
+On durable continuation, when `feeds` offers `subscribe`, restore replays pending `subscribe_feed` calls as `feeds` with `action: "subscribe"`. The recorded header and original calls stay unchanged.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `session_id` | string | The session's identifier. |
 | `feed` | string | The feed's name, e.g. `"inbox"`. The `origin` names the instance. |
-| `attempt` | integer | The attempt's number within the session and the instance, counting from 1. A loaded session carries on past the numbers the log holds, except an optional feed a subscription started: a restored session holds no optional instances, so a re-subscribed one restarts at attempt 1. |
+| `attempt` | integer | The attempt's number within the session and the instance, counting from 1. A loaded session continues past the recorded attempt numbers. A fresh subscription to an optional feed starts again at attempt 1. |
 | `started_at` | string | RFC 3339, UTC. |
 
 ## `feed.ended`
 
-One attempt of a feed ended. The record is terminal: the attempt is
-never resumed, and a feed's failure reaches the model through the record
-and the event, never as a message. A loaded session starts the feed's
+One attempt of a feed ended. The record ends the attempt permanently. The record and event report failure, not a model message. A loaded session starts the feed's
 next attempt under the next number, and a subscription's instance does not
 start again on its own.
 
@@ -529,20 +476,13 @@ the attempt, and `session_closed` means the session closed under it, or
 its store broke. `interrupted` is written by a load, never by a live
 session: the process stopped during the attempt.
 
-`suspended` means the feed's filter failed closed: the filter exited
-nonzero, or wrote something other than a record, so the attempt ended and
-the feed did not restart, whatever its restart policy says. The `error`
+`suspended` means the filter failed closed. A nonzero exit or invalid output ends the attempt without a restart, regardless of policy. The `error`
 names the fault.
 
-`expired` means an ad-hoc feed reached its lifetime cap or wake budget
-and was stopped, and `cutoff` means an ad-hoc feed reached the session's
-delivery budget and was stopped.
+`expired` means an ad-hoc feed stopped at its lifetime cap or wake budget. `cutoff` means the session's delivery budget stopped it.
 
 A suspension wakes the session with a `feed` input of its own, and that
-input is the report of how the feed went down. Its text is the feed's
-`<feed>` element with `fault` and `log` attributes beside `name`: the
-fault's code, and the path of a file beside the session's own that holds
-the filter's diagnostics for the attempt. Those diagnostics never ride the
+input is the report of how the feed went down. Its text is a `<feed>` element with `name`, `fault` and `log` attributes. `fault` names the code. `log` points to the attempt's filter diagnostics beside the session file. Those diagnostics never ride the
 input. One suspension is one wake: a further fault that arrives before the
 report is delivered joins it, and the report counts it.
 
@@ -574,9 +514,7 @@ in, so a reader of the log sees where the run picked up.
 
 ## `turn.hook`
 
-A turn hook's start or end. The record is written when the hook starts
-and when it ends, so a reader of the log sees a hook that a crash cut
-short: its start has no end, and its end may say it was interrupted.
+A turn hook's start or end. Each hook records its start and end. A crash can leave a start without an end. An end can report interruption.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -590,10 +528,7 @@ short: its start has no end, and its end may say it was interrupted.
 
 ## `feed.subscribed`
 
-A feed instance subscribed. The record is written before the instance
-runs, so a reader of the log sees the instances a session ran, and a
-durable session knows which to take on again and the scope and prompt to
-take them on with. An instance whose `until_job` is set is not taken on
+A feed instance subscribed. The record precedes execution. It identifies the instance and supplies the scope and prompt a durable session needs to restore it. An instance whose `until_job` is set is not taken on
 again: a running job does not survive a reload. A call that sets a prompt on a running instance writes
 the record again, so the last one is the subscription the session would
 repeat.
@@ -611,9 +546,7 @@ repeat.
 
 ## `feed.unsubscribed`
 
-A feed instance unsubscribed. The record is written when the instance
-unsubscribes, so a reader of the log sees the instances a session let
-go, and a durable session does not take them on again.
+A feed instance unsubscribed. The record marks an unsubscribe. Durable sessions skip that instance on restore.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -696,9 +629,7 @@ compaction record says what the model's view was replaced with.
 
 ## `usage`
 
-The token accounting of one provider request. Every request whose stream
-started gets a record, so a consumer can see the time to the first token
-even when the endpoint reports no token counts.
+The token accounting of one provider request. Each request whose stream started records the time to first token, even if the endpoint reports no token counts.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -715,15 +646,10 @@ The time to the first token is the time to the first *token*: a non-empty
 text delta, a thinking delta or a tool call. A chunk that only announces
 the assistant's role carries no token, so it does not start the clock.
 
-Every provider request whose stream started gets a `usage` record,
-including a request whose stream failed part way through: the request
-still cost tokens, and the record is what a consumer reads to account for
-it. That includes the requests a compaction made, which carry the
+Each provider request whose stream started gets a `usage` record. Even a stream that fails midway consumes tokens, and the record accounts for them. That includes the requests a compaction made, which carry the
 compaction's origin so their share of the spend stays its own. A request
 that failed before the endpoint's stream started has no usage record: no
-token was spent on it. An endpoint that reports no usage for a request
-writes no record either: the charge is an estimate, and the log holds
-what the endpoint said.
+token was spent on it. An endpoint that reports no usage produces no record here. The charge is an estimate, but the log preserves only what the endpoint reported.
 
 ## `provider.attempt`
 
@@ -835,7 +761,7 @@ is written whatever the decision was.
 | `answered_by` | string | Who answered: an asker, the chain's fallback, the policy's own action, or `"cancelled"` for a run that ended. |
 | `provenance` | string | How the ask was resolved: `"answered"`, `"timeout"`, `"default"`, `"no_asker"`, `"cancelled"` or `"interrupted"`. |
 | `reason` | string | Why the call was being asked about. **Absent** when there is none. |
-| `message` | string | The note the answer carried for the model. For a policy ask the model saw it in the refused call's tool result; for a doom-loop ask the model sees the doom loop's own refusal text instead, and the record keeps the message. **Absent** when the answer carried none. |
+| `message` | string | The note the answer carried for the model. For a policy ask, the model saw the message in the refused call's result. For a doom-loop ask, the model sees the loop's refusal instead. The record keeps the message. **Absent** when the answer carried none. |
 | `attempts` | array | Outcomes in asker chain order. **Absent** when no asker ran or an older version wrote the record. |
 
 Each attempt has an `asker` name and an `outcome`: `allow`, `deny`, `defer`, `error`, `timeout`, `cancelled`, or `interrupted`.
@@ -925,7 +851,7 @@ commit point.
 | 7 | `hook_continue_limit` | 12 | The `BeforeSettle` hooks asked for more continuations than the run allows. |
 | 8 | `max_turns` | 11 | The run hit its turn limit. |
 | 8b | `budget_exhausted` | 14 | The run hit a token or time budget. |
-| 8c | `invalid_turns` | 15 | The model kept producing turns the run could not use: it asked for tool calls and sent none, or its calls did not parse, for as many consecutive turns as the run allows. |
+| 8c | `invalid_turns` | 15 | The model reached the consecutive invalid-turn limit. It requested tool calls but sent none, or its calls did not parse. |
 | 8d | `refusal` | 16 | The provider declined the request instead of answering it; the run did not produce an answer. |
 | 9 | `finished` | 0 | The model called the `finish` tool with a valid result. |
 | 9b | `stop_requested` | 0 | A hook or a stop condition asked the run to stop. |
@@ -958,7 +884,7 @@ before the model finished, and both settle `cancelled`.
 | `no_output_room` | The computed `max_tokens` was under 256, so the request was never sent. |
 | `prompt_limit` | The estimate plus the reserve was over the endpoint's input cap, so the request was never sent. |
 | `compaction_failed` | The compactor failed when the next request could not go out. |
-| `provider:context_length` | The endpoint reported that the request was too long. It is recognised whatever status the endpoint sent it with, including a 5xx. The run compacts once and sends the request again when it has a compactor, the refused request carried no partial answer, and no interrupt is pending. A handoff strategy forks the refused request, which fails, so the run settles with the refusal. Without those conditions the run settles as before. |
+| `provider:context_length` | The endpoint reported that the request was too long. It is recognised whatever status the endpoint sent it with, including a 5xx. With a compactor, the run compacts once and retries. This requires no partial answer and no pending interrupt. A handoff strategy forks the refused request, which fails, so the run settles with the refusal. Without those conditions the run settles as before. |
 | `provider:<kind>` | The provider request failed with that kind. |
 | `finish` | The model called the `finish` tool with a valid result. |
 | `before_settle` | A `BeforeSettle` hook stopped the run, or the run asked for more continuations than it allows. |
@@ -973,15 +899,9 @@ before the model finished, and both settle `cancelled`.
 ## Reading a log
 
 A consumer reads the file line by line and decodes each line as a JSON
-object. It keys off `record`, and it must tolerate fields it does not
-recognise: a later stage adds records and fields, and a consumer that
-fails on an unknown field breaks on a newer log.
+object. It keys off `record` and must tolerate unknown fields. Newer logs can add records and fields.
 
-A log written by an earlier core is still readable. The fields added
-after the first version are all optional: `message_id`, `input_id`,
-`delivery_note` and `trigger` are absent from an older log, and a
-consumer that needs them must treat an absent field as "the log does not
-say".
+A log written by an earlier core is still readable. Fields added after the first version are optional. Older logs omit `message_id`, `input_id`, `delivery_note` and `trigger`. Treat absent values as unknown.
 
 The order of the records is the order of the events. A `tool.call` is
 always followed by its `tool.result`, and a `run.started` is always
@@ -1028,9 +948,7 @@ partial one. Bytes the command printed are otherwise kept as they are.
 
 The read tool's payload is the range the model saw. Its text carries a
 header naming the range, such as `[path · lines 1–2000 of 5312]`, and the
-body below it. The header says `· capped` when the output cap ended the
-read early, and names an empty range when the offset is past the end of
-the file. A line is truncated at 2000 characters, counted in characters,
+body below it. The header shows `· capped` if the output cap stopped the read. An offset beyond the file gives an empty range. A line is truncated at 2000 characters, counted in characters,
 and a cut never splits a rune. A carriage return at the end of a line is
 stripped, so a file with CRLF endings reads the same as one with LF
 endings.

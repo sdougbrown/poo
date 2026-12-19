@@ -188,25 +188,39 @@ func TestJobsInspectService(t *testing.T) {
 }
 
 func TestJobsInspectFeed(t *testing.T) {
-	tr := scripted([]fakeResponse{inspectTurn("first", "feed:events"), inspectTurn("again", "feed:events"), {text: "done"}})
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "list", Name: "jobs", Arguments: []byte(`{}`)}}},
+		inspectTurn("first", "feed:events"), inspectTurn("again", "feed:events"),
+		{calls: []core.ToolCall{{CallID: "stop", Name: "jobs", Arguments: []byte(`{"action":"cancel","job":"feed:events"}`)}}},
+		{text: "done"},
+	})
 	sink := &recordingSink{}
 	opts := jobOptions(t, tr, newServiceTool(), sink)
 	opts.Feeds = []core.FeedSpec{{Name: "events", Run: func(ctx context.Context, _ core.FeedIO) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}}}
-	runSession(t, newTestSession(t, opts), "start")
+	s := newTestSession(t, opts)
+	runSession(t, s, "start")
 	results := toolResults(sink, "jobs")
-	if len(results) != 2 {
+	if len(results) != 4 || !strings.Contains(results[0].Text, "feed:events") || !strings.Contains(results[3].Text, "feed:events was cancelled") {
 		t.Fatalf("jobs results: %v", results)
 	}
-	for _, r := range results {
+	for _, r := range results[1:3] {
 		for _, want := range []string{"feed:events", "name: events", "scope: configured", "status: running"} {
 			if !strings.Contains(r.Text, want) {
 				t.Errorf("missing %q in %q", want, r.Text)
 			}
 		}
 	}
+	waitFor(t, "feed cancelled before session close", func() bool {
+		for _, rec := range sink.allRecords() {
+			if e, ok := rec.(*core.FeedEndedRecord); ok && e.Outcome == core.FeedCancelled {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func TestJobsInspectPermissionsAndUnknownTargets(t *testing.T) {

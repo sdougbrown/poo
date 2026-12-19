@@ -38,25 +38,25 @@ func feedUnsubscribedRecords(sink *recordingSink) []*core.FeedUnsubscribedRecord
 	return out
 }
 
-// subscribeWithPromptCall is a subscribe_feed call that names the scope
+// subscribeWithPromptCall is a feeds call that names the scope
 // and the filter prompt in one call.
 func subscribeWithPromptCall(callID, feed, target, question string) core.ToolCall {
 	raw, _ := json.Marshal(map[string]any{
-		"feed":   feed,
+		"action": "subscribe", "feed": feed,
 		"scope":  map[string]string{"url": target},
 		"prompt": question,
 	})
-	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+	return core.ToolCall{CallID: callID, Name: core.FeedsToolName, Arguments: raw}
 }
 
 func subscribeDataPromptCall(callID, feed, target, question string, data []string) core.ToolCall {
 	raw, _ := json.Marshal(map[string]any{
-		"feed":   feed,
+		"action": "subscribe", "feed": feed,
 		"scope":  map[string]string{"url": target},
 		"prompt": question,
 		"data":   data,
 	})
-	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+	return core.ToolCall{CallID: callID, Name: core.FeedsToolName, Arguments: raw}
 }
 
 // TestASubscriptionIsRecordedWithItsInstanceScopeAndPrompt covers the

@@ -601,7 +601,7 @@ func TestAServedSessionWhoseRecordedDeciderThisBuildCannotBuildIsIncompatible(t 
 
 // TestTheHandshakeProfilesWriteTheTimerToolsForAToollessProfile covers the
 // profile list's core tools: a profile that offers no tool of its own still
-// writes the timer's job and subscribe tools.
+// writes the timer's jobs and feeds tools.
 func TestTheHandshakeProfilesWriteTheTimerToolsForAToollessProfile(t *testing.T) {
 	settings := servedSettings(t, base.Name, `{"chat": "chat-model"}`)
 	srv, err := server.New(server.Options{
@@ -618,7 +618,7 @@ func TestTheHandshakeProfilesWriteTheTimerToolsForAToollessProfile(t *testing.T)
 	if err != nil {
 		t.Fatalf("encoding the profiles: %v", err)
 	}
-	want := `[{"name":"base","tools":[{"name":"jobs","class":"read_only","background":""},{"name":"subscribe_feed","class":"read_only","background":""}]}]`
+	want := `[{"name":"base","tools":[{"name":"jobs","class":"read_only","background":""},{"name":"feeds","class":"read_only","background":""}]}]`
 	if got := string(encoded); got != want {
 		t.Errorf("the profiles encode as %s, want %s", got, want)
 	}

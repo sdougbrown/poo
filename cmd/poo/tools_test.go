@@ -23,7 +23,7 @@ func TestTheCallToolAnswersEveryBuiltInToolWithTheCorrection(t *testing.T) {
 	}
 	tool := cliregistry.NewCall(catalog)
 
-	names := []string{profile.JobsToolName, core.SubscribeFeedToolName, core.FinishToolName}
+	names := []string{profile.JobsToolName, core.FeedsToolName, core.FinishToolName}
 	for name := range pooOptions(nil, config.Overrides{}, "").Tools {
 		names = append(names, name)
 	}
@@ -48,5 +48,8 @@ func TestTheCallToolAnswersEveryBuiltInToolWithTheCorrection(t *testing.T) {
 		if !strings.Contains(err.Error(), "is a built-in tool") {
 			t.Errorf("the refusal of %q does not name it a built-in tool: %v", name, err)
 		}
+	}
+	if _, err := cliregistry.NewCall(catalog).Prepare(json.RawMessage(`{"command":"subscribe_feed"}`), core.PrepareEnv{}); err == nil || strings.Contains(err.Error(), "is a built-in tool") {
+		t.Errorf("retired subscribe_feed was still reported as a built-in tool: %v", err)
 	}
 }

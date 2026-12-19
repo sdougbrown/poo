@@ -1042,28 +1042,31 @@ func TestTheRestoreRejectsAToolThatIsNoLongerLinked(t *testing.T) {
 }
 
 // TestTheRestoreKeepsASessionWhoseOptionalFeedIsGone covers the
-// subscribe_feed tool's absence: it is the core's tool for starting
-// optional feeds, so a build that links no optional feed does not link it.
+// absence of the current or retired feed tool.
 // The session restores, and the changed feed set is a warning.
 func TestTheRestoreKeepsASessionWhoseOptionalFeedIsGone(t *testing.T) {
-	created := header("s1")
-	created.Tools = append(created.Tools, core.ToolInfo{Name: core.SubscribeFeedToolName, Class: core.ClassReadOnly, Background: core.BackgroundNever})
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.Profiles = []core.Profile{{Name: "code", Feeds: []string{"chat"}}}
-	opts.Feeds = nil
-	_, restored, err := core.Restore(opts, []core.Record{created})
-	if err != nil {
-		t.Fatalf("the restore refused a session whose optional feed is gone: %v", err)
-	}
-	want := core.MissingFeedWarning("code", "chat")
-	found := false
-	for _, warning := range restored.Warnings {
-		if warning == want {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("the warnings are %v, want %q", restored.Warnings, want)
+	for _, name := range []string{core.FeedsToolName, "subscribe_feed"} {
+		t.Run(name, func(t *testing.T) {
+			created := header("s1")
+			created.Tools = append(created.Tools, core.ToolInfo{Name: name, Class: core.ClassReadOnly, Background: core.BackgroundNever})
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			opts.Profiles = []core.Profile{{Name: "code", Feeds: []string{"chat"}}}
+			opts.Feeds = nil
+			_, restored, err := core.Restore(opts, []core.Record{created})
+			if err != nil {
+				t.Fatalf("the restore refused a session whose optional feed is gone: %v", err)
+			}
+			want := core.MissingFeedWarning("code", "chat")
+			found := false
+			for _, warning := range restored.Warnings {
+				if warning == want {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("the warnings are %v, want %q", restored.Warnings, want)
+			}
+		})
 	}
 }
 

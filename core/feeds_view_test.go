@@ -67,7 +67,7 @@ func TestTheProviderRequestNeverShowsAViewFeed(t *testing.T) {
 		}
 		for _, tool := range reqs[0].Tools {
 			switch tool.Name {
-			case core.JobsToolName, core.SubscribeFeedToolName:
+			case core.JobsToolName, core.FeedsToolName:
 				t.Errorf("provider request offered %q when only view feeds exist", tool.Name)
 			}
 		}
@@ -164,9 +164,9 @@ func TestSubscriptionCapacityIgnoresViewFeeds(t *testing.T) {
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(specs...))
 	runSession(t, s, "subscribe to all")
 
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != core.MaxFeedInstances+1 {
-		t.Fatalf("got %d subscribe_feed results, want %d", len(results), core.MaxFeedInstances+1)
+		t.Fatalf("got %d feeds results, want %d", len(results), core.MaxFeedInstances+1)
 	}
 	for i := 0; i < core.MaxFeedInstances; i++ {
 		if results[i].IsError {

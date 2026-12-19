@@ -60,7 +60,7 @@ func TestAdHocFeedUsesPreparedBashPermissions(t *testing.T) {
 	policy, err := perm.New(perm.Options{
 		Unmatched: perm.ActionDeny,
 		Rules: []perm.Rule{
-			{Tool: core.SubscribeFeedToolName, Action: perm.ActionAllow},
+			{Tool: core.FeedsToolName, Action: perm.ActionAllow},
 			{Tool: "bash", ToolAction: "start", Action: perm.ActionAllow},
 			{Class: core.ClassReadOnly, Action: perm.ActionAllow},
 		},
@@ -71,13 +71,13 @@ func TestAdHocFeedUsesPreparedBashPermissions(t *testing.T) {
 	for _, tc := range []struct {
 		name, args, wantError string
 	}{
-		{"class", `{"command":"jobs","args":["list"],"input":"queue"}`, ""},
-		{"tool_action", `{"command":"jobs","args":["start"],"input":"queue"}`, ""},
-		{"unmatched", `{"command":"jobs","args":["remove"],"input":"queue"}`, perm.DeniedText},
-		{"invalid", `{"command":"jobs"}`, "expected a jobs action"},
+		{"class", `{"action":"subscribe","command":"jobs","args":["list"],"input":"queue"}`, ""},
+		{"tool_action", `{"action":"subscribe","command":"jobs","args":["start"],"input":"queue"}`, ""},
+		{"unmatched", `{"action":"subscribe","command":"jobs","args":["remove"],"input":"queue"}`, perm.DeniedText},
+		{"invalid", `{"action":"subscribe","command":"jobs"}`, "expected a jobs action"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			call := core.ToolCall{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(tc.args)}
+			call := core.ToolCall{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(tc.args)}
 			tr := scripted([]fakeResponse{{calls: []core.ToolCall{call}}, {text: "done"}})
 			sink := &recordingSink{}
 			opts := testOptions(t, tr, &echoTool{}, sink)
@@ -86,7 +86,7 @@ func TestAdHocFeedUsesPreparedBashPermissions(t *testing.T) {
 			opts.Policy = policy
 			opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: (&adHocRunner{}).runner}
 			runSession(t, newTestSession(t, opts), "watch jobs")
-			results := toolResults(sink, core.SubscribeFeedToolName)
+			results := toolResults(sink, core.FeedsToolName)
 			if len(results) != 1 || results[0].IsError != (tc.wantError != "") || !strings.Contains(results[0].Text, tc.wantError) {
 				t.Fatalf("want error %q, got %s", tc.wantError, sinkJSON(sink, "tool.result"))
 			}

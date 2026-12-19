@@ -258,9 +258,7 @@ func theDefaultMCPFeed(t *testing.T, pooDir string) string {
 // TestASelectedResourceFeedShapesTheProfileTools covers the tool side of
 // the counting: a selected server's resource feed is a feed the session
 // runs, so a profile that offers no background tool of its own still offers
-// the job tools. The resource feed itself is never optional, and the core's
-// timer is what keeps the subscribe tool offered. The optional-feed side of
-// the contract is feeds_optional_test.go's.
+// jobs and feeds. The timer also enables the subscribe action.
 func TestASelectedResourceFeedShapesTheProfileTools(t *testing.T) {
 	resourceFeeds := map[string]any{"servers": map[string]any{"avenor": map[string]any{"feeds": map[string]any{
 		"inbox": map[string]any{"resource": "avenor://inbox"},
@@ -276,7 +274,7 @@ func TestASelectedResourceFeedShapesTheProfileTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", core.FeedsToolName} {
 		if !offered[name] {
 			t.Errorf("the profile does not offer the %q tool for the core's timer", name)
 		}
@@ -315,7 +313,7 @@ profile: watcher
 		}
 	}
 	for _, profile := range []string{"watcher", "plain", "quiet"} {
-		for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
+		for _, name := range []string{"jobs", core.FeedsToolName} {
 			if !offered[profile][name] {
 				t.Errorf("the %s listing offers no %q for the core's timer", profile, name)
 			}
@@ -327,7 +325,7 @@ profile: watcher
 	for _, tool := range runtime.Profile.Tools {
 		session[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", core.FeedsToolName} {
 		if !session[name] {
 			t.Errorf("the session offers no %q for the core's timer", name)
 		}

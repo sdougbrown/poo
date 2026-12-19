@@ -16,7 +16,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
-| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files, or list what one file declares; through a configured language server when one claims the file |
+| `codegraph` | `read_only` | `symbol` | No | Find declarations, references or callers, or list a file's declarations. Uses a configured language server when available. |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
@@ -102,7 +102,7 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 - `old` (string, required without `edits`): Exact text to replace. Empty string creates a missing file; rejected if the file already exists.
 - `new` (string, required without `edits`): Replacement text.
 - `replace_all` (boolean, optional): Singular form only. Replace every occurrence instead of requiring a unique match.
-- `edits` (array, optional): Batch one or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). The items run in order, each against the result of the one before, and the file is written once after all of them match: a failed item leaves the file untouched. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
+- `edits` (array, optional): Batch one or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). Each item runs against the previous result. The file changes once, only if all items match. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
 
 On success the result reports the path and replacement count, followed by a bounded unified diff of the changed lines. The diff is capped at 3000 characters and omitted when `read` cannot reach the file. Creating a file reports its path, line count, and byte count.
 
@@ -173,7 +173,7 @@ Find declarations, references, and callers across source files, or list what a f
 
 Semantic search scores up to 100 candidates and returns at most 20 rows. It embeds the start of each declaration or Markdown section, including contiguous comments and annotations above declarations. Each text has an estimated-token budget of the embed model's `context_limit` minus 64, or 1,500 when the model declares none. The estimate counts ASCII letters and digits as half a token, whitespace as a quarter, and each other symbol as one token. The prefilter ranks matches in that text and the declaration name, weights name matches more heavily, and excludes short words and common stopwords. Queries with no usable words need more specific terms. Recall is limited to that prefilter. Functions, methods, and containers are candidates; nested function and method lines belong to their own candidates. Other members fold into their container.
 
-A `defs` with a `path` and no `symbol` lists the declarations of the file or directory the path names. A file's listing resolves through the language server claiming its extension, falling back to the walk's own declaration list when none claims it; a file whose extension neither tier reads is refused, with [`read`](#read) or [`grep`](#grep) as the guidance. Rows carry the same provenance the other verbs' do. For example, `{"verb":"defs","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
+A `defs` with a `path` and no `symbol` lists the declarations of the file or directory the path names. The language server that claims the extension supplies the listing. Otherwise the walk supplies declarations. Unsupported extensions prompt a refusal suggesting [`read`](#read) or [`grep`](#grep). Rows carry the same provenance the other verbs' do. For example, `{"verb":"defs","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
 
 To browse declarations in a directory and its subdirectories, use `defs` with `path` naming the directory and omit `symbol`. For example, `{"verb":"defs","path":"tui"}` lists declarations under `tui`. If an unscoped `defs` lookup finds no symbol and the name matches a directory, the tool suggests the directory call.
 
@@ -181,7 +181,7 @@ To browse declarations in a directory and its subdirectories, use `defs` with `p
 {"verb": "callers", "symbol": "Start", "path": "server"}
 ```
 
-Rows match by name. Go answers are resolved with the parser; the other languages' rows come from parse-tree walks, and the result header states how far a row is resolved. Verify a surprising row with [`read`](#read) before building on it.
+Rows match by name. The parser resolves Go results. Other languages use parse-tree walks. The result header describes the level of resolution. Verify a surprising row with [`read`](#read) before building on it.
 
 C++ member declarations without a body are listed as fields or methods. Method definitions, inline or out-of-class, are listed as functions, like Rust and Python function definitions.
 
@@ -280,19 +280,23 @@ Automatically registered by the core whenever the session offers `bash` or `code
 - `action: "list"` lists live names, engines, revisions and source SHA-256 hashes.
 - `action: "inspect"` prints one definition's source and hash.
 - `action: "remove"` removes a name; a later save continues its revision numbering.
-- Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time, so a replaced definition affects only future calls, and permission checks and hook evidence see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
+- Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time. Replacements affect only future calls. Permission checks and hooks see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
 - After a library change, the next run starts with a `notice` listing live names, engines, and revisions. Removing the last script announces an empty library. The system prompt does not change. The next run refreshes the notice after provider window compaction.
 
 ## `jobs`
 
-Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs` and `subscribe_feed` available even without manifest feeds. You cannot remove them with `tools.disabled`.
+Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs` and `feeds` available even without manifest feeds. You cannot remove them with `tools.disabled`.
 
 - **List** (`{}` or `{"action":"list"}`): Show running jobs, held results and feeds with their IDs, status and elapsed time.
 - **Inspect** (`{"action":"inspect","job":"j3"}`): Check a job’s status, command summary, elapsed time and timeout. When the tool exposes live output, you also get the last 40 lines, up to 4 KiB. Use a [feed ID](/capabilities/feeds-and-daemon) to check a subscription instead.
 - **Cancel** (`{"action":"cancel","job":"j3"}`): Stop a job and receive its partial output. Use a feed ID such as `feed:inbox` to stop a running or suspended feed.
 - **Detach** (`{"action":"detach","job":"j3"}`): Release a running local service from the session and return its process ID (PID).
 
-Use [`subscribe_feed`](/capabilities/feeds-and-daemon) to start an optional feed or an ad-hoc Bash source when `feeds.ad_hoc.enabled` permits one. Set `once` or `until_job` to stop the feed automatically.
+## `feeds`
+
+Use [`feeds`](/capabilities/feeds-and-daemon#managing-feeds) to list subscriptions and available sources. `list` is the default. For `inspect` or `cancel`, supply an `id` such as `feed:inbox`. Neither listing nor inspection consumes events or triggers the job polling guard.
+
+Use `action: "subscribe"` to start an optional feed. When `feeds.ad_hoc.enabled` permits it, you can supply a Bash `command` or `saved` script instead. Set `once` or `until_job` to stop the feed automatically.
 
 ---
 
@@ -324,9 +328,9 @@ Use a session job for bounded work such as builds or tests. In `bash`, `go test 
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
 - Bounded jobs use `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's `timeout` can extend this limit up to 4 hours but cannot shorten it.
-- To check on a job before it exits, the model subscribes the timer feed to it. `subscribe_feed` takes `until_job`, which stops the instance when that job ends, and `once`, which stops it after its first input; a check-in timer sets both. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
+- To check on a job before it exits, the model subscribes the timer feed to it. Use `feeds` with `action: "subscribe"`, `until_job` and `once`. The timer stops when the job ends or the first input arrives. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
-- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` refuses consecutive `list` calls when the set of blocking jobs hasn't changed. It also refuses consecutive `inspect` calls on the same running bounded job unless its output changes. End the turn to wait for results, or use `subscribe_feed` for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
+- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` refuses consecutive `list` calls when the set of blocking jobs hasn't changed. It also refuses consecutive `inspect` calls on the same running bounded job unless its output changes. End the turn to wait for results, or use the timer feed for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
 - Jobs belong to the session. They survive the end of a turn and run cancellation. Closing the session stops all jobs still under its control.
 
 ### Service jobs
@@ -374,7 +378,7 @@ jobs:
 |---|---|---|
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
 | `jobs.timeout_s` | `1800` | Wall-clock limit in seconds for bounded jobs. Service jobs have no deadline. A `bash` call can extend the limit up to 4 hours without reducing a longer configured timeout. |
-| `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. A promoted `bash` call extends its timeout to 2× the foreground bound, or one foreground bound more if that has already elapsed, capped at the job's timeout. |
+| `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. Promotion doubles the foreground timeout for `bash`. If that deadline has passed, promotion adds one foreground interval instead. The job's timeout caps both extensions. |
 | `jobs.on_idle` | `wake` | What happens when a job result arrives while the session is idle. `wake` starts a new run with the result; `hold` queues it until the next run starts. |
 | `jobs.max_unattended_wakes` | `0` | Maximum consecutive woken runs with no client input in between (`0` = no limit). Once reached, subsequent results are held (`wake_limit`) until the user sends input. |
 
