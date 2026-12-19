@@ -83,6 +83,8 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.ToolsCodemodeEngine = pointer(s.Tools.Codemode.Engine)
 	f.ToolsCodemodeTimeoutS = count(s.Tools.Codemode.TimeoutS)
 	f.ToolsCodemodeScriptMaxBytes = count(s.Tools.Codemode.ScriptMaxBytes)
+	f.ToolsCodemodeMaxScriptDepth = count(s.Tools.Codemode.MaxScriptDepth)
+	f.ToolsCodemodeMaxScriptCalls = count(s.Tools.Codemode.MaxScriptCalls)
 	f.ToolsCodemodeOutputCapChars = count(s.Tools.Codemode.OutputCapChars)
 	f.ToolsCodemodeExecSteps = count(s.Tools.Codemode.ExecSteps)
 	f.ToolsCodegraphFrozen = flag(s.Tools.Codegraph.Frozen)

@@ -4375,6 +4375,12 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	if settings.Tools.Codemode.ScriptMaxBytes != nil {
 		r.Options.Settings.CodemodeScriptMaxBytes = *settings.Tools.Codemode.ScriptMaxBytes
 	}
+	if settings.Tools.Codemode.MaxScriptDepth != nil {
+		r.Options.Settings.CodemodeMaxScriptDepth = *settings.Tools.Codemode.MaxScriptDepth
+	}
+	if settings.Tools.Codemode.MaxScriptCalls != nil {
+		r.Options.Settings.CodemodeMaxScriptCalls = *settings.Tools.Codemode.MaxScriptCalls
+	}
 	if settings.Tools.Codemode.OutputCapChars != nil {
 		r.Options.Settings.CodemodeOutputCapChars = *settings.Tools.Codemode.OutputCapChars
 	}
