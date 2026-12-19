@@ -43,7 +43,7 @@ and `output_tail` in place of `output`.
 
 - `args` and `input` are values the caller supplied: `args` is the argument object and `input` is the payload object; both are `None` when omitted.
 - Pass `saved` instead of `script` to run a named codemode script saved with the `scripts` tool; `args` and `input` work the same either way.
-- Use `call("scripts", {"action": "list"})` to list saved scripts. You can also `inspect`, `save` or `remove` them. Check `r["ok"]` before calling a helper you just saved.
+- Use `call("scripts", {"action": "list"})` to list saved scripts. You can also `inspect`, `save` or `remove` them. Check `r["ok"]` before calling a helper you just saved. In a background job a rule that asks cannot prompt, so a gated save is denied; keep saves allowed or in the foreground.
 - `call_script(name, args, input)` runs the latest saved codemode revision with JSON copies of the arguments. Its `exit(value)` returns to the caller. No value means `None`. Scripts share output and limits. The defaults allow 8 levels and 64 calls per run.
 
 The tools you can call are the ones this session offers; calling an

@@ -50,7 +50,8 @@ const [list, def] = await Promise.all([
 ]);
 if (!list.text.includes("helper") || !def.text.includes(args.second)) throw Error("stale library");
 print("values=" + a + "," + b);
-await tools.scripts({action:"remove", name:"helper"});
+const rm = await tools.scripts({action:"remove", name:"helper"});
+if (!rm.ok) throw Error("remove failed");
 await scripts.call("helper");`},
 		{"starlark", codemode.New(starlark.New()), "exit(11)", "exit(22)", `
 call("scripts", {"action":"save", "name":"helper", "script":args["first"]})
@@ -61,7 +62,9 @@ scripts, definition = gather([("scripts", {"action":"list"}), ("scripts", {"acti
 if "helper" not in scripts["text"] or args["second"] not in definition["text"]:
     fail("stale library")
 print("values=%s,%s" % (a, b))
-call("scripts", {"action":"remove", "name":"helper"})
+rm = call("scripts", {"action":"remove", "name":"helper"})
+if not rm["ok"]:
+    fail("remove failed")
 call_script("helper")`},
 	} {
 		for _, bg := range []bool{false, true} {
@@ -83,16 +86,20 @@ call_script("helper")`},
 				runSession(t, s, "compose")
 				var text string
 				var deps []core.ScriptRef
+				var failed bool
 				if bg {
 					waitJobEnd(t, sink)
 					r := jobEndedRecord(t, sink)
 					text, deps = r.Text, r.ScriptDeps
+					// A codemode tool call reports script failures through its
+					// result text, not its outcome, so a background job ends ok.
+					failed = strings.Contains(text, "the script failed")
 				} else {
 					r := codemodeResult(t, sink)
-					text, deps = r.Text, r.ScriptDeps
+					text, deps, failed = r.Text, r.ScriptDeps, r.IsError
 				}
-				if !strings.Contains(text, "values=11,22") || !strings.Contains(text, `unknown saved script "helper"`) {
-					t.Fatalf("expected both values and an unknown script after removal: %s", text)
+				if !failed || !strings.Contains(text, "values=11,22") || !strings.Contains(text, `unknown saved script "helper"`) {
+					t.Fatalf("expected a failed run naming both values and the unknown script: failed=%t text=%s", failed, text)
 				}
 				want := []core.ScriptRef{
 					{Name: "helper", Engine: "codemode", Revision: 1, Sha256: scriptHashForTest(tc.first)},
@@ -108,6 +115,69 @@ call_script("helper")`},
 				}
 			})
 		}
+	}
+}
+
+func TestNestedScriptsSaveAskByMode(t *testing.T) {
+	for _, bg := range []bool{false, true} {
+		t.Run(fmt.Sprintf("background=%t", bg), func(t *testing.T) {
+			asker := &allowAsker{asks: make(chan perm.Ask, 4)}
+			policy, err := perm.New(perm.Options{
+				Rules: []perm.Rule{
+					{Tool: "codemode", Action: perm.ActionAllow},
+					{Tool: core.ScriptsToolName, ToolAction: "save", Action: perm.ActionAsk},
+				},
+				Askers:   []perm.Asker{asker},
+				Fallback: perm.ActionDeny,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const script = `const saved = await tools.scripts({action:"save", name:"h", script:"return 7"});
+return [saved.ok, saved.outcome];`
+			raw, err := json.Marshal(map[string]any{"script": script, "background": bg})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sink := &recordingSink{}
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{{CallID: "c1", Name: "codemode", Arguments: raw}}}, {text: "done"}})
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.Tools["codemode"] = codemode.New(quickjs.New())
+			opts.ToolOrder = append(opts.ToolOrder, "codemode")
+			opts.Policy = policy
+			opts.Jobs.OnIdle = core.OnIdleHold
+			s := newTestSession(t, opts)
+			runSession(t, s, "ask about a save")
+			if bg {
+				waitJobEnd(t, sink)
+				r := jobEndedRecord(t, sink)
+				if !strings.Contains(r.Text, `[false,"denied"]`) {
+					t.Fatalf("background ask should deny without prompting: %s", r.Text)
+				}
+				if len(asker.asks) != 0 {
+					t.Fatalf("background ask invoked the asker %d time(s)", len(asker.asks))
+				}
+				if sink.count("script.saved") != 0 || sink.count("permission.asked") != 0 {
+					t.Fatalf("background ask wrote records: saved=%d asked=%d", sink.count("script.saved"), sink.count("permission.asked"))
+				}
+				return
+			}
+			r := codemodeResult(t, sink)
+			if r.IsError || !strings.Contains(r.Text, `[true,"ok"]`) {
+				t.Fatalf("foreground ask should approve the save: %+v %s", r, r.Text)
+			}
+			select {
+			case ask := <-asker.asks:
+				if ask.Tool != core.ScriptsToolName || ask.Action != "save" {
+					t.Fatalf("asker saw %+v", ask)
+				}
+			default:
+				t.Fatal("foreground save did not reach the asker")
+			}
+			if sink.count("script.saved") != 1 {
+				t.Fatalf("script.saved count = %d, want 1", sink.count("script.saved"))
+			}
+		})
 	}
 }
 
