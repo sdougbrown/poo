@@ -29,7 +29,7 @@ const SchemaPath = "docs/public/schema/poo-protocol-v1.schema.json"
 // The dialect and the address the published schema speaks.
 const (
 	schemaDialect = "https://json-schema.org/draft/2020-12/schema"
-	schemaID      = "https://poo.douggo.com/schema/poo-protocol-v1.schema.json"
+	schemaID      = "https://gopoo.dev/schema/poo-protocol-v1.schema.json"
 	defPrefix     = "#/$defs/"
 )
 

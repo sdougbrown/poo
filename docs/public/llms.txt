@@ -2,62 +2,62 @@
 
 > Modular Go agent harness — headless CLI and embeddable Go library built for engineered agents.
 
-Full concatenated documentation: https://poo.douggo.com/llms-full.txt
+Full concatenated documentation: https://gopoo.dev/llms-full.txt
 
 ## Getting Started
 
-- [Why poo?](https://poo.douggo.com/getting-started/why-poo): The design philosophy behind poo — engineered agents, the extensibility ladder, stdlib-only core, explicit FSM, non-silent history, and Harbor eval results.
-- [Install](https://poo.douggo.com/getting-started/install): Install poo via the release script, go install, or build from source with mise, and verify with poo version.
-- [Quickstart](https://poo.douggo.com/getting-started/quickstart): Run your first poo session in 60 seconds against a local OpenAI-compatible endpoint or a built-in provider, verify roles, and launch the REPL.
-- [Interactive REPL](https://poo.douggo.com/getting-started/repl): Using poo repl — vi input mode, Bash Ctrl chords, slash commands, permission prompts, statusline, and continuing or resuming sessions.
-- [Fullscreen TUI](https://poo.douggo.com/getting-started/tui): Using poo tui — the fullscreen transcript, editor, jobs panel, overlays, and host chrome.
+- [Why poo?](https://gopoo.dev/getting-started/why-poo): The design philosophy behind poo — engineered agents, the extensibility ladder, stdlib-only core, explicit FSM, non-silent history, and Harbor eval results.
+- [Install](https://gopoo.dev/getting-started/install): Install poo via the release script, go install, or build from source with mise, and verify with poo version.
+- [Quickstart](https://gopoo.dev/getting-started/quickstart): Run your first poo session in 60 seconds against a local OpenAI-compatible endpoint or a built-in provider, verify roles, and launch the REPL.
+- [Interactive REPL](https://gopoo.dev/getting-started/repl): Using poo repl — vi input mode, Bash Ctrl chords, slash commands, permission prompts, statusline, and continuing or resuming sessions.
+- [Fullscreen TUI](https://gopoo.dev/getting-started/tui): Using poo tui — the fullscreen transcript, editor, jobs panel, overlays, and host chrome.
 
 ## Configuration & Models
 
-- [Settings Discovery](https://poo.douggo.com/configuration/settings-discovery): How poo locates settings files, selects parsers, validates keys, and resolves relative paths.
-- [Models & Catalog](https://poo.douggo.com/configuration/models-and-catalog): Configure endpoints, models, roles, context limits, and understand how poo layers and inspects its model catalog.
-- [Reasoning & Sampling](https://poo.douggo.com/configuration/reasoning-and-sampling): Configure reasoning controls, effort levels, token budgets, per-model sampling, transport quirks, and tool-calling modes.
-- [Providers & Auth](https://poo.douggo.com/configuration/providers-and-auth): Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ, Z.ai), the Claude Agent CLI provider, custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
-- [Profiles & Prompts](https://poo.douggo.com/configuration/profiles-and-prompts): Configure built-in and named profiles, profile layering, system prompt sections, user and project instructions, and prompt inspection.
+- [Settings Discovery](https://gopoo.dev/configuration/settings-discovery): How poo locates settings files, selects parsers, validates keys, and resolves relative paths.
+- [Models & Catalog](https://gopoo.dev/configuration/models-and-catalog): Configure endpoints, models, roles, context limits, and understand how poo layers and inspects its model catalog.
+- [Reasoning & Sampling](https://gopoo.dev/configuration/reasoning-and-sampling): Configure reasoning controls, effort levels, token budgets, per-model sampling, transport quirks, and tool-calling modes.
+- [Providers & Auth](https://gopoo.dev/configuration/providers-and-auth): Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ, Z.ai), the Claude Agent CLI provider, custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
+- [Profiles & Prompts](https://gopoo.dev/configuration/profiles-and-prompts): Configure built-in and named profiles, profile layering, system prompt sections, user and project instructions, and prompt inspection.
 
 ## Capabilities
 
-- [Feeds & Daemon](https://poo.douggo.com/capabilities/feeds-and-daemon): Push asynchronous external events into a poo session with long-lived feeds, filter them before delivery, and host always-on agents with poo daemon.
-- [Context Compaction](https://poo.douggo.com/capabilities/compaction): How poo manages long sessions transparently with mine, pointer, summary, handoff, native, and none compaction strategies, the fit rule, and the dedicated compaction role.
-- [Decision Model](https://poo.douggo.com/capabilities/decision-model): Configure roles.decider to power fast yes/no and classifier judgments for permissions, feed filtering, large tool catalog search, and declarative hooks.
-- [Decision Hooks](https://poo.douggo.com/capabilities/decision-hooks): Declare hook policies that match tool calls, gather probe evidence, ask the decision model typed questions, and return a typed decision or a policy fallback.
-- [CLI Registry & Script Tools](https://poo.douggo.com/capabilities/cli-registry): Inject custom CLI commands and non-CLI JSON scripts into poo without building a custom Go binary.
-- [MCP Servers](https://poo.douggo.com/capabilities/mcp-servers): Connect stdio Model Context Protocol servers, call their tools via call_mcp and find_tool, subscribe to resource feeds, and handle bounded auto-relaunch.
-- [Language Servers](https://poo.douggo.com/capabilities/lsp-servers): Configure lsp.json manifests so codegraph resolves symbols through a real language server, with the tree walk standing in for what no server claims.
-- [Codemode](https://poo.douggo.com/capabilities/codemode): Execute model-written QuickJS or Starlark scripts through poo's nested-call seam with full permission and session-log enforcement.
-- [Skills](https://poo.douggo.com/capabilities/skills): Offer progressive-disclosure SKILL.md guidance directories without bloating the system prompt.
-- [UI Plugins](https://poo.douggo.com/capabilities/ui-plugins): Customize the TUI's chrome with Starlark files that render slots, publish values, and declare intents.
-- [Built-in Tools & Jobs](https://poo.douggo.com/capabilities/tools-and-jobs): Reference for poo's built-in tools and background jobs, including file access, Go navigation, and command execution.
+- [Feeds & Daemon](https://gopoo.dev/capabilities/feeds-and-daemon): Push asynchronous external events into a poo session with long-lived feeds, filter them before delivery, and host always-on agents with poo daemon.
+- [Context Compaction](https://gopoo.dev/capabilities/compaction): How poo manages long sessions transparently with mine, pointer, summary, handoff, native, and none compaction strategies, the fit rule, and the dedicated compaction role.
+- [Decision Model](https://gopoo.dev/capabilities/decision-model): Configure roles.decider to power fast yes/no and classifier judgments for permissions, feed filtering, large tool catalog search, and declarative hooks.
+- [Decision Hooks](https://gopoo.dev/capabilities/decision-hooks): Declare hook policies that match tool calls, gather probe evidence, ask the decision model typed questions, and return a typed decision or a policy fallback.
+- [CLI Registry & Script Tools](https://gopoo.dev/capabilities/cli-registry): Inject custom CLI commands and non-CLI JSON scripts into poo without building a custom Go binary.
+- [MCP Servers](https://gopoo.dev/capabilities/mcp-servers): Connect stdio Model Context Protocol servers, call their tools via call_mcp and find_tool, subscribe to resource feeds, and handle bounded auto-relaunch.
+- [Language Servers](https://gopoo.dev/capabilities/lsp-servers): Configure lsp.json manifests so codegraph resolves symbols through a real language server, with the tree walk standing in for what no server claims.
+- [Codemode](https://gopoo.dev/capabilities/codemode): Execute model-written QuickJS or Starlark scripts through poo's nested-call seam with full permission and session-log enforcement.
+- [Skills](https://gopoo.dev/capabilities/skills): Offer progressive-disclosure SKILL.md guidance directories without bloating the system prompt.
+- [UI Plugins](https://gopoo.dev/capabilities/ui-plugins): Customize the TUI's chrome with Starlark files that render slots, publish values, and declare intents.
+- [Built-in Tools & Jobs](https://gopoo.dev/capabilities/tools-and-jobs): Reference for poo's built-in tools and background jobs, including file access, Go navigation, and command execution.
 
 ## Safety & Operations
 
-- [Permissions & Safety](https://poo.douggo.com/operations/permissions-and-safety): Configure permission rules, asker chains, doom-loop detection, protected paths, working directory boundaries, and child environment filtering in poo.
-- [The sandbox](https://poo.douggo.com/operations/sandbox): Poo runs the commands a model asks for through an **executor**. The executor decides where the command runs. There are two:
-- [Sessions & Durability](https://poo.douggo.com/operations/sessions-and-durability): Persistence modes, JSONL and SQLite stores, session locking and lease TTLs, crash recovery, auto-resume, and session retention in poo.
-- [Limits & Exit Codes](https://poo.douggo.com/operations/limits-and-exit-codes): Run budgets, truncation retries, settle-reason exit codes for poo run, and daemon exit codes.
+- [Permissions & Safety](https://gopoo.dev/operations/permissions-and-safety): Configure permission rules, asker chains, doom-loop detection, protected paths, working directory boundaries, and child environment filtering in poo.
+- [The sandbox](https://gopoo.dev/operations/sandbox): Poo runs the commands a model asks for through an **executor**. The executor decides where the command runs. There are two:
+- [Sessions & Durability](https://gopoo.dev/operations/sessions-and-durability): Persistence modes, JSONL and SQLite stores, session locking and lease TTLs, crash recovery, auto-resume, and session retention in poo.
+- [Limits & Exit Codes](https://gopoo.dev/operations/limits-and-exit-codes): Run budgets, truncation retries, settle-reason exit codes for poo run, and daemon exit codes.
 
 ## Extending & Embedding
 
-- [Architecture](https://poo.douggo.com/extending/architecture): Package layout, stdlib-only core dependency boundary, session FSM states, hook points, and provider-neutral message model.
-- [Build Your Own Binary](https://poo.douggo.com/extending/custom-binary): Compose a custom poo binary with server.New, wire.Serve, wire.Factory, profiles, executors, and a compile-time closure gate.
-- [The Go client package](https://poo.douggo.com/extending/go-client): A Go program talks to `poo serve` through the [`client` package](https://pkg.go.dev/github.com/sdougbrown/poo/client): one connection implementation that writes requests and demuxes the server's answers, events, permissi
-- [Custom Tools & Prompts](https://poo.douggo.com/extending/custom-tools-and-prompts): Inject Go tools via core.Tool, override embedded prompt sections with PromptFS, and implement custom command executors with poo/safety/exec.
-- [The client intent table and keymap](https://poo.douggo.com/extending/client-contract): The data contract every Go or non-Go client of poo's wire starts from — the umpire intent table whose rules read the live state's conditions, and the base keymap's scopes and protected intents.
-- [Wire Protocol](https://poo.douggo.com/extending/wire-protocol): JSON-RPC 2.0 over stdio or WebSockets, including session and run methods, server notifications, and permission asks.
-- [Conformance & Testing](https://poo.douggo.com/extending/conformance-and-testing): Verify custom binaries with poo/wire/conformance, run client integration tests with conformance.NewFakeEndpoint, and unit-test sessions with poo/pootest.
-- [Prior Art](https://poo.douggo.com/extending/prior-art): What poo adopts and rejects from mini-swe-agent and pi-durable, and how those choices shaped the harness.
+- [Architecture](https://gopoo.dev/extending/architecture): Package layout, stdlib-only core dependency boundary, session FSM states, hook points, and provider-neutral message model.
+- [Build Your Own Binary](https://gopoo.dev/extending/custom-binary): Compose a custom poo binary with server.New, wire.Serve, wire.Factory, profiles, executors, and a compile-time closure gate.
+- [The Go client package](https://gopoo.dev/extending/go-client): A Go program talks to `poo serve` through the [`client` package](https://pkg.go.dev/github.com/sdougbrown/poo/client): one connection implementation that writes requests and demuxes the server's answers, events, permissi
+- [Custom Tools & Prompts](https://gopoo.dev/extending/custom-tools-and-prompts): Inject Go tools via core.Tool, override embedded prompt sections with PromptFS, and implement custom command executors with poo/safety/exec.
+- [The client intent table and keymap](https://gopoo.dev/extending/client-contract): The data contract every Go or non-Go client of poo's wire starts from — the umpire intent table whose rules read the live state's conditions, and the base keymap's scopes and protected intents.
+- [Wire Protocol](https://gopoo.dev/extending/wire-protocol): JSON-RPC 2.0 over stdio or WebSockets, including session and run methods, server notifications, and permission asks.
+- [Conformance & Testing](https://gopoo.dev/extending/conformance-and-testing): Verify custom binaries with poo/wire/conformance, run client integration tests with conformance.NewFakeEndpoint, and unit-test sessions with poo/pootest.
+- [Prior Art](https://gopoo.dev/extending/prior-art): What poo adopts and rejects from mini-swe-agent and pi-durable, and how those choices shaped the harness.
 
 ## Reference
 
-- [CLI Reference](https://poo.douggo.com/reference/cli): Complete reference for the poo CLI front door, shared flags, and every subcommand.
-- [Settings Reference](https://poo.douggo.com/reference/settings): Complete key-by-key reference for poo settings files across JSON, YAML, and TOML.
-- [Models File Reference](https://poo.douggo.com/reference/models-file): Complete schema for models.yaml, pi models.json import rules, builtin-models.yaml, and POO_BUILTIN_MODELS.
-- [Manifests Reference](https://poo.douggo.com/reference/manifests): Side-by-side schema reference for feeds, cli_registry, mcp.json, and lsp.json manifests, XDG default directories, and profile interaction.
-- [Session log v0](https://poo.douggo.com/reference/session-log-v0): A poo session log is an append-only JSONL file: one JSON object per line, in the order the records were produced. This document is the contract a consumer parses.
-- [Wire API mapping](https://poo.douggo.com/reference/wire-api-mapping): A paper round-trip through poo's internal message model for each wire API: **Chat Completions**, **OpenAI Responses (stateless)**, **Anthropic Messages**, and the delegated **CLI Agent**.
-- [Evals & Benchmarks](https://poo.douggo.com/reference/evals): Built-in poo-eval suite, bwrap isolation, baseline management, and the Harbor adapter for Terminal-Bench and SWE-bench.
+- [CLI Reference](https://gopoo.dev/reference/cli): Complete reference for the poo CLI front door, shared flags, and every subcommand.
+- [Settings Reference](https://gopoo.dev/reference/settings): Complete key-by-key reference for poo settings files across JSON, YAML, and TOML.
+- [Models File Reference](https://gopoo.dev/reference/models-file): Complete schema for models.yaml, pi models.json import rules, builtin-models.yaml, and POO_BUILTIN_MODELS.
+- [Manifests Reference](https://gopoo.dev/reference/manifests): Side-by-side schema reference for feeds, cli_registry, mcp.json, and lsp.json manifests, XDG default directories, and profile interaction.
+- [Session log v0](https://gopoo.dev/reference/session-log-v0): A poo session log is an append-only JSONL file: one JSON object per line, in the order the records were produced. This document is the contract a consumer parses.
+- [Wire API mapping](https://gopoo.dev/reference/wire-api-mapping): A paper round-trip through poo's internal message model for each wire API: **Chat Completions**, **OpenAI Responses (stateless)**, **Anthropic Messages**, and the delegated **CLI Agent**.
+- [Evals & Benchmarks](https://gopoo.dev/reference/evals): Built-in poo-eval suite, bwrap isolation, baseline management, and the Harbor adapter for Terminal-Bench and SWE-bench.
