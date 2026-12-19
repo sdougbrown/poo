@@ -45,7 +45,7 @@ features:
 Install the release binary, check your roles, or run a single headless session against any OpenAI-compatible endpoint:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sdougbrown/poo/main/install.sh | sh
+curl -fsSL https://gopoo.dev/install.sh | sh
 poo run --endpoint http://localhost:4000/v1 --model-id gemma4 \
   --context-limit 262144 --max-turns 8 --log session.jsonl \
   "List the Go packages in this repository."
