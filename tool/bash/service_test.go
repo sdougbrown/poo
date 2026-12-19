@@ -352,3 +352,41 @@ func TestNohupClassificationAndDirectRefusals(t *testing.T) {
 		}
 	}
 }
+
+func TestServiceTrailingCommentKeepsStderrMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		command string
+		logFile string
+	}{
+		{"default_log", "nohup sh -c 'echo boom-stderr >&2; exit 1' & # dev server", "nohup.out"},
+		{"explicit_stdout_log", "nohup sh -c 'echo boom-stderr >&2; exit 1' >svc.log & # dev server", "svc.log"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tool := bash.New()
+			intent, err := tool.ClassifyBackground([]byte(fmt.Sprintf(`{"command":%q}`, tc.command)))
+			if err != nil || !intent.Service {
+				t.Fatalf("classify %q: %+v %v", tc.command, intent, err)
+			}
+			prep, err := tool.Prepare(intent.Effective, core.PrepareEnv{WorkingDir: dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := tool.Call(t.Context(), prep, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Service: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(res.Text, `"returncode": 1`) {
+				t.Fatalf("expected non-zero exit observation, got: %q", res.Text)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, tc.logFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "boom-stderr") {
+				t.Fatalf("expected stderr merged into %s, got %q", tc.logFile, string(data))
+			}
+		})
+	}
+}

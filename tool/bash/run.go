@@ -164,7 +164,8 @@ func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter
 	if !ok || len(call.Args) == 0 || call.Args[0].Lit() != "nohup" || stmt.Background {
 		return result{}, core.InvalidArgsf("bash: expected a foreground nohup command")
 	}
-	start, end := call.Args[0].Pos().Offset(), stmt.End().Offset()
+	start := call.Args[0].Pos().Offset()
+	end := serviceMergeOffset(stmt, call)
 	stdout, stderr := outputRedirects(stmt)
 	opts := exec.ServiceOptions{}
 	if !stdout {
@@ -191,4 +192,20 @@ func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter
 		res.stderr = captureText("Service log: " + opts.StdoutFile)
 	}
 	return res, nil
+}
+
+// serviceMergeOffset returns the byte offset right after the command and its
+// redirections (before any terminator, trailing comment, or heredoc body).
+func serviceMergeOffset(stmt *syntax.Stmt, call *syntax.CallExpr) uint {
+	end := call.End().Offset()
+	for _, r := range stmt.Redirs {
+		pos := r.End()
+		if r.Hdoc != nil {
+			pos = r.Word.End()
+		}
+		if off := pos.Offset(); off > end {
+			end = off
+		}
+	}
+	return end
 }
