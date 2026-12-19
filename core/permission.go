@@ -224,9 +224,9 @@ func (s *Session) resumeAsks(plan *ContinuationPlan) (active, expired []PlannedA
 //
 // The plan's ask is taken by the call it names, not by the tool: a resumed
 // batch can hold a replayed call and a live ask for one tool, and a name
-// match would give the replay the ask the client was shown. A plan whose ask
-// recorded no call falls back to the tool's name. The matched ask is taken
-// once, so the next ask of the same tool is a fresh one.
+// match would give the replay the ask the client was shown. Only an ask
+// without a recorded or inferred handle falls back to the tool's name.
+// Each matched ask is taken once.
 //
 // The handle is the call the request is about, read at the request's
 // creation: the owner's current permission call says the same thing then,
@@ -236,15 +236,21 @@ func (s *Session) armResumedAsk(handle string, ask PermissionAsk, opts Permissio
 	index := -1
 	if handle != "" {
 		for i, planned := range s.resumedAsks {
-			if planned.Handle == handle && planned.Tool == ask.Tool {
+			if planned.Tool != ask.Tool {
+				continue
+			}
+			if planned.Handle == handle {
 				index = i
 				break
+			}
+			if index < 0 && planned.InferredHandle == handle {
+				index = i
 			}
 		}
 	}
 	if index < 0 {
 		for i, planned := range s.resumedAsks {
-			if planned.Handle == "" && planned.Tool == ask.Tool {
+			if planned.Handle == "" && planned.InferredHandle == "" && planned.Tool == ask.Tool {
 				index = i
 				break
 			}

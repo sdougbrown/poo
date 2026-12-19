@@ -542,7 +542,7 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 		if call.Handle == "" {
 			continue
 		}
-		plans = append(plans, s.planReplay(call, len(plans), runningJobs))
+		plans = append(plans, s.planReplay(call, "", len(plans), runningJobs))
 	}
 	// An ask is re-run as the call it asked about, and a log that holds
 	// more than one unanswered ask for one call (a crash during the re-ask)
@@ -555,7 +555,7 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 		asked[ask.Handle] = true
 		plan := s.planReplay(PlannedCall{
 			Handle: ask.Handle, CallID: ask.CallID, Tool: ask.Tool, Arguments: ask.Arguments, Class: ask.Class,
-		}, len(plans), runningJobs)
+		}, ask.MessageOnlyClass, len(plans), runningJobs)
 		plan.resumedAskID = ask.AskID
 		plan.resumedAskReason = ask.Reason
 		if !sameScriptRef(ask.Script, plan.script) {

@@ -59,7 +59,7 @@ func (s *Session) indexToolMigrations() error {
 // planReplay prepares both pending calls and the calls behind live asks.
 // The original tool.call stays on disk, so another crash will still use
 // its class to decide whether an effect can be repeated.
-func (s *Session) planReplay(call PlannedCall, index int, jobs []string) callPlan {
+func (s *Session) planReplay(call PlannedCall, messageOnlyClass ToolKind, index int, jobs []string) callPlan {
 	tool := ToolCall{CallID: call.CallID, Name: call.Tool, Arguments: call.Arguments}
 	m, migrate := s.toolMigrations[call.Tool]
 	if migrate {
@@ -75,6 +75,9 @@ func (s *Session) planReplay(call PlannedCall, index int, jobs []string) callPla
 			}
 			if m.From == m.To && args == nil {
 				migrate = false
+				if messageOnlyClass.valid() {
+					call.Class = messageOnlyClass
+				}
 			} else {
 				tool.Arguments = args
 			}

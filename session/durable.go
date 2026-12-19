@@ -249,6 +249,9 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				// A re-ask can already name the migrated tool. Its arguments
 				// and replay authority still belong to the original call.
 				planned.Tool = call.Tool
+				if !call.Recorded && !call.Started && ask.Tool == call.Tool {
+					planned.MessageOnlyClass = ask.Class
+				}
 				if call.Class != "" {
 					planned.Class = call.Class
 				} else if info, ok := opts.lookup(call.Tool); ok && (planned.Class == "" || info.Class == core.ClassReadOnly) {
@@ -259,13 +262,10 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 					planned.CallID = call.CallID
 				}
 			} else {
-				// An old log's ask names no call, and the only call the
-				// core writes that the scan cannot see is a nested one.
-				// The ask is not a call of its own: the tool that makes
-				// the call asks again, and this ask is armed there by
-				// the tool's name. Naming the missing handle here would
-				// plan an empty call beside that tool's.
-				planned.Handle, planned.CallID = "", ""
+				// A positional match constrains admission without planning
+				// another call alongside the replay.
+				planned.InferredHandle = ask.Handle
+				planned.CallID = ""
 			}
 			plan.LiveAsks = append(plan.LiveAsks, planned)
 			continue
