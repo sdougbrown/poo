@@ -98,10 +98,11 @@ type PrepareEnv struct {
 	RestrictEdit  bool
 	RestrictWrite bool
 	RestrictPatch bool
-	// RunningJobs are the IDs of the active run's background jobs that
-	// are still running (e.g. "j1"), in start order. The jobs an earlier
-	// run started are not on the list: they wake or hold the session but
-	// never concern this run. Nested calls leave the list empty.
+	// Background reports a background request after shorthand expansion.
+	Background bool
+	// RunningJobs lists the active run's blocking background jobs in start
+	// order. It excludes services and jobs from earlier runs. Nested calls
+	// leave the list empty.
 	RunningJobs []string
 	// Scripts resolves a saved script name for a tool preparing a call.
 	Scripts ScriptResolver

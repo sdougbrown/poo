@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
@@ -115,7 +116,7 @@ func TestDetachedLaunchRequiresLocalExecutor(t *testing.T) {
 	tool := bash.New(bash.WithExecutor(instantExecutor{}))
 	command := "setsid true &"
 	res := call(t, tool, command, core.ToolEnv{})
-	if !res.IsError || !strings.Contains(res.Text, "local") {
+	if !res.IsError || !strings.Contains(res.Text, "local") || !strings.Contains(res.Text, "./name.log") {
 		t.Errorf("%q: want recoverable local-only error, got %s", command, res.Text)
 	}
 }
@@ -158,6 +159,44 @@ func TestDetachedLaunchRefusesBackgroundJob(t *testing.T) {
 		if !strings.Contains(err.Error(), "background: true") {
 			t.Errorf("%q: refusal %q does not name background: true", command, err)
 		}
+	}
+}
+
+func TestSavedSetsidRefusesBackgroundJob(t *testing.T) {
+	executor := &detachedExecutor{}
+	tr := pootest.NewTransport(
+		pootest.Turn{Calls: []pootest.Call{{ID: "save", Name: "scripts", Arguments: json.RawMessage(`{"action":"save","name":"launch","command":"setsid true &"}`)}}},
+		pootest.Turn{Calls: []pootest.Call{{ID: "job", Name: "bash", Arguments: json.RawMessage(`{"saved":"launch","background":true}`)}}},
+		pootest.Turn{Calls: []pootest.Call{{ID: "foreground", Name: "bash", Arguments: json.RawMessage(`{"saved":"launch"}`)}}},
+		pootest.Turn{Text: "done"},
+	)
+	sink := pootest.NewSink()
+	s, err := core.New(core.Options{Transport: tr, Tools: map[string]core.Tool{"bash": bash.New(bash.WithExecutor(executor))}, ToolOrder: []string{"bash"}, Sink: sink, SessionID: "saved", Model: core.ModelInfo{ModelID: "test-model", ContextLimit: 32768}, WorkingDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := s.Prompt(ctx, "launch"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var refused, launched bool
+	for _, rec := range sink.Records() {
+		if r, ok := rec.(*core.ToolResultRecord); ok {
+			switch r.CallID {
+			case "job":
+				refused = r.IsError && strings.Contains(r.Text, "setsid") && strings.Contains(r.Text, "background: true")
+			case "foreground":
+				launched = strings.Contains(r.Text, "Detached PID 4242")
+			}
+		}
+	}
+	if !refused || !launched || len(executor.commands) != 1 {
+		t.Fatalf("refused=%t foreground=%t launches=%d", refused, launched, len(executor.commands))
 	}
 }
 

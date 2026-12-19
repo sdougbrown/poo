@@ -505,10 +505,9 @@ func WithJobs(o JobOptions) Option {
 // The job.started record is written before the goroutine starts, so a
 // log shows the job was accepted even when it never ran.
 //
-// The refusal result carries the model-facing text of a call the
-// admission refuses as a duplicate of a running job. An empty refusal
-// with a false ok is the slot exhaustion, or a session that is closed
-// or broken; the caller renders its own text for that.
+// The refusal result explains a duplicate call or a service-only slot
+// limit to the model. An empty refusal lets the caller report its own
+// capacity or session error.
 //
 // The raw and stripped arguments both ride in: the job keeps the raw
 // call for its records and its completion hooks, the duplicate key
@@ -545,8 +544,17 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 		return "", false, false, ErrCallNotBackgroundable.Error()
 	}
 	if s.runningJobCountLocked() >= s.jobLimit() {
+		if live == nil && s.blockingJobCountLocked() == 0 {
+			refusal = "too many jobs running; cancel a service to free a slot"
+			for _, job := range s.jobs {
+				if !job.ended && job.detach != nil {
+					refusal = "too many jobs running; cancel a service or detach a local service to free a slot"
+					break
+				}
+			}
+		}
 		s.mu.Unlock()
-		return "", false, false, ""
+		return "", false, false, refusal
 	}
 	// The duplicate key keys the call's data, not the request's
 	// envelope. The stripped arguments carry no reserved background
@@ -554,8 +562,15 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 	// need not ask are the same job to the tool.
 	dupKey := exactKeyOf(tool, prepared, stripped)
 	if dup := s.duplicateJobLocked(dupKey); dup != "" {
+		refusal = fmt.Sprintf(DuplicateJobText, tool, dup)
+		if job := s.jobs[dup]; job.service {
+			refusal = fmt.Sprintf("the same %s call is already running as service %s; cancel it", tool, dup)
+			if job.detach != nil {
+				refusal += " or detach it to keep it running outside the session"
+			}
+		}
 		s.mu.Unlock()
-		return "", false, false, fmt.Sprintf(DuplicateJobText, tool, dup)
+		return "", false, false, refusal
 	}
 	if live != nil {
 		// The live call reserved its job's id when it went live, so the
@@ -886,6 +901,9 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 func (s *Session) completeJobCall(job *jobState, ctx context.Context, result ToolResult, err error) {
 	detached := errors.Is(err, ErrJobDetached)
 	if job.detach != nil {
+		// Claim completion before reading cancellation or running hooks. A
+		// detach already committed by the executor keeps its receipt.
+		job.detach.tryClaim(claimCompleted)
 		if receipt, ok := job.detach.detachedReceipt(); ok {
 			result.Text, detached = receipt, true
 		}
@@ -2440,7 +2458,7 @@ func (s *Session) cancelJob(jobID string) error {
 	}
 	s.mu.Lock()
 	job, ok := s.jobs[jobID]
-	if !ok || job.ended || (job.detach != nil && !job.detach.claimStop(claimCancelled)) {
+	if !ok || job.ended || (job.service && job.completing) || (job.detach != nil && !job.detach.tryClaim(claimCancelled)) {
 		s.mu.Unlock()
 		return ErrUnknownJob
 	}
@@ -2480,7 +2498,7 @@ func (s *Session) closeJobs() {
 	for _, id := range s.jobOrder {
 		if job, ok := s.jobs[id]; ok {
 			if job.detach != nil && !job.ended {
-				job.detach.claimStop(claimClosed)
+				job.detach.tryClaim(claimClosed)
 				if _, detached := job.detach.detachedReceipt(); detached && job.completionCancel != nil {
 					job.completionCancel()
 				}

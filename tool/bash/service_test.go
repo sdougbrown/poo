@@ -215,6 +215,38 @@ func TestBwrapNohupRunsAsContainedService(t *testing.T) {
 	}
 }
 
+func TestLocalLaunchRejectsEmptyArgv(t *testing.T) {
+	local := bash.NewLocal()
+	t.Run("service", func(t *testing.T) {
+		if _, err := local.StartService(t.Context(), exec.Command{}, exec.ServiceOptions{}); err == nil {
+			t.Fatal("started a service without a command")
+		}
+	})
+	for _, foreground := range []bool{false, true} {
+		t.Run(fmt.Sprintf("detached/foreground=%t", foreground), func(t *testing.T) {
+			if _, err := local.LaunchDetached(t.Context(), exec.Command{}, exec.DetachedOptions{Foreground: foreground}); err == nil {
+				t.Fatal("detached without a command")
+			}
+		})
+	}
+}
+
+func TestServiceDetachAfterExit(t *testing.T) {
+	proc, err := bash.NewLocal().StartService(t.Context(), exec.Command{Argv: []string{"/bin/true"}}, exec.ServiceOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, err := proc.Wait(); code != 0 || err != nil {
+		t.Fatalf("exit: %d, %v", code, err)
+	}
+	if receipt, err := proc.Detach(func(string) error {
+		t.Error("committed after exit")
+		return nil
+	}); receipt != "" || err == nil || proc.DetachedReceipt() != "" {
+		t.Fatalf("detach after exit: %q, %v", receipt, err)
+	}
+}
+
 func TestServiceRace(t *testing.T) {
 	for i := range 32 {
 		ctx, cancel := context.WithCancel(t.Context())

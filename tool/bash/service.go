@@ -5,6 +5,7 @@ import (
 	"errors"
 	osexec "os/exec"
 	"sync"
+	"syscall"
 
 	"github.com/sdougbrown/poo/safety/exec"
 )
@@ -28,7 +29,8 @@ type localServiceProcess struct {
 	receipt    string
 	detachedCh chan struct{}
 	finished   chan struct{}
-	waited     chan error
+	waitedCh   chan struct{}
+	reaped     bool
 	waitErr    error
 }
 
@@ -40,11 +42,21 @@ func (*Local) StartService(ctx context.Context, c exec.Command, opts exec.Servic
 		return nil, err
 	}
 	p := &localServiceProcess{ctx: ctx, cmd: cmd, pgid: cmd.Process.Pid, stdoutFile: opts.StdoutFile,
-		detachedCh: make(chan struct{}), finished: make(chan struct{}), waited: make(chan error, 1)}
+		detachedCh: make(chan struct{}), finished: make(chan struct{}), waitedCh: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
-		p.waited <- err
-		p.finish(serviceExiting)
+		p.mu.Lock()
+		p.reaped, p.waitErr = true, err
+		teardown := p.state == serviceRunning
+		if teardown {
+			p.state = serviceExiting
+		}
+		p.mu.Unlock()
+		close(p.waitedCh)
+		if teardown {
+			terminateGroup(p.pgid)
+			close(p.finished)
+		}
 	}()
 	go func() {
 		select {
@@ -59,20 +71,19 @@ func (*Local) StartService(ctx context.Context, c exec.Command, opts exec.Servic
 
 // Only the winner tears down the group. Never hold mu across teardown:
 // the reaper must be free to publish the exit status during a kill.
-func (p *localServiceProcess) finish(state serviceState) {
+func (p *localServiceProcess) Kill() {
 	p.mu.Lock()
 	if p.state != serviceRunning {
 		p.mu.Unlock()
 		return
 	}
-	p.state = state
+	p.state = serviceKilled
 	p.mu.Unlock()
 	terminateGroup(p.pgid)
-	p.waitErr = <-p.waited
+	<-p.waitedCh
 	close(p.finished)
 }
 
-func (p *localServiceProcess) Kill() { p.finish(serviceKilled) }
 func (p *localServiceProcess) Stopped() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -98,7 +109,9 @@ func (p *localServiceProcess) Signal() string {
 func (p *localServiceProcess) Detach(onCommit func(string) error) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.state != serviceRunning || len(p.waited) != 0 {
+	// Wait may have reaped the leader before the reaper could acquire mu.
+	// The session leader's PID is the process group ID.
+	if p.state != serviceRunning || p.reaped || syscall.Kill(p.pgid, 0) != nil {
 		return "", errors.New("bash: service is no longer running")
 	}
 	if err := p.ctx.Err(); err != nil {

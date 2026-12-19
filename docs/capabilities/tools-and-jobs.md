@@ -20,7 +20,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
-| `jobs` | `read_only` (list), `side_effecting` (cancel, detach) | — | No | List jobs and feeds, stop one, or detach a local service |
+| `jobs` | `read_only` (list, cancel), `side_effecting` (detach) | — | No | List jobs and feeds, stop one, or detach a local service |
 | `scripts` | `side_effecting` | — | No | Save, list, inspect and remove named scripts for this session |
 
 ## `bash`
@@ -325,7 +325,7 @@ Use a session job for bounded work such as builds or tests. In `bash`, `go test 
 - Bounded jobs use `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's `timeout` can extend this limit up to 4 hours but cannot shorten it.
 - To check on a job before it exits, the model subscribes the timer feed to it. `subscribe_feed` takes `until_job`, which stops the instance when that job ends, and `once`, which stops it after its first input; a check-in timer sets both. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
-- While one or more of the run's background jobs are running, `bash` refuses leading `sleep` commands of 15 seconds or more (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`) and standalone no-op stalls (`true`, `:`, literal-only `echo`/`printf` with no redirect or pipe), and `jobs` refuses back-to-back repeated polls when the running job set has not changed. Each refusal names the running jobs, clarifies that ending the turn waits instead of exiting, and points to `subscribe_feed` (`once: true`, `until_job`) for timed check-ins. A sleep inside a script, loop, or pipeline is left alone, and no check applies when no jobs are running.
+- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` also refuses consecutive polls when the set of blocking jobs hasn't changed. End the turn to wait for results, or use `subscribe_feed` for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
 - Jobs belong to the session. They survive the end of a turn and run cancellation. Closing the session stops all jobs still under its control.
 
 ### Service jobs
@@ -339,9 +339,9 @@ To run a server across turns, send a separate `bash` call without `background` o
 The call returns a job ID. Check `server.log` for readiness. Service jobs have no `jobs.timeout_s` deadline and do not keep a run open. Use `jobs` with `action: "cancel"` to stop the server. Closing the session also stops it, including when `poo run` exits.
 
 - **`local`:** Output defaults to `nohup.out`. To keep the service after session close, call `jobs` with `action: "detach"` and its job ID. Save the returned PID and use `kill PID` to stop the process. The session no longer tracks it or delivers an exit result.
-- **[`bwrap`](/operations/sandbox):** The service stays inside its sandbox. You cannot detach it.
+- **[`bwrap`](/operations/sandbox):** The service stays inside its sandbox. You cannot detach it. Write logs in the working directory because each call gets a fresh `/tmp`.
 
-For immediate detachment on `local` where `setsid` is installed, run `setsid CMD </dev/null >/tmp/NAME.log 2>&1 &` instead. Redirect all three streams and keep the trailing `&`. This form creates no job.
+For immediate detachment on `local` where `setsid` is installed, run `setsid CMD </dev/null >/tmp/NAME.log 2>&1 &` instead. Redirect all three streams and keep the trailing `&`. This form creates no job. Do not pass `background: true`, even for a saved script.
 
 ### Promoting a running call (`/bg` and auto-background)
 

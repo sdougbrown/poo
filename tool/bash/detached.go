@@ -37,6 +37,9 @@ func launchDetached(ctx context.Context, c exec.Command, detacher exec.Detacher)
 // exec.Cmd use the null device, and Bash applies the caller's redirects.
 func (l *Local) LaunchDetached(ctx context.Context, c exec.Command, opts exec.DetachedOptions) (exec.DetachedResult, error) {
 	if opts.Foreground {
+		if len(c.Argv) == 0 {
+			return exec.DetachedResult{}, errors.New("bash: the command has no arguments")
+		}
 		// Run the original shell in the foreground. Tearing down its group
 		// on exit could kill the child before it gets to call setsid(2).
 		cmd := osexec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
@@ -70,6 +73,9 @@ func detachedReceipt(pid int, stdoutFile string) string {
 
 // Unset streams use the null device: neither launch can inherit a capture pipe.
 func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*osexec.Cmd, error) {
+	if len(c.Argv) == 0 {
+		return nil, errors.New("bash: the command has no arguments")
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

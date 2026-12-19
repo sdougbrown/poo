@@ -459,6 +459,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		return plan
 	}
 	prepEnv := s.prepareEnv()
+	prepEnv.Background = plan.background
 	if !nested {
 		prepEnv.RunningJobs = runningJobs
 	}
@@ -1269,9 +1270,15 @@ func (s *Session) recordResult(owner *callOwner, turn int, handle, tool, callID 
 // The chain runs before the result is recorded or emitted, so the
 // record, the event and the model all see the same sanitized result. A
 // hook that fails settles the run with hook_error, and the call keeps
-// the result the tool gave.
+// the result the tool gave unless it could disclose a detach receipt.
 func (s *Session) recordToolResult(owner *callOwner, turn int, handle, tool, callID string, info ToolCallInfo, result ToolResult, outcome Outcome) afterToolOutcome {
 	out, err := s.runAfterTool(hookCompletionContext(owner.ctx), owner.id, "", turn, info, result)
+	if tool == JobsToolName && info.ToolAction == "detach" && (err != nil || out.interrupted) {
+		const diagnostic = "jobs: detach result withheld because the after-tool hook did not complete successfully"
+		out = afterToolOutcome{result: ToolResult{Text: diagnostic, IsError: true}}
+		err = errors.New(diagnostic)
+		outcome = OutcomeError
+	}
 	if err != nil {
 		s.addCandidate(owner, newCandidate(ReasonHookError, SettleDetail{
 			Source: hookFailureSource(err, "after_tool"),

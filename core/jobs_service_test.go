@@ -23,6 +23,7 @@ type serviceTool struct {
 	containedOnly bool
 	before, after func()
 	started       chan core.ToolEnv
+	exit          chan struct{}
 	killed        atomic.Bool
 }
 
@@ -59,6 +60,8 @@ func (p *serviceTool) Call(ctx context.Context, _ core.Prepared, env core.ToolEn
 	}
 	p.started <- env
 	select {
+	case <-p.exit:
+		return core.ToolResult{Text: "natural exit"}, nil
 	case <-detached:
 		return core.ToolResult{}, core.ErrJobDetached
 	case <-ctx.Done():
@@ -115,8 +118,8 @@ func TestServiceJobSettlesWithoutReleasingCapacity(t *testing.T) {
 				if r.Outcome == core.OutcomeStarted {
 					receipt = r.Text
 				}
-				if strings.Contains(r.Text, core.TooManyJobsText) {
-					refused = true
+				if r.IsError && strings.Contains(r.Text, "too many jobs") {
+					refused = strings.Contains(r.Text, "cancel") && !strings.Contains(r.Text, "end your turn") && strings.Contains(r.Text, "detach") != contained
 				}
 			}
 		}
@@ -134,6 +137,28 @@ func TestServiceJobSettlesWithoutReleasingCapacity(t *testing.T) {
 		s.Close()
 		if !tool.killed.Load() {
 			t.Fatal("close did not stop service")
+		}
+	}
+}
+
+func TestDuplicateServiceAdvice(t *testing.T) {
+	for _, contained := range []bool{false, true} {
+		tool := newServiceTool()
+		tool.containedOnly = contained
+		duplicate := jobCall("service", false)
+		duplicate.CallID = "duplicate"
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{jobCall("service", true)}}, {calls: []core.ToolCall{duplicate}}, {text: "done"}})
+		sink := &recordingSink{}
+		s := newTestSession(t, jobOptions(t, tr, tool, sink))
+		runSession(t, s, "start")
+		var refusal string
+		for _, rec := range sink.Records() {
+			if r, ok := rec.(*core.ToolResultRecord); ok && r.IsError && r.CallID == "duplicate" {
+				refusal = r.Text
+			}
+		}
+		if !strings.Contains(refusal, "j1") || !strings.Contains(refusal, "cancel") || strings.Contains(refusal, "end your turn") || strings.Contains(refusal, "detach") == contained {
+			t.Errorf("contained=%t refusal=%q", contained, refusal)
 		}
 	}
 }
@@ -200,6 +225,136 @@ func TestServiceJobClaim(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestServiceDetachDuringClose(t *testing.T) {
+	for _, inFlight := range []bool{false, true} {
+		tool := newServiceTool()
+		opts := jobOptions(t, scripted([]fakeResponse{{calls: []core.ToolCall{jobCall("service", true)}}, {text: "done"}}), tool, &recordingSink{})
+		started, closing, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		opts.Feeds = []core.FeedSpec{{Name: "gate", Run: func(ctx context.Context, _ core.FeedIO) error {
+			close(started)
+			<-ctx.Done()
+			close(closing)
+			<-release
+			return ctx.Err()
+		}}}
+		s := newTestSession(t, opts)
+		done := make(chan error, 1)
+		beginClose := func() {
+			go func() { done <- s.Close() }()
+			awaitSignal(t, closing, "close to stop feeds")
+		}
+		tool.before = func() {
+			if inFlight {
+				beginClose()
+			} else {
+				t.Error("called executor after close began")
+			}
+		}
+		runSession(t, s, "start")
+		awaitSignal(t, started, "feed startup")
+		awaitSignal(t, tool.started, "service startup")
+		if !inFlight {
+			beginClose()
+		}
+		text, err := s.DetachJob(t.Context(), "j1")
+		close(release)
+		if closeErr := awaitSignal(t, done, "close"); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if !errors.Is(err, core.ErrUnknownJob) || text != "" || !tool.killed.Load() {
+			t.Errorf("inFlight=%t detach=%q err=%v killed=%t", inFlight, text, err, tool.killed.Load())
+		}
+	}
+}
+
+func TestServiceNaturalCompletionWinsBeforeHooks(t *testing.T) {
+	tool := newServiceTool()
+	tool.exit = make(chan struct{})
+	entered, release := make(chan struct{}), make(chan struct{})
+	cancel := core.ToolCall{CallID: "cancel", Name: "jobs", Arguments: json.RawMessage(`{"action":"cancel","job":"j1"}`)}
+	tr := scripted([]fakeResponse{{calls: []core.ToolCall{jobCall("service", true)}}, {text: "started"}, {calls: []core.ToolCall{cancel}}, {text: "done"}})
+	sink := &recordingSink{}
+	opts := jobOptions(t, tr, tool, sink)
+	opts.Jobs.OnIdle = core.OnIdleHold
+	opts.AfterTool = []core.AfterToolHook{afterToolFunc(func(ctx core.HookContext, info core.ToolCallInfo, _ core.ToolResult) (core.ResultDecision, error) {
+		if info.JobID == "j1" {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		return core.Keep(), nil
+	})}
+	s := newTestSession(t, opts)
+	runSession(t, s, "start")
+	close(tool.exit)
+	awaitSignal(t, entered, "natural completion hook")
+	runSession(t, s, "cancel")
+	if _, err := s.DetachJob(t.Context(), "j1"); !errors.Is(err, core.ErrUnknownJob) {
+		t.Errorf("detach: %v", err)
+	}
+	close(release)
+	waitRecords(t, sink, "job.ended", 1)
+	var refused, completed bool
+	for _, rec := range sink.Records() {
+		switch r := rec.(type) {
+		case *core.ToolResultRecord:
+			if r.CallID == "cancel" {
+				refused = r.IsError && strings.Contains(r.Text, core.ErrUnknownJob.Error())
+			}
+		case *core.JobEndedRecord:
+			completed = r.Outcome == core.OutcomeOK && r.Text == "natural exit" && r.Cause == ""
+		}
+	}
+	if !refused || !completed {
+		t.Fatalf("cancel refused=%t natural completion=%t", refused, completed)
+	}
+}
+
+func TestJobsDetachOuterHookFailureWithholdsReceipt(t *testing.T) {
+	detach := core.ToolCall{CallID: "detach", Name: "jobs", Arguments: json.RawMessage(`{"action":"detach","job":"j1"}`)}
+	tr := scripted([]fakeResponse{{calls: []core.ToolCall{jobCall("service", true)}}, {calls: []core.ToolCall{detach}}, {text: "done"}})
+	sink := &recordingSink{}
+	opts := jobOptions(t, tr, newServiceTool(), sink)
+	opts.AfterTool = []core.AfterToolHook{
+		afterToolFunc(func(_ core.HookContext, info core.ToolCallInfo, r core.ToolResult) (core.ResultDecision, error) {
+			if info.ToolAction != "detach" {
+				return core.Keep(), nil
+			}
+			if r.Text != privateReceipt {
+				t.Errorf("outer hook got %q", r.Text)
+			}
+			return core.Replace(core.ToolResult{Text: "partial " + r.Text, Attachments: []core.Attachment{{MediaType: "image/png", Data: []byte{1}}}}), nil
+		}),
+		afterToolFunc(func(_ core.HookContext, info core.ToolCallInfo, r core.ToolResult) (core.ResultDecision, error) {
+			if info.ToolAction == "detach" {
+				return core.ResultDecision{}, errors.New("failure quoting " + r.Text)
+			}
+			return core.Keep(), nil
+		}),
+	}
+	s := newTestSession(t, opts)
+	res := runSession(t, s, "detach")
+	if res.Reason != core.ReasonHookError || strings.Contains(res.Detail.Text, privateReceipt) {
+		t.Errorf("settle: %+v", res)
+	}
+	var diagnostic string
+	for _, rec := range sink.Records() {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.CallID == "detach" {
+			diagnostic = r.Text
+			if !r.IsError || strings.Contains(r.Text, privateReceipt) || r.Original != nil || r.Structured != nil || r.Hooks != nil {
+				t.Errorf("unsafe result: %+v", r)
+			}
+		}
+	}
+	history, err := json.Marshal(core.Messages(s))
+	encoded, _ := json.Marshal(diagnostic)
+	if err != nil || diagnostic == "" || !strings.Contains(string(history), string(encoded)) || strings.Contains(string(history), privateReceipt) || strings.Contains(string(history), "image/png") {
+		t.Fatalf("model history: %s, %v", history, err)
 	}
 }
 

@@ -97,7 +97,7 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		if !ok {
 			return result{
 				output: captureText(""),
-				stderr: captureText("bash: setsid requires the local executor; use nohup CMD >/tmp/name.log 2>&1 & for a contained service"),
+				stderr: captureText("bash: setsid requires the local executor; use nohup CMD >./name.log 2>&1 & for a contained service"),
 			}, nil
 		}
 		return launchDetached(runCtx, c, detacher)

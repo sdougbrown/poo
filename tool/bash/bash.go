@@ -484,6 +484,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, err
 	}
 	if _, name, _ := backgroundStatement(a.Command); name != "" {
+		if name == "setsid" && env.Background {
+			return nil, core.InvalidArgsf(setsidBackgroundError)
+		}
 		if a.Input != nil {
 			return nil, core.InvalidArgsf("bash: services do not accept stdin input")
 		}

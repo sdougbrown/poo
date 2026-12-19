@@ -14,6 +14,7 @@ const (
 	claimDetached
 	claimCancelled
 	claimClosed
+	claimCompleted
 )
 
 // The executor calls back under its process lock. Never call it while
@@ -43,7 +44,7 @@ func (ds *jobDetachState) markReady(fn func(func(string) error) (string, error))
 	})
 }
 
-func (ds *jobDetachState) claimStop(claim terminalClaim) bool {
+func (ds *jobDetachState) tryClaim(claim terminalClaim) bool {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()
 	if ds.claim != claimNone {
@@ -79,7 +80,7 @@ func (s *Session) detachJob(ctx context.Context, jobID string) (string, error) {
 	}
 	s.mu.Lock()
 	job := s.jobs[jobID]
-	if job == nil || job.ended {
+	if s.closing.Load() || job == nil || job.ended || job.completing {
 		s.mu.Unlock()
 		return "", ErrUnknownJob
 	}
@@ -107,7 +108,7 @@ func (s *Session) detachJob(ctx context.Context, jobID string) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if ds.claim != claimNone {
+		if s.closing.Load() || ds.claim != claimNone {
 			return ErrUnknownJob
 		}
 		ds.claim, ds.rawReceipt = claimDetached, receipt

@@ -31,7 +31,9 @@ permission:
     - {tool: jobs, action: deny}
 ```
 
-This policy allows listing, asks before cancellation and denies detachment. Calling `jobs` without arguments counts as `list`. Only `list` is read-only. A call that names no action cannot match a `tool_action` rule.
+This policy allows listing, asks before cancellation and denies detachment. Both `list` and `cancel` are `read_only`, as cancellation was with `cancel_job`. Only `detach` is `side_effecting`. To require confirmation or block cancellation, set `action: ask` or `action: deny` on a `tool_action: cancel` rule.
+
+Omitting `action` in `jobs {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
 
 For tools that match commands or URLs, you can also narrow the rule by argument:
 

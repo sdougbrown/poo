@@ -30,7 +30,7 @@ func (t *Tool) ClassifyBackground(raw json.RawMessage) (core.BackgroundIntent, e
 	switch name {
 	case "setsid":
 		if string(args[core.BackgroundArgName]) == "true" {
-			return intent, core.InvalidArgsf("bash: setsid cannot run with background: true")
+			return intent, core.InvalidArgsf(setsidBackgroundError)
 		}
 		return intent, nil
 	case "nohup":
@@ -90,8 +90,9 @@ func backgroundStatement(command string) (*syntax.Stmt, string, error) {
 }
 
 const (
-	jobAdvice    = `bash: cannot turn this trailing & into a job; put the work in a separate call with "background": true and omit the trailing &`
-	detachAdvice = `bash: use "background": true for a session job, or launch a service in its own call with nohup CMD >/tmp/name.log 2>&1 & or setsid CMD </dev/null >/tmp/name.log 2>&1 &`
+	setsidBackgroundError = "bash: setsid cannot run with background: true"
+	jobAdvice             = `bash: cannot turn this trailing & into a job; put the work in a separate call with "background": true and omit the trailing &`
+	detachAdvice          = `bash: use "background": true for a session job, or launch a service in its own call with nohup CMD >./name.log 2>&1 & or setsid CMD </dev/null >/tmp/name.log 2>&1 &`
 )
 
 // refusal is the argument error a list the shell cannot hand to a job
