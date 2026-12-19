@@ -160,13 +160,17 @@ func TestJobsInspectServiceLogUnavailable(t *testing.T) {
 			path := filepath.Join(dir, "nohup.out")
 			_, tail := inspectBashIn(t, bash.New(), dir, `nohup sleep 30 &`, false, func(string, int64) bool {
 				err := os.Remove(path)
-				if err == nil {
-					switch kind {
-					case "directory":
-						err = os.Mkdir(path, 0700)
-					case "FIFO":
-						err = syscall.Mkfifo(path, 0600)
-					}
+				if err != nil && !os.IsNotExist(err) {
+					t.Error(err)
+					return true
+				}
+				switch kind {
+				case "directory":
+					err = os.Mkdir(path, 0700)
+				case "FIFO":
+					err = syscall.Mkfifo(path, 0600)
+				default:
+					err = nil
 				}
 				if err != nil {
 					t.Error(err)
