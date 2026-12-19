@@ -36,7 +36,7 @@ This policy allows listing and inspection, asks before cancellation and denies d
 
 Omitting `action` in `jobs {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
 
-For `scripts`, `list` and `inspect` are `read_only`. The `save` and `remove` actions are `side_effecting`. The same rules apply when [codemode](/capabilities/codemode#call-a-saved-script) calls `scripts`. To allow browsing, ask before saving and block removal, use:
+For `scripts`, `list` and `inspect` are `read_only`. The `save` and `remove` actions are `side_effecting`. The same rules apply when [codemode](/capabilities/codemode#call-a-saved-script) calls `scripts`. A rule whose action is `ask` is answered without prompting inside a background job. The job's owner is sealed, so the ask resolves to a deny and the call fails with a denial text. To allow browsing, ask before saving and block removal, use:
 
 ```yaml
 permission:
