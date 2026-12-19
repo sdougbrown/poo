@@ -34,7 +34,9 @@ permission:
 
 This policy allows listing and inspection, asks before cancellation and denies detachment. The `list`, `inspect` and `cancel` actions are `read_only`, as cancellation was with `cancel_job`. Only `detach` is `side_effecting`. To require confirmation or block cancellation, set `action: ask` or `action: deny` on a `tool_action: cancel` rule.
 
-Omitting `action` in `jobs {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
+A `tool: feeds` rule covers `list`, `inspect`, `subscribe` and `cancel`. Use `tool_action` to select one. All four are `read_only`. An [ad-hoc feed](/capabilities/feeds-and-daemon) also needs permission for its Bash call. Check both tools' rules: `jobs` can also list, inspect and cancel feeds.
+
+Omitting `action` in `jobs {}` or `feeds {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
 
 For tools that match commands or URLs, you can also narrow the rule by argument:
 

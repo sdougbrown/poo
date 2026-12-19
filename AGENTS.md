@@ -24,7 +24,7 @@
 | CLI commands, flags, front door & daemon | `cmd/poo/app.go`, `cmd/poo/flags.go`, `cmd/poo/daemon.go` | `docs/reference/cli.md`, `docs/operations/limits-and-exit-codes.md` |
 | Interactive UI (`tui`, `repl`, `viewhost`) | `ui/tui/`, `ui/repl/`, `ui/viewhost/` | `docs/getting-started/repl.md` |
 | Profiles, system prompts & skills | `config/profile/*`, `core/prompt/`, `ext/skill/`, `core/systemprompt.go` | `docs/configuration/profiles-and-prompts.md`, `docs/capabilities/skills.md` |
-| Feeds & `poo daemon` | `ext/feed/`, `core/feed.go`, `cmd/poo/daemon.go`, `core/subscribe_feed.md` | `docs/capabilities/feeds-and-daemon.md`, `docs/reference/manifests.md` |
+| Feeds & `poo daemon` | `ext/feed/`, `core/feed.go`, `cmd/poo/daemon.go`, `core/feeds.md` | `docs/capabilities/feeds-and-daemon.md`, `docs/reference/manifests.md` |
 | Context compaction (`mine`, `pointer`, `summary`, `handoff`, `native`) | `ext/compact/*`, `core/compaction*.go` | `docs/capabilities/compaction.md` |
 | Decision model (`roles.decider`) | `core/decide/`, `safety/perm/decide/`, `core/decider.go` | `docs/capabilities/decision-model.md` |
 | CLI registry & non-CLI script tools | `ext/cli/`, `tool/cliregistry/` | `docs/capabilities/cli-registry.md`, `docs/reference/manifests.md` |

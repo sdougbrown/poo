@@ -23,7 +23,7 @@ description: Side-by-side schema reference for feeds, cli_registry, mcp.json, an
 | **Skills catalog** | `profiles.<name>.skills_defaults: false` turns the settings' own skills catalog (`skills.default` / `skills.user_path`) off for the profile; the settings' global `skills.paths` still load | | | |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` | `POO_LSP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` | `--lsp-path` |
-| **Activation** | Feeds start at once; `optional` via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Started when named in `profiles.<name>.mcp_servers` | Started on the first `codegraph` call |
+| **Activation** | Feeds start at once; `optional` via `feeds` with `action: "subscribe"` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Started when named in `profiles.<name>.mcp_servers` | Started on the first `codegraph` call |
 
 ## Discovery and default XDG directories
 
@@ -151,7 +151,7 @@ Top-level envelope:
 | `restart` | `bool` | No | Default `false`. Restart with exponential backoff (`1s` to `60s`, reset after `60s` uptime). Ignored when suspended by a command filter fault. |
 | `on_idle` | `"wake" \| "hold"` | No | Whether inputs wake an idle session. Defaults to `jobs.on_idle` (always-on) or `"hold"` (`optional: true`). Refused on `state` to `view` feeds. |
 | `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. Refused on `state` to `view` feeds. |
-| `optional` | `bool` | No | Default `false`. When `true`, starts only via `subscribe_feed`. Refused on `state` to `view` feeds. |
+| `optional` | `bool` | No | Default `false`. When `true`, starts only via `feeds` with `action: "subscribe"`. Refused on `state` to `view` feeds. |
 | `scope` | `map<string, ScopeField>` | No | Allowed only when `optional: true`. Keys match `^[a-z][a-z0-9_]*$`. Each value has `type: "string"` (required) and optional Go regex `pattern`. Refused on `state` to `view` feeds. |
 | `filter` | `Filter` | No | Either a question filter or `{"command": [...]}`. Never both. Refused on `state` to `view` feeds. |
 | `filter.question` | `string` | For question filters | Ask a question where yes means deliver. |
@@ -170,7 +170,7 @@ Validation rules:
 
 The name `timer` is reserved for the core's optional [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer). A manifest feed or MCP resource feed **named** `timer` fails the build: one origin has to mean one feed.
 
-For stdout line format, filter runtime behavior, and `subscribe_feed`, see [Feeds & Daemon](/capabilities/feeds-and-daemon).
+For stdout line format, filter runtime behavior, and `feeds` with `action: "subscribe"`, see [Feeds & Daemon](/capabilities/feeds-and-daemon).
 
 ---
 

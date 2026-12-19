@@ -130,7 +130,7 @@ With a decision model configured, `find_tool` takes `{"intent": "..."}` and asks
 Direct-tool promotion is **all or nothing**. The entire catalog stays behind `call_cli` instead of promoting if any of the following is true:
 
 - The catalog has more than 30 entries.
-- An entry uses a reserved name or shadows a tool the profile already offers. Reserved names include `jobs`, `subscribe_feed`, `finish`, `call_cli` and `find_tool`. The retired name `cancel_job` stays reserved for session replay.
+- An entry uses a reserved name or shadows a tool the profile already offers. Reserved names include `jobs`, `feeds`, `finish`, `call_cli` and `find_tool`. The retired names `cancel_job` and `subscribe_feed` stay reserved for session replay.
 - The profile explicitly names `call_cli` or `find_tool` itself.
 
 ::: info Reserved `background` argument

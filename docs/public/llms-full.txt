@@ -1665,7 +1665,7 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 
 Additional tools are attached automatically when applicable:
 
-- The core adds `jobs` and `subscribe_feed` for its built-in timer feed.
+- The core adds `jobs` and `feeds` for its built-in timer feed.
 - `finish` is added when `finish.schema_file` is configured.
 
 ## Visibility by profile
@@ -1921,7 +1921,7 @@ session:
 
 ## Inspecting the rendered prompt
 
-Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `subscribe_feed`, `scripts`) and their sections are not in the preview:
+Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `feeds`, `scripts`) and their sections are not in the preview:
 
 ```bash
 poo prompt --profile code --project-prompt
@@ -1949,7 +1949,7 @@ A feed is a source that runs beside a session and emits messages into it. Feeds 
 
 - **Command feeds** (declared in `feeds` manifests): long-lived processes started through the session's executor. Their stdout carries one JSON message per line.
 - **MCP feeds** (declared in `mcp.json`'s `poo` block): resource subscriptions or Claude Channel notifications. Both use the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for setup and relaunch behavior.
-- **[Timer feed](#timer-feed-timer)** (built into the core): an optional feed the model starts with `subscribe_feed`. It is driven by a cron expression or a Go duration instead of a process.
+- **[Timer feed](#timer-feed-timer)** (built into the core): an optional feed the model starts with `feeds` with `action: "subscribe"`. It is driven by a cron expression or a Go duration instead of a process.
 
 Every feed input is delivered to the model as untrusted outside input wrapped in a `<feed>` XML element:
 
@@ -2009,7 +2009,7 @@ View-feed rules:
 - **Stdout protocol:** each non-blank line is one JSON object of the form `{"data": <JSON>}`. `data: null` is valid.
 - **Line failures:** missing `data`, `text` or `image` present, invalid JSON, or a value over **64 KiB** fails the attempt. With `restart: true`, the feed row shows `restarting` with `last_error`. Otherwise it shows `faulted`. Every failure goes to the operator log; the model never sees it.
 - **No log leakage:** state values update live state only. They never appear in the event log, wire notifications, or session record log.
-- **Model isolation:** view feeds never appear in the system prompt, `jobs`, or `subscribe_feed`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
+- **Model isolation:** view feeds never appear in the system prompt, `jobs`, or `feeds`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
 - **Provenance:** a view feed loads only from a manifest the operator trusts: the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`) or a path `feeds.paths` names. poo skips view entries from other sources, such as `feeds.commands` manifests or MCP resources, and warns you which file it skipped. Model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops the user feeds directory loading unless `feeds.paths` names it.
 - **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
@@ -2116,9 +2116,23 @@ Whenever a run starts (from a `wake` feed, a background job, or client input), i
 
 To guard against runaway autonomous loops, set `jobs.max_unattended_wakes` in settings to cap consecutive woken runs with no client input in between (`0` disables the cap).
 
-## Optional feeds (`subscribe_feed` and `jobs`)
+## Managing feeds
 
-A feed marked `"optional": true` does not start when the session opens. The model starts instances on demand with `subscribe_feed`. To stop one, call `jobs` with `action: "cancel"` and its job ID.
+Use `feeds` to manage model feeds. A session with only always-on feeds omits `subscribe`. View feeds alone do not enable the tool.
+
+| Action | Example | Result |
+| --- | --- | --- |
+| `list` (default) | `{}` | Shows active instances, optional sources and scope fields. It also shows whether you can supply a Bash source. |
+| `inspect` | `{"action":"inspect","id":"feed:inbox"}` | Shows status, stop conditions and the last error, if any. |
+| `subscribe` | `{"action":"subscribe","feed":"timer","scope":{"schedule":"5m"}}` | Starts an instance or returns the matching subscription. |
+| `cancel` | `{"action":"cancel","id":"feed:inbox"}` | Stops that instance. |
+
+Listing and inspecting feeds never consume pending inputs. You can repeat either action while a bounded job runs.
+The [`jobs`](/capabilities/tools-and-jobs#jobs) tool also lists, inspects and cancels feeds. Pass the same ID as `job` there, not `id`.
+
+### Optional feeds
+
+A feed marked `"optional": true` does not start when the session opens. The model starts instances on demand with `feeds` with `action: "subscribe"`.
 
 Optional feeds can declare a `scope` — string fields (with optional regex `pattern`s) that the model supplies when subscribing and that bind into `env` via `scope:<field>`:
 
@@ -2151,20 +2165,20 @@ A shell wrapper expands it into the positional argument the CLI requires. A comp
 
 How subscriptions work:
 
-- **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
+- **Starting an instance:** the model calls `feeds` with `{"action": "subscribe", "feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
 - **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`. An instance with an end condition carries it after the scope, separated by `;` (see [End conditions](#end-conditions)).
-- **Idempotency:** subscribing to the same feed, scope and end condition reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
-- **Instance cap:** [`feeds.max_instances`](/reference/settings#feeds) defaults to **32** per session when omitted or set to `0`. Running, restarting, and suspended instances count toward the limit, except for view feeds. At the limit, stop an instance with `jobs` before starting another.
-- **Inspecting:** Copy the full ID from [`jobs`](/capabilities/tools-and-jobs#jobs), including any scope and end condition. For example, `{"action":"inspect","job":"feed:inbox"}` shows the name, status, scope, any stop conditions and the last error, if any. For ad-hoc feeds, delivery and wake counts cover the whole session. You can inspect a feed repeatedly without stopping it.
-- **Stopping:** Pass `{"action":"cancel","job":"feed:inbox"}` to `jobs` to stop that instance.
-- **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again). A restored instance with `once` starts over with its first input still to come. An instance with `until_job` is not restored, because a running job does not survive a reload.
+- **Idempotency:** subscribing to the same feed, scope and end condition reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `feeds` with `action: "subscribe"` starts it again.
+- **Instance cap:** [`feeds.max_instances`](/reference/settings#feeds) defaults to **32** per session when omitted or set to `0`. Running, restarting, and suspended instances count toward the limit, except for view feeds. At the limit, stop an instance with `feeds` before starting another.
+- **Inspecting:** Copy the full ID from `feeds`, including any scope and end condition. For example, `{"action":"inspect","id":"feed:inbox"}` shows the name, status, scope, any stop conditions and the last error, if any. For ad-hoc feeds, delivery and wake counts cover the whole session. You can inspect a feed repeatedly without stopping it.
+- **Stopping:** Pass `{"action":"cancel","id":"feed:inbox"}` to `feeds` to stop that instance.
+- **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `feeds` with `action: "subscribe"` again). A restored instance with `once` starts over with its first input still to come. An instance with `until_job` is not restored, because a running job does not survive a reload.
 
 ### End conditions
 
-`subscribe_feed` takes two optional arguments that make an instance stop by itself:
+`feeds` with `action: "subscribe"` takes two optional arguments that make an instance stop by itself:
 
 ```json
-{"feed": "timer", "scope": {"schedule": "5m"}, "until_job": "j3"}
+{"action": "subscribe", "feed": "timer", "scope": {"schedule": "5m"}, "until_job": "j3"}
 ```
 
 - **`until_job`** names a running job, such as `j3`. The instance stops when that job ends, and the job's own result is the last wake. The id must name a job the session is running: an unknown id, a job that already ended, and a feed's origin (`feed:…`) are refused.
@@ -2176,11 +2190,11 @@ As with the `jobs` cancel action, the session records `feed.unsubscribed` before
 
 ### Ad-hoc feeds
 
-When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accepts an agent-supplied Bash command or saved Bash script:
+When the operator sets `feeds.ad_hoc.enabled: true`, `feeds` with `action: "subscribe"` also accepts an agent-supplied Bash command or saved Bash script:
 
 ```json
-{"command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'"}
-{"saved": "watch_build", "args": ["build.log"], "once": true}
+{"action": "subscribe", "command": "tail -n0 -F build.log | jq --unbuffered -Rcn 'inputs | select(startswith(\"ERROR\")) | {text: .}'"}
+{"action": "subscribe", "saved": "watch_build", "args": ["build.log"], "once": true}
 ```
 
 - **One source.** Supply exactly one of `feed`, `command` or `saved`. `saved` resolves a Bash definition saved with the `scripts` tool, with the same `args` and `input` as a Bash call. `codemode` is excluded.
@@ -2192,10 +2206,10 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `subscribe_feed` also accep
 
 ### Timer feed (`timer`)
 
-The core supplies an optional `timer` feed. It is not declared in a manifest: every session offers it, and the model starts an instance with `subscribe_feed`.
+The core supplies an optional `timer` feed. It is not declared in a manifest: every session offers it, and the model starts an instance with `feeds` with `action: "subscribe"`.
 
 ```json
-{"feed": "timer", "scope": {"schedule": "*/5 * * * *"}}
+{"action": "subscribe", "feed": "timer", "scope": {"schedule": "*/5 * * * *"}}
 ```
 
 The required `schedule` scope takes one of two forms:
@@ -2214,7 +2228,7 @@ Each tick delivers one input:
 A check-in timer adds an end condition, so it stops when the work it watches is done instead of firing forever:
 
 ```json
-{"feed": "timer", "scope": {"schedule": "10m"}, "once": true, "until_job": "j3"}
+{"action": "subscribe", "feed": "timer", "scope": {"schedule": "10m"}, "once": true, "until_job": "j3"}
 ```
 
 That instance wakes the model once in ten minutes, unless `j3` ends first. If the job ends first, the timer stops by itself and the job's own result is the wake. A recurring schedule without `once` or `until_job` stays for recurring work.
@@ -2248,7 +2262,7 @@ A question filter asks the session's [decision model](/capabilities/decision-mod
 - The filter drops a message only when `P(false)` times the [answer's reliability](/capabilities/decision-model#_2-feed-record-filtering) meets `min_no_probability`. Dropped messages never enter the queue or wake an idle session.
 - **Fails open:** messages pass through unfiltered when screening cannot run. This includes sessions with no decision model (warns once), failed calls, or calls exceeding the **1.5s** budget. Image-only messages also pass through.
 
-**Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. With a nonempty `prompt`, `data` replaces the manifest's list. Omit it or pass `[]` to send no `data`. An empty `prompt` restores the manifest's question and list. A command filter or a session without a decision model cannot accept a nonempty `prompt`.
+**Runtime question override:** `feeds` with `action: "subscribe"` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. With a nonempty `prompt`, `data` replaces the manifest's list. Omit it or pass `[]` to send no `data`. An empty `prompt` restores the manifest's question and list. A command filter or a session without a decision model cannot accept a nonempty `prompt`.
 
 After a durable reload, a restored runtime prompt keeps its question, threshold, and data list, so a durable session screens with what it subscribed with.
 
@@ -2267,7 +2281,7 @@ A command filter runs an external command once per source record, transforming o
 - Input and output records accept `text`, `from`, `image`, and an optional `data` object. To preserve the source `data`, write it back in the output record.
 - Runs under the same executor, working directory, and environment as the feed command.
 - Caps: **1 MiB** per record on input and output, and at most **4 MiB** and **256 records** per filter invocation.
-- **Fails closed:** a nonzero exit, invalid JSON output, or exceeding any cap fails the attempt and **suspends** the feed (ignoring `restart`). `poo` writes filter diagnostics to a log file beside the session and wakes the session with a fault report (`<feed fault="..." log="...">`). Optional feeds can be restarted with `subscribe_feed`; always-on and MCP resource feeds remain suspended until session close or resume.
+- **Fails closed:** a nonzero exit, invalid JSON output, or exceeding any cap fails the attempt and **suspends** the feed (ignoring `restart`). `poo` writes filter diagnostics to a log file beside the session and wakes the session with a fault report (`<feed fault="..." log="...">`). Optional feeds can be restarted with `feeds` with `action: "subscribe"`; always-on and MCP resource feeds remain suspended until session close or resume.
 
 To keep delivering when classification fails, have the filter write the
 original record and exit zero. Drop the record only when the classifier
@@ -3143,7 +3157,7 @@ With a decision model configured, `find_tool` takes `{"intent": "..."}` and asks
 Direct-tool promotion is **all or nothing**. The entire catalog stays behind `call_cli` instead of promoting if any of the following is true:
 
 - The catalog has more than 30 entries.
-- An entry uses a reserved name or shadows a tool the profile already offers. Reserved names include `jobs`, `subscribe_feed`, `finish`, `call_cli` and `find_tool`. The retired name `cancel_job` stays reserved for session replay.
+- An entry uses a reserved name or shadows a tool the profile already offers. Reserved names include `jobs`, `feeds`, `finish`, `call_cli` and `find_tool`. The retired names `cancel_job` and `subscribe_feed` stay reserved for session replay.
 - The profile explicitly names `call_cli` or `find_tool` itself.
 
 ::: info Reserved `background` argument
@@ -4036,7 +4050,7 @@ The state, published values, and timer schedule are per session: two sessions se
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
-| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files, or list what one file declares; through a configured language server when one claims the file |
+| `codegraph` | `read_only` | `symbol` | No | Find declarations, references or callers, or list a file's declarations. Uses a configured language server when available. |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
@@ -4122,7 +4136,7 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 - `old` (string, required without `edits`): Exact text to replace. Empty string creates a missing file; rejected if the file already exists.
 - `new` (string, required without `edits`): Replacement text.
 - `replace_all` (boolean, optional): Singular form only. Replace every occurrence instead of requiring a unique match.
-- `edits` (array, optional): Batch one or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). The items run in order, each against the result of the one before, and the file is written once after all of them match: a failed item leaves the file untouched. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
+- `edits` (array, optional): Batch one or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). Each item runs against the previous result. The file changes once, only if all items match. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
 
 On success the result reports the path and replacement count, followed by a bounded unified diff of the changed lines. The diff is capped at 3000 characters and omitted when `read` cannot reach the file. Creating a file reports its path, line count, and byte count.
 
@@ -4193,7 +4207,7 @@ Find declarations, references, and callers across source files, or list what a f
 
 Semantic search scores up to 100 candidates and returns at most 20 rows. It embeds the start of each declaration or Markdown section, including contiguous comments and annotations above declarations. Each text has an estimated-token budget of the embed model's `context_limit` minus 64, or 1,500 when the model declares none. The estimate counts ASCII letters and digits as half a token, whitespace as a quarter, and each other symbol as one token. The prefilter ranks matches in that text and the declaration name, weights name matches more heavily, and excludes short words and common stopwords. Queries with no usable words need more specific terms. Recall is limited to that prefilter. Functions, methods, and containers are candidates; nested function and method lines belong to their own candidates. Other members fold into their container.
 
-A `defs` with a `path` and no `symbol` lists the declarations of the file or directory the path names. A file's listing resolves through the language server claiming its extension, falling back to the walk's own declaration list when none claims it; a file whose extension neither tier reads is refused, with [`read`](#read) or [`grep`](#grep) as the guidance. Rows carry the same provenance the other verbs' do. For example, `{"verb":"defs","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
+A `defs` with a `path` and no `symbol` lists the declarations of the file or directory the path names. The language server that claims the extension supplies the listing. Otherwise the walk supplies declarations. Unsupported extensions prompt a refusal suggesting [`read`](#read) or [`grep`](#grep). Rows carry the same provenance the other verbs' do. For example, `{"verb":"defs","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
 
 To browse declarations in a directory and its subdirectories, use `defs` with `path` naming the directory and omit `symbol`. For example, `{"verb":"defs","path":"tui"}` lists declarations under `tui`. If an unscoped `defs` lookup finds no symbol and the name matches a directory, the tool suggests the directory call.
 
@@ -4201,7 +4215,7 @@ To browse declarations in a directory and its subdirectories, use `defs` with `p
 {"verb": "callers", "symbol": "Start", "path": "server"}
 ```
 
-Rows match by name. Go answers are resolved with the parser; the other languages' rows come from parse-tree walks, and the result header states how far a row is resolved. Verify a surprising row with [`read`](#read) before building on it.
+Rows match by name. The parser resolves Go results. Other languages use parse-tree walks. The result header describes the level of resolution. Verify a surprising row with [`read`](#read) before building on it.
 
 C++ member declarations without a body are listed as fields or methods. Method definitions, inline or out-of-class, are listed as functions, like Rust and Python function definitions.
 
@@ -4300,19 +4314,23 @@ Automatically registered by the core whenever the session offers `bash` or `code
 - `action: "list"` lists live names, engines, revisions and source SHA-256 hashes.
 - `action: "inspect"` prints one definition's source and hash.
 - `action: "remove"` removes a name; a later save continues its revision numbering.
-- Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time, so a replaced definition affects only future calls, and permission checks and hook evidence see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
+- Call a saved definition with `bash` or `codemode` using `saved` instead of the inline source. `args` and `input` work the same inline and by name. The call resolves the definition at prepare time. Replacements affect only future calls. Permission checks and hooks see the resolved source and arguments. `tool.call` records carry the resolved name, engine, revision and hash.
 - After a library change, the next run starts with a `notice` listing live names, engines, and revisions. Removing the last script announces an empty library. The system prompt does not change. The next run refreshes the notice after provider window compaction.
 
 ## `jobs`
 
-Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs` and `subscribe_feed` available even without manifest feeds. You cannot remove them with `tools.disabled`.
+Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs` and `feeds` available even without manifest feeds. You cannot remove them with `tools.disabled`.
 
 - **List** (`{}` or `{"action":"list"}`): Show running jobs, held results and feeds with their IDs, status and elapsed time.
 - **Inspect** (`{"action":"inspect","job":"j3"}`): Check a job’s status, command summary, elapsed time and timeout. When the tool exposes live output, you also get the last 40 lines, up to 4 KiB. Use a [feed ID](/capabilities/feeds-and-daemon) to check a subscription instead.
 - **Cancel** (`{"action":"cancel","job":"j3"}`): Stop a job and receive its partial output. Use a feed ID such as `feed:inbox` to stop a running or suspended feed.
 - **Detach** (`{"action":"detach","job":"j3"}`): Release a running local service from the session and return its process ID (PID).
 
-Use [`subscribe_feed`](/capabilities/feeds-and-daemon) to start an optional feed or an ad-hoc Bash source when `feeds.ad_hoc.enabled` permits one. Set `once` or `until_job` to stop the feed automatically.
+## `feeds`
+
+Use [`feeds`](/capabilities/feeds-and-daemon#managing-feeds) to list subscriptions and available sources. `list` is the default. For `inspect` or `cancel`, supply an `id` such as `feed:inbox`. Neither listing nor inspection consumes events or triggers the job polling guard.
+
+Use `action: "subscribe"` to start an optional feed. When `feeds.ad_hoc.enabled` permits it, you can supply a Bash `command` or `saved` script instead. Set `once` or `until_job` to stop the feed automatically.
 
 ---
 
@@ -4344,9 +4362,9 @@ Use a session job for bounded work such as builds or tests. In `bash`, `go test 
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
 - Bounded jobs use `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's `timeout` can extend this limit up to 4 hours but cannot shorten it.
-- To check on a job before it exits, the model subscribes the timer feed to it. `subscribe_feed` takes `until_job`, which stops the instance when that job ends, and `once`, which stops it after its first input; a check-in timer sets both. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
+- To check on a job before it exits, the model subscribes the timer feed to it. Use `feeds` with `action: "subscribe"`, `until_job` and `once`. The timer stops when the job ends or the first input arrives. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
-- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` refuses consecutive `list` calls when the set of blocking jobs hasn't changed. It also refuses consecutive `inspect` calls on the same running bounded job unless its output changes. End the turn to wait for results, or use `subscribe_feed` for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
+- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` refuses consecutive `list` calls when the set of blocking jobs hasn't changed. It also refuses consecutive `inspect` calls on the same running bounded job unless its output changes. End the turn to wait for results, or use the timer feed for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
 - Jobs belong to the session. They survive the end of a turn and run cancellation. Closing the session stops all jobs still under its control.
 
 ### Service jobs
@@ -4394,7 +4412,7 @@ jobs:
 |---|---|---|
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
 | `jobs.timeout_s` | `1800` | Wall-clock limit in seconds for bounded jobs. Service jobs have no deadline. A `bash` call can extend the limit up to 4 hours without reducing a longer configured timeout. |
-| `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. A promoted `bash` call extends its timeout to 2× the foreground bound, or one foreground bound more if that has already elapsed, capped at the job's timeout. |
+| `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. Promotion doubles the foreground timeout for `bash`. If that deadline has passed, promotion adds one foreground interval instead. The job's timeout caps both extensions. |
 | `jobs.on_idle` | `wake` | What happens when a job result arrives while the session is idle. `wake` starts a new run with the result; `hold` queues it until the next run starts. |
 | `jobs.max_unattended_wakes` | `0` | Maximum consecutive woken runs with no client input in between (`0` = no limit). Once reached, subsequent results are held (`wake_limit`) until the user sends input. |
 
@@ -4441,7 +4459,9 @@ permission:
 
 This policy allows listing and inspection, asks before cancellation and denies detachment. The `list`, `inspect` and `cancel` actions are `read_only`, as cancellation was with `cancel_job`. Only `detach` is `side_effecting`. To require confirmation or block cancellation, set `action: ask` or `action: deny` on a `tool_action: cancel` rule.
 
-Omitting `action` in `jobs {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
+A `tool: feeds` rule covers `list`, `inspect`, `subscribe` and `cancel`. Use `tool_action` to select one. All four are `read_only`. An [ad-hoc feed](/capabilities/feeds-and-daemon) also needs permission for its Bash call. Check both tools' rules: `jobs` can also list, inspect and cancel feeds.
+
+Omitting `action` in `jobs {}` or `feeds {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
 
 For tools that match commands or URLs, you can also narrow the rule by argument:
 
@@ -6668,7 +6688,7 @@ poo roles --model local/qwen3-8b
 
 ### `poo prompt`
 
-Print the rendered system prompt a session would send to the model, from the binary's and profile's tools. The core tools a session registers at construction (`jobs`, `subscribe_feed`, `scripts`) and their prompt sections are not in the preview. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+Print the rendered system prompt a session would send to the model, from the binary's and profile's tools. The core tools a session registers at construction (`jobs`, `feeds`, `scripts`) and their prompt sections are not in the preview. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
@@ -7603,7 +7623,7 @@ When `POO_BUILTIN_MODELS` is set, poo always reads and validates that file even 
 | **Skills catalog** | `profiles.<name>.skills_defaults: false` turns the settings' own skills catalog (`skills.default` / `skills.user_path`) off for the profile; the settings' global `skills.paths` still load | | | |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` | `POO_LSP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` | `--lsp-path` |
-| **Activation** | Feeds start at once; `optional` via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Started when named in `profiles.<name>.mcp_servers` | Started on the first `codegraph` call |
+| **Activation** | Feeds start at once; `optional` via `feeds` with `action: "subscribe"` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Started when named in `profiles.<name>.mcp_servers` | Started on the first `codegraph` call |
 
 ## Discovery and default XDG directories
 
@@ -7731,7 +7751,7 @@ Top-level envelope:
 | `restart` | `bool` | No | Default `false`. Restart with exponential backoff (`1s` to `60s`, reset after `60s` uptime). Ignored when suspended by a command filter fault. |
 | `on_idle` | `"wake" \| "hold"` | No | Whether inputs wake an idle session. Defaults to `jobs.on_idle` (always-on) or `"hold"` (`optional: true`). Refused on `state` to `view` feeds. |
 | `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. Refused on `state` to `view` feeds. |
-| `optional` | `bool` | No | Default `false`. When `true`, starts only via `subscribe_feed`. Refused on `state` to `view` feeds. |
+| `optional` | `bool` | No | Default `false`. When `true`, starts only via `feeds` with `action: "subscribe"`. Refused on `state` to `view` feeds. |
 | `scope` | `map<string, ScopeField>` | No | Allowed only when `optional: true`. Keys match `^[a-z][a-z0-9_]*$`. Each value has `type: "string"` (required) and optional Go regex `pattern`. Refused on `state` to `view` feeds. |
 | `filter` | `Filter` | No | Either a question filter or `{"command": [...]}`. Never both. Refused on `state` to `view` feeds. |
 | `filter.question` | `string` | For question filters | Ask a question where yes means deliver. |
@@ -7750,7 +7770,7 @@ Validation rules:
 
 The name `timer` is reserved for the core's optional [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer). A manifest feed or MCP resource feed **named** `timer` fails the build: one origin has to mean one feed.
 
-For stdout line format, filter runtime behavior, and `subscribe_feed`, see [Feeds & Daemon](/capabilities/feeds-and-daemon).
+For stdout line format, filter runtime behavior, and `feeds` with `action: "subscribe"`, see [Feeds & Daemon](/capabilities/feeds-and-daemon).
 
 ---
 
@@ -7957,53 +7977,24 @@ A poo session log is an append-only JSONL file: one JSON object per line,
 in the order the records were produced. This document is the contract a
 consumer parses.
 
-A session log holds one session. The file is created exclusively, so a run
-pointed at a log that already exists fails before it sends a request rather
-than appending a second session to the log.
+A session log holds one session. Creation is exclusive. If the file exists, the run fails before sending a request rather than appending a second session.
 
 ## Where a session's log lives
 
 A logged session's log is `<dir>/<session_id>.jsonl`, and its lock is
-`<dir>/<session_id>.lock`. The lock is an exclusive `flock`, taken when the
-session is created or loaded and held until the session is closed: a second
-process is refused while the session is live, and the kernel releases the
-lock when the holding process dies. The lock file is never deleted, and a
+`<dir>/<session_id>.lock`. An exclusive `flock` blocks other processes from creation or load until the session closes. The kernel releases it if the holder dies. The lock file is never deleted, and a
 lock file with no log beside it is a harmless leftover.
 
-The log is built in a temporary file and renamed into place, so a session
-that was cut short during its construction is never a session: the
-temporary file is left behind, and a prune removes it once it is old.
+The store builds the log in a temporary file and renames it into place. An interrupted build leaves only the temporary file. Pruning removes it once it ages out.
 
-A log that was cut short in the middle of a record is truncated when the
-session is loaded: the bytes after the last newline are not a record. The
-load then recovers the session, appending the records that resolve what
-the session left open: an `interrupted` result, and the message that
-carries it, for every tool call without one, a denied
-`permission.answered` for every ask without an answer, a `run.settled`
-with the reason `interrupted` for every run that never settled, a
-`job.ended` with the outcome `interrupted` for every job that never
-ended, a `feed.ended` with the outcome `interrupted` for every feed
-attempt that never ended, an `input.delivered` for every input whose
-`message` names it in `input_id` but has no `input.delivered` after it, and
-an `input.dropped` with the reason `interrupted` for every input that
-never reached the model. The recovery
+On load, the store truncates any incomplete final record. Bytes after the last newline do not form a record. Recovery appends records for unfinished work. Each outstanding tool call gets an `interrupted` result and its message. Each unanswered ask gets a denied `permission.answered`. An unsettled run gets `run.settled` with reason `interrupted`. Unfinished jobs and feed attempts get `job.ended` and `feed.ended` respectively, with outcome `interrupted`. If a `message` names an input in `input_id` but lacks a subsequent `input.delivered`, recovery adds that record. Inputs that never reached the model get `input.dropped` with reason `interrupted`. The recovery
 appends only what is missing, so loading a session twice writes nothing
 twice.
 
 A delivery write that outlives the finalization's wait is a stalled
-store. The finalization gives a delivery's message and fate their own
-record budgets before that decision, so a delivery within both budgets
-is not a stall; the wait remains bounded at two record budgets. When the
-store does stall, the session breaks, the store failure is the run's
-reason (or a losing candidate when the run was cancelled), and the
-input's fate is left to the records that land and to a load, which
-applies the two rules above.
+store. Finalization gives the message and its fate separate record budgets before deciding. A delivery within both budgets is not a stall. The wait cannot exceed two budgets. A stall breaks the session. The store failure becomes the run's reason unless cancellation wins. The records that land determine the input's fate on load under the two rules above.
 
-The finalization and the close each attempt a bounded flush. A store
-that is still stalled at the bound is reported by the close's
-`ErrCloseStalled`; records it has not stored or flushed cannot be
-recovered, so a load applies the rules above only to what the store
-holds.
+The finalization and the close each attempt a bounded flush. If the stall persists at the bound, close reports `ErrCloseStalled`. A load applies those rules only to stored records. It cannot recover records the store never wrote or flushed.
 
 The first record is always `session.created`, and it carries
 `"format": "poo-session-v0"`. A consumer that does not recognise the format
@@ -8065,9 +8056,7 @@ A record that someone produced also carries an `origin`:
 | `permission.answered` | Once per permission ask, when the answer arrives. |
 | `run.settled` | Once per run, when the run ends. |
 
-The fields of the records grow over time. A consumer must tolerate a field
-it does not recognise: the fields below are the ones the current core
-writes, and a later stage adds more.
+The fields of the records grow over time. Consumers must tolerate unknown fields. The current core writes the fields below, but later versions may add more.
 
 ## `session.created`
 
@@ -8099,9 +8088,7 @@ The first record of a log.
 | `decider` | object | The decision model. Absent when the session had none. |
 
 A role holds model info: its `name`, its `model_id`, its `endpoint`,
-its `api`, its `ops`, its `context_limit` and its `input_limit`. The roles
-are the ones the session ran with, not the ones the current settings would
-pick: a session loaded by another binary keeps the roles it was made with.
+its `api`, its `ops`, its `context_limit` and its `input_limit`. A session loaded by another binary keeps its original roles. Current settings do not override them.
 
 `context_limit` is the whole window the prompt and the answer share, and
 `input_limit` is the largest prompt the endpoint accepts, absent when it
@@ -8123,9 +8110,7 @@ so a consumer that measures a prompt reads both.
 | `endpoint` | string | The endpoint, without credentials. Absent when empty. Renamed from `base_url` before v1; older logs carry `base_url`. |
 | `max_output` | integer | The model's output-token limit. Absent when unknown. |
 
-The `endpoint` never carries credentials: a URL that names a user and a
-password is written without its userinfo, so a consumer can read the log
-without picking up a secret.
+The `endpoint` never carries credentials. The log omits userinfo from URLs that include a username and password.
 
 Each entry of `tools` holds:
 
@@ -8229,16 +8214,12 @@ A `provider` block holds:
 | `data` | any | The payload, verbatim. The core never interprets it. |
 | `required` | boolean | `true` when a request cannot be made without the payload. Absent when false. |
 
-A `provider` payload may also ride as the `provider` field of a `thinking`
-block: an Anthropic thinking block is one block on the wire, with a text
-part and a signature, and poo keeps the two together.
+A `thinking` block can also carry a `provider` field. This keeps an Anthropic thinking block's text and signature together, as they appear on the wire.
 
 ## `system_prompt`
 
 The prompt a run rendered, whole. A prompt that differs from the previous
-one is written; an unchanged one is not. The record is what a restored
-session takes: the prompt is never rendered from the sections again, so a
-session that was recorded under another prompt keeps that prompt.
+one is written; an unchanged one is not. A restored session uses the recorded prompt. It does not render the sections again.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -8265,17 +8246,11 @@ a log shows what the model asked for even when the tool never finished.
 | `parent` | string | The handle of the call that made this one, for a call a running tool made through the nested seam. The model-made call a script ran under, so a reader can walk the calls one script made. **Absent** on a call the model made. A nested call that never ran carries the parent and no `mode`, like any other call that did not run. |
 | `script` | object | The saved script definition the call resolved, when it used one: `name`, `engine`, `revision` and `sha256` of the resolved source. Absent for inline calls. |
 
-A nested call's result is recorded but never becomes a `message`: the
-model never saw the call, and the log's contract — the messages in the
-log are the same list the model sees — keeps holding. It goes back to
+A nested call's result never becomes a `message`. The model never saw the call, so the log records the result outside the model's history. It goes back to
 the tool that made the call instead, after the same before-tool and
-after-tool hooks a model-made call goes through. The recovery's message
-rule leaves a call that names a `parent` out of the history, so a torn
-tail's nested calls are closed without polluting it either.
+after-tool hooks a model-made call goes through. Recovery also excludes calls with a `parent` from history when closing nested calls after a torn tail.
 
-A nested call's tool runs under a cap of 1,048,576 characters
-(`poo.NestedOutputCapChars`) and not the session's context-relative
-caps, since its output never reaches the model directly. The tool that
+Nested calls use a fixed cap of 1,048,576 characters (`poo.NestedOutputCapChars`) instead of the session's context-relative caps. Their output never reaches the model directly. The tool that
 made the call reads the whole result. The record's `text` and the
 `tool.result` event's `text` are held to the session's observation cap,
 with the rest counted in `elided_chars`. A cut `text` ends with a line
@@ -8326,20 +8301,14 @@ A `hooks` entry holds:
 | `text` | string | The text the hook added or substituted. Absent when the chain was redacted, and absent when the hook kept the result. |
 
 An `error` outcome is recoverable: the model saw the text and the run
-continued. A bash call that hit its timeout is an `error` outcome, because
-the model has to see that the command failed rather than read its partial
-output as a finished command.
+continued. A Bash timeout yields `error` so the model cannot mistake partial output for a completed command.
 
 The `started` outcome belongs to a background job: the call returned at
 once and its result arrives later as a message. The `denied`, `skipped`,
 `cancelled` and `interrupted` outcomes arrive with the later stages that
 produce them.
 
-An `interrupted` outcome is written by a load, never by a live run: the
-call was cut short, its outcome is unknown, and the model is told so. The
-result is the model-facing text of the call, and the message that carries
-it answers the call the model made, so a session that is loaded again asks
-the model nothing it cannot answer.
+Only a load writes `interrupted`. It tells the model the call stopped with an unknown outcome. The message carries the result text and answers the model's call. After a reload, the model still sees a matching answer.
 
 ## `input.queued`
 
@@ -8363,9 +8332,7 @@ fate is in the records.
 
 An input that reached the model.
 
-The `message` that delivers the input is the delivery's commit point:
-once that record is in the log the input has reached the model, and a
-store that refuses this record does not undo the delivery. The load
+The input's `message` commits delivery. Once that record lands, the input has reached the model. Refusing this subsequent record does not undo delivery. The load
 writes the missing record from the message.
 
 | Field | Type | Meaning |
@@ -8448,20 +8415,20 @@ names the attempt.
 One instance's attempts never overlap, so the attempt's end is the next
 `feed.ended` of the same origin. The `origin` is the instance's: the feed's
 own `"feed:<name>"`, or `"feed:<name>[<field>=<value>]"` for an instance the
-model started with `subscribe_feed`.
+model started with `feeds` and `action: "subscribe"`.
+
+When `feeds` is available, restore replays pending `subscribe_feed` calls as `feeds` with `action: "subscribe"`. The recorded header and original calls stay unchanged.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `session_id` | string | The session's identifier. |
 | `feed` | string | The feed's name, e.g. `"inbox"`. The `origin` names the instance. |
-| `attempt` | integer | The attempt's number within the session and the instance, counting from 1. A loaded session carries on past the numbers the log holds, except an optional feed a subscription started: a restored session holds no optional instances, so a re-subscribed one restarts at attempt 1. |
+| `attempt` | integer | The attempt's number within the session and the instance, counting from 1. A loaded session continues past the recorded attempt numbers. A fresh subscription to an optional feed starts again at attempt 1. |
 | `started_at` | string | RFC 3339, UTC. |
 
 ## `feed.ended`
 
-One attempt of a feed ended. The record is terminal: the attempt is
-never resumed, and a feed's failure reaches the model through the record
-and the event, never as a message. A loaded session starts the feed's
+One attempt of a feed ended. The record ends the attempt permanently. The record and event report failure, not a model message. A loaded session starts the feed's
 next attempt under the next number, and a subscription's instance does not
 start again on its own.
 
@@ -8482,20 +8449,13 @@ the attempt, and `session_closed` means the session closed under it, or
 its store broke. `interrupted` is written by a load, never by a live
 session: the process stopped during the attempt.
 
-`suspended` means the feed's filter failed closed: the filter exited
-nonzero, or wrote something other than a record, so the attempt ended and
-the feed did not restart, whatever its restart policy says. The `error`
+`suspended` means the filter failed closed. A nonzero exit or invalid output ends the attempt without a restart, regardless of policy. The `error`
 names the fault.
 
-`expired` means an ad-hoc feed reached its lifetime cap or wake budget
-and was stopped, and `cutoff` means an ad-hoc feed reached the session's
-delivery budget and was stopped.
+`expired` means an ad-hoc feed stopped at its lifetime cap or wake budget. `cutoff` means the session's delivery budget stopped it.
 
 A suspension wakes the session with a `feed` input of its own, and that
-input is the report of how the feed went down. Its text is the feed's
-`<feed>` element with `fault` and `log` attributes beside `name`: the
-fault's code, and the path of a file beside the session's own that holds
-the filter's diagnostics for the attempt. Those diagnostics never ride the
+input is the report of how the feed went down. Its text is a `<feed>` element with `name`, `fault` and `log` attributes. `fault` names the code. `log` points to the attempt's filter diagnostics beside the session file. Those diagnostics never ride the
 input. One suspension is one wake: a further fault that arrives before the
 report is delivered joins it, and the report counts it.
 
@@ -8527,9 +8487,7 @@ in, so a reader of the log sees where the run picked up.
 
 ## `turn.hook`
 
-A turn hook's start or end. The record is written when the hook starts
-and when it ends, so a reader of the log sees a hook that a crash cut
-short: its start has no end, and its end may say it was interrupted.
+A turn hook's start or end. Each hook records its start and end. A crash can leave a start without an end. An end can report interruption.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -8543,10 +8501,7 @@ short: its start has no end, and its end may say it was interrupted.
 
 ## `feed.subscribed`
 
-A feed instance subscribed. The record is written before the instance
-runs, so a reader of the log sees the instances a session ran, and a
-durable session knows which to take on again and the scope and prompt to
-take them on with. An instance whose `until_job` is set is not taken on
+A feed instance subscribed. The record precedes execution. It identifies the instance and supplies the scope and prompt a durable session needs to restore it. An instance whose `until_job` is set is not taken on
 again: a running job does not survive a reload. A call that sets a prompt on a running instance writes
 the record again, so the last one is the subscription the session would
 repeat.
@@ -8564,9 +8519,7 @@ repeat.
 
 ## `feed.unsubscribed`
 
-A feed instance unsubscribed. The record is written when the instance
-unsubscribes, so a reader of the log sees the instances a session let
-go, and a durable session does not take them on again.
+A feed instance unsubscribed. The record marks an unsubscribe. Durable sessions skip that instance on restore.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -8649,9 +8602,7 @@ compaction record says what the model's view was replaced with.
 
 ## `usage`
 
-The token accounting of one provider request. Every request whose stream
-started gets a record, so a consumer can see the time to the first token
-even when the endpoint reports no token counts.
+The token accounting of one provider request. Each request whose stream started records the time to first token, even if the endpoint reports no token counts.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -8668,15 +8619,10 @@ The time to the first token is the time to the first *token*: a non-empty
 text delta, a thinking delta or a tool call. A chunk that only announces
 the assistant's role carries no token, so it does not start the clock.
 
-Every provider request whose stream started gets a `usage` record,
-including a request whose stream failed part way through: the request
-still cost tokens, and the record is what a consumer reads to account for
-it. That includes the requests a compaction made, which carry the
+Each provider request whose stream started gets a `usage` record. Even a stream that fails midway consumes tokens, and the record accounts for them. That includes the requests a compaction made, which carry the
 compaction's origin so their share of the spend stays its own. A request
 that failed before the endpoint's stream started has no usage record: no
-token was spent on it. An endpoint that reports no usage for a request
-writes no record either: the charge is an estimate, and the log holds
-what the endpoint said.
+token was spent on it. An endpoint that reports no usage produces no record here. The charge is an estimate, but the log preserves only what the endpoint reported.
 
 ## `provider.attempt`
 
@@ -8788,7 +8734,7 @@ is written whatever the decision was.
 | `answered_by` | string | Who answered: an asker, the chain's fallback, the policy's own action, or `"cancelled"` for a run that ended. |
 | `provenance` | string | How the ask was resolved: `"answered"`, `"timeout"`, `"default"`, `"no_asker"`, `"cancelled"` or `"interrupted"`. |
 | `reason` | string | Why the call was being asked about. **Absent** when there is none. |
-| `message` | string | The note the answer carried for the model. For a policy ask the model saw it in the refused call's tool result; for a doom-loop ask the model sees the doom loop's own refusal text instead, and the record keeps the message. **Absent** when the answer carried none. |
+| `message` | string | The note the answer carried for the model. For a policy ask, the model saw the message in the refused call's result. For a doom-loop ask, the model sees the loop's refusal instead. The record keeps the message. **Absent** when the answer carried none. |
 | `attempts` | array | Outcomes in asker chain order. **Absent** when no asker ran or an older version wrote the record. |
 
 Each attempt has an `asker` name and an `outcome`: `allow`, `deny`, `defer`, `error`, `timeout`, `cancelled`, or `interrupted`.
@@ -8878,7 +8824,7 @@ commit point.
 | 7 | `hook_continue_limit` | 12 | The `BeforeSettle` hooks asked for more continuations than the run allows. |
 | 8 | `max_turns` | 11 | The run hit its turn limit. |
 | 8b | `budget_exhausted` | 14 | The run hit a token or time budget. |
-| 8c | `invalid_turns` | 15 | The model kept producing turns the run could not use: it asked for tool calls and sent none, or its calls did not parse, for as many consecutive turns as the run allows. |
+| 8c | `invalid_turns` | 15 | The model reached the consecutive invalid-turn limit. It requested tool calls but sent none, or its calls did not parse. |
 | 8d | `refusal` | 16 | The provider declined the request instead of answering it; the run did not produce an answer. |
 | 9 | `finished` | 0 | The model called the `finish` tool with a valid result. |
 | 9b | `stop_requested` | 0 | A hook or a stop condition asked the run to stop. |
@@ -8911,7 +8857,7 @@ before the model finished, and both settle `cancelled`.
 | `no_output_room` | The computed `max_tokens` was under 256, so the request was never sent. |
 | `prompt_limit` | The estimate plus the reserve was over the endpoint's input cap, so the request was never sent. |
 | `compaction_failed` | The compactor failed when the next request could not go out. |
-| `provider:context_length` | The endpoint reported that the request was too long. It is recognised whatever status the endpoint sent it with, including a 5xx. The run compacts once and sends the request again when it has a compactor, the refused request carried no partial answer, and no interrupt is pending. A handoff strategy forks the refused request, which fails, so the run settles with the refusal. Without those conditions the run settles as before. |
+| `provider:context_length` | The endpoint reported that the request was too long. It is recognised whatever status the endpoint sent it with, including a 5xx. With a compactor, the run compacts once and retries. This requires no partial answer and no pending interrupt. A handoff strategy forks the refused request, which fails, so the run settles with the refusal. Without those conditions the run settles as before. |
 | `provider:<kind>` | The provider request failed with that kind. |
 | `finish` | The model called the `finish` tool with a valid result. |
 | `before_settle` | A `BeforeSettle` hook stopped the run, or the run asked for more continuations than it allows. |
@@ -8926,15 +8872,9 @@ before the model finished, and both settle `cancelled`.
 ## Reading a log
 
 A consumer reads the file line by line and decodes each line as a JSON
-object. It keys off `record`, and it must tolerate fields it does not
-recognise: a later stage adds records and fields, and a consumer that
-fails on an unknown field breaks on a newer log.
+object. It keys off `record` and must tolerate unknown fields. Newer logs can add records and fields.
 
-A log written by an earlier core is still readable. The fields added
-after the first version are all optional: `message_id`, `input_id`,
-`delivery_note` and `trigger` are absent from an older log, and a
-consumer that needs them must treat an absent field as "the log does not
-say".
+A log written by an earlier core is still readable. Fields added after the first version are optional. Older logs omit `message_id`, `input_id`, `delivery_note` and `trigger`. Treat absent values as unknown.
 
 The order of the records is the order of the events. A `tool.call` is
 always followed by its `tool.result`, and a `run.started` is always
@@ -8981,9 +8921,7 @@ partial one. Bytes the command printed are otherwise kept as they are.
 
 The read tool's payload is the range the model saw. Its text carries a
 header naming the range, such as `[path · lines 1–2000 of 5312]`, and the
-body below it. The header says `· capped` when the output cap ended the
-read early, and names an empty range when the offset is past the end of
-the file. A line is truncated at 2000 characters, counted in characters,
+body below it. The header shows `· capped` if the output cap stopped the read. An offset beyond the file gives an empty range. A line is truncated at 2000 characters, counted in characters,
 and a cut never splits a rune. A carriage return at the end of a line is
 stripped, so a file with CRLF endings reads the same as one with LF
 endings.
