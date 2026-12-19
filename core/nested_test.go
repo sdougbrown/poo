@@ -448,6 +448,10 @@ func TestANestedBatchIsValidatedBeforeItStarts(t *testing.T) {
 		tools map[string]core.Tool
 	}{
 		{name: "run tool", entry: `finish {}`, want: `"finish" cannot run as a nested call`},
+		{name: "jobs", entry: `jobs {}`, want: `"jobs" cannot run as a nested call`},
+		{name: "legacy cancel", entry: `cancel_job {}`, want: `"cancel_job" cannot run as a nested call`},
+		{name: "feed", entry: `subscribe_feed {}`, want: `"subscribe_feed" cannot run as a nested call`},
+		{name: "no script engine", entry: `scripts {"action":"list"}`, want: `unknown tool "scripts"`},
 		{name: "oversized arguments", entry: big, want: "budget for a nested call"},
 		{name: "renamed finish tool", entry: `settle {}`, want: `"settle" cannot run as a nested call`,
 			tools: map[string]core.Tool{"settle": renamedFinishTool{}}},
