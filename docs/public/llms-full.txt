@@ -3637,7 +3637,7 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
    - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`, `ok`) rather than crashing the run.
    - **Doom-loop detection:** A script's calls do not count toward the session's doom-loop thresholds; a runaway script is bounded by its own `exec_steps` and timeout instead.
    - **Session logging:** Each nested call is recorded in the [session log](/reference/session-log-v0) with mode `"nested"` and the parent `codemode` call's handle.
-   - **Single-level nesting:** A script cannot invoke `codemode` itself.
+   - **Tool nesting:** A script cannot invoke the `codemode` or `scripts` tool. It can call a saved codemode script directly.
 4. Nested tool calls keep up to 1,000,000 characters of output internally so the script can filter or summarize large results. The result lists the total number of failures and up to five handles with reasons. This summary does not include the tools’ output or make the script fail. The script’s displayed output remains subject to `output_cap_chars` and the session’s observation cap.
 5. If a script fails or times out partway through, `poo` still reports the call count and prior printed output. The model can then see what already ran.
 
@@ -3701,6 +3701,26 @@ Starlark builtins:
 - `print(x)` records an output line.
 - `exit(value)` ends the script and returns `value` as JSON.
 
+## Call a saved script
+
+To reuse a helper, save it once with the `scripts` tool. Call it by name from another script in the same engine:
+
+```js
+// QuickJS: a saved helper named "select" can read args.key and input.
+return await scripts.call("select", {key: "status"}, input);
+```
+
+```python
+# Starlark: exit returns from the current script, not the whole run.
+exit(call_script("select", {"key": "status"}, input))
+```
+
+Each call resolves the current revision. The helper gets JSON copies of `args` and `input` and returns a JSON copy of its result. Omitted arguments and missing results become `null` in QuickJS or `None` in Starlark. A return value can contain up to 1,048,576 JSON characters in QuickJS or bytes in Starlark.
+
+The helper shares the caller's runtime, tool permissions, output cap, timeout and Starlark step budget. Its printed lines join the caller's output. Use `Promise.all` for independent QuickJS scripts, not the `parallel` callback.
+
+Scripts can call themselves or each other. The top-level script starts at depth zero. Each branch has its own depth, but every call counts toward the run's total. The session log lists distinct revisions in `script_deps` on `tool.result` or `job.ended`, even if a script fails.
+
 ## Background execution
 
 `codemode` supports background execution like other [background-capable tools](/capabilities/tools-and-jobs). Pass `background: true` on the tool call to run the script as a background job:
@@ -3717,8 +3737,10 @@ Configure codemode under `tools.codemode` in your settings file (see [Settings R
 tools:
   codemode:
     engine: quickjs          # or "starlark"
-    timeout_s: 120           # seconds per run
+    timeout_s: 120
     script_max_bytes: 65536
+    max_script_depth: 8
+    max_script_calls: 64
     output_cap_chars: 16384
 ```
 
@@ -3727,6 +3749,8 @@ tools:
 | `tools.codemode.engine` | string | `"quickjs"` | Script runtime: `"quickjs"` or `"starlark"`. |
 | `tools.codemode.timeout_s` | int | `120` | Wall-clock limit for one script run, in seconds. |
 | `tools.codemode.script_max_bytes` | int | `65536` | Maximum accepted script length in bytes (64 KiB). |
+| `tools.codemode.max_script_depth` | int | `8` | Maximum depth of saved script calls. Zero selects the default. |
+| `tools.codemode.max_script_calls` | int | `64` | Maximum saved script calls per run. Zero selects the default. |
 | `tools.codemode.output_cap_chars` | int | `16384` | Maximum printed characters retained before truncation (16 KiB). |
 | `tools.codemode.exec_steps` | int | `10000000` (Starlark) | Execution step budget. Supported by Starlark only; setting it with QuickJS (or an unset engine) is a configuration error. |
 
@@ -7216,6 +7240,8 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.codemode.engine` | `string` | `quickjs` | Script runtime for `codemode`: `quickjs` or `starlark`. |
 | `tools.codemode.timeout_s` | `int` | Engine default | Wall-clock timeout for one script run, in seconds. |
 | `tools.codemode.script_max_bytes` | `int` | Engine default | Maximum accepted script size, in bytes. |
+| `tools.codemode.max_script_depth` | `int` | `8` | Maximum saved script depth, starting at zero for the top-level script. Nonnegative; zero selects the default. |
+| `tools.codemode.max_script_calls` | `int` | `64` | Maximum saved script calls across all branches of one run. Nonnegative; zero selects the default. |
 | `tools.codemode.output_cap_chars` | `int` | Engine default | Maximum printed output characters retained per run. |
 | `tools.codemode.exec_steps` | `int` | Engine default | Starlark execution step budget. Rejected if non-zero when `engine` is `quickjs`. |
 | `tools.codegraph.frozen` | `bool` | `false` | Reuse local parses across queries. Enable only for an immutable working directory. See [Frozen mode](/capabilities/tools-and-jobs#frozen-mode). |
@@ -8281,6 +8307,7 @@ The outcome of a tool call.
 | `text` | string | The model-facing text of the result. A nested call's text is held to the session's observation cap. |
 | `elided_chars` | integer | The characters a nested call's `text` left out. Absent when the text is whole. |
 | `structured` | any | The tool's side-channel payload. Absent when the tool has none. |
+| `script_deps` | array of objects | Nested saved scripts in first-use order, once per revision: `name`, `engine`, `revision` and `sha256`. Absent for redacted results or no dependencies. |
 | `original` | object | The result the tool produced, when a hook replaced it. Absent when no hook replaced it, and absent for a redacted result: the original of a redacted result never reaches the log. |
 | `redacted` | boolean | `true` when a hook redacted the result. Absent when it did not. |
 | `redacted_by` | string | The name of the hook that redacted the result. Absent unless the result was redacted. |
@@ -8404,6 +8431,7 @@ A job finished or the session released a service. The record preserves held resu
 | `timed_out` | boolean | `true` when the job hit the jobs timeout. Absent when it did not. |
 | `fatal` | boolean | `true` when the job failed with a fatal error. A run that receives the result settles `tool_fatal`. Absent when the job did not. |
 | `input_id` | string | The id the queued result is delivered under. Empty for detached services. |
+| `script_deps` | array of objects | Nested saved script revisions the job used, as in `tool.result`. Absent for redacted results or no dependencies. |
 | `text` | string | The result the model reads. |
 | `attachments` | array of objects | The files the result carries, each holding `modality`, `media_type` and `data` (base64), so a held result survives a restart with what it carried. Absent when the result carries none. An earlier build wrote this field as `images`, holding only `media_type` and `data`; a reader takes those as images. |
 | `ended_at` | string | RFC 3339, UTC. |

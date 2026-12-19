@@ -306,6 +306,7 @@ The outcome of a tool call.
 | `text` | string | The model-facing text of the result. A nested call's text is held to the session's observation cap. |
 | `elided_chars` | integer | The characters a nested call's `text` left out. Absent when the text is whole. |
 | `structured` | any | The tool's side-channel payload. Absent when the tool has none. |
+| `script_deps` | array of objects | Nested saved scripts in first-use order, once per revision: `name`, `engine`, `revision` and `sha256`. Absent for redacted results or no dependencies. |
 | `original` | object | The result the tool produced, when a hook replaced it. Absent when no hook replaced it, and absent for a redacted result: the original of a redacted result never reaches the log. |
 | `redacted` | boolean | `true` when a hook redacted the result. Absent when it did not. |
 | `redacted_by` | string | The name of the hook that redacted the result. Absent unless the result was redacted. |
@@ -429,6 +430,7 @@ A job finished or the session released a service. The record preserves held resu
 | `timed_out` | boolean | `true` when the job hit the jobs timeout. Absent when it did not. |
 | `fatal` | boolean | `true` when the job failed with a fatal error. A run that receives the result settles `tool_fatal`. Absent when the job did not. |
 | `input_id` | string | The id the queued result is delivered under. Empty for detached services. |
+| `script_deps` | array of objects | Nested saved script revisions the job used, as in `tool.result`. Absent for redacted results or no dependencies. |
 | `text` | string | The result the model reads. |
 | `attachments` | array of objects | The files the result carries, each holding `modality`, `media_type` and `data` (base64), so a held result survives a restart with what it carried. Absent when the result carries none. An earlier build wrote this field as `images`, holding only `media_type` and `data`; a reader takes those as images. |
 | `ended_at` | string | RFC 3339, UTC. |
