@@ -20,7 +20,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
-| `jobs` | `read_only` (list, cancel), `side_effecting` (detach) | — | No | List jobs and feeds, stop one, or detach a local service |
+| `jobs` | `read_only` (list, inspect, cancel), `side_effecting` (detach) | — | No | List, inspect or stop jobs and feeds, or detach a local service |
 | `scripts` | `side_effecting` | — | No | Save, list, inspect and remove named scripts for this session |
 
 ## `bash`
@@ -288,6 +288,7 @@ Automatically registered by the core whenever the session offers `bash` or `code
 Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs` and `subscribe_feed` available even without manifest feeds. You cannot remove them with `tools.disabled`.
 
 - **List** (`{}` or `{"action":"list"}`): Show running jobs, held results and feeds with their IDs, status and elapsed time.
+- **Inspect** (`{"action":"inspect","job":"j3"}`): Check a job’s status, command summary, elapsed time and timeout. When the tool exposes live output, you also get the last 40 lines, up to 4 KiB. Use a [feed ID](/capabilities/feeds-and-daemon) to check a subscription instead.
 - **Cancel** (`{"action":"cancel","job":"j3"}`): Stop a job and receive its partial output. Use a feed ID such as `feed:inbox` to stop a running or suspended feed.
 - **Detach** (`{"action":"detach","job":"j3"}`): Release a running local service from the session and return its process ID (PID).
 
@@ -325,7 +326,7 @@ Use a session job for bounded work such as builds or tests. In `bash`, `go test 
 - Bounded jobs use `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's `timeout` can extend this limit up to 4 hours but cannot shorten it.
 - To check on a job before it exits, the model subscribes the timer feed to it. `subscribe_feed` takes `until_job`, which stops the instance when that job ends, and `once`, which stops it after its first input; a check-in timer sets both. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
-- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` also refuses consecutive polls when the set of blocking jobs hasn't changed. End the turn to wait for results, or use `subscribe_feed` for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
+- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` refuses consecutive `list` calls when the set of blocking jobs hasn't changed. It also refuses consecutive `inspect` calls on the same running bounded job unless its output changes. End the turn to wait for results, or use `subscribe_feed` for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
 - Jobs belong to the session. They survive the end of a turn and run cancellation. Closing the session stops all jobs still under its control.
 
 ### Service jobs
@@ -336,7 +337,11 @@ To run a server across turns, send a separate `bash` call without `background` o
 {"command":"nohup python3 -m http.server 8000 --bind 127.0.0.1 >server.log 2>&1 &"}
 ```
 
-The call returns a job ID. Check `server.log` for readiness. Service jobs have no `jobs.timeout_s` deadline and do not keep a run open. Use `jobs` with `action: "cancel"` to stop the server. Closing the session also stops it, including when `poo run` exits.
+The call returns a job ID. Pass that ID to `jobs` with `action: "inspect"` to check readiness. You can inspect services and feeds repeatedly, even when nothing has changed.
+
+Inspection shows whether you can detach the service. On `local`, it reads the end of `nohup.out` or a literal log path such as `server.log` in the working directory. On `bwrap`, it shows captured output, so omit the redirect to see it here.
+
+Service jobs have no `jobs.timeout_s` deadline and do not keep a run open. Use `jobs` with `action: "cancel"` to stop the server. Closing the session also stops it, including when `poo run` exits.
 
 - **`local`:** Output defaults to `nohup.out`. To keep the service after session close, call `jobs` with `action: "detach"` and its job ID. Save the returned PID and use `kill PID` to stop the process. The session no longer tracks it or delivers an exit result.
 - **[`bwrap`](/operations/sandbox):** The service stays inside its sandbox. You cannot detach it. Write logs in the working directory because each call gets a fresh `/tmp`.
