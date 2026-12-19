@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,15 +29,18 @@ import (
 const (
 	DefaultTimeoutS       = script.DefaultTimeoutS
 	DefaultScriptMaxBytes = script.DefaultScriptMaxBytes
+	DefaultMaxScriptDepth = script.DefaultMaxScriptDepth
+	DefaultMaxScriptCalls = script.DefaultMaxScriptCalls
 	DefaultOutputCapChars = script.DefaultOutputCapChars
 	DefaultExecSteps      = 10 * 1000 * 1000
 	// MaxGatherWidth is the most calls one gather may fan out to.
 	MaxGatherWidth = script.MaxGatherWidth
 )
 
-// exitReason is the thread-cancel reason the exit builtin leaves. The
-// run checks its own flag, so an exit is a result and not a failure.
-const exitReason = "codemode: exit"
+// An exit unwinds one script, not its caller or the shared thread.
+type scriptExit struct{ value json.RawMessage }
+
+func (*scriptExit) Error() string { return "codemode: exit" }
 
 // Engine runs codemode scripts in Starlark.
 type Engine struct{}
@@ -59,8 +63,7 @@ type state struct {
 	output   script.Output
 	feedback script.Feedback
 	calls    int
-	exited   bool
-	value    json.RawMessage
+	scripts  script.Scripts
 }
 
 // Run executes one script.
@@ -73,7 +76,7 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 		limits.ExecSteps = DefaultExecSteps
 	}
 
-	st := &state{nested: opts.Nested}
+	st := &state{nested: opts.Nested, scripts: script.Scripts{Resolver: opts.Scripts, Limits: limits}}
 	thread := &starlark.Thread{
 		Name: "codemode",
 		Print: func(_ *starlark.Thread, msg string) {
@@ -97,18 +100,36 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 		thread.Cancel("codemode: the run's time is up or the run was interrupted")
 	}()
 
-	argsValue, err := starlarkFromJSON(thread, opts.Args)
-	if err != nil {
-		return codemode.RunResult{}, err
+	value, err := st.exec(thread, opts.Script, opts.Args, opts.Input, 0)
+	result := codemode.RunResult{
+		Output:         st.output.Lines,
+		Truncated:      st.output.Truncated,
+		Value:          value,
+		Calls:          st.calls,
+		FailedCalls:    st.feedback.Count,
+		FailureSamples: st.feedback.Samples,
+		ScriptDeps:     st.scripts.Deps,
 	}
-	inputValue, err := starlarkFromJSON(thread, opts.Input)
 	if err != nil {
-		return codemode.RunResult{}, err
+		return result, fmt.Errorf("the script failed: %w", err)
+	}
+	return result, nil
+}
+
+func (st *state) exec(thread *starlark.Thread, source string, args, input json.RawMessage, depth int) (json.RawMessage, error) {
+	argsValue, err := starlarkFromJSON(thread, args)
+	if err != nil {
+		return nil, err
+	}
+	inputValue, err := starlarkFromJSON(thread, input)
+	if err != nil {
+		return nil, err
 	}
 	predeclared := starlark.StringDict{
-		"call":   starlark.NewBuiltin("call", st.callBuiltin),
-		"gather": starlark.NewBuiltin("gather", st.gatherBuiltin),
-		"exit":   starlark.NewBuiltin("exit", st.exitBuiltin),
+		"call_script": st.callScriptBuiltin(depth),
+		"call":        starlark.NewBuiltin("call", st.callBuiltin),
+		"gather":      starlark.NewBuiltin("gather", st.gatherBuiltin),
+		"exit":        starlark.NewBuiltin("exit", st.exitBuiltin),
 		// The json module is pure and deterministic, so a script can
 		// decode a result's structured payload with json.decode.
 		"json":  jsonmod.Module,
@@ -126,23 +147,48 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 		TopLevelControl: true,
 		GlobalReassign:  true,
 	}
-	_, err = starlark.ExecFileOptions(fileOpts, thread, "script.star", opts.Script, predeclared)
+	_, err = starlark.ExecFileOptions(fileOpts, thread, "script.star", source, predeclared)
+	var ex *scriptExit
+	if errors.As(err, &ex) {
+		return ex.value, nil
+	}
+	return nil, err
+}
 
-	result := codemode.RunResult{
-		Output:         st.output.Lines,
-		Truncated:      st.output.Truncated,
-		Value:          st.value,
-		Calls:          st.calls,
-		FailedCalls:    st.feedback.Count,
-		FailureSamples: st.feedback.Samples,
-	}
-	if st.exited {
-		return result, nil
-	}
-	if err != nil {
-		return result, fmt.Errorf("the script failed: %w", err)
-	}
-	return result, nil
+func (st *state) callScriptBuiltin(depth int) *starlark.Builtin {
+	return starlark.NewBuiltin("call_script", func(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		var name string
+		var arg, input starlark.Value = starlark.None, starlark.None
+		if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "args?", &arg, "input?", &input); err != nil {
+			return nil, err
+		}
+		if name == "" {
+			return nil, fmt.Errorf("a saved script needs a non-empty string name")
+		}
+		if max := st.scripts.Limits.MaxScriptDepth; depth >= max {
+			return nil, fmt.Errorf("saved script depth exceeds tools.codemode.max_script_depth (%d)", max)
+		}
+		a, err := marshal(thread, arg)
+		if err != nil {
+			return nil, err
+		}
+		i, err := marshal(thread, input)
+		if err != nil {
+			return nil, err
+		}
+		source, err := st.scripts.Resolve(st.ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		value, err := st.exec(thread, source, a, i, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		if len(value) > 1048576 {
+			return nil, fmt.Errorf("codemode: the return value is over 1048576 bytes; print a summary instead")
+		}
+		return starlarkFromJSON(thread, value)
+	})
 }
 
 // starlarkFromJSON converts a JSON value to Starlark; absent input is None.
@@ -240,10 +286,6 @@ func (st *state) gatherBuiltin(thread *starlark.Thread, b *starlark.Builtin, arg
 }
 
 // exitBuiltin ends the script: `exit({"answer": 42})`.
-//
-// The value is the run's return value, and an exit without one leaves
-// the run without a value. The thread is cancelled, which unwinds the
-// script; the run sees the exit flag and treats the stop as the result.
 func (st *state) exitBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var value starlark.Value = starlark.None
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "value?", &value); err != nil {
@@ -254,11 +296,9 @@ func (st *state) exitBuiltin(thread *starlark.Thread, b *starlark.Builtin, args 
 		if err != nil {
 			return nil, err
 		}
-		st.value = raw
+		return nil, &scriptExit{value: raw}
 	}
-	st.exited = true
-	thread.Cancel(exitReason)
-	return starlark.None, nil
+	return nil, &scriptExit{}
 }
 
 // marshal turns a Starlark value into JSON.

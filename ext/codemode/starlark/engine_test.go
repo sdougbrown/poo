@@ -374,6 +374,34 @@ exit()
 	}
 }
 
+type childScript string
+
+func (s childScript) ResolveScript(engine, name string) (core.Script, error) {
+	return core.Script{Name: name, Engine: engine, Source: string(s)}, nil
+}
+
+func TestChildScriptSharesThreadLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		limits  codemode.Limits
+		child   childScript
+		failure string
+	}{
+		{"steps", codemode.Limits{ExecSteps: 1000}, `while True: pass`, "too many steps"},
+		{"timeout", codemode.Limits{TimeoutS: 1}, `call("slow", {})`, "deadline exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := starlark.New().Run(t.Context(), codemode.RunOptions{
+				Script: `call_script("child")
+exit("unreachable")`, Scripts: tc.child, Nested: &fakeNested{block: 5 * time.Second}, Limits: tc.limits,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.failure) || res.Value != nil || len(res.ScriptDeps) != 1 || res.ScriptDeps[0].Name != "child" {
+				t.Fatalf("run = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
 // TestTheStepBudgetStopsALoop covers the exec-steps cap: a script that
 // loops past its budget is stopped, and the run fails.
 func TestTheStepBudgetStopsALoop(t *testing.T) {

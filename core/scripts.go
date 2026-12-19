@@ -68,7 +68,7 @@ type ScriptRef struct {
 	Sha256 string `json:"sha256"`
 }
 
-// ScriptResolver resolves saved script names for a tool preparing a call.
+// ScriptResolver resolves saved script names for a tool.
 type ScriptResolver interface {
 	// ResolveScript returns the named definition for the engine. An
 	// unknown name or a definition of another engine is an error.
@@ -90,6 +90,8 @@ func cloneScriptRef(ref *ScriptRef) *ScriptRef {
 	copied := *ref
 	return &copied
 }
+
+func cloneScriptRefs(refs []ScriptRef) []ScriptRef { return slices.Clone(refs) }
 
 // ResolvedArgumenter is implemented by a prepared call whose arguments
 // change when a saved script is resolved. The core reads the resolved
