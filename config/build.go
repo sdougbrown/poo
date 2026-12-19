@@ -3531,11 +3531,12 @@ func (r *Runtime) classifyJobs(opts BuildOptions, protected *protect.Set) {
 	profileOptions := r.toolOptions
 	capabilities := make(map[string]bool)
 	classify := func(profile poo.Profile) {
+		jobsIndex := -1
 		canDetach := false
 		for i, info := range profile.Tools {
 			if info.Name == poo.JobsToolName {
-				profile.Tools[i].Class = poo.JobsToolClass(canDetach)
-				return
+				jobsIndex = i
+				continue
 			}
 			if info.Background == poo.BackgroundNever {
 				continue
@@ -3557,6 +3558,9 @@ func (r *Runtime) classifyJobs(opts BuildOptions, protected *protect.Set) {
 				capabilities[info.Name] = ok && d.CanDetachService()
 			}
 			canDetach = canDetach || capabilities[info.Name]
+		}
+		if jobsIndex >= 0 {
+			profile.Tools[jobsIndex].Class = poo.JobsToolClass(canDetach)
 		}
 	}
 	classify(r.Profile)

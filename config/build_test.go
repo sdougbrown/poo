@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/sdougbrown/poo/ext/lsp"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -3409,4 +3410,120 @@ models:
 	if !strings.Contains(err.Error(), "must not be negative") {
 		t.Errorf("the models file refused it with %q, want the retry's own field", err)
 	}
+}
+
+type stubContainedExecutor struct{}
+
+func (stubContainedExecutor) Name() string { return "bwrap" }
+
+func (stubContainedExecutor) Start(context.Context, exec.Command, io.Writer) (exec.Process, error) {
+	return nil, errors.New("unused")
+}
+
+func TestClassifyJobsFollowsExecutorDetachability(t *testing.T) {
+	findJobsClass := func(t *testing.T, p core.Profile) core.ToolKind {
+		t.Helper()
+		for _, info := range p.Tools {
+			if info.Name == core.JobsToolName {
+				return info.Class
+			}
+		}
+		t.Fatalf("profile %q does not list %q", p.Name, core.JobsToolName)
+		return ""
+	}
+	offeredJobActions := func(t *testing.T, rt *config.Runtime) []string {
+		t.Helper()
+		tr := pootest.NewTransport(pootest.Turn{Text: "ok"})
+		opts := rt.Options
+		opts.Transport = tr
+		opts.Sink = pootest.NewSink()
+		s, err := core.New(opts)
+		if err != nil {
+			t.Fatalf("new session: %v", err)
+		}
+		defer s.Close()
+		if _, err := s.Prompt(t.Context(), "hi"); err != nil {
+			t.Fatalf("prompt: %v", err)
+		}
+		if _, err := s.Wait(t.Context()); err != nil {
+			t.Fatalf("wait: %v", err)
+		}
+		var schema struct {
+			Properties struct {
+				Action struct {
+					Enum []string `json:"enum"`
+				} `json:"action"`
+			} `json:"properties"`
+		}
+		for _, spec := range tr.Requests()[0].Tools {
+			if spec.Name == core.JobsToolName {
+				if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+					t.Fatalf("unmarshal jobs schema: %v", err)
+				}
+				return schema.Properties.Action.Enum
+			}
+		}
+		t.Fatalf("session does not offer %q", core.JobsToolName)
+		return nil
+	}
+
+	executors := theExecutors()
+	executors.Register("bwrap", func(exec.Options) (exec.Executor, error) {
+		return stubContainedExecutor{}, nil
+	})
+
+	t.Run("local_bash_enables_detach", func(t *testing.T) {
+		settings, err := config.Parse([]byte(theModelSettings), config.FormatYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt := buildIn(t, settings, config.Overrides{}, t.TempDir(), executors)
+		if got := findJobsClass(t, rt.Profile); got != core.ClassSideEffecting {
+			t.Fatalf("local jobs class = %q, want %q", got, core.ClassSideEffecting)
+		}
+		if actions := offeredJobActions(t, rt); !slices.Contains(actions, "detach") {
+			t.Fatalf("local jobs actions = %v, want detach", actions)
+		}
+	})
+
+	t.Run("bwrap_bash_omits_detach", func(t *testing.T) {
+		settings, err := config.Parse([]byte(theModelSettings+`
+tools:
+  bash:
+    executor: bwrap
+`), config.FormatYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt := buildIn(t, settings, config.Overrides{}, t.TempDir(), executors)
+		if got := findJobsClass(t, rt.Profile); got != core.ClassReadOnly {
+			t.Fatalf("bwrap jobs class = %q, want %q", got, core.ClassReadOnly)
+		}
+		if actions := offeredJobActions(t, rt); slices.Contains(actions, "detach") {
+			t.Fatalf("bwrap jobs actions = %v, want no detach", actions)
+		}
+	})
+
+	t.Run("unselected_code_profile_classifies_detach_via_preview_executor", func(t *testing.T) {
+		settings, err := config.Parse([]byte(theModelSettings), config.FormatYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt := buildIn(t, settings, config.Overrides{Profile: "base"}, t.TempDir(), executors)
+		var codeProfile core.Profile
+		found := false
+		for _, p := range rt.Profiles {
+			if p.Name == "code" {
+				codeProfile = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatal("code profile not listed in rt.Profiles")
+		}
+		if got := findJobsClass(t, codeProfile); got != core.ClassSideEffecting {
+			t.Fatalf("unselected code profile jobs class = %q, want %q", got, core.ClassSideEffecting)
+		}
+	})
 }
