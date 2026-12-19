@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/codemode/starlark"
 	"github.com/sdougbrown/poo/tool/bash"
+	"github.com/sdougbrown/poo/tool/codemode"
 )
 
 func scriptSession(t *testing.T, responses ...fakeResponse) (*core.Session, *recordingSink, *bash.Tool) {
@@ -208,6 +211,74 @@ func TestPermissionPolicySeesTheResolvedScriptSource(t *testing.T) {
 	}
 	if sink.count("script.saved") != 1 {
 		t.Errorf("script.saved = %d, want 1", sink.count("script.saved"))
+	}
+}
+
+func TestNestedScriptRevisionsReachSessionRecords(t *testing.T) {
+	const helper = `exit(42)`
+	const broken = `fail("child failed")`
+	want := []core.ScriptRef{
+		{Name: "helper", Engine: core.ScriptEngineCodemode, Revision: 1, Sha256: scriptHashForTest(helper)},
+		{Name: "broken", Engine: core.ScriptEngineCodemode, Revision: 1, Sha256: scriptHashForTest(broken)},
+	}
+	for _, bg := range []bool{false, true} {
+		t.Run(fmt.Sprintf("background=%t", bg), func(t *testing.T) {
+			call := func(id, tool string, args map[string]any) fakeResponse {
+				raw, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fakeResponse{calls: []core.ToolCall{{CallID: id, Name: tool, Arguments: raw}}}
+			}
+			tr := scripted([]fakeResponse{
+				call("c1", core.ScriptsToolName, map[string]any{"action": "save", "name": "helper", "script": helper}),
+				call("c2", core.ScriptsToolName, map[string]any{"action": "save", "name": "broken", "script": broken}),
+				call("c3", "codemode", map[string]any{"script": `call_script("helper")
+call_script("helper")
+call_script("broken")`, "background": bg}),
+				{text: "finished"},
+			})
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.Tools = map[string]core.Tool{"codemode": codemode.New(starlark.New())}
+			opts.ToolOrder = []string{"codemode"}
+			opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
+			opts.AfterTool = []core.AfterToolHook{afterToolFunc(func(_ core.HookContext, _ core.ToolCallInfo, r core.ToolResult) (core.ResultDecision, error) {
+				if len(r.ScriptDeps) == 0 {
+					return core.ResultDecision{}, nil
+				}
+				r.ScriptDeps[0].Name = "hook mutation"
+				return core.ResultDecision{Replaced: &core.ToolResult{Text: "replacement"}}, nil
+			})}
+			s := newTestSession(t, opts)
+			runSession(t, s, "compose")
+			if bg {
+				waitFor(t, "job.ended", func() bool { return sink.count("job.ended") == 1 })
+			}
+			for _, rec := range sink.allRecords() {
+				var deps []core.ScriptRef
+				var original *core.ToolResultData
+				switch r := rec.(type) {
+				case *core.ToolResultRecord:
+					if bg || r.Tool != "codemode" {
+						continue
+					}
+					deps, original = r.ScriptDeps, r.Original
+				case *core.JobEndedRecord:
+					if !bg || r.Tool != "codemode" {
+						continue
+					}
+					deps, original = r.ScriptDeps, r.Original
+				default:
+					continue
+				}
+				if !slices.Equal(deps, want) || original == nil || !strings.Contains(original.Text, "child failed") {
+					t.Fatalf("record = %+v, original = %+v", rec, original)
+				}
+				return
+			}
+			t.Fatal("no codemode completion")
+		})
 	}
 }
 

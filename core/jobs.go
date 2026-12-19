@@ -169,6 +169,8 @@ type JobEndedRecord struct {
 	// Attachments are the files the result carries, so a held result is still
 	// one after a restart.
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// ScriptDeps lists nested saved script revisions in first-use order.
+	ScriptDeps []ScriptRef `json:"script_deps,omitempty"`
 	// Fatal reports that the job failed with an error that wraps
 	// ErrFatal. A run that receives the result settles tool_fatal.
 	Fatal bool `json:"fatal,omitempty"`
@@ -372,6 +374,7 @@ type jobResult struct {
 	// attachments are the files the result carries, delivered beside the
 	// text.
 	attachments []Attachment
+	scriptDeps  []ScriptRef
 	// fatal reports that the job failed with an error that wraps
 	// ErrFatal. The receiving run settles tool_fatal.
 	fatal bool
@@ -980,7 +983,10 @@ func (s *Session) completeJobCall(job *jobState, ctx context.Context, result Too
 	// and the chain still sees the partial output before it is held.
 	// The attachments the tool produced ride with the text, so a result that was
 	// an attachment is still one after the job's own stop or rewrite.
-	s.completeJob(job, ToolResult{Text: text, Attachments: result.Attachments, IsError: outcome == OutcomeError}, outcome, timedOut, fatal, "")
+	s.completeJob(job, ToolResult{
+		Text: text, Attachments: result.Attachments, IsError: outcome == OutcomeError,
+		ScriptDeps: cloneScriptRefs(result.ScriptDeps),
+	}, outcome, timedOut, fatal, "")
 }
 
 // completeJob runs a job's after-tool chain once and records its end.
@@ -1030,7 +1036,9 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 	} else if hookErr != nil {
 		// The failure belongs to the job: no run owns it, so it is
 		// not a hook_error.
-		s.finishJob(job, OutcomeError, afterToolOutcome{result: ToolResult{Text: hookErr.Error(), IsError: true}}, false, fatal, cause)
+		s.finishJob(job, OutcomeError, afterToolOutcome{result: ToolResult{
+			Text: hookErr.Error(), IsError: true, ScriptDeps: cloneScriptRefs(chain.result.ScriptDeps),
+		}}, false, fatal, cause)
 		return
 	}
 	s.finishJob(job, outcome, chain, timedOut, fatal, cause)
@@ -1125,21 +1133,22 @@ func (s *Session) ownerFailure(owner *callOwner) (Reason, SettleDetail, bool) {
 //
 // The record carries the hook-processed result, so a held result never
 // leaks what a hook would have redacted.
-func (s *Session) jobEnded(job *jobState, inputID string, outcome Outcome, cause Cause, timedOut, fatal bool, text string, out afterToolOutcome) (*JobEndedRecord, map[string]any) {
+func (s *Session) jobEnded(result jobResult, cause Cause, timedOut bool, out afterToolOutcome) (*JobEndedRecord, map[string]any) {
 	rec := &JobEndedRecord{
 		RecordMeta:  NewRecordMeta("job.ended"),
 		SessionID:   s.opts.SessionID,
-		JobID:       job.id,
-		Handle:      job.handle,
-		Tool:        job.tool,
-		RunID:       job.runID,
-		Outcome:     outcome,
+		JobID:       result.job,
+		Handle:      result.handle,
+		Tool:        result.tool,
+		RunID:       result.runID,
+		Outcome:     result.outcome,
 		Cause:       cause,
 		TimedOut:    timedOut,
-		Fatal:       fatal,
-		InputID:     inputID,
-		Text:        text,
+		Fatal:       result.fatal,
+		InputID:     result.id,
+		Text:        result.text,
 		Attachments: out.result.Attachments,
+		ScriptDeps:  cloneScriptRefs(result.scriptDeps),
 		Redacted:    out.redacted,
 		RedactedBy:  out.redactedBy,
 		Hooks:       out.decisions,
@@ -1153,11 +1162,11 @@ func (s *Session) jobEnded(job *jobState, inputID string, outcome Outcome, cause
 		}
 	}
 	payload := map[string]any{
-		"job":      job.id,
-		"handle":   job.handle,
-		"tool":     job.tool,
-		"outcome":  string(outcome),
-		"input_id": inputID,
+		"job":      result.job,
+		"handle":   result.handle,
+		"tool":     result.tool,
+		"outcome":  string(result.outcome),
+		"input_id": result.id,
 	}
 	if cause != "" {
 		payload["cause"] = string(cause)
@@ -1239,7 +1248,20 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 
 	// The hook-processed result is what gets recorded and emitted, so a
 	// held result never leaks what a hook would have redacted.
-	rec, payload := s.jobEnded(job, inputID, jobOutcome, cause, timedOut, fatal, text, out)
+	result := jobResult{
+		id:          inputID,
+		job:         job.id,
+		handle:      handle,
+		tool:        tool,
+		runID:       runID,
+		outcome:     jobOutcome,
+		text:        text,
+		attachments: cloneAttachments(out.result.Attachments),
+		scriptDeps:  cloneScriptRefs(out.result.ScriptDeps),
+		fatal:       fatal,
+		seq:         inputSeq,
+	}
+	rec, payload := s.jobEnded(result, cause, timedOut, out)
 	err := s.writeClaimed(hookCompletionContext(job.ctx), rec, gate)
 	if cause == CauseDetached && job.detach != nil {
 		defer job.detach.finish(text, jobOutcome, interrupted, err)
@@ -1257,18 +1279,7 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 		return
 	}
 
-	s.queueJobResult(jobResult{
-		id:          inputID,
-		job:         job.id,
-		handle:      handle,
-		tool:        tool,
-		runID:       runID,
-		outcome:     jobOutcome,
-		text:        text,
-		attachments: cloneAttachments(out.result.Attachments),
-		fatal:       fatal,
-		seq:         inputSeq,
-	})
+	s.queueJobResult(result)
 }
 
 // addStoreError gives the current uncommitted run the store_error

@@ -181,6 +181,12 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if limits.ScriptMaxBytes == 0 {
 		limits.ScriptMaxBytes = env.Settings.CodemodeScriptMaxBytes
 	}
+	if limits.MaxScriptDepth == 0 {
+		limits.MaxScriptDepth = env.Settings.CodemodeMaxScriptDepth
+	}
+	if limits.MaxScriptCalls == 0 {
+		limits.MaxScriptCalls = env.Settings.CodemodeMaxScriptCalls
+	}
 	if limits.OutputCapChars == 0 {
 		limits.OutputCapChars = env.Settings.CodemodeOutputCapChars
 	}
@@ -189,12 +195,13 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 
 	result, err := t.Engine.Run(ctx, codemode.RunOptions{
-		Script: p.script,
-		Args:   p.argVal,
-		Input:  p.input,
-		Nested: env.Nested,
-		Tools:  env.Tools,
-		Limits: limits,
+		Script:  p.script,
+		Args:    p.argVal,
+		Input:   p.input,
+		Nested:  env.Nested,
+		Scripts: env.Scripts,
+		Tools:   env.Tools,
+		Limits:  limits,
 	})
 	text := resultText(result, err)
 	cap := env.Settings.ObservationCapChars
@@ -204,7 +211,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if utf8.RuneCountInString(text) > cap {
 		text = caps.RunePrefix(text, cap) + "\n… the script's output was cut at the context budget"
 	}
-	return core.ToolResult{Text: text, IsError: err != nil}, nil
+	return core.ToolResult{Text: text, IsError: err != nil, ScriptDeps: result.ScriptDeps}, nil
 }
 
 // noSeamText is what the model is told when the tool runs without a

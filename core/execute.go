@@ -1015,6 +1015,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		result, err = tool.Call(callCtx, prepared, env)
 	}
 	// The outcome is decided by the core, not by the tool.
+	deps := cloneScriptRefs(result.ScriptDeps)
 	outcome := OutcomeOK
 	var fatalCandidate *candidate
 	switch {
@@ -1074,6 +1075,8 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 			outcome = OutcomeError
 		}
 	}
+
+	result.ScriptDeps = deps
 
 	// A valid finish call settles the run as finished, with the result.
 	if outcome == OutcomeOK {
@@ -1409,6 +1412,7 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 		Text:        recordText,
 		ElidedChars: elided,
 		Structured:  result.Structured,
+		ScriptDeps:  cloneScriptRefs(result.ScriptDeps),
 		Redacted:    out.redacted,
 		RedactedBy:  out.redactedBy,
 		Hooks:       out.decisions,
