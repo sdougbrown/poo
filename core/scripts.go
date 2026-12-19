@@ -422,6 +422,15 @@ type scriptsPrepared struct {
 	args scriptsArgs
 }
 
+func (p *scriptsPrepared) CallAction() string { return p.args.Action }
+
+func (p *scriptsPrepared) CallClass() ToolKind {
+	if p.args.Action == "list" || p.args.Action == "inspect" {
+		return ClassReadOnly
+	}
+	return ClassSideEffecting
+}
+
 func (p *scriptsPrepared) Summary() string {
 	if p.args.Name == "" {
 		return "scripts: " + p.args.Action
@@ -530,16 +539,13 @@ func (t *ScriptsTool) PromptSection(env prompt.Env) string {
 // registerScriptTool adds the scripts tool when the session offers a
 // script engine (bash or codemode).
 func (s *Session) registerScriptTool() error {
+	if _, taken := s.opts.Tools[ScriptsToolName]; taken {
+		return fmt.Errorf("poo: the tool %q is the core's own", ScriptsToolName)
+	}
 	_, hasBash := s.opts.Tools[ScriptEngineBash]
 	_, hasCodemode := s.opts.Tools[ScriptEngineCodemode]
 	if !hasBash && !hasCodemode {
 		return nil
-	}
-	if _, taken := s.opts.Tools[ScriptsToolName]; taken {
-		return fmt.Errorf("poo: the tool %q is the core's own", ScriptsToolName)
-	}
-	if s.opts.Tools == nil {
-		s.opts.Tools = make(map[string]Tool, 1)
 	}
 	s.opts.Tools[ScriptsToolName] = &ScriptsTool{session: s}
 	s.opts.ToolOrder = append(s.opts.ToolOrder, ScriptsToolName)
