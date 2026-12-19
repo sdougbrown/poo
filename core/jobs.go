@@ -1013,11 +1013,14 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 	info.JobID = job.id
 	chain, hookErr := s.runAfterTool(completionCtx, job.runID, job.id, 0, info, result)
 
-	if hookErr != nil {
-		if cause == CauseDetached {
-			s.finishJob(job, OutcomeError, afterToolOutcome{}, false, false, cause)
+	if cause == CauseDetached {
+		var withheld bool
+		outcome, chain, _, withheld = applyDetachDisclosure(job.tool, "", cause, outcome, chain, hookErr)
+		if withheld {
+			s.finishJob(job, outcome, chain, false, false, cause)
 			return
 		}
+	} else if hookErr != nil {
 		// The failure belongs to the job: no run owns it, so it is
 		// not a hook_error.
 		s.finishJob(job, OutcomeError, afterToolOutcome{result: ToolResult{Text: hookErr.Error(), IsError: true}}, false, fatal, cause)
@@ -1183,10 +1186,8 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 			out = afterToolOutcome{interrupted: true}
 		}
 	}
+	outcome, out, _, _ = applyDetachDisclosure(job.tool, "", cause, outcome, out, nil)
 	interrupted := out.interrupted
-	if cause == CauseDetached && (interrupted || outcome != OutcomeOK) {
-		out = afterToolOutcome{}
-	}
 	// The instances that subscribed to this job's end are collected in the
 	// critical section that ends the job, and stopped once the lock is
 	// released: a subscription that checks the job here or later finds it

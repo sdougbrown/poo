@@ -1273,12 +1273,7 @@ func (s *Session) recordResult(owner *callOwner, turn int, handle, tool, callID 
 // the result the tool gave unless it could disclose a detach receipt.
 func (s *Session) recordToolResult(owner *callOwner, turn int, handle, tool, callID string, info ToolCallInfo, result ToolResult, outcome Outcome) afterToolOutcome {
 	out, err := s.runAfterTool(hookCompletionContext(owner.ctx), owner.id, "", turn, info, result)
-	if tool == JobsToolName && info.ToolAction == "detach" && (err != nil || out.interrupted) {
-		const diagnostic = "jobs: detach result withheld because the after-tool hook did not complete successfully"
-		out = afterToolOutcome{result: ToolResult{Text: diagnostic, IsError: true}}
-		err = errors.New(diagnostic)
-		outcome = OutcomeError
-	}
+	outcome, out, err, _ = applyDetachDisclosure(tool, info.ToolAction, "", outcome, out, err)
 	if err != nil {
 		s.addCandidate(owner, newCandidate(ReasonHookError, SettleDetail{
 			Source: hookFailureSource(err, "after_tool"),

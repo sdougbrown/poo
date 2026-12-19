@@ -128,3 +128,40 @@ func (s *Session) detachJob(ctx context.Context, jobID string) (string, error) {
 	}
 	return "", errors.New("service detached; recording is still pending and unconfirmed")
 }
+
+const detachWithheldDiagnostic = "jobs: detach result withheld because the after-tool hook did not complete successfully"
+
+// isDetachDisclosure reports whether a tool result or job completion can carry
+// a detached service receipt that must not be disclosed unless the after-tool
+// chain completed cleanly.
+func isDetachDisclosure(tool, action string, cause Cause) bool {
+	return cause == CauseDetached || (tool == JobsToolName && action == "detach")
+}
+
+// applyDetachDisclosure enforces the single receipt-disclosure invariant across
+// both foreground jobs(action="detach") results and CauseDetached job
+// completions. When disclosure is not authorized, it strips every
+// receipt-bearing field (result text/attachments, original, redaction metadata,
+// and hook decisions) while preserving interrupted status.
+func applyDetachDisclosure(tool, action string, cause Cause, outcome Outcome, out afterToolOutcome, hookErr error) (Outcome, afterToolOutcome, error, bool) {
+	if !isDetachDisclosure(tool, action, cause) {
+		return outcome, out, hookErr, false
+	}
+	if cause == CauseDetached {
+		if hookErr == nil && !out.interrupted && outcome == OutcomeOK {
+			return outcome, out, hookErr, false
+		}
+		if hookErr != nil {
+			outcome = OutcomeError
+		}
+		return outcome, afterToolOutcome{interrupted: out.interrupted}, nil, true
+	}
+	if hookErr == nil && !out.interrupted {
+		return outcome, out, hookErr, false
+	}
+	sanitized := afterToolOutcome{
+		result:      ToolResult{Text: detachWithheldDiagnostic, IsError: true},
+		interrupted: out.interrupted,
+	}
+	return OutcomeError, sanitized, errors.New(detachWithheldDiagnostic), true
+}
