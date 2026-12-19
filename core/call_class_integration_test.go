@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/perm"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 type classifiedJob struct{ class core.ToolKind }
@@ -35,6 +37,61 @@ func (p classifiedJobInput) CallClass() core.ToolKind {
 		return core.ClassReadOnly
 	}
 	return core.ClassSideEffecting
+}
+
+type classifiedBash struct{ bash.Tool }
+
+func (*classifiedBash) Prepare(raw json.RawMessage, _ core.PrepareEnv) (core.Prepared, error) {
+	var call struct {
+		Command string
+		Args    []string
+		Input   string
+	}
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return nil, err
+	}
+	if call.Command != "jobs" || len(call.Args) != 1 || call.Input != "queue" {
+		return nil, core.InvalidArgsf("bash: expected a jobs action and queue input")
+	}
+	return classifiedJobInput{Text: call.Args[0]}, nil
+}
+
+func TestAdHocFeedUsesPreparedBashPermissions(t *testing.T) {
+	policy, err := perm.New(perm.Options{
+		Unmatched: perm.ActionDeny,
+		Rules: []perm.Rule{
+			{Tool: core.SubscribeFeedToolName, Action: perm.ActionAllow},
+			{Tool: "bash", ToolAction: "start", Action: perm.ActionAllow},
+			{Class: core.ClassReadOnly, Action: perm.ActionAllow},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, args, wantError string
+	}{
+		{"class", `{"command":"jobs","args":["list"],"input":"queue"}`, ""},
+		{"tool_action", `{"command":"jobs","args":["start"],"input":"queue"}`, ""},
+		{"unmatched", `{"command":"jobs","args":["remove"],"input":"queue"}`, perm.DeniedText},
+		{"invalid", `{"command":"jobs"}`, "expected a jobs action"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := core.ToolCall{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: json.RawMessage(tc.args)}
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{call}}, {text: "done"}})
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.Tools["bash"] = &classifiedBash{}
+			opts.ToolOrder = append(opts.ToolOrder, "bash")
+			opts.Policy = policy
+			opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: (&adHocRunner{}).runner}
+			runSession(t, newTestSession(t, opts), "watch jobs")
+			results := toolResults(sink, core.SubscribeFeedToolName)
+			if len(results) != 1 || results[0].IsError != (tc.wantError != "") || !strings.Contains(results[0].Text, tc.wantError) {
+				t.Fatalf("want error %q, got %s", tc.wantError, sinkJSON(sink, "tool.result"))
+			}
+		})
+	}
 }
 
 func TestCallClassInLogAndCompletionHook(t *testing.T) {
