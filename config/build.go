@@ -1129,18 +1129,6 @@ func (r *Runtime) hasViewCommandFeeds() bool {
 	return false
 }
 
-// adHocFeedsAvailable reports whether the selected profile can run an
-// agent-supplied feed command: ad-hoc feeds are enabled and the profile
-// offers the bash tool, whose executor and permission check an ad-hoc
-// command uses. The core's own gate needs the same Runner and bash tool,
-// so the profile listing and the session agree.
-func (r *Runtime) adHocFeedsAvailable() bool {
-	if r.Settings.Feeds.AdHoc.Enabled == nil || !*r.Settings.Feeds.AdHoc.Enabled {
-		return false
-	}
-	return slices.Contains(r.toolNames, ToolBash)
-}
-
 // resolveSkills loads the skills the settings name.
 //
 // The directories are the person's own — the default one, or the one
