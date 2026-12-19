@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -117,6 +118,11 @@ type ToolEnv struct {
 	// Job is the identifier of the job this call runs as, e.g. "j3". It is
 	// empty when the call runs in the turn.
 	JobID string
+	// Service runs until it exits or the session stops it, without a job timeout.
+	Service bool
+	// SetDetach publishes the running service's promotion callback. It is
+	// nil unless this job's tool supports detachment.
+	SetDetach func(fn func(onCommit func(receipt string) error) (string, error))
 	// Env is the scrubbed child environment for a subprocess tool.
 	Env []string
 	// Model is the model the run is speaking to, when the caller knows it.
@@ -410,6 +416,29 @@ type ArgNormalizer interface {
 	// normalized JSON. Invalid or unrecognized inputs are returned unchanged
 	// so schema validation reports the ordinary error.
 	NormalizeArgs(raw json.RawMessage) json.RawMessage
+}
+
+// ErrJobDetached tells the job runner a service has left containment.
+var ErrJobDetached = errors.New("poo: the job was detached")
+
+// ErrJobNotDetachable reports a job that cannot leave the session.
+var ErrJobNotDetachable = errors.New("poo: the job is not a detachable service")
+
+// BackgroundIntent requests a job when Effective is non-nil or Service is true.
+type BackgroundIntent struct {
+	Effective json.RawMessage
+	Service   bool
+}
+
+// BackgroundClassifier recognizes shorthand and service calls in one pass.
+// It takes precedence over BackgroundShorthander for top-level calls.
+type BackgroundClassifier interface {
+	ClassifyBackground(raw json.RawMessage) (BackgroundIntent, error)
+}
+
+// DetachableTool declares a capability fixed at session construction.
+type DetachableTool interface {
+	CanDetachService() bool
 }
 
 // BackgroundShorthander is implemented by a tool that can turn a call's

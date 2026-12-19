@@ -184,6 +184,9 @@ type Session struct {
 	// jobOrder is the job ids in start order, so a list of jobs is
 	// stable.
 	jobOrder []string
+	// Service capabilities are immutable after tool registration.
+	canDetachTools map[string]bool
+	canDetach      bool
 	// jobSeq numbers the session's jobs.
 	jobSeq int
 	// lastJobsPollKey records the run and running-job snapshot of the last

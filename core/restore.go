@@ -673,7 +673,7 @@ func pendingJobResults(records []Record) []jobResult {
 	for _, rec := range records {
 		switch r := rec.(type) {
 		case *JobEndedRecord:
-			if delivered[r.InputID] {
+			if r.Cause == CauseDetached || delivered[r.InputID] {
 				continue
 			}
 			out = append(out, jobResult{

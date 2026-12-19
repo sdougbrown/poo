@@ -68,8 +68,8 @@ func (s *Session) hookDeadlineError(h any) error {
 type hookOutcome struct {
 	// value is the hook's decision.
 	value any
-	// interrupted reports that the hook's context ended before it
-	// answered.
+	// interrupted distinguishes a discarded decision from a successful
+	// keep: neither returns an error, but only one permits disclosure.
 	interrupted bool
 }
 

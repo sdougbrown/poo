@@ -62,6 +62,8 @@ type afterToolOutcome struct {
 	redactedBy string
 	// decisions are the chain's decisions, in order.
 	decisions []HookDecision
+	// An interrupted chain has not authorized release of a service receipt.
+	interrupted bool
 }
 
 // runAfterTool runs the after-tool chain and returns what it produced.
@@ -86,6 +88,7 @@ func (s *Session) runAfterTool(ctx context.Context, runID, job string, turn int,
 			return h.AfterTool(s.hookContextFor(hctx, runID, job, turn, false), hookInfo, current)
 		})
 		if hookOut.interrupted {
+			out.interrupted = true
 			// The hook's decision is discarded, and that is not a
 			// hook error.
 			return out, nil

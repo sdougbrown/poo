@@ -61,6 +61,7 @@ func nestedCallable(name string, spec ToolSpec) bool {
 // the tool's argument or its own.
 func (s *Session) registerJobTools() error {
 	hasBackground := false
+	s.canDetachTools = make(map[string]bool)
 	for name, tool := range s.opts.Tools {
 		if tool == nil {
 			return fmt.Errorf("poo: the tool %q is nil", name)
@@ -79,6 +80,10 @@ func (s *Session) registerJobTools() error {
 		}
 		if spec.Background != BackgroundNever {
 			hasBackground = true
+			if d, ok := tool.(DetachableTool); ok && d.CanDetachService() {
+				s.canDetachTools[name] = true
+				s.canDetach = true
+			}
 		}
 	}
 	if !hasBackground && !s.hasModelFeeds() && !s.adHocFeedsAvailable() {

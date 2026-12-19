@@ -1,0 +1,129 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+type terminalClaim uint8
+
+const (
+	claimNone terminalClaim = iota
+	claimDetached
+	claimCancelled
+	claimClosed
+)
+
+// The executor calls back under its process lock. Never call it while
+// holding either session or claim lock. Only the claim crosses that boundary;
+// ready publishes fn and done publishes the hook and recording verdict.
+type jobDetachState struct {
+	mu         sync.Mutex
+	claim      terminalClaim
+	rawReceipt string
+
+	ready     chan struct{}
+	readyOnce sync.Once
+	fn        func(onCommit func(receipt string) error) (string, error)
+
+	done            chan struct{}
+	doneOnce        sync.Once
+	publicResult    string
+	finalOutcome    Outcome
+	hookInterrupted bool
+	recordErr       error
+}
+
+func (ds *jobDetachState) markReady(fn func(func(string) error) (string, error)) {
+	ds.readyOnce.Do(func() {
+		ds.fn = fn
+		close(ds.ready)
+	})
+}
+
+func (ds *jobDetachState) claimStop(claim terminalClaim) bool {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	if ds.claim != claimNone {
+		return false
+	}
+	ds.claim = claim
+	return true
+}
+
+func (ds *jobDetachState) detachedReceipt() (string, bool) {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	return ds.rawReceipt, ds.claim == claimDetached
+}
+
+func (ds *jobDetachState) finish(text string, outcome Outcome, interrupted bool, err error) {
+	ds.doneOnce.Do(func() {
+		ds.publicResult, ds.finalOutcome = text, outcome
+		ds.hookInterrupted, ds.recordErr = interrupted, err
+		close(ds.done)
+	})
+}
+
+// DetachJob releases a service from session teardown. After commit, a
+// recording failure is not a failed promotion: never retry or kill the service.
+func (s *Session) DetachJob(ctx context.Context, jobID string) (string, error) {
+	return s.detachJob(ctx, jobID)
+}
+
+func (s *Session) detachJob(ctx context.Context, jobID string) (string, error) {
+	if IsFeedOrigin(Origin(jobID)) {
+		return "", InvalidArgsf("a feed cannot be detached")
+	}
+	s.mu.Lock()
+	job := s.jobs[jobID]
+	if job == nil || job.ended {
+		s.mu.Unlock()
+		return "", ErrUnknownJob
+	}
+	ds := job.detach
+	s.mu.Unlock()
+	if !job.service || ds == nil {
+		return "", ErrJobNotDetachable
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	select {
+	case <-ds.ready:
+	case <-job.done:
+		return "", ErrUnknownJob
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	if ds.fn == nil {
+		return "", ErrJobNotDetachable
+	}
+	_, err := ds.fn(func(receipt string) error {
+		ds.mu.Lock()
+		defer ds.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if ds.claim != claimNone {
+			return ErrUnknownJob
+		}
+		ds.claim, ds.rawReceipt = claimDetached, receipt
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	select {
+	case <-ds.done:
+		if ds.recordErr != nil || ds.hookInterrupted || ds.finalOutcome != OutcomeOK {
+			return "", errors.New("service detached, but completion hook or recording did not succeed")
+		}
+		return ds.publicResult, nil
+	case <-ctx.Done():
+	case <-time.After(s.recordBudget()):
+	}
+	return "", errors.New("service detached; recording is still pending and unconfirmed")
+}

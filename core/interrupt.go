@@ -2,7 +2,7 @@ package core
 
 import "errors"
 
-// Cause names why a message was cut short.
+// Cause names why a message or job ended.
 type Cause string
 
 const (
@@ -12,6 +12,8 @@ const (
 	CauseProviderError Cause = "provider_error"
 	// CauseSessionClosed means the session closed while the work ran.
 	CauseSessionClosed Cause = "session_closed"
+	// CauseDetached means a service left the session without a pending result.
+	CauseDetached Cause = "detached"
 )
 
 // interruptedActivityTurn finishes a turn that an interrupt cut short.

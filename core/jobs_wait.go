@@ -29,7 +29,7 @@ func (s *Session) HeldJobs() []string {
 	return out
 }
 
-// WaitJobs waits until no job is running and no queued result is
+// WaitJobs waits until no bounded job is running and no queued result is
 // eligible to wake a run.
 //
 // A held result does not keep the wait alive: it waits for the next
@@ -40,7 +40,7 @@ func (s *Session) HeldJobs() []string {
 func (s *Session) WaitJobs(ctx context.Context) error {
 	for {
 		s.mu.Lock()
-		running := s.runningJobCountLocked()
+		running := s.blockingJobCountLocked()
 		// A run that is open is work in flight, including a woken run
 		// whose job has already ended. A completion being recorded and
 		// a reserved wake are work too: their handoff into the queue or
