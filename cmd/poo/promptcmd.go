@@ -35,7 +35,7 @@ func (o *promptOptions) bind(inv clicontract.Invocation) {
 //
 // By default it prints the rendered system prompt a session would send to
 // the model, from the binary's and profile's tools. The core tools a session
-// registers at construction (jobs, cancel_job, subscribe_feed, scripts) are
+// registers at construction (jobs, subscribe_feed, scripts) are
 // not in the preview, and neither are their prompt sections. With --pretty
 // it formats each section under a header and summarizes the skill catalog
 // for reading.
