@@ -47,8 +47,7 @@ type liveCall struct {
 	autoPromoted    bool
 	autoAfter       time.Duration
 
-	progMu     sync.Mutex
-	progressFn func() string
+	output *jobOutput
 
 	// The session lock orders completion and the reservation against cancellation.
 	finished bool
@@ -57,13 +56,32 @@ type liveCall struct {
 	err      error
 }
 
-func (c *liveCall) setProgress(fn func() string) {
+type jobOutput struct {
+	progMu     sync.Mutex
+	progressFn func() string
+	logFile    string
+	tail       func(int) (string, int64)
+}
+
+func (c *jobOutput) release() {
+	c.progMu.Lock()
+	c.progressFn, c.tail = nil, nil
+	c.progMu.Unlock()
+}
+
+func (c *jobOutput) setInspect(logFile string, tail func(int) (string, int64)) {
+	c.progMu.Lock()
+	c.logFile, c.tail = logFile, tail
+	c.progMu.Unlock()
+}
+
+func (c *jobOutput) setProgress(fn func() string) {
 	c.progMu.Lock()
 	c.progressFn = fn
 	c.progMu.Unlock()
 }
 
-func (c *liveCall) progress() string {
+func (c *jobOutput) progress() string {
 	c.progMu.Lock()
 	fn := c.progressFn
 	c.progMu.Unlock()
@@ -181,6 +199,7 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 	// tool's env already carries.
 	s.jobSeq++
 	c.jobID = fmt.Sprintf("j%d", s.jobSeq)
+	c.output = &jobOutput{}
 	c.stopRun = context.AfterFunc(activity, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -205,7 +224,7 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 	// arms its own; a call that ends in the run stops it here.
 	stopDeadline := s.armJobTimeout(cancel)
 	env.JobID = c.jobID
-	env.SetProgress = c.setProgress
+	env.SetProgress, env.SetInspect = c.output.setProgress, c.output.setInspect
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -261,7 +280,7 @@ resolve:
 		stopDeadline()
 		if c.autoPromoted {
 			text := fmt.Sprintf(AutoPromotedText, job.id, plan.call.Name, c.autoAfter, c.promotedTimeout)
-			if tail := formatProgressTail(c.progress()); tail != "" {
+			if tail := formatProgressTail(c.output.progress()); tail != "" {
 				text += "\nOutput so far:\n" + tail
 			} else {
 				text += "\nOutput so far: (no output yet)"
@@ -306,27 +325,31 @@ func (s *Session) armTimeout(d time.Duration, cancel context.CancelCauseFunc) (s
 // and progressTailMaxBytes bytes of captured output, trimmed cleanly at
 // a UTF-8 rune boundary.
 func formatProgressTail(raw string) string {
-	s := strings.TrimRight(raw, "\r\n")
-	if strings.TrimSpace(s) == "" {
-		return ""
-	}
-	truncated := false
-	lines := strings.Split(s, "\n")
-	if len(lines) > progressTailMaxLines {
-		lines = lines[len(lines)-progressTailMaxLines:]
-		truncated = true
-	}
-	tail := strings.Join(lines, "\n")
-	if len(tail) > progressTailMaxBytes {
-		cut := len(tail) - progressTailMaxBytes
-		for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
-			cut++
-		}
-		tail = tail[cut:]
-		truncated = true
-	}
+	tail, truncated := outputTail(raw, progressTailMaxLines, progressTailMaxBytes)
 	if truncated {
 		return "...\n" + tail
 	}
 	return tail
+}
+
+func outputTail(raw string, maxLines, maxBytes int) (string, bool) {
+	s := strings.TrimRight(raw, "\r\n")
+	start := max(0, len(s)-maxBytes)
+	for start < len(s) && !utf8.RuneStart(s[start]) {
+		start++
+	}
+	for i := len(s) - 1; i >= start; i-- {
+		if s[i] == '\n' {
+			maxLines--
+			if maxLines == 0 {
+				start = i + 1
+				break
+			}
+		}
+	}
+	tail := strings.ToValidUTF8(s[start:], "?")
+	if strings.TrimSpace(tail) == "" {
+		return "", false
+	}
+	return tail, start > 0
 }

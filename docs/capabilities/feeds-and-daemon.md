@@ -219,7 +219,8 @@ How subscriptions work:
 - **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`. An instance with an end condition carries it after the scope, separated by `;` (see [End conditions](#end-conditions)).
 - **Idempotency:** subscribing to the same feed, scope and end condition reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). Stop one before starting a ninth subscription.
-- **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. To stop `feed:inbox`, for example, pass `{"action":"cancel","job":"feed:inbox"}` to `jobs`. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
+- **Inspecting:** Copy the full ID from [`jobs`](/capabilities/tools-and-jobs#jobs), including any scope and end condition. For example, `{"action":"inspect","job":"feed:inbox"}` shows the name, status, scope, any stop conditions and the last error, if any. For ad-hoc feeds, delivery and wake counts cover the whole session. You can inspect a feed repeatedly without stopping it.
+- **Stopping:** Pass `{"action":"cancel","job":"feed:inbox"}` to `jobs` to stop that instance.
 - **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again). A restored instance with `once` starts over with its first input still to come. An instance with `until_job` is not restored, because a running job does not survive a reload.
 
 ### End conditions

@@ -36,6 +36,7 @@ func CollapseCarriageReturns(s string) string {
 }
 
 func (c *commandCapture) Write(p []byte) (int, error) {
+	c.live.append(p)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	// Until a progress update or overflow, the capture itself is the raw

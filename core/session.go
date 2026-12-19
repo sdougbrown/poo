@@ -192,9 +192,11 @@ type Session struct {
 	canDetach      bool
 	// jobSeq numbers the session's jobs.
 	jobSeq int
-	// lastJobsPollKey records the run and running-job snapshot of the last
-	// jobs() call, cleared by any other tool call or entering waiting.
-	lastJobsPollKey string
+	// lastJobsPollKey and lastJobsInspectKey record the last jobs(list)
+	// and bounded jobs(inspect) snapshots independently, cleared only by
+	// a non-jobs/mutating tool call or entering waiting.
+	lastJobsPollKey    string
+	lastJobsInspectKey string
 	// jobCompletions counts the job completions whose terminal record
 	// or queued result is still being handled. WaitJobs treats them as
 	// outstanding work, so it cannot return in the gap between the

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -47,6 +48,7 @@ type callPlan struct {
 	call ToolCall
 	// index is the call's position in the batch, counting from zero.
 	index int
+	poll  jobsPollSlot
 	// complete reports that the call is complete: its arguments parse
 	// as a JSON object and, in a truncated response, it passed Prepare.
 	complete bool
@@ -616,11 +618,24 @@ func (s *Session) batchIsParallel(plans []callPlan) bool {
 //
 // Permission decisions are complete before the tools run concurrently.
 func (s *Session) executeParallel(owner *callOwner, turn int, plans []callPlan) {
+	// Only the poll guard needs submission order. Each worker posts at most
+	// one transition, or closes its slot empty if the call never starts.
+	var slots []jobsPollSlot
+	if slices.ContainsFunc(plans, func(p callPlan) bool { return p.call.Name == JobsToolName }) {
+		slots = make([]jobsPollSlot, len(plans))
+	}
 	var wg sync.WaitGroup
-	for _, p := range plans {
+	for i, p := range plans {
+		if slots != nil {
+			p.poll = make(jobsPollSlot, 1)
+			slots[i] = p.poll
+		}
 		wg.Add(1)
 		go func(p callPlan) {
 			defer wg.Done()
+			if p.poll != nil {
+				defer close(p.poll)
+			}
 			// An interrupt that arrived before the call started skips
 			// it.
 			if p.policy == nil || s.interruptPending(owner) || s.batchStopped(owner) {
@@ -628,6 +643,11 @@ func (s *Session) executeParallel(owner *callOwner, turn int, plans []callPlan) 
 			}
 			s.executeOne(owner, turn, p)
 		}(p)
+	}
+	for _, slot := range slots {
+		if apply, ok := <-slot; ok {
+			apply()
+		}
 	}
 	wg.Wait()
 }
@@ -953,8 +973,14 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if !s.startCall(owner, handle) {
 		return
 	}
-	if call.Name != JobsToolName || callAction(plan.prepared) != "list" {
-		s.clearJobsPollKey()
+	if p, ok := prepared.(*jobPrepared); ok && (p.action == "list" || p.action == "inspect") {
+		if plan.poll != nil {
+			ordered := *p
+			ordered.poll = plan.poll
+			prepared = &ordered
+		}
+	} else {
+		plan.poll.clear(s)
 	}
 
 	// The call runs under the run's activity context, so an interrupt
@@ -1087,7 +1113,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 // starts. The call's own result is the "started" one, and the batch
 // carries on.
 func (s *Session) startJobCall(owner *callOwner, turn int, handle string, call ToolCall, plan callPlan) {
-	s.clearJobsPollKey()
+	plan.poll.clear(s)
 	jobID, ok, winding, refusal := s.startJob(owner.run, turn, handle, plan, nil)
 	if winding {
 		// The run settled while the job was being accepted; nothing

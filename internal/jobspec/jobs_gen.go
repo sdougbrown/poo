@@ -13,6 +13,7 @@ type JobsFields struct {
 	Cancel       *bool   "json:\"cancel,omitempty\""
 	Detach       *bool   "json:\"detach,omitempty\""
 	DetachEffect *bool   "json:\"detach_effect,omitempty\""
+	Inspect      *bool   "json:\"inspect,omitempty\""
 	Job          *string "json:\"job,omitempty\""
 	JobTarget    *bool   "json:\"job_target,omitempty\""
 	List         *bool   "json:\"list,omitempty\""
@@ -29,6 +30,7 @@ type JobsAvailability struct {
 	Cancel       FieldStatus
 	Detach       FieldStatus
 	DetachEffect FieldStatus
+	Inspect      FieldStatus
 	Job          FieldStatus
 	JobTarget    FieldStatus
 	List         FieldStatus
@@ -82,6 +84,8 @@ func Check(f JobsFields, c JobsConditions, prev JobsFields) JobsAvailability {
 	DetachSatisfied := f.Detach != nil
 	DetachEffectEnabled := c.AllowSideEffects
 	DetachEffectSatisfied := f.DetachEffect != nil
+	InspectEnabled := true
+	InspectSatisfied := f.Inspect != nil
 	JobEnabled := !(f.List != nil)
 	JobSatisfied := func() bool { v := f.Job; return v != nil && *v != "" }()
 	JobTargetEnabled := f.Job != nil
@@ -160,6 +164,28 @@ func Check(f JobsFields, c JobsConditions, prev JobsFields) JobsAvailability {
 				if !(c.AllowSideEffects) && "detach is a side-effecting action" != "" {
 					reasons = append(reasons, "detach is a side-effecting action")
 				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		Inspect: FieldStatus{
+			Required:  InspectEnabled && false,
+			Enabled:   InspectEnabled,
+			Satisfied: InspectSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
 				if reasons == nil {
 					reasons = []string{}
 				}
@@ -258,6 +284,8 @@ func depSatisfied(f JobsFields, name string) bool {
 		return f.Detach != nil
 	case "DetachEffect":
 		return f.DetachEffect != nil
+	case "Inspect":
+		return f.Inspect != nil
 	case "Job":
 		v := f.Job
 		return v != nil && *v != ""
@@ -417,6 +445,12 @@ func Challenge(fieldName string, f JobsFields, c JobsConditions, prev JobsFields
 			explanations = append(explanations, "* "+*status.Reason)
 		}
 		explanations = append(explanations, "* enabledWhen: detach is a side-effecting action")
+	case "Inspect", "inspect":
+		found = true
+		status = avail.Inspect
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "Job", "job":
 		found = true
 		status = avail.Job

@@ -21,17 +21,18 @@ The policy evaluates each tool call in a fixed order:
 
 The first matching rule in `permission.rules` wins. Each rule sets `action` to `allow`, `ask`, or `deny`. Match either a `tool` name or a call's `class`, never both.
 
-A bare `tool: jobs` rule covers all three actions: `list`, `cancel` and `detach`. If you previously allowed `jobs` only for inspection, narrow that rule with `tool_action: list`. Put specific rules before the general rule:
+A bare `tool: jobs` rule covers all four actions: `list`, `inspect`, `cancel` and `detach`. To allow only the overview, use `tool_action: list`. Add `tool_action: inspect` to allow access to recent output and feed details. Put specific rules before the general rule:
 
 ```yaml
 permission:
   rules:
     - {tool: jobs, tool_action: list, action: allow}
+    - {tool: jobs, tool_action: inspect, action: allow}
     - {tool: jobs, tool_action: cancel, action: ask}
     - {tool: jobs, action: deny}
 ```
 
-This policy allows listing, asks before cancellation and denies detachment. Both `list` and `cancel` are `read_only`, as cancellation was with `cancel_job`. Only `detach` is `side_effecting`. To require confirmation or block cancellation, set `action: ask` or `action: deny` on a `tool_action: cancel` rule.
+This policy allows listing and inspection, asks before cancellation and denies detachment. The `list`, `inspect` and `cancel` actions are `read_only`, as cancellation was with `cancel_job`. Only `detach` is `side_effecting`. To require confirmation or block cancellation, set `action: ask` or `action: deny` on a `tool_action: cancel` rule.
 
 Omitting `action` in `jobs {}` prepares the call as `list`, so it matches `tool_action: list`. A tool that reports no prepared action cannot match a `tool_action` rule.
 

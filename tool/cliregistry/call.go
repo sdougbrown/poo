@@ -364,6 +364,9 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 
 	stdout := bash.NewCappedBuffer(bash.CaptureCap)
 	stderr := bash.NewCappedBuffer(bash.CaptureCap)
+	if env.SetInspect != nil {
+		env.SetInspect("", bash.InspectStreams(stdout, stderr))
+	}
 	if env.SetProgress != nil {
 		// Progress reads both streams live: the receipt a promoted call
 		// gets should show what the command wrote, not the fact that its

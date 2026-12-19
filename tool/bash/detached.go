@@ -51,7 +51,7 @@ func (l *Local) LaunchDetached(ctx context.Context, c exec.Command, opts exec.De
 		return exec.DetachedResult{}, nil
 	}
 
-	cmd, err := startSetsidCmd(ctx, c, opts.StdoutFile)
+	cmd, _, err := startSetsidCmd(ctx, c, opts.StdoutFile)
 	if err != nil {
 		var pathErr *os.PathError
 		if errors.As(err, &pathErr) && pathErr.Op == "open" {
@@ -72,13 +72,14 @@ func detachedReceipt(pid int, stdoutFile string) string {
 }
 
 // Unset streams use the null device: neither launch can inherit a capture pipe.
-func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*osexec.Cmd, error) {
+func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*osexec.Cmd, int64, error) {
 	if len(c.Argv) == 0 {
-		return nil, errors.New("bash: the command has no arguments")
+		return nil, 0, errors.New("bash: the command has no arguments")
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
+	var startOffset int64
 	cmd := osexec.Command(c.Argv[0], c.Argv[1:]...)
 	cmd.Dir, cmd.Env = c.Dir, c.Env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -89,18 +90,23 @@ func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*os
 		}
 		log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK, 0600)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		defer log.Close()
+		info, err := log.Stat()
+		if err != nil {
+			return nil, 0, err
+		}
+		startOffset = info.Size()
 		cmd.Stdout = log
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return cmd, nil
+	return cmd, startOffset, nil
 }
 
 func outputRedirects(stmt *syntax.Stmt) (stdout, stderr bool) {
