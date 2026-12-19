@@ -83,14 +83,16 @@ func TestFeedsListsAndManagesSubscriptions(t *testing.T) {
 	spec := theOptionalFeedSpec(waitingFeed, "")
 	spec.Scope[0].Description = "Repository URL"
 	viewSpec := core.FeedSpec{Name: "hud", Kind: core.FeedKindState, Target: []string{core.FeedTargetView}, Run: waitingFeed}
-	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(spec, viewSpec, core.FeedSpec{Name: "audit", Optional: true, Run: waitingFeed}))
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	s := newTestSession(t, opts, core.WithFeeds(spec, viewSpec, core.FeedSpec{Name: "audit", Optional: true, Run: waitingFeed}))
 	runSession(t, s, "start")
 	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 7 {
 		t.Fatalf("results: %v", results)
 	}
 	for i, parts := range [][]string{
-		{"(none)", "audit", "git-feedback", "scope.url", "^https://.*$", "Repository URL", spec.Description},
+		{"(none)", "audit", "git-feedback", "url: Repository URL (must match ^https://.*$)", spec.Description},
 		{"feed:audit[once]", "is running"},
 		{"feed:audit[once]", "configured", "running", "once: true", "until_job:"},
 		{"name: audit", "status: running", "once: true"},
@@ -111,8 +113,15 @@ func TestFeedsListsAndManagesSubscriptions(t *testing.T) {
 	if strings.Contains(results[0].Text, "hud") || strings.Contains(results[2].Text, "hud") {
 		t.Errorf("view feed leaked into feeds list:\n%s\n%s", results[0].Text, results[2].Text)
 	}
-	if strings.Index(results[0].Text, "audit") > strings.Index(results[0].Text, "git-feedback") {
-		t.Error("sources not sorted")
+	_, availableBlock, ok := strings.Cut(results[0].Text, "Available feeds to subscribe:\n")
+	if !ok {
+		t.Fatalf("missing available feeds block: %s", results[0].Text)
+	}
+	if strings.Index(availableBlock, "git-feedback") > strings.Index(availableBlock, "audit") {
+		t.Errorf("list did not preserve declaration order:\n%s", availableBlock)
+	}
+	if promptText := systemPromptOf(t, tr.Requests()[0]); !strings.Contains(promptText, strings.TrimSpace(availableBlock)) {
+		t.Errorf("feeds list catalog drifted from system prompt:\nlist:\n%s\nprompt:\n%s", availableBlock, promptText)
 	}
 	if sink.count("feed.unsubscribed") != 1 {
 		t.Fatalf("feed.unsubscribed count = %d, want 1", sink.count("feed.unsubscribed"))

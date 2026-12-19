@@ -36,12 +36,9 @@ var ErrPromptRender = errors.New("a prompt section did not render")
 // The environment names the variant the prompt renders in, so a section
 // that renders from the environment knows which variant it renders
 // for.
-func systemPromptEnv(opts *Options) prompt.Env {
-	tools := make([]string, 0, len(opts.ToolOrder))
-	tools = append(tools, opts.ToolOrder...)
-	feeds := make([]prompt.Feed, 0, len(opts.Feeds))
-	var optionalFeeds []prompt.Feed
-	for _, spec := range opts.Feeds {
+func promptFeeds(specs []FeedSpec) (feeds, optional []prompt.Feed) {
+	feeds = make([]prompt.Feed, 0, len(specs))
+	for _, spec := range specs {
 		if !spec.targetsModel() {
 			continue
 		}
@@ -51,11 +48,18 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		}
 		feed := prompt.Feed{Name: spec.Name, Description: spec.Description, Scope: fields}
 		if spec.Optional {
-			optionalFeeds = append(optionalFeeds, feed)
+			optional = append(optional, feed)
 			continue
 		}
 		feeds = append(feeds, feed)
 	}
+	return feeds, optional
+}
+
+func systemPromptEnv(opts *Options) prompt.Env {
+	tools := make([]string, 0, len(opts.ToolOrder))
+	tools = append(tools, opts.ToolOrder...)
+	feeds, optionalFeeds := promptFeeds(opts.Feeds)
 	return prompt.Env{
 		Cwd:   opts.WorkingDir,
 		OS:    runtime.GOOS,

@@ -22,6 +22,4 @@ Feeds you can start:
 - With a nonempty prompt, list the top-level data keys the decision model needs. An omitted or empty list sends no data.
 - A feed whose manifest runs a filter command takes no prompt, and neither does a session with no decision model.
 {{if .AdHoc}}- The subscribe action also takes a `command` or `saved` Bash source instead of `feed`, plus optional `args` and `input`. Write one JSON record per stdout line. Ad-hoc feeds never restart or resume. They require Bash permission and share the session's delivery and unattended wake budgets. Use a background job instead when only the exit result matters.
-{{end}}{{range .OptionalFeeds}}- {{.Name}}{{with .Description}}: {{.}}{{end}}
-{{with .Scope}}  The subscription supplies the scope field{{if gt (len .) 1}}s{{end}} {{range $i, $field := .}}{{if $i}}, {{end}}{{$field.Name}}{{with .Description}}: {{.}}{{end}}{{with .Pattern}} (must match {{.}}){{end}}{{end}}.
-{{end}}{{end}}{{end}}
+{{end}}{{.OptionalFeedsText}}{{end}}

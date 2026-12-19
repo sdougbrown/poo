@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,8 +17,9 @@ import (
 var feedsSectionText string
 
 type feedsSectionData struct {
-	MaxInstances  int
-	OptionalFeeds []prompt.Feed
+	MaxInstances      int
+	OptionalFeeds     []prompt.Feed
+	OptionalFeedsText string
 	// AdHoc reports that the session offers agent-supplied feed commands.
 	AdHoc bool
 }
@@ -33,11 +33,44 @@ func compileFeedsSection(adHoc bool) *prompt.Template {
 			limit = MaxFeedInstances
 		}
 		return feedsSectionData{
-			MaxInstances:  limit,
-			OptionalFeeds: e.OptionalFeeds,
-			AdHoc:         adHoc,
+			MaxInstances:      limit,
+			OptionalFeeds:     e.OptionalFeeds,
+			OptionalFeedsText: formatOptionalFeeds(e.OptionalFeeds),
+			AdHoc:             adHoc,
 		}
 	})
+}
+
+func formatOptionalFeeds(feeds []prompt.Feed) string {
+	var b strings.Builder
+	for _, feed := range feeds {
+		fmt.Fprintf(&b, "- %s", feed.Name)
+		if feed.Description != "" {
+			fmt.Fprintf(&b, ": %s", feed.Description)
+		}
+		b.WriteByte('\n')
+		if len(feed.Scope) > 0 {
+			noun := "field"
+			if len(feed.Scope) > 1 {
+				noun = "fields"
+			}
+			fmt.Fprintf(&b, "  The subscription supplies the scope %s ", noun)
+			for i, field := range feed.Scope {
+				if i > 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(field.Name)
+				if field.Description != "" {
+					fmt.Fprintf(&b, ": %s", field.Description)
+				}
+				if field.Pattern != "" {
+					fmt.Fprintf(&b, " (must match %s)", field.Pattern)
+				}
+			}
+			b.WriteString(".\n")
+		}
+	}
+	return b.String()
 }
 
 // feedsSection and feedsSectionAdHoc are the two forms of
@@ -371,20 +404,8 @@ func (t *FeedsTool) list() string {
 	s.mu.Unlock()
 	if t.canSubscribe() {
 		b.WriteString("\nAvailable feeds to subscribe:\n")
-		for _, name := range slices.Sorted(maps.Keys(s.optionalFeeds)) {
-			spec := s.optionalFeeds[name]
-			fmt.Fprintf(&b, "- %s: %s\n", name, spec.Description)
-			for _, field := range spec.Scope {
-				fmt.Fprintf(&b, "  scope.%s", field.Name)
-				if field.Pattern != "" {
-					fmt.Fprintf(&b, " (must match %s)", field.Pattern)
-				}
-				if field.Description != "" {
-					fmt.Fprintf(&b, ": %s", field.Description)
-				}
-				b.WriteByte('\n')
-			}
-		}
+		_, optional := promptFeeds(s.opts.Feeds)
+		b.WriteString(formatOptionalFeeds(optional))
 		if s.adHocFeedsAvailable() {
 			b.WriteString("- Ad-hoc Bash: supply command or saved.\n")
 		}
