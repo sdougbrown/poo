@@ -1,6 +1,6 @@
 # poo — Complete Documentation
 
-Source: https://poo.douggo.com
+Source: https://gopoo.dev
 
 ---
 

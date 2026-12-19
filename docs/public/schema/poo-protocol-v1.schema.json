@@ -5748,7 +5748,7 @@
       }
     }
   },
-  "$id": "https://poo.douggo.com/schema/poo-protocol-v1.schema.json",
+  "$id": "https://gopoo.dev/schema/poo-protocol-v1.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "The wire contract of a poo server: JSON-RPC 2.0 over a byte stream, one JSON object per line. The schema is generated from the Go types in wire/protocol, and a line of the wire matches exactly one alternative.",
   "oneOf": [

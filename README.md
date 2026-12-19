@@ -6,7 +6,7 @@
 
 **Status: experimental.** Go APIs, settings, and wire protocol can change without a deprecation period until the TUI launches.
 
-**Docs:** [poo.douggo.com](https://poo.douggo.com) · **Agent index:** [llms.txt](https://poo.douggo.com/llms.txt) · [llms-full.txt](https://poo.douggo.com/llms-full.txt)
+**Docs:** [gopoo.dev](https://gopoo.dev) · **Agent index:** [llms.txt](https://gopoo.dev/llms.txt) · [llms-full.txt](https://gopoo.dev/llms-full.txt)
 
 ## Why `poo`
 
@@ -51,7 +51,7 @@ poo
 
 ## Documentation Map
 
-All documentation lives in [`docs/`](docs/) and publishes to [poo.douggo.com](https://poo.douggo.com).
+All documentation lives in [`docs/`](docs/) and publishes to [gopoo.dev](https://gopoo.dev).
 
 | If you want to… | Read |
 |---|---|

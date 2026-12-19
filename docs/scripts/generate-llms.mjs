@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const docsRoot = path.resolve(__dirname, '..')
 const publicDir = path.join(docsRoot, 'public')
-const baseUrl = 'https://poo.douggo.com'
+const baseUrl = 'https://gopoo.dev'
 
 // Every doc page must be registered both here and in docs/.vitepress/config.mts.
 // Missing or unregistered pages fail docs:build instead of being silently omitted.
