@@ -388,7 +388,7 @@ func (p *feedsPrepared) Summary() string {
 func (t *FeedsTool) list() string {
 	s := t.session
 	var b strings.Builder
-	b.WriteString("Active and recent feeds:\n")
+	b.WriteString("Active feeds:\n")
 	s.mu.Lock()
 	instances := s.listedFeedsLocked()
 	if len(instances) == 0 {

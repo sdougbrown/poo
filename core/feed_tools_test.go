@@ -92,7 +92,7 @@ func TestFeedsListsAndManagesSubscriptions(t *testing.T) {
 		t.Fatalf("results: %v", results)
 	}
 	for i, parts := range [][]string{
-		{"(none)", "audit", "git-feedback", "url: Repository URL (must match ^https://.*$)", spec.Description},
+		{"Active feeds:\n(none)", "audit", "git-feedback", "url: Repository URL (must match ^https://.*$)", spec.Description},
 		{"feed:audit[once]", "is running"},
 		{"feed:audit[once]", "configured", "running", "once: true", "until_job:"},
 		{"name: audit", "status: running", "once: true"},
