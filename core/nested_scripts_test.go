@@ -118,6 +118,34 @@ call_script("helper")`},
 	}
 }
 
+func TestParallelScriptWritesToSameName(t *testing.T) {
+	const script = `
+const saves = await parallel(() => [
+  tools.scripts({action:"save", name:"dup", script:"return 1"}),
+  tools.scripts({action:"save", name:"dup", script:"return 2"}),
+]);
+const def = await tools.scripts({action:"inspect", name:"dup"});
+return [saves[0].ok, saves[1].ok, def.text];`
+	sink := &recordingSink{}
+	s := quickjsSession(t, script, nil, sink)
+	runSession(t, s, "save twice")
+	if r := codemodeResult(t, sink); r.IsError || !strings.Contains(r.Text, `[true,true,`) {
+		t.Fatalf("expected both same-name saves to commit: %s", r.Text)
+	}
+	if sink.count("script.saved") != 2 {
+		t.Fatalf("script.saved count = %d, want 2", sink.count("script.saved"))
+	}
+	revisions := 0
+	for _, rec := range sink.allRecords() {
+		if save, ok := rec.(*core.ScriptSavedRecord); ok && save.Name == "dup" {
+			revisions++
+			if save.Revision != revisions {
+				t.Fatalf("save revision = %d, want %d", save.Revision, revisions)
+			}
+		}
+	}
+}
+
 func TestNestedScriptsSaveAskByMode(t *testing.T) {
 	for _, bg := range []bool{false, true} {
 		t.Run(fmt.Sprintf("background=%t", bg), func(t *testing.T) {
