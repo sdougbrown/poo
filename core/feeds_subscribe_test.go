@@ -339,16 +339,28 @@ func TestResubscribingAStoppedFeedStartsItAgain(t *testing.T) {
 	}
 }
 
-// TestSubscribingBeyondTheInstanceCapIsRefused covers the cap: a session runs
-// at most MaxFeedInstances instances at once, and the call that would start
-// one more is refused, naming the cap, so a loop that subscribes with a fresh
-// scope value each time cannot grow the session's processes without bound.
 func TestSubscribingBeyondTheInstanceCapIsRefused(t *testing.T) {
-	sink := &recordingSink{}
-	s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink), core.WithFeeds(theOptionalFeedSpec(waitingFeed, "")))
+	t.Run("default", func(t *testing.T) { checkFeedInstanceCap(t, 0, 32) })
+	t.Run("custom", func(t *testing.T) { checkFeedInstanceCap(t, 2, 2) })
+	t.Run("negative", func(t *testing.T) { checkFeedInstanceCap(t, -1, 32) })
+}
 
-	instances := make([]string, 0, core.MaxFeedInstances)
-	for i := range core.MaxFeedInstances {
+func checkFeedInstanceCap(t *testing.T, configured, limit int) {
+	t.Helper()
+	tr := scripted([]fakeResponse{{text: "the answer"}})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	opts.MaxFeedInstances = configured
+	s := newTestSession(t, opts, core.WithFeeds(theOptionalFeedSpec(waitingFeed, "")))
+	runSession(t, s, "the prompt")
+	want := fmt.Sprintf("at most %d feed instances", limit)
+	if !strings.Contains(systemPromptOf(t, tr.Requests()[0]), want) {
+		t.Errorf("the prompt does not say %q", want)
+	}
+
+	instances := make([]string, 0, limit)
+	for i := range limit {
 		scope := map[string]string{"url": fmt.Sprintf("https://example.test/%d", i)}
 		instance, started, err := core.SubscribeFeed(s, "git-feedback", scope)
 		if err != nil || !started {
@@ -356,7 +368,7 @@ func TestSubscribingBeyondTheInstanceCapIsRefused(t *testing.T) {
 		}
 		instances = append(instances, instance)
 	}
-	waitRecords(t, sink, "feed.started", core.MaxFeedInstances)
+	waitRecords(t, sink, "feed.started", limit)
 
 	// One more is past the cap, and the refusal says how many the session
 	// runs and how to make room.
@@ -364,11 +376,11 @@ func TestSubscribingBeyondTheInstanceCapIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the call past the cap reached the instance %q (started=%v), want a refusal", refused, started)
 	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("%d", core.MaxFeedInstances)) || !strings.Contains(err.Error(), `action: "cancel"`) {
+	if !strings.Contains(err.Error(), fmt.Sprintf(" %d feeds", limit)) || !strings.Contains(err.Error(), `action: "cancel"`) {
 		t.Errorf("the refusal is %q, want it to name the cap and how to make room", err)
 	}
-	if starts := feedStarts(sink); len(starts) != core.MaxFeedInstances {
-		t.Errorf("the session started %d attempts, want the %d instances the cap allows", len(starts), core.MaxFeedInstances)
+	if starts := feedStarts(sink); len(starts) != limit {
+		t.Errorf("the session started %d attempts, want the %d instances the cap allows", len(starts), limit)
 	}
 
 	// The cap counts instances, not calls: a subscription that reaches one

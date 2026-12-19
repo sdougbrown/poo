@@ -4361,6 +4361,7 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 		AutoBackground:     autoBackground,
 		MaxUnattendedWakes: settings.Jobs.MaxUnattendedWakes,
 	}
+	r.Options.MaxFeedInstances = settings.Feeds.MaxInstances
 	r.Options.AdHoc = r.adHocFeedOptions()
 	if settings.Jobs.OnIdle != nil {
 		r.Options.Jobs.OnIdle = poo.OnIdle(*settings.Jobs.OnIdle)

@@ -296,6 +296,9 @@
     "feeds.defaults": {
       "isEmpty": "boolean"
     },
+    "feeds.max_instances": {
+      "isEmpty": "number"
+    },
     "feeds.filter.max_bytes": {
       "isEmpty": "number"
     },

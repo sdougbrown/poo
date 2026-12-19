@@ -35,6 +35,13 @@ func buildAdHocProfile(t *testing.T, p profile.Profile, settingsYAML string) *co
 	return runtime
 }
 
+func TestFeedInstanceCapReachesSessionOptions(t *testing.T) {
+	runtime := buildAdHocProfile(t, code.Profile(), theModelSettings+"feeds:\n  max_instances: 16\n")
+	if got := runtime.Options.MaxFeedInstances; got != 16 {
+		t.Errorf("session feed instance cap = %d, want 16", got)
+	}
+}
+
 // TestTheAdHocGateAgreesWithTheProfile covers the offering: when ad-hoc
 // feeds are enabled the profile lists subscribe_feed only where the
 // session can register it, and the build hands the session a Runner only

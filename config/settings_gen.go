@@ -39,6 +39,7 @@ type SettingsFields struct {
 	FeedsCommands                   []string       "json:\"feeds.commands,omitempty\""
 	FeedsDefaults                   *bool          "json:\"feeds.defaults,omitempty\""
 	FeedsFilterMaxBytes             *float64       "json:\"feeds.filter.max_bytes,omitempty\""
+	FeedsMaxInstances               *float64       "json:\"feeds.max_instances,omitempty\""
 	FeedsPaths                      []string       "json:\"feeds.paths,omitempty\""
 	FinishSchemaFile                *string        "json:\"finish.schema_file,omitempty\""
 	HooksFiles                      []string       "json:\"hooks_files,omitempty\""
@@ -171,6 +172,7 @@ type SettingsAvailability struct {
 	FeedsCommands                   FieldStatus
 	FeedsDefaults                   FieldStatus
 	FeedsFilterMaxBytes             FieldStatus
+	FeedsMaxInstances               FieldStatus
 	FeedsPaths                      FieldStatus
 	FinishSchemaFile                FieldStatus
 	HooksFiles                      FieldStatus
@@ -365,6 +367,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	FeedsDefaultsSatisfied := f.FeedsDefaults != nil
 	FeedsFilterMaxBytesEnabled := true
 	FeedsFilterMaxBytesSatisfied := f.FeedsFilterMaxBytes != nil
+	FeedsMaxInstancesEnabled := true
+	FeedsMaxInstancesSatisfied := f.FeedsMaxInstances != nil
 	FeedsPathsEnabled := true
 	FeedsPathsSatisfied := len(f.FeedsPaths) > 0
 	FinishSchemaFileEnabled := true
@@ -1291,6 +1295,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  FeedsFilterMaxBytesEnabled && false,
 			Enabled:   FeedsFilterMaxBytesEnabled,
 			Satisfied: FeedsFilterMaxBytesSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		FeedsMaxInstances: FieldStatus{
+			Required:  FeedsMaxInstancesEnabled && false,
+			Enabled:   FeedsMaxInstancesEnabled,
+			Satisfied: FeedsMaxInstancesSatisfied,
 			Fair:      true,
 			Reason: func() *string {
 				var reasons []string
@@ -3633,6 +3659,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.FeedsDefaults != nil
 	case "FeedsFilterMaxBytes":
 		return f.FeedsFilterMaxBytes != nil
+	case "FeedsMaxInstances":
+		return f.FeedsMaxInstances != nil
 	case "FeedsPaths":
 		return len(f.FeedsPaths) > 0
 	case "FinishSchemaFile":
@@ -4225,6 +4253,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "FeedsFilterMaxBytes", "feeds.filter.max_bytes":
 		found = true
 		status = avail.FeedsFilterMaxBytes
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "FeedsMaxInstances", "feeds.max_instances":
+		found = true
+		status = avail.FeedsMaxInstances
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
