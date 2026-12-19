@@ -17,7 +17,7 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
    - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`, `ok`) rather than crashing the run.
    - **Doom-loop detection:** A script's calls do not count toward the session's doom-loop thresholds; a runaway script is bounded by its own `exec_steps` and timeout instead.
    - **Session logging:** Each nested call is recorded in the [session log](/reference/session-log-v0) with mode `"nested"` and the parent `codemode` call's handle.
-   - **Tool nesting:** A script cannot invoke the `codemode` or `scripts` tool. It can call a saved codemode script directly.
+   - **Tool nesting:** Scripts can use `scripts` but cannot run `codemode`, `jobs`, `subscribe_feed`, `finish` or background-only tools.
 4. Nested tool calls keep up to 1,000,000 characters of output internally so the script can filter or summarize large results. The result lists the total number of failures and up to five handles with reasons. This summary does not include the tools’ output or make the script fail. The script’s displayed output remains subject to `output_cap_chars` and the session’s observation cap.
 5. If a script fails or times out partway through, `poo` still reports the call count and prior printed output. The model can then see what already ran.
 
@@ -83,16 +83,23 @@ Starlark builtins:
 
 ## Call a saved script
 
-To reuse a helper, save it once with the `scripts` tool. Call it by name from another script in the same engine:
+Use `tools.scripts(...)` in QuickJS or `call("scripts", ...)` in Starlark to list, inspect, save or remove helpers. The session checks [permissions for each action](/operations/permissions-and-safety#permission-rules), even in a background job. After a successful save, you can call the helper immediately:
 
 ```js
-// QuickJS: a saved helper named "select" can read args.key and input.
-return await scripts.call("select", {key: "status"}, input);
+const saved = await tools.scripts({
+  action: "save", name: "answer", script: "return 42"
+});
+if (!saved.ok) return saved.text;
+return await scripts.call("answer");
 ```
 
 ```python
-# Starlark: exit returns from the current script, not the whole run.
-exit(call_script("select", {"key": "status"}, input))
+saved = call("scripts", {
+    "action": "save", "name": "answer", "script": "exit(42)"
+})
+if not saved["ok"]:
+    exit(saved["text"])
+exit(call_script("answer"))
 ```
 
 Each call resolves the current saved revision (unlike a top-level `saved` call, which pins its source at preparation). Helper lookup itself is not a separate permission-checked tool call; every tool the helper invokes still passes through the permission engine. The helper gets JSON copies of `args` and `input` and returns a JSON copy of its result. Omitted arguments and missing results become `null` in QuickJS or `None` in Starlark. A return value can contain up to 1,048,576 JSON characters in QuickJS or bytes in Starlark.
