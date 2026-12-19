@@ -18,6 +18,7 @@ const CaptureTailCap = 64 << 10
 // the captured prefix as continuous output.
 type CappedBuffer struct {
 	mu    sync.Mutex
+	live  *liveTail
 	buf   []byte
 	limit int
 	// tail holds the last tailLimit bytes written after the prefix
@@ -46,6 +47,7 @@ func NewCappedBuffer(limit int) *CappedBuffer {
 // prefix and rolls the suffix. It always reports the whole input as
 // written.
 func (b *CappedBuffer) Write(p []byte) (int, error) {
+	b.live.append(p)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.write(p)
@@ -64,25 +66,52 @@ func (b *CappedBuffer) write(p []byte) {
 	}
 	if n < len(p) {
 		b.dropped = true
-		b.rollTail(p[n:])
+		b.tail = rollTail(b.tail, p[n:], b.tailLimit)
 	}
+}
+
+type liveTail struct {
+	mu    sync.Mutex
+	buf   []byte
+	total int64
+}
+
+// InspectStreams joins stdout and stderr in capture order for live inspection.
+// Attach it before either writer starts; final captures stay separate.
+func InspectStreams(stdout, stderr *CappedBuffer) func(int) (string, int64) {
+	live := &liveTail{}
+	stdout.live, stderr.live = live, live
+	return func(limit int) (string, int64) {
+		live.mu.Lock()
+		defer live.mu.Unlock()
+		return string(live.buf[max(0, len(live.buf)-limit):]), live.total
+	}
+}
+
+func (l *liveTail) append(p []byte) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = rollTail(l.buf, p, 8<<10)
+	l.total += int64(len(p))
 }
 
 // rollTail adds bytes to the bounded rolling suffix and drops the
 // oldest bytes once the suffix is over its limit.
-func (b *CappedBuffer) rollTail(p []byte) {
-	if b.tailLimit <= 0 {
-		return
+func rollTail(tail, p []byte, limit int) []byte {
+	if limit <= 0 {
+		return nil
 	}
-	if len(p) >= b.tailLimit {
+	if len(p) >= limit {
 		// A chunk at least as large as the whole suffix replaces it.
-		b.tail = append(b.tail[:0], p[len(p)-b.tailLimit:]...)
-		return
+		return append(tail[:0], p[len(p)-limit:]...)
 	}
-	b.tail = append(b.tail, p...)
-	if len(b.tail) > b.tailLimit {
-		b.tail = append(b.tail[:0], b.tail[len(b.tail)-b.tailLimit:]...)
+	if drop := len(tail) + len(p) - limit; drop > 0 {
+		tail = tail[:copy(tail, tail[drop:])]
 	}
+	return append(tail, p...)
 }
 
 // countRunes counts characters in the stream, carrying an incomplete

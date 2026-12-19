@@ -22,6 +22,9 @@ func (o *jobOutput) inspect() (logFile, text string, total int64) {
 	switch {
 	case tail != nil:
 		text, total = tail(inspectMaxBytes)
+		if total < 0 {
+			return logFile, "(live output unavailable)", total
+		}
 	case progress != nil:
 		text = progress()
 		total = int64(len(text))
@@ -35,17 +38,43 @@ func (o *jobOutput) inspect() (logFile, text string, total int64) {
 	return logFile, text, total
 }
 
-func (s *Session) inspectJob(runID, id string) (ToolResult, error) {
+// A reset doesn't wait for earlier snapshots. A poll needs the verdict
+// before it can return its result. Sequential calls have no slot.
+type jobsPollSlot chan func()
+
+func (slot jobsPollSlot) clear(s *Session) {
+	if slot == nil {
+		s.clearJobsPollKey()
+	} else {
+		slot <- s.clearJobsPollKey
+	}
+}
+
+func (slot jobsPollSlot) check(apply func()) {
+	if slot == nil {
+		apply()
+		return
+	}
+	done := make(chan struct{})
+	slot <- func() {
+		apply()
+		close(done)
+	}
+	<-done
+}
+
+func (s *Session) inspectJob(runID, id string, poll jobsPollSlot) (ToolResult, error) {
 	s.mu.Lock()
 	if IsFeedOrigin(Origin(id)) {
-		defer s.mu.Unlock()
-		s.lastJobsPollKey = ""
-		return s.inspectFeedLocked(id)
+		result, err := s.inspectFeedLocked(id)
+		s.mu.Unlock()
+		poll.clear(s)
+		return result, err
 	}
 	job := s.jobs[id]
 	if job == nil {
-		s.lastJobsPollKey = ""
 		s.mu.Unlock()
+		poll.clear(s)
 		return ToolResult{}, ErrUnknownJob
 	}
 	status, output, timeout := job.status, job.output, job.timeout.String()
@@ -54,25 +83,33 @@ func (s *Session) inspectJob(runID, id string) (ToolResult, error) {
 		elapsed = job.endedAt.Sub(job.startedAt)
 		status = "ended (" + status + ")"
 	}
-	if job.detach != nil {
-		if _, detached := job.detach.detachedReceipt(); detached {
+	detach, completing := job.detach, job.completing
+	guard := !job.service && !job.ended
+	s.mu.Unlock()
+
+	if !guard {
+		poll.clear(s)
+	}
+	detachable := false
+	if detach != nil {
+		claim := detach.currentClaim()
+		detachable = !completing && status == JobRunning && claim == claimNone
+		if claim == claimDetached {
 			status, output = "detached", nil
 		}
 	}
-	guard := !job.service && !job.ended
-	if !guard {
-		s.lastJobsPollKey = ""
-	}
-	s.mu.Unlock()
 
 	logFile, tail, total := output.inspect()
 	if guard {
 		// Ignore elapsed time: it changes on every poll, even for a silent job.
 		key := fmt.Sprintf("inspect:%s:%s:%s:%d:%s", runID, id, status, total, tail)
-		s.mu.Lock()
-		repeat := s.lastJobsPollKey == key
-		s.lastJobsPollKey = key
-		s.mu.Unlock()
+		var repeat bool
+		poll.check(func() {
+			s.mu.Lock()
+			repeat = s.lastJobsPollKey == key
+			s.lastJobsPollKey = key
+			s.mu.Unlock()
+		})
 		if repeat {
 			return ToolResult{}, InvalidArgsf("jobs: %s is unchanged; end your turn to wait for its result instead of polling", id)
 		}
@@ -84,7 +121,7 @@ func (s *Session) inspectJob(runID, id string) (ToolResult, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "job: %s\ntool: %s\nkind: %s\nstatus: %s\nelapsed: %s\ntimeout: %s\n", id, job.tool, kind, status, elapsed.Round(time.Millisecond), timeout)
 	if job.service {
-		fmt.Fprintf(&b, "detachable: %t\n", job.detach != nil && status == JobRunning)
+		fmt.Fprintf(&b, "detachable: %t\n", detachable)
 		if logFile != "" {
 			fmt.Fprintf(&b, "log: %s\n", logFile)
 		}

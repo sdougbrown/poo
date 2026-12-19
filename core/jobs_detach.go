@@ -54,6 +54,12 @@ func (ds *jobDetachState) tryClaim(claim terminalClaim) bool {
 	return true
 }
 
+func (ds *jobDetachState) currentClaim() terminalClaim {
+	ds.mu.Lock()
+	defer ds.mu.Unlock()
+	return ds.claim
+}
+
 func (ds *jobDetachState) detachedReceipt() (string, bool) {
 	ds.mu.Lock()
 	defer ds.mu.Unlock()

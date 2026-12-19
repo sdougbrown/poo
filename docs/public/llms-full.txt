@@ -4351,9 +4351,13 @@ To run a server across turns, send a separate `bash` call without `background` o
 {"command":"nohup python3 -m http.server 8000 --bind 127.0.0.1 >server.log 2>&1 &"}
 ```
 
-The call returns a job ID. Pass that ID to `jobs` with `action: "inspect"` to check readiness. You can inspect services and feeds repeatedly, even when nothing has changed.
+The call returns a job ID. Pass that ID to `jobs` with `action: "inspect"` to check readiness.
 
-Inspection shows whether you can detach the service. On `local`, it reads the end of `nohup.out` or a literal log path such as `server.log` in the working directory. On `bwrap`, it shows captured output, so omit the redirect to see it here.
+Services and feeds skip the immediate check for unchanged output. The session still applies [doom-loop limits](/operations/permissions-and-safety#doom-loop-detection) to repeated calls.
+
+Inspection shows whether you can detach the service. On `local`, it reads the end of `nohup.out` or a literal log path such as `server.log` in the working directory. If the service appends to the log, inspection skips content from before launch.
+
+With `RestrictRead` (`tools.read.restrict_to_working_dir`) enabled, `jobs` cannot inspect logs on `local`. On `bwrap`, it shows captured output, so omit the redirect to see it here.
 
 Service jobs have no `jobs.timeout_s` deadline and do not keep a run open. Use `jobs` with `action: "cancel"` to stop the server. Closing the session also stops it, including when `poo run` exits.
 

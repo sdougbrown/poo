@@ -68,6 +68,92 @@ func TestJobsInspectBoundedProgressAndPollGuard(t *testing.T) {
 	}
 }
 
+func TestJobsInspectParallelBatchFollowsSubmissionOrder(t *testing.T) {
+	tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+	read := make(chan struct{})
+	tr := &hookedScriptedTransport{ChatTransport: scripted([]fakeResponse{
+		{calls: []core.ToolCall{jobCall("work", true)}},
+		{calls: []core.ToolCall{
+			inspectTurn("first", "j1").calls[0],
+			{CallID: "read", Name: "read", Arguments: []byte(`{}`)},
+			inspectTurn("second", "j1").calls[0],
+		}},
+		inspectTurn("repeat", "j1"), {text: "done"},
+	}), beforeTurn: func(turn int) {
+		switch turn {
+		case 2:
+			<-tool.Started()
+			// Both snapshots finish after the intervening tool starts.
+			tool.Envs()[0].SetInspect("", func(int) (string, int64) {
+				select {
+				case <-read:
+				case <-time.After(sinkWaitCap):
+					t.Error("read blocked behind inspection")
+				}
+				return "working", 7
+			})
+		case 4:
+			tool.Release()
+		}
+	}}
+	sink := &recordingSink{}
+	opts := jobOptions(t, tr, tool, sink)
+	opts.Tools["read"] = &echoTool{call: func(context.Context) (core.ToolResult, error) {
+		close(read)
+		return core.ToolResult{Text: "data"}, nil
+	}}
+	opts.ToolOrder = append(opts.ToolOrder, "read")
+	runSession(t, newTestSession(t, opts), "start")
+	results := toolResults(sink, "jobs")
+	if len(results) != 3 {
+		t.Fatalf("jobs results: %v", results)
+	}
+	for _, r := range results {
+		if r.CallID == "repeat" {
+			if !r.IsError || !strings.Contains(r.Text, "unchanged") {
+				t.Errorf("consecutive poll accepted: %s", r.Text)
+			}
+		} else if r.IsError || !strings.Contains(r.Text, "working") {
+			t.Errorf("%s inspection: %s", r.CallID, r.Text)
+		}
+	}
+}
+
+func TestJobsInspectCancelledServiceNotDetachable(t *testing.T) {
+	tool := newServiceTool()
+	release := make(chan struct{})
+	defer close(release)
+	tr := &hookedScriptedTransport{ChatTransport: scripted([]fakeResponse{
+		{calls: []core.ToolCall{jobCall("server", true)}},
+		{calls: []core.ToolCall{{CallID: "cancel", Name: "jobs", Arguments: []byte(`{"action":"cancel","job":"j1"}`)}}},
+		inspectTurn("inspect", "j1"), {text: "done"},
+	}), beforeTurn: func(turn int) {
+		if turn == 2 {
+			<-tool.started
+		}
+	}}
+	sink := &recordingSink{}
+	opts := jobOptions(t, tr, tool, sink)
+	opts.Jobs.OnIdle = core.OnIdleHold
+	opts.AfterTool = []core.AfterToolHook{afterToolFunc(func(ctx core.HookContext, info core.ToolCallInfo, _ core.ToolResult) (core.ResultDecision, error) {
+		if info.JobID == "j1" {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+		return core.Keep(), nil
+	})}
+	runSession(t, newTestSession(t, opts), "start")
+	results := toolResults(sink, "jobs")
+	if len(results) != 2 || results[0].IsError {
+		t.Fatalf("cancel and inspect: %v", results)
+	}
+	if text := results[1].Text; !strings.Contains(text, "detachable: false") || strings.Contains(text, "status: ended") {
+		t.Fatalf("cancelled service: %s", text)
+	}
+}
+
 func TestJobsInspectService(t *testing.T) {
 	tool := newServiceTool()
 	tr := &hookedScriptedTransport{ChatTransport: scripted([]fakeResponse{

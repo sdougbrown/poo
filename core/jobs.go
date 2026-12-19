@@ -2885,7 +2885,7 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 	}
 	switch p.action {
 	case "inspect":
-		return t.session.inspectJob(env.RunID, p.job)
+		return t.session.inspectJob(env.RunID, p.job, p.poll)
 	case "cancel":
 		if err := t.session.cancelJob(p.job); err != nil {
 			return ToolResult{}, err
@@ -2895,7 +2895,9 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		receipt, err := t.session.detachJob(ctx, p.job)
 		return ToolResult{Text: receipt}, err
 	}
-	if refusal := t.session.checkJobsPoll(env.RunID); refusal != "" {
+	var refusal string
+	p.poll.check(func() { refusal = t.session.checkJobsPoll(env.RunID) })
+	if refusal != "" {
 		return ToolResult{}, InvalidArgsf("%s", refusal)
 	}
 	summaries := t.session.jobSummaries()
@@ -2974,6 +2976,7 @@ func (s *Session) checkJobsPoll(runID string) string {
 type jobPrepared struct {
 	action, job string
 	class       ToolKind
+	poll        jobsPollSlot
 }
 
 func (p *jobPrepared) CallClass() ToolKind { return p.class }

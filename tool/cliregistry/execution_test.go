@@ -794,6 +794,38 @@ func TestARunningCLIReportsProgress(t *testing.T) {
 	}
 }
 
+type inspectingExecutor struct {
+	exec.Executor
+	write func(stdout, stderr io.Writer)
+}
+
+func (e inspectingExecutor) Start(ctx context.Context, c exec.Command, out io.Writer) (exec.Process, error) {
+	e.write(out, c.Stderr)
+	return e.Executor.Start(ctx, c, out)
+}
+
+func TestCLIInspectProgressPastCaptureCap(t *testing.T) {
+	var inspect func(int) (string, int64)
+	env := core.ToolEnv{SetInspect: func(_ string, fn func(int) (string, int64)) { inspect = fn }}
+	executor := inspectingExecutor{bash.NewLocal(), func(stdout, stderr io.Writer) {
+		if inspect == nil {
+			t.Fatal("no live inspection reader")
+		}
+		stdout.Write(make([]byte, bash.CaptureCap))
+		for i, stream := range []io.Writer{stdout, stderr} {
+			io.WriteString(stream, "ready\n")
+			text, total := inspect(6)
+			if text != "ready\n" || total != int64(bash.CaptureCap+(i+1)*6) {
+				t.Fatalf("live tail: %.64q (%d bytes)", text, total)
+			}
+		}
+	}}
+	tool := execTool(t, []string{"/bin/true"}, nil).WithExecutor(executor)
+	if _, err := runCall(t, tool, env); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestACutCLICaptureKeepsTheActualTail covers the parity finding: a
 // registered CLI whose output overflows the capture limit reports the
 // captured prefix and the disjoint rolling suffix from its actual end,
