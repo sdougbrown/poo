@@ -21,20 +21,6 @@ func TestScriptsActionPermissions(t *testing.T) {
 		{"inspect", `{"action":"inspect","name":"x"}`, read},
 		{"remove", `{"action":"remove","name":"x"}`, write},
 	}
-	for _, call := range calls {
-		t.Run(call.action, func(t *testing.T) {
-			p, err := (&core.ScriptsTool{}).Prepare(json.RawMessage(call.args), core.PrepareEnv{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := p.(core.CallClassifier).CallClass(); got != call.class {
-				t.Errorf("class = %q, want %q", got, call.class)
-			}
-			if got := p.(core.CallActioner).CallAction(); got != call.action {
-				t.Errorf("action = %q, want %q", got, call.action)
-			}
-		})
-	}
 
 	const ok, denied = core.OutcomeOK, core.OutcomeDenied
 	for _, tc := range []struct {

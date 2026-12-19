@@ -44,7 +44,7 @@ and `output_tail` in place of `output`.
 - `args` and `input` hold the caller's values (`None` when omitted). Pass `saved` instead of `script` to run a saved codemode script.
 - To run a saved codemode script from inside a script, use `call_script(name, args, input)` — do not use `call("codemode", ...)`. For saved bash scripts, use `call("bash", {"saved": name, ...})`.
 - `call_script` runs the latest saved revision in this runtime with JSON copies of optional `args` and `input` (`None` when omitted). The child's `exit(value)` returns JSON to the caller (`None` if omitted), not a tool result dict. Unlike `call(...)`, a missing script or child error fails the run. Child `print` joins the run's output; defaults allow 8 nesting levels and 64 saved-script calls per run.
-- Manage saved scripts with `call("scripts", {"action": "list", ...})` (also `"inspect"`, `"save"`, `"remove"`). It is a normal tool call: check `r["ok"]` after a save before calling the script.
+- Manage saved scripts with `call("scripts", {"action": "list", ...})` (also `"inspect"`, `"save"`, `"remove"`). It is a normal tool call: check `r["ok"]` after a save before calling the script. In a background `codemode` job, any nested call needing approval is auto-denied without prompting. Save scripts in the foreground if approval is needed.
 
 The tools you can call are the ones this session offers; calling an
 unknown one is an error. Keep scripts short, each with a single job.
