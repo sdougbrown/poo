@@ -55,7 +55,8 @@ return files.map(r => !r.ok ? r.text : r.text.split("\n")[0]);
 - For large JSON results, select the data you need. Return it as JSON or pass its `JSON.stringify` output to `text`.
 - `print(value)` keeps a line. `return value` reports a JSON value.
 - `args` and `input` are the caller's argument and payload values; both are `null` when omitted. Pass `saved` instead of `script` to run a named codemode script saved with the `scripts` tool.
-- `await scripts.call(name, args, input)` runs a saved codemode script in this run. It gets JSON copies and returns JSON or `null`. Use `Promise.all` for independent scripts, never the `parallel` callback. Scripts share output and limits. The defaults allow 8 levels and 64 calls per run.
+- Use `await tools.scripts({action: "list"})` to list saved scripts. You can also `inspect`, `save` or `remove` them. Check `ok` before calling a helper you just saved. In a background job a rule that asks cannot prompt, so a gated save is denied; keep saves allowed or in the foreground.
+- `await scripts.call(name, args, input)` runs the latest saved codemode revision. It gets JSON copies and returns JSON or `null`. Use `Promise.all` for independent scripts, never the `parallel` callback. Scripts share output and limits. The defaults allow 8 levels and 64 calls per run.
 - A bash payload holds the command's stdout in `output`. When the
   output is too long to show whole, `output_head` and `output_tail`
   stand in its place, and `truncated` is true.

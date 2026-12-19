@@ -21,7 +21,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
 | `jobs` | `read_only` (list, inspect, cancel), `side_effecting` (detach) | — | No | List, inspect or stop jobs and feeds, or detach a local service |
-| `scripts` | `side_effecting` | — | No | Save, list, inspect and remove named scripts for this session |
+| `scripts` | `read_only` (list, inspect), `side_effecting` (save, remove) | — | No | Save, list, inspect and remove named scripts for this session |
 
 ## `bash`
 
