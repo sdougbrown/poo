@@ -83,7 +83,7 @@ Starlark builtins:
 
 ## Call a saved script
 
-Use `tools.scripts(...)` in QuickJS or `call("scripts", ...)` in Starlark to list, inspect, save or remove helpers. The session checks [permissions for each action](/operations/permissions-and-safety#permission-rules), even in a background job. After a successful save, you can call the helper immediately:
+Use `tools.scripts(...)` in QuickJS or `call("scripts", ...)` in Starlark to list, inspect, save or remove helpers. The session checks [permissions for each action](/operations/permissions-and-safety#permission-rules). A rule that asks is refused without prompting in a background job: the run that could answer is gone, so the call comes back denied. After a successful save, you can call the helper immediately:
 
 ```js
 const saved = await tools.scripts({
