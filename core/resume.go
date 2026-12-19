@@ -87,11 +87,11 @@ type PlannedAsk struct {
 	RunID string `json:"run_id"`
 	// AskID names the ask.
 	AskID string `json:"ask_id"`
-	// Handle is the call's identifier within the turn, when the ask's own
-	// record names it. It is empty for a log written before the record
-	// carried its call, and the resumed run then matches the ask by tool
-	// name.
+	// Handle identifies the call when the ask's own record names it.
 	Handle string `json:"handle,omitempty"`
+	// InferredHandle restricts an older ask to the call it followed.
+	// Unlike Handle, it cannot authorize replay or migration.
+	InferredHandle string `json:"inferred_handle,omitempty"`
 	// CallID is the provider's id of the call the ask is about, when the
 	// ask names one.
 	CallID string `json:"call_id,omitempty"`
@@ -99,8 +99,11 @@ type PlannedAsk struct {
 	Tool string `json:"tool"`
 	// Summary describes the call.
 	Summary string `json:"summary,omitempty"`
-	// Class is the tool's class.
+	// Class is the original call's class for replay.
 	Class ToolKind `json:"class,omitempty"`
+	// MessageOnlyClass is the matched ask's class before tool.call was
+	// written. It supersedes the header only for confirmed current arguments.
+	MessageOnlyClass ToolKind `json:"message_only_class,omitempty"`
 	// Reason is why the call is being asked about.
 	Reason AskReason `json:"reason,omitempty"`
 	// Arguments are the call's arguments, as the model gave them, so the

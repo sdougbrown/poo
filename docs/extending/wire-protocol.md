@@ -410,6 +410,8 @@ A permission ask is a server-initiated request. Its logical identity is the pair
 {"jsonrpc":"2.0","id":"srv-1","method":"permission/ask","params":{"session_id":"01J...","run_id":"r1","ask_id":"a1","tool":"bash","summary":"rm -rf build","class":"side_effecting","reason":"policy"}}
 ```
 
+If the tool names an action, `permission/ask`, `permission.asked`, and the live ask include `action`. This is the prepared action, such as `clear` for a `cache` tool, not the client's decision.
+
 For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact` and `near` counts. The client responds with the request's `id` and a `protocol.AskResult`:
 
 ```json

@@ -10,6 +10,20 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+func TestPermissionAskActionOnWire(t *testing.T) {
+	raw, err := json.Marshal(buildAskParams(perm.Ask{Tool: "job", Action: "remove"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var params map[string]any
+	if err := json.Unmarshal(raw, &params); err != nil {
+		t.Fatal(err)
+	}
+	if params["action"] != "remove" {
+		t.Fatalf("permission/ask lost the action: %s", raw)
+	}
+}
+
 func TestPrivatePermissionAsksFromTwoSessions(t *testing.T) {
 	testPermissionAsksFromTwoSessions(t, false, false)
 }

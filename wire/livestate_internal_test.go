@@ -31,6 +31,7 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 		Asks: map[string]core.LiveAsk{
 			"ask-1": {
 				Tool:     "bash",
+				Action:   "run",
 				Summary:  "run ls",
 				Class:    "write",
 				Deadline: "2026-01-01T00:00:10Z",

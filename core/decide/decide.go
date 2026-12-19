@@ -587,6 +587,8 @@ type EvidencePayload struct {
 type Call struct {
 	// Tool is the name of the tool the model called.
 	Tool string `json:"tool"`
+	// Action is the prepared action, when the tool names one.
+	Action string `json:"action,omitempty"`
 	// Summary describes the call.
 	Summary string `json:"summary,omitempty"`
 	// Class is the tool's class.

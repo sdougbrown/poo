@@ -273,7 +273,7 @@ func TestASealRetiresItsAsksAndCallsInOneRevision(t *testing.T) {
 	a2 := s.beginPermission(&run.callOwner, PermissionAsk{
 		AskID: "a2", Tool: "bash", Summary: "rm -rf dist", Class: ClassSideEffecting, Reason: AskReasonPolicy,
 	}, opts)
-	if !s.issueCall(&run.callOwner, 0, "r1", ToolCall{CallID: "c1", Name: "bash"}, "", "") {
+	if !s.issueCall(&run.callOwner, 0, callPlan{handle: "r1", call: ToolCall{CallID: "c1", Name: "bash"}}) {
 		t.Fatal("the call was not issued")
 	}
 	s.publishCall(&run.callOwner, "r1", "bash", true)

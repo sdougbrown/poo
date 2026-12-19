@@ -3,6 +3,9 @@
     "AskParams": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "type": "string"
+        },
         "ask_id": {
           "type": "string"
         },
@@ -1975,6 +1978,9 @@
     "LiveAsk": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "type": "string"
+        },
         "class": {
           "type": "string"
         },
@@ -3057,6 +3063,9 @@
     "PermissionAskedEvent": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "type": "string"
+        },
         "ask_id": {
           "type": "string"
         },

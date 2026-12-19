@@ -35,6 +35,8 @@ type Session struct {
 
 	// opts are the session's configuration.
 	opts Options
+	// toolMigrations indexes validated migrations by their recorded names.
+	toolMigrations map[string]ToolMigration
 	// recordWriteBudget bounds one record write or flush on this
 	// session.
 	//
@@ -106,11 +108,11 @@ type Session struct {
 	// pending is the continuation a durable restore left, and nil when
 	// the session has no run to carry on. ResumeRun claims and clears it.
 	pending *ContinuationPlan
-	// resumedAsks are the asks a continuing run asks again, in the order
-	// the plan listed them. The policy slot takes the first one whose tool
-	// matches, so the re-ask carries the persisted deadline and the log's
-	// ask id instead of a fresh deadline of its own.
+	// resumedAsks holds the remaining approvals keyed by call handle, or
+	// by tool name for legacy asks that need no migration.
 	resumedAsks []PlannedAsk
+	// recordedAskIDs reserves even the ids of asks expired by a prior resumption.
+	recordedAskIDs map[string]bool
 	// awaiting is what the run waits on, and nil when it waits on
 	// nothing. It is published for as long as the ask is unanswered.
 	awaiting *AwaitingInfo
@@ -568,6 +570,8 @@ type issuedCall struct {
 	handle string
 	// tool is the name of the tool the model called.
 	tool string
+	// class stays with the claim, including when the seal writes its result.
+	class ToolKind
 	// id is the provider's id for the call.
 	id string
 	// turn is the turn the call belongs to.
@@ -590,6 +594,8 @@ type issuedCall struct {
 	// parent is the handle of the call that made this one, for a nested
 	// call. It is empty for a call the model made.
 	parent string
+	// replayed means even a synthetic writer must leave the old call intact.
+	replayed bool
 	// recorded reports that the tool.call record is written or owned for
 	// writing.
 	recorded bool
@@ -617,6 +623,8 @@ type Options struct {
 	Transport ChatTransport
 	// Tools are the tools the model may call, keyed by name.
 	Tools map[string]Tool
+	// ToolMigrations maps historical tools to their current implementations.
+	ToolMigrations []ToolMigration
 	// ToolOrder is the order the tools are offered to the model in.
 	ToolOrder []string
 	// Sink receives the session records.
@@ -1053,6 +1061,9 @@ func constructSession(opts Options) (*Session, error) {
 	if err := s.registerJobTools(); err != nil {
 		return nil, &ErrSessionInit{Cause: err}
 	}
+	if err := s.indexToolMigrations(); err != nil {
+		return nil, &ErrSessionInit{Cause: err}
+	}
 
 	// The prompt is assembled from the sections the core and the
 	// consumer put in the builder. The job tools are registered by
@@ -1468,8 +1479,9 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 	// The turn the run stopped in keeps the number the records gave it, so
 	// a turn resumed is the turn it was, not a second one beside it.
 	run.globalTurn = s.sessionTurns[turnKey{run: runID, turn: plan.Turn}]
-	s.resumedAsks = append(s.resumedAsks[:0], plan.LiveAsks...)
-	s.awaiting = awaitingOf(plan)
+	active, expired := s.resumeAsks(plan)
+	s.resumedAsks = active
+	s.awaiting = awaitingOf(active)
 	tx := s.liveTxLocked()
 	s.transitionLocked(tx, StateRequesting)
 	s.stageRunLocked(tx)
@@ -1492,6 +1504,16 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 		// reports what the store said.
 		s.finalize(run, storeErrorCandidate(err))
 		return runID, nil
+	}
+	for _, ask := range expired {
+		if err := s.writeRun(run, &PermissionAnsweredRecord{
+			RecordMeta: NewRecordMeta("permission.answered"), RunID: runID, AskID: ask.AskID,
+			Decision: "deny", AnsweredBy: "tool_migration", Provenance: ProvenanceInterrupted,
+			Reason: ask.Reason, Message: "the legacy ask does not identify the migrated call",
+		}); err != nil {
+			s.finalize(run, storeErrorCandidate(err))
+			return runID, nil
+		}
 	}
 	// The feeds come back before the run continues, so an input a feed
 	// produced joins the queues the run's own drains empty.
@@ -1518,11 +1540,11 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 // The plan lists the asks the run still waits on. Only the first one is
 // published: the run asks them in order, and the one that is answered
 // publishes the next.
-func awaitingOf(plan *ContinuationPlan) *AwaitingInfo {
-	if len(plan.LiveAsks) == 0 {
+func awaitingOf(asks []PlannedAsk) *AwaitingInfo {
+	if len(asks) == 0 {
 		return nil
 	}
-	ask := plan.LiveAsks[0]
+	ask := asks[0]
 	return &AwaitingInfo{Kind: AskKindPermission, AskID: ask.AskID, Deadline: ask.Deadline}
 }
 
@@ -2294,6 +2316,9 @@ var errCallRecordSealed = errors.New("poo: the finalization sealed the call reco
 // record the store does not take after the seal is abandoned rather than
 // a store failure: the run's outcome is already fixed.
 func (s *Session) writeCallRecord(owner *callOwner, call *issuedCall, rec Record) error {
+	if call.replayed {
+		return nil
+	}
 	if call.recordCtx != nil {
 		return s.appendRecord(call.recordCtx, rec, owner.run, nil)
 	}

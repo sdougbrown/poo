@@ -848,7 +848,7 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 	// effect can start, whatever the model's turn is doing. A job that
 	// never launches writes none, because the write is here and not at
 	// the admission. A record that did not land starts nothing.
-	if tool.Spec().Class == ClassSideEffecting {
+	if callClass(tool, prepared) == ClassSideEffecting {
 		if !s.writeToolStarted(job.owner, job.turn, job.handle, job.callID, job.tool) {
 			// The job's effect cannot be accounted for, so it does not
 			// run: its end record reports the refusal.

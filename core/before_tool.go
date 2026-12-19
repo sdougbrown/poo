@@ -131,12 +131,12 @@ func (s *Session) toolCallInfo(turn int, handle, tool string, prepared Prepared,
 			}
 		}
 	}
+	// Keep the advertised schema, including the reserved background argument.
+	spec := s.toolSpecFor(tool)
+	spec.Class = callClass(s.opts.Tools[tool], prepared)
 	return ToolCallInfo{
-		// The spec is the one the model was offered: a background-capable
-		// tool's schema carries the background argument in it, so a hook
-		// that validates arguments against the advertised schema sees
-		// the same shape the call has.
-		Spec:            s.toolSpecFor(tool),
+		Spec:            spec,
+		ToolAction:      callAction(prepared),
 		Prepared:        prepared,
 		Arguments:       cloneArguments(args),
 		Handle:          handle,

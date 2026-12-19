@@ -278,6 +278,8 @@ type ToolCallRecord struct {
 	// Tool is the name of the tool the call names: the one the model
 	// called, or the one a nested call's caller asked for.
 	Tool string `json:"tool"`
+	// Class is the call's effective class, when known.
+	Class ToolKind `json:"class,omitempty"`
 	// Summary is the call's human-facing summary, as the event stream
 	// shows it. It is absent when the call has none, and on a log written
 	// before the field existed. A permission ask records the command
@@ -316,6 +318,8 @@ type ToolResultRecord struct {
 	CallID string `json:"call_id,omitempty"`
 	// Tool is the name of the tool that ran.
 	Tool string `json:"tool"`
+	// Class is the call's effective class, when known.
+	Class ToolKind `json:"class,omitempty"`
 	// Outcome is the call's outcome.
 	Outcome Outcome `json:"outcome"`
 	// IsError reports that the result is a recoverable failure, as the
@@ -363,6 +367,8 @@ type PermissionAskedRecord struct {
 	CallID string `json:"call_id,omitempty"`
 	// Tool is the name of the tool the model called.
 	Tool string `json:"tool"`
+	// Action is the prepared action, when the tool names one.
+	Action string `json:"action,omitempty"`
 	// Summary describes the call.
 	Summary string `json:"summary,omitempty"`
 	// Class is the tool's class.

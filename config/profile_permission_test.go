@@ -193,6 +193,47 @@ profiles:
 	}
 }
 
+func TestToolActionRulesReachBuiltPolicy(t *testing.T) {
+	settings := parseSettings(t, theModelSettings+`permission:
+  unmatched: deny
+  rules:
+    - {tool: bash, tool_action: remove, action: deny}
+    - {tool: bash, action: allow}
+profiles:
+  scoped:
+    base: code
+    permission:
+      rules:
+        - {tool: bash, tool_action: list, action: allow}
+        - {tool: bash, action: deny}
+  broad:
+    base: code
+    permission:
+      rules:
+        - {tool: bash, action: allow}
+        - {tool: bash, tool_action: remove, action: deny}
+`, config.FormatYAML)
+	for _, tc := range []struct {
+		profile               string
+		list, remove, unnamed bool
+	}{
+		{"code", true, false, true}, {"scoped", true, false, false}, {"broad", true, true, true},
+	} {
+		t.Run(tc.profile, func(t *testing.T) {
+			settings.Profile = tc.profile
+			runtime := build(t, settings, config.Overrides{})
+			for action, want := range map[string]bool{"list": tc.list, "remove": tc.remove, "": tc.unnamed} {
+				decision, err := runtime.Policy.BeforeTool(core.HookContext{Context: t.Context()}, core.ToolCallInfo{
+					Spec: runtime.Options.Tools["bash"].Spec(), ToolAction: action,
+				})
+				if err != nil || decision.Allowed != want {
+					t.Errorf("%q: %+v, %v, want allow=%v", action, decision, err, want)
+				}
+			}
+		})
+	}
+}
+
 // TestProfilePermissionRulesJudgeRealToolCalls covers the call shapes
 // the policy sees at runtime: the actual bash and fetch specs, their
 // primary arguments, and the URL matching fetch rules use.
@@ -428,6 +469,18 @@ func TestMalformedProfilePermissionPoliciesNameTheProfile(t *testing.T) {
 			name:  "rule matches both",
 			body:  "      rules:\n        - tool: bash\n          class: side_effecting\n          action: deny\n",
 			field: "profiles.strict.permission.rules[0]",
+			code:  config.CodeInvalid,
+		},
+		{
+			name:  "action without tool",
+			body:  "      rules:\n        - {tool_action: remove, action: deny}\n",
+			field: "profiles.strict.permission.rules[0].tool_action",
+			code:  config.CodeInvalid,
+		},
+		{
+			name:  "action with class",
+			body:  "      rules:\n        - {tool: bash, tool_action: remove, class: read_only, action: deny}\n",
+			field: "profiles.strict.permission.rules[0].tool_action",
 			code:  config.CodeInvalid,
 		},
 		{

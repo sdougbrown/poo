@@ -19,7 +19,20 @@ The policy evaluates each tool call in a fixed order:
 
 ## Permission Rules
 
-Rules live under `permission.rules` and are evaluated top to bottom. Each rule must specify `action` (`allow`, `ask`, or `deny`) and match either a `tool` name or a `class` (`read_only` or `side_effecting`), never both.
+The first matching rule in `permission.rules` wins. Each rule sets `action` to `allow`, `ask`, or `deny`. Match either a `tool` name or a call's `class`, never both.
+
+If a tool names its actions, use `tool_action` to match one of them. For example, a custom `cache` tool might support `list` and `clear`. To ask before clearing the cache, put the specific rule first:
+
+```yaml
+permission:
+  rules:
+    - {tool: cache, tool_action: clear, action: ask}
+    - {tool: cache, action: allow}
+```
+
+The second rule allows every other `cache` action. Putting it first would allow `clear` too. A call that names no action cannot match a `tool_action` rule.
+
+For tools that match commands or URLs, you can also narrow the rule by argument:
 
 ```yaml
 permission:
@@ -47,7 +60,8 @@ permission:
 | Field | Applies to | Description |
 |---|---|---|
 | `tool` | Exact tool name | Matches a single tool (e.g., `bash`, `edit`, `fetch`). Mutually exclusive with `class`. |
-| `class` | Tool class | Matches `read_only` or `side_effecting` tools. Mutually exclusive with `tool`. |
+| `tool_action` | Named `tool` only | Matches the exact action the tool reports after validating the call. Cannot accompany `class`. |
+| `class` | Call class | Matches `read_only` or `side_effecting`. The call can override the tool's default class. |
 | `command_prefix` | Named `tool` only | Matches the prefix of the tool's primary argument (`command` for `bash`, `url` for `fetch`). Mutually exclusive with `command_contains`. |
 | `command_contains` | Named `tool` only | List of non-empty substrings; matches if any substring appears anywhere in the tool's primary argument. Mutually exclusive with `command_prefix`. |
 | `action` | Required | `allow`, `ask`, or `deny`. |

@@ -1,6 +1,7 @@
 package perm_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -220,6 +221,61 @@ func TestACommandThatDoesNotMatchThePrefixIsRefused(t *testing.T) {
 	}
 }
 
+type actionBash struct{ bashTool }
+type actionCommand struct{ bashPrepared }
+
+func (p actionCommand) CallAction() string { return p.command }
+func (p actionCommand) AskSummary() string { return "manage jobs" }
+func (t *actionBash) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
+	p, err := t.bashTool.Prepare(raw, env)
+	if err != nil {
+		return nil, err
+	}
+	return actionCommand{p.(bashPrepared)}, nil
+}
+
+func TestPermissionAsksCarryThePreparedAction(t *testing.T) {
+	for _, action := range []string{"list", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			asker := &fakeAsker{available: true, decision: perm.DecisionAllow}
+			policy, err := perm.New(perm.Options{Askers: []perm.Asker{asker}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := newSession(t, []pootest.Turn{
+				{Calls: []pootest.Call{bashCall("c1", action)}}, {Text: "done"},
+			}, map[string]core.Tool{"bash": &actionBash{}}, []string{"bash"}, policy)
+			s.run(t)
+			if ask := asker.LastAsk(); ask.Action != action || ask.Summary != "manage jobs" {
+				t.Errorf("asker did not receive %q: %+v", action, ask)
+			}
+			asked := s.events(t, core.EventPermissionAsked)
+			if len(asked) != 1 || asked[0].Payload["action"] != action || asked[0].Payload["summary"] != "manage jobs" {
+				t.Fatalf("public ask lost the prepared action: %+v", asked)
+			}
+		})
+	}
+}
+
+func TestRuleAdmitsOnlyThePreparedToolAction(t *testing.T) {
+	policy, err := perm.New(perm.Options{Rules: []perm.Rule{
+		{Tool: "bash", ToolAction: "list", Action: perm.ActionAllow},
+		{Tool: "bash", Action: perm.ActionDeny},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := &actionBash{}
+	s := newSession(t, []pootest.Turn{
+		{Calls: []pootest.Call{bashCall("c1", "list"), bashCall("c2", "remove")}},
+		{Text: "done"},
+	}, map[string]core.Tool{"bash": tool}, []string{"bash"}, policy)
+	s.run(t)
+	if tool.Calls() != 1 || s.lastResult(t) != perm.DeniedText {
+		t.Fatal("expected only list to run")
+	}
+}
+
 // TestAMalformedPolicyIsAConstructionError covers the rule: a
 // malformed policy never reaches a session.
 func TestAMalformedPolicyIsAConstructionError(t *testing.T) {
@@ -227,6 +283,14 @@ func TestAMalformedPolicyIsAConstructionError(t *testing.T) {
 		name string
 		opts perm.Options
 	}{
+		{
+			name: "tool_action without tool",
+			opts: perm.Options{Rules: []perm.Rule{{ToolAction: "remove", Action: perm.ActionDeny}}},
+		},
+		{
+			name: "tool_action with class",
+			opts: perm.Options{Rules: []perm.Rule{{Class: core.ClassReadOnly, ToolAction: "remove", Action: perm.ActionDeny}}},
+		},
 		{
 			name: "a rule that matches nothing",
 			opts: perm.Options{Rules: []perm.Rule{{Action: perm.ActionDeny}}},

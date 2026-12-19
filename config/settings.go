@@ -336,7 +336,9 @@ type DoomLoop struct {
 type Rule struct {
 	// Tool is the name of the tool the rule matches.
 	Tool string `json:"tool,omitempty"`
-	// Class is the class of the tools the rule matches: read_only or
+	// ToolAction restricts a named tool to one prepared action.
+	ToolAction string `json:"tool_action,omitempty"`
+	// Class is the effective class of the calls the rule matches: read_only or
 	// side_effecting.
 	Class string `json:"class,omitempty"`
 	// CommandPrefix matches the prefix of the call's primary argument:

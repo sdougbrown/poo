@@ -139,6 +139,8 @@ type PendingCall struct {
 	Handle string
 	// Tool is the name of the tool the model called.
 	Tool string
+	// Class is the call's recorded class, absent on older logs.
+	Class core.ToolKind
 	// CallID is the provider's id of the call: the id the call's record
 	// holds, or the one the message block carrying the call gives. It is
 	// empty when neither pairs the call with an id, and then no result
@@ -205,8 +207,8 @@ type PendingAsk struct {
 	// recordedHandle is the handle the ask's own record names, and is
 	// empty on a log written before the record carried one. The plan
 	// matches a re-ask by it, and an ask whose handle names a call the
-	// scan cannot find is answered by its fallback instead: an ask without
-	// one is matched by tool name.
+	// scan cannot find is answered by its fallback instead. Older asks
+	// match by position when possible, otherwise by tool name.
 	recordedHandle string
 }
 
@@ -323,6 +325,7 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink core.RecordSink, pend
 					Handle:     call.Handle,
 					CallID:     call.CallID,
 					Tool:       call.Tool,
+					Class:      call.Class,
 					Outcome:    core.OutcomeInterrupted,
 					Text:       text,
 					IsError:    true,
@@ -583,6 +586,7 @@ func PendingOf(id string, recs []core.Record) *Pending {
 			call.Turn = r.Turn
 			call.Handle = r.Handle
 			call.Tool = r.Tool
+			call.Class = r.Class
 			call.CallID = id
 			call.Nested = r.Parent != ""
 			call.Recorded = true

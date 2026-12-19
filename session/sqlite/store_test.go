@@ -316,6 +316,22 @@ func TestARunBoundaryAndASideEffectingResultAreSynced(t *testing.T) {
 	if store.open.syncs != before+2 {
 		t.Errorf("the side-effecting result was synced %d times, want one more", store.open.syncs-before)
 	}
+	for _, tc := range []struct {
+		tool  string
+		class core.ToolKind
+		want  int
+	}{
+		{"bash", core.ClassReadOnly, 2}, {"read", core.ClassSideEffecting, 3},
+	} {
+		result := toolResult("r1", 1, "r3", tc.tool, core.OutcomeOK)
+		result.Class = tc.class
+		if err := store.Append(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		if store.open.syncs != before+tc.want {
+			t.Errorf("%s: %d syncs, want %d", tc.class, store.open.syncs-before, tc.want)
+		}
+	}
 }
 
 // TestAToolStartAndAResumptionAreSynced covers the durability rule's
@@ -501,10 +517,13 @@ func TestADurableSessionCrashContinuesViaThePlanner(t *testing.T) {
 	if _, err := store.Create(ctx, header); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
-	// The run starts and is left unsettled: the process was killed
-	// mid-run.
-	if err := store.Append(ctx, runStarted("r1")); err != nil {
-		t.Fatalf("appending: %v", err)
+	// A read-only action on a side-effecting tool must replay as a read.
+	call := toolCall("r1", 1, "r1", "bash")
+	call.Class = core.ClassReadOnly
+	for _, rec := range []core.Record{runStarted("r1"), call} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("closing the store: %v", err)
@@ -522,6 +541,9 @@ func TestADurableSessionCrashContinuesViaThePlanner(t *testing.T) {
 	}
 	if loaded.Continuation == nil {
 		t.Fatal("the load planned no continuation, want the run to continue")
+	}
+	if calls := loaded.Continuation.ReplayCalls; len(calls) != 1 || calls[0].Reason != session.PlanReasonReadOnly || calls[0].Class != core.ClassReadOnly {
+		t.Errorf("want one read-only replay, got %+v", calls)
 	}
 	if loaded.Continuation.RunID != "r1" {
 		t.Errorf("the continuation is for %q, want r1", loaded.Continuation.RunID)

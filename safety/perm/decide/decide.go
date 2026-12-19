@@ -149,6 +149,7 @@ func (a *ModelAsker) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 			WorkingDir: ask.WorkingDir,
 			Call: &decide.Call{
 				Tool:      ask.Tool,
+				Action:    ask.Action,
 				Summary:   ask.Summary,
 				Class:     string(ask.Class),
 				Reason:    string(ask.Reason),

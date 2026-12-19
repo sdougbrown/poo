@@ -244,6 +244,7 @@ func buildAskParams(ask perm.Ask) protocol.AskParams {
 		RunID:     ask.RunID,
 		AskID:     ask.AskID,
 		Tool:      ask.Tool,
+		Action:    ask.Action,
 		Summary:   ask.Summary,
 		Class:     string(ask.Class),
 		Reason:    string(ask.Reason),

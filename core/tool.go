@@ -262,6 +262,42 @@ type Prepared interface {
 	Summary() string
 }
 
+// CallClassifier lets a prepared call override its tool's class. The
+// classification must stay stable for the lifetime of the call.
+type CallClassifier interface {
+	CallClass() ToolKind
+}
+
+// CallActioner names the prepared action for permission rules.
+type CallActioner interface {
+	CallAction() string
+}
+
+func callClass(tool Tool, prepared Prepared) ToolKind {
+	var class ToolKind
+	if c, ok := prepared.(CallClassifier); ok {
+		class = c.CallClass()
+	}
+	if class == "" && tool != nil {
+		class = tool.Spec().Class
+	}
+	if class != "" && !class.valid() {
+		return ClassSideEffecting
+	}
+	return class
+}
+
+func (class ToolKind) valid() bool {
+	return class == ClassReadOnly || class == ClassSideEffecting
+}
+
+func callAction(prepared Prepared) string {
+	if a, ok := prepared.(CallActioner); ok {
+		return a.CallAction()
+	}
+	return ""
+}
+
 // CanonicalKeyer is implemented by a prepared call the core cannot
 // re-encode.
 //

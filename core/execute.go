@@ -55,6 +55,8 @@ type callPlan struct {
 	invalid bool
 	// prepared is the validated call, when it validated.
 	prepared Prepared
+	// class is the effective class, including for calls that fail preparation.
+	class ToolKind
 	// prepareErr is the failure the validation produced, when it
 	// failed.
 	prepareErr error
@@ -85,6 +87,8 @@ type callPlan struct {
 	// continuation runs again is one the crashed run already wrote, so the
 	// batch that runs it writes no second tool.call.
 	replayed bool
+	// replayError refuses a migration before policy or execution.
+	replayError error
 	// script is the saved script definition the call resolved to, when it
 	// used one.
 	script *ScriptRef
@@ -276,7 +280,7 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	owner.permissionHandle, owner.permissionTool = p.handle, p.call.Name
 	s.mu.Unlock()
 	decision := Allow()
-	if p.staleApprovalText == "" {
+	if p.staleApprovalText == "" && p.replayError == nil {
 		if policy := s.opts.Policy; policy != nil && p.complete && (p.prepared != nil || p.invalid) {
 			info := s.toolCallInfo(turn, p.handle, p.call.Name, p.prepared, *p)
 			info.PrepareFailed = p.invalid
@@ -371,8 +375,9 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 // session's next one, and a call a continuation replays keeps the handle
 // its records carry, so its result pairs with the record the crashed run
 // wrote.
-func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated, nested bool, runningJobs []string) callPlan {
-	plan := callPlan{handle: handle, call: call, index: index, complete: true}
+func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated, nested bool, runningJobs []string) (plan callPlan) {
+	plan = callPlan{handle: handle, call: call, index: index, complete: true}
+	defer func() { plan.class = callClass(s.opts.Tools[call.Name], plan.prepared) }()
 	if truncated && !isCompleteJSONObject(call.Arguments) {
 		plan.complete = false
 		return plan
@@ -537,13 +542,7 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 		if call.Handle == "" {
 			continue
 		}
-		plan := s.planOneCall(call.Handle, len(plans), ToolCall{
-			CallID:    call.CallID,
-			Name:      call.Tool,
-			Arguments: call.Arguments,
-		}, false, false, runningJobs)
-		plan.replayed = true
-		plans = append(plans, plan)
+		plans = append(plans, s.planReplay(call, "", len(plans), runningJobs))
 	}
 	// An ask is re-run as the call it asked about, and a log that holds
 	// more than one unanswered ask for one call (a crash during the re-ask)
@@ -554,16 +553,13 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 			continue
 		}
 		asked[ask.Handle] = true
-		plan := s.planOneCall(ask.Handle, len(plans), ToolCall{
-			CallID:    ask.CallID,
-			Name:      ask.Tool,
-			Arguments: ask.Arguments,
-		}, false, false, runningJobs)
-		plan.replayed = true
+		plan := s.planReplay(PlannedCall{
+			Handle: ask.Handle, CallID: ask.CallID, Tool: ask.Tool, Arguments: ask.Arguments, Class: ask.Class,
+		}, ask.MessageOnlyClass, len(plans), runningJobs)
+		plan.resumedAskID = ask.AskID
+		plan.resumedAskReason = ask.Reason
 		if !sameScriptRef(ask.Script, plan.script) {
 			plan.staleApprovalText = "the saved script changed since the permission ask; the call was not run"
-			plan.resumedAskID = ask.AskID
-			plan.resumedAskReason = ask.Reason
 		}
 		plans = append(plans, plan)
 	}
@@ -592,8 +588,7 @@ func isCompleteJSONObject(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &obj) == nil
 }
 
-// batchIsParallel reports that every call in the batch belongs to a
-// read-only tool.
+// batchIsParallel reports whether the batch contains only read-only calls.
 //
 // By default a batch only runs in parallel when every call is read-only,
 // because a side-effecting call may depend on what ran before it.
@@ -606,7 +601,7 @@ func (s *Session) batchIsParallel(plans []callPlan) bool {
 		if !ok {
 			return false
 		}
-		if tool.Spec().Class != ClassReadOnly {
+		if callClass(tool, p.prepared) != ClassReadOnly {
 			return false
 		}
 	}
@@ -651,7 +646,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	// the finalization to settle. It is not marked started until the
 	// record is written. A call claimed after the finalization has
 	// sealed the run is the finalization's.
-	if !s.issueCall(owner, turn, handle, call, plan.summary, plan.parent) {
+	if !s.issueCall(owner, turn, plan) {
 		return
 	}
 	// A job's owner is never sealed, so no finalization gives its calls a
@@ -701,6 +696,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 			Handle:     handle,
 			CallID:     call.CallID,
 			Tool:       call.Name,
+			Class:      callRecord.class,
 			Summary:    callRecord.summary,
 			Arguments:  recordArgs(call.Arguments),
 			Mode:       m,
@@ -777,29 +773,31 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		return
 	}
 
-	// A resumed approval that no longer covers the resolved script
-	// definition is interrupted rather than reusing the ask id.
-	if plan.staleApprovalText != "" {
-		if !record(CallModeSync) {
-			return
+	// A failed migration or stale script cannot inherit a saved approval.
+	if plan.replayError != nil || plan.staleApprovalText != "" {
+		text, source, outcome := plan.staleApprovalText, "saved_script_changed", OutcomeInterrupted
+		if plan.replayError != nil {
+			text, source, outcome = plan.replayError.Error(), "tool_migration", OutcomeError
 		}
 		if plan.resumedAskID != "" {
-			_ = s.write(owner.ctx, &PermissionAnsweredRecord{
+			if err := s.write(owner.ctx, &PermissionAnsweredRecord{
 				RecordMeta: NewRecordMeta("permission.answered"),
 				RunID:      owner.id,
 				AskID:      plan.resumedAskID,
 				Decision:   "deny",
-				AnsweredBy: "saved_script_changed",
+				AnsweredBy: source,
 				Provenance: ProvenanceInterrupted,
 				Reason:     plan.resumedAskReason,
-				Message:    plan.staleApprovalText,
-			})
+				Message:    text,
+			}); err != nil {
+				s.noteStoreError(owner, err)
+			}
 			s.clearAwaiting(plan.resumedAskID)
 		}
 		s.recordResult(owner, turn, handle, call.Name, call.CallID, ToolResult{
-			Text:    plan.staleApprovalText,
+			Text:    text,
 			IsError: true,
-		}, OutcomeInterrupted)
+		}, outcome)
 		return
 	}
 
@@ -968,7 +966,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	// record of the effect that may have happened. A record that did not
 	// land starts nothing: the run trusts the log as the record of what
 	// may have happened.
-	if tool.Spec().Class == ClassSideEffecting {
+	if callClass(tool, prepared) == ClassSideEffecting {
 		if !s.writeToolStarted(owner, turn, handle, call.CallID, call.Name) {
 			// The call was claimed started, so a turn's finalization owns its
 			// result: a refused record has already settled the run broken, and a
@@ -1245,13 +1243,13 @@ func (s *Session) retainedHistory() History {
 // record is written, so a call that the finalization already gave a
 // synthetic result to is not given a second one.
 func (s *Session) recordResult(owner *callOwner, turn int, handle, tool, callID string, result ToolResult, outcome Outcome) {
-	won, tracked := s.claimResult(owner, handle)
+	won, tracked, class := s.claimResult(owner, handle)
 	if !won {
 		// The finalization already gave the call a synthetic result.
 		s.logLateToolResult(owner.id, handle, tool, turn)
 		return
 	}
-	s.writeResult(owner, turn, handle, tool, callID, result, outcome, afterToolOutcome{result: result})
+	s.writeResult(owner, turn, handle, tool, callID, class, result, outcome, afterToolOutcome{result: result})
 	if tracked {
 		s.finishResultWrite(owner)
 	}
@@ -1271,13 +1269,13 @@ func (s *Session) recordToolResult(owner *callOwner, turn int, handle, tool, cal
 			Text:   err.Error(),
 		}))
 	}
-	won, tracked := s.claimResult(owner, handle)
+	won, tracked, class := s.claimResult(owner, handle)
 	if !won {
 		// The finalization already gave the call a synthetic result.
 		s.logLateToolResult(owner.id, handle, tool, turn)
 		return out
 	}
-	s.writeResult(owner, turn, handle, tool, callID, out.result, outcome, out)
+	s.writeResult(owner, turn, handle, tool, callID, class, out.result, outcome, out)
 	if tracked {
 		s.finishResultWrite(owner)
 	}
@@ -1352,7 +1350,7 @@ func (s *Session) beginCallRecordLocked(owner *callOwner, call *issuedCall) {
 //
 // The result's model-facing text starts with the handle line, so the
 // model can name the result later and a strategy can find it.
-func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID string, result ToolResult, outcome Outcome, out afterToolOutcome) {
+func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID string, class ToolKind, result ToolResult, outcome Outcome, out afterToolOutcome) {
 	text := modelFacingText(handle, tool, result.Text)
 	// A nested call's record and event hold its text to the session's
 	// cap; the caller reads the whole result.
@@ -1368,6 +1366,7 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 		Handle:      handle,
 		CallID:      callID,
 		Tool:        tool,
+		Class:       class,
 		Outcome:     outcome,
 		IsError:     result.IsError,
 		Text:        recordText,
@@ -1516,6 +1515,8 @@ func (s *Session) claimBatch(owner *callOwner, turn int, plans []callPlan) {
 		owner.pendingCalls[p.handle] = &issuedCall{
 			handle:     p.handle,
 			tool:       p.call.Name,
+			class:      p.class,
+			replayed:   p.replayed,
 			id:         p.call.CallID,
 			turn:       turn,
 			globalTurn: owner.globalTurn,
@@ -1542,7 +1543,8 @@ func (s *Session) claimBatch(owner *callOwner, turn int, plans []callPlan) {
 // the parent the call was given. The claim is made against the seal: it
 // reports false when the run is sealed, because the finalization owns
 // every call that is still outstanding.
-func (s *Session) issueCall(owner *callOwner, turn int, handle string, call ToolCall, summary, parent string) bool {
+func (s *Session) issueCall(owner *callOwner, turn int, plan callPlan) bool {
+	handle, call, summary, parent := plan.handle, plan.call, plan.summary, plan.parent
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if owner.sealed {
@@ -1557,6 +1559,8 @@ func (s *Session) issueCall(owner *callOwner, turn int, handle string, call Tool
 	owner.pendingCalls[handle] = &issuedCall{
 		handle:     handle,
 		tool:       call.Name,
+		class:      plan.class,
+		replayed:   plan.replayed,
 		id:         call.CallID,
 		turn:       turn,
 		globalTurn: owner.globalTurn,
@@ -1660,14 +1664,17 @@ func (s *Session) writeToolStarted(owner *callOwner, turn int, handle, callID, t
 // write is then counted in run.resultWrites until finishResultWrite, so
 // the finalization does not write run.settled while the result is still
 // being written.
-func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked bool) {
+func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked bool, class ToolKind) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if owner.sealed {
 		// The finalization owns every result that is still outstanding.
-		return false, false
+		return false, false, ""
 	}
-	_, pending := owner.pendingCalls[handle]
+	call, pending := owner.pendingCalls[handle]
+	if pending {
+		class = call.class
+	}
 	delete(owner.pendingCalls, handle)
 	// The call's row leaves when its result is claimed: the result is what a
 	// client was waiting for.
@@ -1693,7 +1700,7 @@ func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked boo
 		default:
 		}
 	}
-	return !taken, tracked
+	return !taken, tracked, class
 }
 
 // retireJobCallRow removes a job-owned call's row when the call ends without a

@@ -27,6 +27,8 @@ type PermissionAsk struct {
 	AskID string
 	// Tool is the name of the tool the model called.
 	Tool string
+	// Action is the prepared action, when the tool names one.
+	Action string
 	// Summary describes the call, as the ask shows it.
 	Summary string
 	// Class is the tool's class.
@@ -157,7 +159,7 @@ func (s *Session) beginPermission(owner *callOwner, ask PermissionAsk, opts Perm
 	if owner.asks == nil {
 		owner.asks = map[string]*PermissionRequest{}
 	}
-	if held := owner.asks[ask.AskID]; held != nil {
+	if held := owner.asks[ask.AskID]; held != nil && held.ask.AskID == ask.AskID {
 		s.mu.Unlock()
 		return held
 	}
@@ -174,6 +176,44 @@ func (s *Session) beginPermission(owner *callOwner, ask PermissionAsk, opts Perm
 	return p
 }
 
+func (s *Session) reserveAskID(id string) {
+	if s.recordedAskIDs == nil {
+		s.recordedAskIDs = make(map[string]bool)
+	}
+	s.recordedAskIDs[id] = true
+}
+
+// resumeAsks keeps only approvals that can be paired safely. A migrated
+// name alone cannot distinguish actions, even when the name did not change.
+func (s *Session) resumeAsks(plan *ContinuationPlan) (active, expired []PlannedAsk) {
+	// A replay can reach admission under the destination name before
+	// the call that originally prompted a handleless ask.
+	destinations := make(map[string]bool)
+	for _, call := range plan.ReplayCalls {
+		if m, ok := s.toolMigrations[call.Tool]; ok {
+			destinations[m.To] = true
+		}
+	}
+	for _, ask := range plan.LiveAsks {
+		s.reserveAskID(ask.AskID)
+		if m, ok := s.toolMigrations[ask.Tool]; ok && ask.Handle != "" {
+			destinations[m.To] = true
+		}
+	}
+	for _, ask := range plan.LiveAsks {
+		m, migrate := s.toolMigrations[ask.Tool]
+		if ask.Handle == "" && (migrate || destinations[ask.Tool]) {
+			expired = append(expired, ask)
+			continue
+		}
+		if migrate {
+			ask.Tool = m.To
+		}
+		active = append(active, ask)
+	}
+	return active, expired
+}
+
 // armResumedAsk gives a re-asked call the ask the log recorded.
 //
 // A continued run re-asks the question its records left unanswered, and
@@ -184,9 +224,9 @@ func (s *Session) beginPermission(owner *callOwner, ask PermissionAsk, opts Perm
 //
 // The plan's ask is taken by the call it names, not by the tool: a resumed
 // batch can hold a replayed call and a live ask for one tool, and a name
-// match would give the replay the ask the client was shown. A plan whose ask
-// recorded no call falls back to the tool's name. The matched ask is taken
-// once, so the next ask of the same tool is a fresh one.
+// match would give the replay the ask the client was shown. Only an ask
+// without a recorded or inferred handle falls back to the tool's name.
+// Each matched ask is taken once.
 //
 // The handle is the call the request is about, read at the request's
 // creation: the owner's current permission call says the same thing then,
@@ -196,21 +236,32 @@ func (s *Session) armResumedAsk(handle string, ask PermissionAsk, opts Permissio
 	index := -1
 	if handle != "" {
 		for i, planned := range s.resumedAsks {
+			if planned.Tool != ask.Tool {
+				continue
+			}
 			if planned.Handle == handle {
 				index = i
 				break
+			}
+			if index < 0 && planned.InferredHandle == handle {
+				index = i
 			}
 		}
 	}
 	if index < 0 {
 		for i, planned := range s.resumedAsks {
-			if planned.Handle == "" && planned.Tool == ask.Tool {
+			if planned.Handle == "" && planned.InferredHandle == "" && planned.Tool == ask.Tool {
 				index = i
 				break
 			}
 		}
 	}
 	if index < 0 {
+		// A fresh policy can start its id counter at the very id an old
+		// client still knows. Never give that id to a different call.
+		for s.recordedAskIDs[ask.AskID] {
+			ask.AskID += ".new"
+		}
 		s.mu.Unlock()
 		return ask, opts
 	}
@@ -328,7 +379,11 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 		}
 		p.askedWritten = true
 		ask := p.ask
-		rec := &PermissionAskedRecord{RecordMeta: NewRecordMeta("permission.asked"), RunID: owner.id, AskID: ask.AskID, Tool: ask.Tool, Summary: ask.Summary, Class: ask.Class, Reason: ask.Reason, RepeatCount: ask.RepeatCount, Script: cloneScriptRef(ask.Script)}
+		rec := &PermissionAskedRecord{
+			RecordMeta: NewRecordMeta("permission.asked"), RunID: owner.id, AskID: ask.AskID,
+			Tool: ask.Tool, Action: ask.Action, Summary: ask.Summary, Class: ask.Class,
+			Reason: ask.Reason, RepeatCount: ask.RepeatCount, Script: cloneScriptRef(ask.Script),
+		}
 		// The ask names the call it is about, so a later load pairs a
 		// re-ask with that call rather than with the tool's last call.
 		// The request carries that call from its creation; the owner's
@@ -350,6 +405,9 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 			// observer or a wire client is never shown an ask the log
 			// cannot replay.
 			payload := map[string]any{"run_id": owner.id, "ask_id": ask.AskID, "tool": ask.Tool, "summary": ask.Summary, "class": string(ask.Class), "reason": ask.Reason}
+			if ask.Action != "" {
+				payload["action"] = ask.Action
+			}
 			if ask.RepeatCount != nil {
 				payload["repeat_count"] = map[string]any{"exact": ask.RepeatCount.Exact, "near": ask.RepeatCount.Near}
 			}

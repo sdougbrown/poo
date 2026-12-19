@@ -293,6 +293,7 @@ func LiveStateOf(state core.LiveState) protocol.LiveState {
 	for id, ask := range state.Asks {
 		out.Asks[id] = protocol.LiveAsk{
 			Tool:     ask.Tool,
+			Action:   ask.Action,
 			Summary:  ask.Summary,
 			Class:    ask.Class,
 			Deadline: ask.Deadline,

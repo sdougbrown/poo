@@ -202,6 +202,22 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 	for _, ask := range run.Asks {
 		if live(now, ask) {
 			call, found := claimCall(run, ask, claimed)
+			if found && call.Started {
+				// A stale question cannot override a durable start.
+				info, _ := opts.lookup(call.Tool)
+				if _, replay := replayReason(info, call); !replay {
+					delete(claimed, callIdentity(call.CallID, call.RunID, call.Handle))
+					ask.Fallback = decisionDeny
+					expired = append(expired, expiredAsk{ask: ask})
+					continue
+				}
+			}
+			if found && ask.recordedHandle == "" {
+				// A positional match cannot authorize a replay. The call
+				// still needs its own admission and a result.
+				delete(claimed, callIdentity(call.CallID, call.RunID, call.Handle))
+				found = false
+			}
 			if !found && ask.recordedHandle != "" {
 				// The ask's own record names a call the scan cannot
 				// find. A new log's ask names the call it is about, so
@@ -230,18 +246,26 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				Script:   ask.Script,
 			}
 			if found {
+				// A re-ask can already name the migrated tool. Its arguments
+				// and replay authority still belong to the original call.
+				planned.Tool = call.Tool
+				if !call.Recorded && !call.Started && ask.Tool == call.Tool {
+					planned.MessageOnlyClass = ask.Class
+				}
+				if call.Class != "" {
+					planned.Class = call.Class
+				} else if info, ok := opts.lookup(call.Tool); ok && (planned.Class == "" || info.Class == core.ClassReadOnly) {
+					planned.Class = info.Class
+				}
 				planned.Arguments = call.Arguments
 				if planned.CallID == "" {
 					planned.CallID = call.CallID
 				}
 			} else {
-				// An old log's ask names no call, and the only call the
-				// core writes that the scan cannot see is a nested one.
-				// The ask is not a call of its own: the tool that makes
-				// the call asks again, and this ask is armed there by
-				// the tool's name. Naming the missing handle here would
-				// plan an empty call beside that tool's.
-				planned.Handle, planned.CallID = "", ""
+				// A positional match constrains admission without planning
+				// another call alongside the replay.
+				planned.InferredHandle = ask.Handle
+				planned.CallID = ""
 			}
 			plan.LiveAsks = append(plan.LiveAsks, planned)
 			continue
@@ -277,7 +301,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 				CallID:     call.CallID,
 				Tool:       call.Tool,
 				Arguments:  call.Arguments,
-				Class:      info.Class,
+				Class:      call.effectiveClass(info),
 				Idempotent: info.Idempotent,
 				Reason:     reason,
 			})
@@ -427,18 +451,22 @@ func claimCall(run *PendingRun, ask PendingAsk, claimed map[string]bool) (Pendin
 	return PendingCall{}, false
 }
 
+func (call PendingCall) effectiveClass(info core.ToolInfo) core.ToolKind {
+	if call.Class != "" {
+		return call.Class
+	}
+	return info.Class
+}
+
 // replayReason says whether a pending call is run again, and why.
 //
-// A read-only call changes nothing and an idempotent tool's repetition is
-// safe, so both are replayed whatever the log says. A side-effecting call
-// that never started began no effect, so replaying it is the same as
-// running it once. Only a side-effecting call whose start record landed is
-// left to the model: the effect may have happened.
+// Legacy records rely on tool-wide idempotence. An explicit side-effecting
+// action must not run again after its start record lands.
 func replayReason(info core.ToolInfo, call PendingCall) (string, bool) {
 	switch {
-	case info.Class == core.ClassReadOnly:
+	case call.effectiveClass(info) == core.ClassReadOnly:
 		return PlanReasonReadOnly, true
-	case info.Idempotent:
+	case call.Class == "" && info.Idempotent:
 		return PlanReasonIdempotent, true
 	case !call.Started:
 		return PlanReasonNotStarted, true
@@ -502,6 +530,7 @@ func appendCallResult(ctx context.Context, sink core.RecordSink, call PendingCal
 			Handle:     call.Handle,
 			CallID:     call.CallID,
 			Tool:       call.Tool,
+			Class:      call.Class,
 			Outcome:    outcome,
 			Text:       text,
 			IsError:    true,
