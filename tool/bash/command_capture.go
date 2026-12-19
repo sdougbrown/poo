@@ -14,6 +14,7 @@ type commandCapture struct {
 	spill                          *spillFile
 	cr                             bool
 	newlines, lineStart, lineRunes int
+	written                        int64
 }
 
 func newCommandCapture(spill bool) *commandCapture {
@@ -50,6 +51,7 @@ func (c *commandCapture) Write(p []byte) (int, error) {
 		}
 	}
 	n := len(p)
+	c.written += int64(n)
 	for len(p) > 0 {
 		part, rest, cr := bytes.Cut(p, []byte{'\r'})
 		// An empty segment or LF after a CR leaves the last update intact.
@@ -71,6 +73,16 @@ func (c *commandCapture) Write(p []byte) (int, error) {
 		c.cr, p = cr, rest
 	}
 	return n, nil
+}
+
+// The rolling suffix starts only after the prefix fills. A snapshot just
+// past that boundary needs the end of both, copied under the writer lock.
+func (c *commandCapture) snapshot(limit int) (string, int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tail := c.tail[max(0, len(c.tail)-limit):]
+	prefix := c.buf[max(0, len(c.buf)+len(tail)-limit):]
+	return string(prefix) + string(tail), c.written
 }
 
 func (c *commandCapture) rewindLine() {

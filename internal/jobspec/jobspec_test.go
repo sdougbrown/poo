@@ -10,8 +10,8 @@ func TestActions(t *testing.T) {
 		canDetach bool
 		want      []string
 	}{
-		{false, []string{"list", "cancel"}},
-		{true, []string{"list", "cancel", "detach"}},
+		{false, []string{"list", "inspect", "cancel"}},
+		{true, []string{"list", "inspect", "cancel", "detach"}},
 	} {
 		if got := AllowedActions(tc.canDetach); !slices.Equal(got, tc.want) {
 			t.Errorf("AllowedActions(%t) = %v, want %v", tc.canDetach, got, tc.want)
@@ -20,7 +20,7 @@ func TestActions(t *testing.T) {
 			t.Errorf("HasSideEffects(%t) = %t", tc.canDetach, got)
 		}
 	}
-	for _, a := range []string{"list", "cancel", "detach"} {
+	for _, a := range []string{"list", "inspect", "cancel", "detach"} {
 		if got := ActionIsSideEffecting(a); got != (a == "detach") {
 			t.Errorf("ActionIsSideEffecting(%q) = %t", a, got)
 		}
@@ -40,10 +40,14 @@ func TestValidate(t *testing.T) {
 	}{
 		{nil, nil, false, "list", "", ""},
 		{new("list"), nil, true, "list", "", ""},
+		{new("inspect"), new("j1"), false, "inspect", "j1", ""},
+		{new("inspect"), new("feed:timer"), true, "inspect", "feed:timer", ""},
+		{new("inspect"), nil, false, "", "", required},
+		{new("inspect"), new(""), true, "", "", required},
 		{new("cancel"), new("j1"), false, "cancel", "j1", ""},
 		{new("detach"), new("j1"), true, "detach", "j1", ""},
-		{new(""), nil, false, "", "", "jobs action must be one of: list, cancel"},
-		{new("stop"), nil, true, "", "", "jobs action must be one of: list, cancel, detach"},
+		{new(""), nil, false, "", "", "jobs action must be one of: list, inspect, cancel"},
+		{new("stop"), nil, true, "", "", "jobs action must be one of: list, inspect, cancel, detach"},
 		{nil, new("j1"), false, "", "", noTarget},
 		{new("list"), new(""), true, "", "", noTarget},
 		{new("list"), new("j1"), true, "", "", noTarget},

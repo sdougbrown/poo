@@ -953,7 +953,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if !s.startCall(owner, handle) {
 		return
 	}
-	if call.Name != JobsToolName || callAction(plan.prepared) != "list" {
+	if action := callAction(plan.prepared); call.Name != JobsToolName || (action != "list" && action != "inspect") {
 		s.clearJobsPollKey()
 	}
 

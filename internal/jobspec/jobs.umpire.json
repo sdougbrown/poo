@@ -6,6 +6,7 @@
   },
   "fields": {
     "list": { "isEmpty": "boolean" },
+    "inspect": { "isEmpty": "boolean" },
     "cancel": { "isEmpty": "boolean" },
     "detach": { "isEmpty": "boolean" },
     "detach_effect": { "isEmpty": "boolean" },

@@ -111,6 +111,19 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	if env.SetProgress != nil {
 		env.SetProgress(buf.String)
 	}
+	if env.SetInspect != nil {
+		env.SetInspect("", func(limit int) (string, int64) {
+			stdout, n := buf.snapshot(limit)
+			stderr, m := errBuf.snapshot(limit)
+			if stderr == "" {
+				return stdout, n + m
+			}
+			if stdout == "" {
+				return stderr, n + m
+			}
+			return stdout + "\nstderr:\n" + stderr, n + m
+		})
+	}
 	c.Stdin, c.Stderr = input, errBuf
 	proc, err := executor.Start(runCtx, c, buf)
 	if err != nil {
@@ -179,6 +192,15 @@ func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter
 	proc, err := starter.StartService(ctx, c, opts)
 	if err != nil {
 		return result{}, err
+	}
+	if _, local := starter.(*Local); local && env.SetInspect != nil && !env.RestrictRead {
+		log := opts.StdoutFile
+		if log == "" {
+			log = serviceLogRedirect(stmt)
+		}
+		if log != "" {
+			env.SetInspect(log, func(limit int) (string, int64) { return serviceLogTail(c.Dir, log, limit) })
+		}
 	}
 	if env.SetDetach != nil {
 		env.SetDetach(proc.Detach)

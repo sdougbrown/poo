@@ -261,6 +261,8 @@ type InputHeldRecord struct {
 type jobState struct {
 	service bool
 	detach  *jobDetachState
+	output  *jobOutput
+	endedAt time.Time
 	// id is the job's identifier, e.g. "j3".
 	id string
 	// handle is the handle of the tool call the job came from.
@@ -638,6 +640,11 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 		script:     script,
 		dupKey:     dupKey,
 	}
+	if live != nil {
+		job.output = live.output
+	} else {
+		job.output = &jobOutput{}
+	}
 	if plan.service && s.canDetachTools[tool] {
 		job.detach = &jobDetachState{ready: make(chan struct{}), done: make(chan struct{})}
 	}
@@ -717,15 +724,15 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 	tx := s.liveTxLocked()
 	s.stageJobLocked(tx, job)
 	tx.commitLocked()
-	s.mu.Unlock()
-	s.signalWorkLocked(&run.callOwner)
-
 	if live != nil {
 		// The move has been accepted, so the job gets the call's remaining
 		// lifetime. Computing it once here keeps the receipt's timeout and
 		// the timer that enforces it the same value.
 		live.promotedTimeout = live.promotedRemaining(job.timeout)
+		job.timeout = live.promotedTimeout
 	}
+	s.mu.Unlock()
+	s.signalWorkLocked(&run.callOwner)
 	go s.runJob(job, prepared, live)
 	if live != nil {
 		live.transfer <- job
@@ -1059,6 +1066,7 @@ func (s *Session) jobToolEnv(job *jobState) ToolEnv {
 	env := s.toolEnvFor(job.runID, job.handle)
 	env.JobID = job.id
 	env.Service = job.service
+	env.SetProgress, env.SetInspect = job.output.setProgress, job.output.setInspect
 	if job.detach != nil {
 		env.SetDetach = job.detach.markReady
 	}
@@ -1179,6 +1187,8 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	}
 	job.completing = false
 	job.ended = true
+	job.endedAt = time.Now()
+	job.output.release()
 	// A panic or close may have bypassed the completion chain after commit.
 	if job.detach != nil && cause != CauseDetached {
 		if _, detached := job.detach.detachedReceipt(); detached {
@@ -2829,7 +2839,7 @@ func (t *JobTool) Spec() ToolSpec {
 	canDetach := t.canDetach()
 	actions, _ := json.Marshal(jobspec.AllowedActions(canDetach))
 	return ToolSpec{Name: JobsToolName, Class: JobsToolClass(canDetach),
-		Description: "Manage background jobs. List running jobs and held results without polling, or choose an action and a job identifier.",
+		Description: "List jobs and feeds, inspect one for progress and recent output, or cancel it. End your turn to wait for results.",
 		Schema: json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "properties": {
@@ -2874,6 +2884,8 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		return ToolResult{}, InvalidArgsf("jobs: the call was not prepared")
 	}
 	switch p.action {
+	case "inspect":
+		return t.session.inspectJob(env.RunID, p.job)
 	case "cancel":
 		if err := t.session.cancelJob(p.job); err != nil {
 			return ToolResult{}, err

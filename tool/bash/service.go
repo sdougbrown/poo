@@ -3,12 +3,60 @@ package bash
 import (
 	"context"
 	"errors"
+	"os"
 	osexec "os/exec"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
 	"github.com/sdougbrown/poo/safety/exec"
+	"mvdan.cc/sh/v3/syntax"
 )
+
+// Bash owns explicit redirects. Only report a literal stdout destination;
+// never evaluate shell expansions a second time to discover the path.
+func serviceLogRedirect(stmt *syntax.Stmt) string {
+	var path string
+	for _, r := range stmt.Redirs {
+		if r.N != nil && r.N.Value != "1" {
+			continue
+		}
+		switch r.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrClob, syntax.RdrAll, syntax.AppAll:
+			path = r.Word.Lit()
+		case syntax.DplOut:
+			path = ""
+		}
+	}
+	if !filepath.IsLocal(path) || strings.ContainsAny(path, "*?[{~\\") {
+		return ""
+	}
+	return path
+}
+
+func serviceLogTail(dir, path string, limit int) (string, int64) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", 0
+	}
+	defer root.Close()
+	// A path can be replaced while the service runs. Stay beneath the
+	// working directory and never block on a FIFO or follow a link.
+	f, err := root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return "", 0
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", 0
+	}
+	size := info.Size()
+	buf := make([]byte, min(size, int64(limit)))
+	n, _ := f.ReadAt(buf, size-int64(len(buf)))
+	return string(buf[:n]), size
+}
 
 type serviceState uint8
 

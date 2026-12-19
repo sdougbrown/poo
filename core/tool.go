@@ -159,6 +159,10 @@ type ToolEnv struct {
 	// auto-promoting a foreground call into a background job). Nil when
 	// live progress is not tracked.
 	SetProgress func(fn func() string)
+	// SetInspect registers an optional log path and a concurrent snapshot of
+	// the last maxBytes of output. The total distinguishes repeated lines.
+	// Like SetProgress, it may be nil, and a read can race call completion.
+	SetInspect func(logFile string, tail func(maxBytes int) (text string, total int64))
 }
 
 // ToolSettings holds the tunable knobs a tool reads.

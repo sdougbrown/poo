@@ -17,6 +17,9 @@ func AllowedActions(canDetach bool) []string {
 	if avail.List.Enabled {
 		actions = append(actions, "list")
 	}
+	if avail.Inspect.Enabled {
+		actions = append(actions, "inspect")
+	}
 	if avail.Cancel.Enabled {
 		actions = append(actions, "cancel")
 	}
@@ -46,6 +49,8 @@ func Validate(action *string, job *string, canDetach bool) (resolvedAction strin
 	switch resolvedAction {
 	case "list":
 		fields.List = new(true)
+	case "inspect":
+		fields.Inspect, fields.JobTarget = new(true), new(true)
 	case "cancel":
 		fields.Cancel, fields.JobTarget = new(true), new(true)
 	case "detach":
