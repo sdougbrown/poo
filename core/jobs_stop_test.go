@@ -62,7 +62,7 @@ func (s *gatedSink) open() {
 	s.opened.Do(func() { close(s.gate) })
 }
 
-// TestCancelJobStopsTheJobAndDeliversItsPartialOutput covers the rule: cancel_job stops the job, and its partial output is
+// TestCancelJobStopsTheJobAndDeliversItsPartialOutput covers the rule: cancellation stops the job, and its partial output is
 // delivered like any result.
 func TestCancelJobStopsTheJobAndDeliversItsPartialOutput(t *testing.T) {
 	sink := newGatedSink()
@@ -80,8 +80,8 @@ func TestCancelJobStopsTheJobAndDeliversItsPartialOutput(t *testing.T) {
 		{calls: []core.ToolCall{
 			{
 				CallID:    "call_2",
-				Name:      "cancel_job",
-				Arguments: json.RawMessage(`{"job":"j1"}`),
+				Name:      core.JobsToolName,
+				Arguments: json.RawMessage(`{"action":"cancel","job":"j1"}`),
 			},
 			{CallID: "call_3", Name: "echo", Arguments: json.RawMessage(`{"text":"hold"}`)},
 		}},

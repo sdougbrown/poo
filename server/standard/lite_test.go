@@ -72,7 +72,7 @@ session:
 	for _, tool := range info.Tools {
 		got = append(got, tool.Name)
 	}
-	want := []string{"bash", "read", "grep", "history", "edit", "write", "jobs", "cancel_job", "subscribe_feed", "scripts"}
+	want := []string{"bash", "read", "grep", "history", "edit", "write", "jobs", "subscribe_feed", "scripts"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("lite session tools = %v, want %v", got, want)
 	}

@@ -1,17 +1,20 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/sdougbrown/poo/internal/jobspec"
 )
 
 // A job is a background tool call. It belongs to the session, not to the
 // run that started it: an interrupt, a cancel and every settle stop a
-// run's synchronous work and never its jobs. Only cancel_job, the job
+// run's synchronous work and never its jobs. Only explicit cancellation, the job
 // timeout and closing the session stop a job.
 //
 // The job's result arrives later as an input, and the input is what the
@@ -73,7 +76,7 @@ const (
 	// A subscription is the model's to make, and each distinct scope value
 	// starts a process of its own, so without a cap a prompt-injected loop
 	// could grow the session's processes without bound. A call beyond the
-	// cap is refused, and stopping an instance with cancel_job makes room.
+	// cap is refused, and stopping an instance with jobs makes room.
 	MaxFeedInstances = 8
 )
 
@@ -86,7 +89,7 @@ const (
 	StartedText = "[started job %s · %s; it keeps running after this turn ends. " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If nothing else is left to do, end your turn now instead of sleeping, polling, or running no-ops]"
 	// AutoPromotedText is the model-facing text of a foreground call that
 	// was automatically promoted to a background job.
-	AutoPromotedText = "[auto-promoted to job %s · %s after %s; it keeps running after this turn ends (timeout %s). " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If it looks stuck, cancel it with cancel_job; otherwise continue independent work or end your turn now instead of sleeping, polling, or running no-ops]"
+	AutoPromotedText = "[auto-promoted to job %s · %s after %s; it keeps running after this turn ends (timeout %s). " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If it looks stuck, use jobs with action: \"cancel\"; otherwise continue independent work or end your turn now instead of sleeping, polling, or running no-ops]"
 	// TooManyJobsText is the model-facing text of a call that found no
 	// free job slot.
 	TooManyJobsText = "too many jobs running; cancel one or end your turn: a job's result arrives as a message"
@@ -2616,7 +2619,8 @@ type jobSummary struct {
 	// Status is "running", "restarting", "suspended" or "held". A feed is
 	// "restarting" while it waits for its next attempt, and a held row
 	// is a result or an input that waits for the next run.
-	Status string `json:"status"`
+	Status  string `json:"status"`
+	Service bool   `json:"service,omitempty"`
 	// ElapsedMS is how long the job has been running, in milliseconds.
 	ElapsedMS int64 `json:"elapsed_ms"`
 }
@@ -2642,6 +2646,7 @@ func (s *Session) jobSummaries() []jobSummary {
 			Tool:      job.tool,
 			Summary:   job.summary,
 			Status:    JobRunning,
+			Service:   job.service,
 			ElapsedMS: time.Since(job.startedAt).Milliseconds(),
 		})
 	}
@@ -2784,92 +2789,80 @@ func withBackgroundSchema(schema json.RawMessage) json.RawMessage {
 	return out
 }
 
-// jobToolNames are the names of the tools the core registers for the
-// model.
-const (
-	// JobsToolName is the name of the tool that lists the jobs.
-	JobsToolName = "jobs"
-	// CancelJobToolName is the name of the tool that stops a job.
-	CancelJobToolName = "cancel_job"
-)
+// JobsToolName is the session's job management tool.
+const JobsToolName = "jobs"
 
-// JobTool is one of the core's own job tools.
-//
-// The tools are read-only: they only look at the session's jobs, and the
-// one that cancels a job stops work this session started.
-//
-// A consumer does not build one: the core registers the tools when a
-// linked tool may run in the background. The type is exported so a
-// prompt builder can ask the tool for its section.
-type JobTool struct {
-	// session is the session the tool belongs to.
-	session *Session
-	// name is the tool's name.
-	name string
+// JobTool manages the session's background jobs and feeds.
+type JobTool struct{ session *Session }
+
+func (t *JobTool) canDetach() bool { return t.session != nil && t.session.canDetach }
+
+// JobsToolClass reports the static class for the actions a profile offers.
+func JobsToolClass(canDetach bool) ToolKind {
+	if jobspec.HasSideEffects(canDetach) {
+		return ClassSideEffecting
+	}
+	return ClassReadOnly
 }
 
-// Spec describes the tool.
+// Spec describes every action the session offers. Prepare narrows the class per call.
 func (t *JobTool) Spec() ToolSpec {
-	switch t.name {
-	case CancelJobToolName:
-		return ToolSpec{
-			Name:        CancelJobToolName,
-			Description: "Stop one background job. Its partial output is delivered as its result.",
-			Schema: json.RawMessage(`{
+	canDetach := t.canDetach()
+	actions, _ := json.Marshal(jobspec.AllowedActions(canDetach))
+	return ToolSpec{Name: JobsToolName, Class: JobsToolClass(canDetach),
+		Description: "Manage background jobs. List running jobs and held results without polling, or choose an action and a job identifier.",
+		Schema: json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "properties": {
-    "job": {"type": "string", "description": "The job's identifier, for example \"j3\"."}
+    "action": {"type":"string", "enum":%s, "description":"Defaults to list."},
+    "job": {"type":"string", "description":"Required except for list, for example j3."}
   },
-  "required": ["job"]
-,"additionalProperties":false}`),
-			Class: ClassReadOnly,
-		}
-	default:
-		return ToolSpec{
-			Name:        JobsToolName,
-			Description: "List the background jobs that are running, and the results that are held. Do not poll it to wait: a job's result arrives as a message.",
-			Schema: json.RawMessage(`{
-  "type": "object",
-  "properties": {}
-,"additionalProperties":false}`),
-			Class: ClassReadOnly,
-		}
-	}
+  "additionalProperties":false
+}`, actions))}
 }
 
 // Prepare decodes the call's arguments.
-func (t *JobTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, error) {
-	if t.name == CancelJobToolName {
-		var a struct {
-			JobID string `json:"job"`
-		}
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &a); err != nil {
-				return nil, InvalidArgsf("%s: %v", t.name, err)
-			}
-		}
-		if a.JobID == "" {
-			return nil, InvalidArgsf("%s: the job is required", t.name)
-		}
-		return &jobPrepared{job: a.JobID}, nil
+func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
+	var a struct {
+		Action *string `json:"action"`
+		Job    *string `json:"job"`
 	}
-	return &jobPrepared{}, nil
+	if len(raw) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&a); err != nil {
+			return nil, InvalidArgsf("jobs: %v", err)
+		}
+		if len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
+			return nil, InvalidArgsf("jobs: trailing data")
+		}
+	}
+	action, job, err := jobspec.Validate(a.Action, a.Job, t.canDetach())
+	if err != nil {
+		return nil, InvalidArgsf("jobs: %v", err)
+	}
+	class := ClassReadOnly
+	if jobspec.ActionIsSideEffecting(action) {
+		class = ClassSideEffecting
+	}
+	return &jobPrepared{action: action, job: job, class: class}, nil
 }
 
 // Call runs the tool.
 func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error) {
-	if t.name == CancelJobToolName {
-		p, ok := in.(*jobPrepared)
-		if !ok {
-			return ToolResult{}, InvalidArgsf("%s: the call was not prepared", t.name)
-		}
-		err := t.session.cancelJob(p.job)
-		if err != nil {
-			// The job is unknown or already finished. The failure is
-			// recoverable: the model sees the message and carries on.
+	p, ok := in.(*jobPrepared)
+	if !ok {
+		return ToolResult{}, InvalidArgsf("jobs: the call was not prepared")
+	}
+	switch p.action {
+	case "cancel":
+		if err := t.session.cancelJob(p.job); err != nil {
 			return ToolResult{}, err
 		}
 		return ToolResult{Text: fmt.Sprintf("The job %s was cancelled.", p.job)}, nil
+	case "detach":
+		receipt, err := t.session.detachJob(ctx, p.job)
+		return ToolResult{Text: receipt}, err
 	}
 	if refusal := t.session.checkJobsPoll(env.RunID); refusal != "" {
 		return ToolResult{}, InvalidArgsf("%s", refusal)
@@ -2880,6 +2873,9 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 	}
 	var b strings.Builder
 	for _, s := range summaries {
+		if s.Service {
+			s.Status += " (service)"
+		}
 		if s.Tool == FeedToolName {
 			// A feed has no call to describe: its line names the feed
 			// and what it is doing.
@@ -2900,12 +2896,12 @@ func JobWaitAdvice(runningJobs []string) string {
 	if len(runningJobs) == 1 {
 		id := runningJobs[0]
 		return fmt.Sprintf(
-			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
+			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
 			EndTurnWaitsText, id, id, id,
 		)
 	}
 	return fmt.Sprintf(
-		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
+		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
 		EndTurnWaitsText,
 	)
 }
@@ -2945,12 +2941,18 @@ func (s *Session) checkJobsPoll(runID string) string {
 
 // jobPrepared is a prepared job-tool call.
 type jobPrepared struct {
-	// job is the job the call names.
-	job string
+	action, job string
+	class       ToolKind
 }
 
-// Summary describes the call.
-func (p *jobPrepared) Summary() string { return p.job }
+func (p *jobPrepared) CallClass() ToolKind { return p.class }
+func (p *jobPrepared) CallAction() string  { return p.action }
+func (p *jobPrepared) Summary() string {
+	if p.job == "" {
+		return p.action
+	}
+	return p.action + " " + p.job
+}
 
 // jobPayload renders the job results a woken run carries, for the
 // run.started event.

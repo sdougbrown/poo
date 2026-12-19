@@ -307,7 +307,7 @@ func (spec FeedSpec) isStateView() bool {
 // The session starts the feeds that are not optional when it is built, or,
 // for a restored session, once the results the restore queued are on the
 // queue. An optional feed waits for the subscribe_feed tool. A feed runs
-// until cancel_job stops it, the session closes, or the store breaks.
+// until the model cancels it, the session closes, or the store breaks.
 func WithFeeds(specs ...FeedSpec) Option {
 	return func(opts *Options) {
 		opts.Feeds = append(slices.Clone(opts.Feeds), specs...)
@@ -367,7 +367,7 @@ const (
 	FeedExited FeedOutcome = "exited"
 	// FeedFailed means the runner returned an error or panicked.
 	FeedFailed FeedOutcome = "failed"
-	// FeedCancelled means cancel_job stopped the attempt.
+	// FeedCancelled means the jobs tool stopped the attempt.
 	FeedCancelled FeedOutcome = "cancelled"
 	// FeedSuspended means the feed's filter failed closed, so the attempt
 	// ended and the feed did not restart: the session woke with a fault
@@ -1824,7 +1824,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			// time would otherwise start a process per value without bound.
 			if running := s.listedFeedCountLocked(); running >= MaxFeedInstances {
 				s.mu.Unlock()
-				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with cancel_job first", SubscribeFeedToolName, MaxFeedInstances)
+				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with jobs (action: \"cancel\") first", SubscribeFeedToolName, MaxFeedInstances)
 			}
 			f = s.newFeedState(spec, values, sub.end)
 			if sub.adHoc {

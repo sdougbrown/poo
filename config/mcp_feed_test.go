@@ -261,7 +261,7 @@ func TestMCPFeedHoldsAnIdleSession(t *testing.T) {
 }
 
 // TestMCPResourceFeedIsAJob covers the job the feed is: the session
-// lists it with its jobs under its origin, and cancel_job stops it, so
+// lists it with its jobs under its origin, and jobs stops it, so
 // a later update delivers nothing.
 func TestMCPFeedIsAJob(t *testing.T) {
 	binary := fixtureServer(t)
@@ -423,7 +423,7 @@ func TestAnMCPResourceFeedKeepsTheTimerTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, want := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
+	for _, want := range []string{"jobs", core.SubscribeFeedToolName} {
 		if !offered[want] {
 			t.Errorf("the profile offers no %s for the core's timer", want)
 		}

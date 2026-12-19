@@ -11,17 +11,8 @@ package profile
 
 import "fmt"
 
-// The names of the tools the core adds by itself.
-//
-// The core adds the job tools whenever a linked tool may run in the
-// background, so a profile that links such a tool offers them without
-// naming them.
-const (
-	// JobsToolName is the name of the tool that lists the jobs.
-	JobsToolName = "jobs"
-	// CancelJobToolName is the name of the tool that stops a job.
-	CancelJobToolName = "cancel_job"
-)
+// JobsToolName is the name of the tool that manages background jobs.
+const JobsToolName = "jobs"
 
 // Profile is a named tool set with its own defaults.
 //

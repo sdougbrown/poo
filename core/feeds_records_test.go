@@ -164,7 +164,7 @@ func TestAnUnsubscribeIsRecorded(t *testing.T) {
 	subscribed := feedSubscribedRecords(sink)[0]
 
 	// The instance's origin is the id the job list names it by, and that
-	// is what cancel_job takes.
+	// is what jobs (action: "cancel") takes.
 	if err := s.CancelJob(string(core.FeedOrigin(subscribed.Instance))); err != nil {
 		t.Fatalf("cancelling the feed: %v", err)
 	}

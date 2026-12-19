@@ -283,7 +283,7 @@ func TestTheAllowedToolIsOfferedTheBackgroundProperty(t *testing.T) {
 }
 
 // TestTheJobToolsAreRegistered covers the rule: a session with a
-// job-capable tool offers the model the jobs and cancel_job tools.
+// job-capable tool offers the model the jobs tool.
 func TestTheJobToolsAreRegistered(t *testing.T) {
 	tr := scripted([]fakeResponse{{text: "the answer"}})
 	sink := &recordingSink{}
@@ -308,9 +308,6 @@ func TestTheJobToolsAreRegistered(t *testing.T) {
 	if !names["jobs"] {
 		t.Error("the model was not offered the jobs tool")
 	}
-	if !names["cancel_job"] {
-		t.Error("the model was not offered the cancel_job tool")
-	}
 }
 
 // TestASessionWithoutAJobToolHasNoJobTools covers the rule: the
@@ -332,7 +329,7 @@ func TestASessionWithoutAJobToolHasNoJobTools(t *testing.T) {
 		t.Fatal("the transport got no request")
 	}
 	for _, spec := range reqs[0].Tools {
-		if spec.Name == "jobs" || spec.Name == "cancel_job" {
+		if spec.Name == "jobs" {
 			t.Errorf("the model was offered the %s tool", spec.Name)
 		}
 	}
@@ -371,8 +368,8 @@ func TestTheJobsToolContributesItsPromptSection(t *testing.T) {
 	if !strings.Contains(section, "background") {
 		t.Errorf("the section is %q, want it to name the background argument", section)
 	}
-	if !strings.Contains(section, "cancel_job") {
-		t.Errorf("the section is %q, want it to name the cancel_job tool", section)
+	if !strings.Contains(section, `action: "cancel"`) {
+		t.Errorf("the section is %q, want it to name the cancel action", section)
 	}
 }
 
@@ -670,14 +667,14 @@ func TestAQueuedFollowUpDoesNotKeepARunFromWaiting(t *testing.T) {
 // call's arguments are one JSON value, and bytes after it are refused,
 // not silently ignored.
 func TestTheCancelJobToolRejectsTrailingData(t *testing.T) {
-	tool := pootest.NewJobTool(core.CancelJobToolName, core.BackgroundAllowed)
-	if _, err := tool.Prepare(json.RawMessage(`{"job":"j1"} trailing`), core.PrepareEnv{}); err == nil {
+	tool := &core.JobTool{}
+	if _, err := tool.Prepare(json.RawMessage(`{"action":"cancel","job":"j1"} trailing`), core.PrepareEnv{}); err == nil {
 		t.Error("the call with trailing data was accepted")
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"job":"j1"}`), core.PrepareEnv{}); err != nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"action":"cancel","job":"j1"}`), core.PrepareEnv{}); err != nil {
 		t.Errorf("the clean call was refused: %v", err)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`  {"job":"j1"}  `), core.PrepareEnv{}); err != nil {
+	if _, err := tool.Prepare(json.RawMessage(`  {"action":"cancel","job":"j1"}  `), core.PrepareEnv{}); err != nil {
 		t.Errorf("the clean call with surrounding space was refused: %v", err)
 	}
 }

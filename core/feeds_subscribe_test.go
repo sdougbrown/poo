@@ -364,7 +364,7 @@ func TestSubscribingBeyondTheInstanceCapIsRefused(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the call past the cap reached the instance %q (started=%v), want a refusal", refused, started)
 	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("%d", core.MaxFeedInstances)) || !strings.Contains(err.Error(), "cancel_job") {
+	if !strings.Contains(err.Error(), fmt.Sprintf("%d", core.MaxFeedInstances)) || !strings.Contains(err.Error(), `action: "cancel"`) {
 		t.Errorf("the refusal is %q, want it to name the cap and how to make room", err)
 	}
 	if starts := feedStarts(sink); len(starts) != core.MaxFeedInstances {

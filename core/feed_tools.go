@@ -87,7 +87,7 @@ type SubscribeFeedTool struct {
 func (t *SubscribeFeedTool) Spec() ToolSpec {
 	return ToolSpec{
 		Name:        SubscribeFeedToolName,
-		Description: "Start one of the session's optional feeds, with the values it watches. It runs until cancel_job stops it, or until the call's own end condition arrives. A prompt screens the feed's messages through the session's decision model.",
+		Description: "Start one of the session's optional feeds, with the values it watches. It runs until jobs (action: \"cancel\") stops it, or until the call's own end condition arrives. A prompt screens the feed's messages through the session's decision model.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -212,7 +212,7 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 // Call starts the feed, and reports the instance the call reached.
 //
 // The result names the instance the model subscribed to and the id the
-// jobs tool lists it under, so the model can stop it with cancel_job.
+// jobs tool lists it under, so the model can cancel it.
 func (t *SubscribeFeedTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error) {
 	p, ok := in.(*subscribeFeedPrepared)
 	if !ok {

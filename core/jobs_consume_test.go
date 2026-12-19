@@ -164,8 +164,8 @@ func TestCancelJobOnAnUnknownJobIsReported(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{
 			CallID:    "call_1",
-			Name:      "cancel_job",
-			Arguments: json.RawMessage(`{"job":"j9"}`),
+			Name:      core.JobsToolName,
+			Arguments: json.RawMessage(`{"action":"cancel","job":"j9"}`),
 		}}},
 		{text: "the answer"},
 	})
@@ -184,7 +184,7 @@ func TestCancelJobOnAnUnknownJobIsReported(t *testing.T) {
 		if !ok {
 			continue
 		}
-		if r.Tool == "cancel_job" && r.Outcome == core.OutcomeError {
+		if r.Tool == core.JobsToolName && r.Outcome == core.OutcomeError {
 			found = true
 		}
 	}

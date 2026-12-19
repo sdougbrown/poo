@@ -221,7 +221,7 @@ func TestTheBuildPicksTheProfileAndItsTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		names[tool.Name] = true
 	}
-	for _, name := range []string{"bash", "read", "grep", "edit", "write", "jobs", "cancel_job"} {
+	for _, name := range []string{"bash", "read", "grep", "edit", "write", "jobs"} {
 		if !names[name] {
 			t.Errorf("the profile does not offer the %q tool", name)
 		}
@@ -2383,7 +2383,7 @@ func TestTheSettingsDisableAProfileTool(t *testing.T) {
 	}
 	// The bash tool is still offered, so the core still adds the job tools
 	// the model needs to see and stop a job.
-	for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName} {
+	for _, name := range []string{profile.JobsToolName} {
 		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 			t.Errorf("the profile lost the %q tool with a background tool still offered", name)
 		}
@@ -2425,7 +2425,7 @@ func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 	if !slices.Equal(runtime.Options.ToolOrder, want) {
 		t.Errorf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
-	for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName, core.SubscribeFeedToolName} {
+	for _, name := range []string{profile.JobsToolName, core.SubscribeFeedToolName} {
 		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 			t.Errorf("the profile offers no %q for the timer feed", name)
 		}
@@ -2450,7 +2450,7 @@ func TestOneBackgroundToolLeftKeepsTheJobTools(t *testing.T) {
 			if slices.Contains(runtime.Options.ToolOrder, test.gone) {
 				t.Errorf("the disabled tool %q is still offered", test.gone)
 			}
-			for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName} {
+			for _, name := range []string{profile.JobsToolName} {
 				if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 					t.Errorf("the profile does not offer %q with a background tool left", name)
 				}

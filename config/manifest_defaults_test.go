@@ -550,7 +550,7 @@ func TestEveryListingOffersTheCoreTimer(t *testing.T) {
 		for _, tool := range listed.Tools {
 			offered[tool.Name] = true
 		}
-		for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
+		for _, name := range []string{"jobs", core.SubscribeFeedToolName} {
 			if !offered[name] {
 				t.Errorf("the %s profile's listing offers no %q for the timer", listed.Name, name)
 			}

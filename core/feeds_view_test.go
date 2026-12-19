@@ -67,7 +67,7 @@ func TestTheProviderRequestNeverShowsAViewFeed(t *testing.T) {
 		}
 		for _, tool := range reqs[0].Tools {
 			switch tool.Name {
-			case core.JobsToolName, core.CancelJobToolName, core.SubscribeFeedToolName:
+			case core.JobsToolName, core.SubscribeFeedToolName:
 				t.Errorf("provider request offered %q when only view feeds exist", tool.Name)
 			}
 		}

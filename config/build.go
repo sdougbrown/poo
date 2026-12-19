@@ -2648,7 +2648,7 @@ func toolInfo(factory ToolFactory) poo.ToolInfo {
 //
 // They are not the profile's to give up, so the settings cannot disable
 // one.
-var coreToolNames = []string{profile.JobsToolName, profile.CancelJobToolName, poo.SubscribeFeedToolName, poo.FinishToolName, poo.ScriptsToolName}
+var coreToolNames = []string{profile.JobsToolName, poo.SubscribeFeedToolName, poo.FinishToolName, poo.ScriptsToolName}
 
 // withJobTools adds the core's job tools to a profile's tools.
 //
@@ -2665,9 +2665,7 @@ func withJobTools(tools []poo.ToolInfo, feeds bool) []poo.ToolInfo {
 	if !offered {
 		return tools
 	}
-	return append(tools,
-		poo.ToolInfo{Name: profile.JobsToolName, Class: poo.ClassReadOnly, Background: poo.BackgroundNever},
-		poo.ToolInfo{Name: profile.CancelJobToolName, Class: poo.ClassReadOnly, Background: poo.BackgroundNever})
+	return append(tools, poo.ToolInfo{Name: profile.JobsToolName, Class: poo.ClassReadOnly})
 }
 
 // withSubscribeTool adds the core's subscribe tool to a profile's tools.
@@ -3213,7 +3211,7 @@ func linksTool(opts BuildOptions, name string) bool {
 // The core's own job and feed tools are linked by the core, so a rule may
 // name them.
 func linkedTool(opts BuildOptions, name string) bool {
-	if name == profile.JobsToolName || name == profile.CancelJobToolName || name == poo.SubscribeFeedToolName || name == poo.ScriptsToolName {
+	if name == profile.JobsToolName || name == poo.SubscribeFeedToolName || name == poo.ScriptsToolName {
 		return true
 	}
 	return linksTool(opts, name)
@@ -3522,7 +3520,49 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	}
 	r.Options.Tools = tools
 	r.Options.ToolOrder = order
+	r.classifyJobs(opts, protected)
 	return nil
+}
+
+// Only the resolved executor knows whether a service can leave containment.
+func (r *Runtime) classifyJobs(opts BuildOptions, protected *protect.Set) {
+	tools := r.Options.Tools
+	// Unselected profiles may offer tools the chosen profile did not build.
+	profileOptions := r.toolOptions
+	capabilities := make(map[string]bool)
+	classify := func(profile poo.Profile) {
+		canDetach := false
+		for i, info := range profile.Tools {
+			if info.Name == poo.JobsToolName {
+				profile.Tools[i].Class = poo.JobsToolClass(canDetach)
+				return
+			}
+			if info.Background == poo.BackgroundNever {
+				continue
+			}
+			if _, known := capabilities[info.Name]; !known {
+				tool := tools[info.Name]
+				if tool == nil && linksTool(opts, info.Name) {
+					if info.Name == ToolBash && profileOptions.Executor == nil && opts.Executors != nil {
+						// Preview only: unavailable executors fail when the profile is selected.
+						executor, err := newExecutor(opts.Executors, configuredExecutorName(r.Settings), protected, r.Settings.Tools.Bwrap)
+						if err != nil {
+							continue
+						}
+						profileOptions.Executor = executor
+					}
+					tool = opts.Tools[info.Name](profileOptions)
+				}
+				d, ok := tool.(poo.DetachableTool)
+				capabilities[info.Name] = ok && d.CanDetachService()
+			}
+			canDetach = canDetach || capabilities[info.Name]
+		}
+	}
+	classify(r.Profile)
+	for _, p := range r.Profiles {
+		classify(p)
+	}
 }
 
 // addElevatedTools builds the catalog's entries as tools of their own.
@@ -4588,7 +4628,6 @@ func promptSources(opts BuildOptions, r *Runtime) prompt.Sources {
 		sources[prompt.ToolSection(name)] = nil
 	}
 	sources[prompt.ToolSection(profile.JobsToolName)] = nil
-	sources[prompt.ToolSection(profile.CancelJobToolName)] = nil
 	sources[prompt.ToolSection(poo.SubscribeFeedToolName)] = nil
 	sources[prompt.ToolSection(poo.ScriptsToolName)] = nil
 	linksCall := linksTool(opts, cli.CallToolName)

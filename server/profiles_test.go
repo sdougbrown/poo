@@ -79,7 +79,7 @@ func TestConfiguredProfilesKeepGlobalToolExclusions(t *testing.T) {
 	for _, tool := range info.Tools {
 		offered[tool.Name] = true
 	}
-	for _, want := range []string{"read", "history", "jobs", "cancel_job", "subscribe_feed"} {
+	for _, want := range []string{"read", "history", "jobs", "subscribe_feed"} {
 		if !offered[want] {
 			t.Fatalf("reviewer tools = %+v, want %s", info.Tools, want)
 		}
@@ -172,7 +172,7 @@ func TestConfiguredProfilesReadTheirOwnPromptAtSessionCreation(t *testing.T) {
 		for _, tool := range p.Tools {
 			offered[tool.Name] = true
 		}
-		return offered["read"] && offered["history"] && offered["jobs"] && offered["cancel_job"] && offered["subscribe_feed"]
+		return offered["read"] && offered["history"] && offered["jobs"] && offered["subscribe_feed"]
 	}) {
 		t.Fatalf("the handshake does not advertise the reviewer's tools: %+v", srv.Profiles())
 	}
