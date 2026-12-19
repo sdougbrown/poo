@@ -95,9 +95,9 @@ return await scripts.call("select", {key: "status"}, input);
 exit(call_script("select", {"key": "status"}, input))
 ```
 
-Each call resolves the current revision. The helper gets JSON copies of `args` and `input` and returns a JSON copy of its result. Omitted arguments and missing results become `null` in QuickJS or `None` in Starlark. A return value can contain up to 1,048,576 JSON characters in QuickJS or bytes in Starlark.
+Each call resolves the current saved revision (unlike a top-level `saved` call, which pins its source at preparation). Helper lookup itself is not a separate permission-checked tool call; every tool the helper invokes still passes through the permission engine. The helper gets JSON copies of `args` and `input` and returns a JSON copy of its result. Omitted arguments and missing results become `null` in QuickJS or `None` in Starlark. A return value can contain up to 1,048,576 JSON characters in QuickJS or bytes in Starlark.
 
-The helper shares the caller's runtime, tool permissions, output cap, timeout and Starlark step budget. Its printed lines join the caller's output. Use `Promise.all` for independent QuickJS scripts, not the `parallel` callback.
+The helper shares the caller's runtime, tool permissions, output cap, timeout and Starlark step budget. QuickJS helpers also share `globalThis`, so pass inputs through `args` and `input` instead of globals. Its printed lines join the caller's output. Use `Promise.all` for independent QuickJS scripts, not the `parallel` callback.
 
 Scripts can call themselves or each other. The top-level script starts at depth zero. Each branch has its own depth, but every call counts toward the run's total. The session log lists distinct revisions in `script_deps` on `tool.result` or `job.ended`, even if a script fails.
 
