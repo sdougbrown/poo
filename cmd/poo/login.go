@@ -148,11 +148,12 @@ func handleLogin(ctx context.Context, inv clicontract.Invocation, stdout, stderr
 		fmt.Fprintf(stderr, "poo login: %v\n", err)
 		return exit{usageExitCode}
 	}
-	settingsPath, settings, err := resolveSettings(o.settingsFile, "")
+	settingsPath, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo login: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo login", settings)
 	if _, failed := o.signInAndStore(ctx, flow, settingsPath, settings, nil, stdout, stderr); failed {
 		return exit{operationalExitCode}
 	}
@@ -263,6 +264,9 @@ func (o *loginOptions) probeSignedIn(ctx context.Context, flow auth.Flow, settin
 func (o *loginOptions) reloadSettings(settingsPath string) (*config.Settings, error) {
 	if settingsPath == "" {
 		return config.LoadDefaults()
+	}
+	if o.strictSettings {
+		return config.LoadStrict(settingsPath)
 	}
 	return config.Load(settingsPath)
 }

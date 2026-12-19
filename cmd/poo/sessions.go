@@ -71,6 +71,7 @@ func handleSessionsList(inv clicontract.Invocation, stdout, stderr io.Writer) ex
 		fmt.Fprintf(stderr, "poo sessions list: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo sessions list", settings)
 	store, err := o.openStore(settings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo sessions list: %v\n", err)
@@ -148,6 +149,7 @@ func handleSessionsPrune(inv clicontract.Invocation, stdout, stderr io.Writer) e
 		fmt.Fprintf(stderr, "poo sessions prune: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo sessions prune", settings)
 	store, err := o.openStore(settings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo sessions prune: %v\n", err)

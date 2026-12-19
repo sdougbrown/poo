@@ -48,18 +48,33 @@ func TestEmbeddingPrefixesResolveFromModelsAndSettings(t *testing.T) {
 }
 
 func TestEmbeddingPrefixesRejectInvalidFields(t *testing.T) {
-	for _, value := range []string{`{"query":4}`, `{"passage":"x"}`} {
-		t.Run(value, func(t *testing.T) {
-			settings := `{"version":1,"models":{"embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":` + value + `}}}`
-			if _, err := Parse([]byte(settings), FormatJSON); err == nil {
-				t.Fatal("settings accepted invalid embedding prefixes")
-			}
-			file := `{"endpoints":{"home":{"endpoint":"http://localhost:1234","models":{"embed":{"embedding_prefixes":` + value + `}}}}}`
-			if _, err := modelsLayer("models.json", []byte(file)); err == nil {
-				t.Fatal("models file accepted invalid embedding prefixes")
-			}
-		})
-	}
+	t.Run(`{"query":4}`, func(t *testing.T) {
+		settings := `{"version":1,"models":{"embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":{"query":4}}}}`
+		if _, err := Parse([]byte(settings), FormatJSON); err == nil {
+			t.Fatal("settings accepted a prefix of the wrong type")
+		}
+		file := `{"endpoints":{"home":{"endpoint":"http://localhost:1234","models":{"embed":{"embedding_prefixes":{"query":4}}}}}}`
+		if _, err := modelsLayer("models.json", []byte(file)); err == nil {
+			t.Fatal("models file accepted a prefix of the wrong type")
+		}
+	})
+	t.Run(`{"passage":"x"}`, func(t *testing.T) {
+		settings := `{"version":1,"models":{"embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":{"passage":"x"}}}}`
+		parsed, err := Parse([]byte(settings), FormatJSON)
+		if err != nil {
+			t.Fatalf("settings refused an unknown key: %v", err)
+		}
+		if len(parsed.Warnings()) != 1 || !strings.Contains(parsed.Warnings()[0], `unknown key "models.embed.embedding_prefixes.passage"`) {
+			t.Errorf("the load recorded %v, want the passage key's warning", parsed.Warnings())
+		}
+		if _, err := ParseStrict([]byte(settings), FormatJSON); err == nil {
+			t.Fatal("strict settings accepted an unknown key")
+		}
+		file := `{"endpoints":{"home":{"endpoint":"http://localhost:1234","models":{"embed":{"embedding_prefixes":{"passage":"x"}}}}}}`
+		if _, err := modelsLayer("models.json", []byte(file)); err == nil {
+			t.Fatal("models file accepted an unknown key")
+		}
+	})
 }
 
 // writePIModels writes a models file in pi's format and returns its

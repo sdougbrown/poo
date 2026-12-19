@@ -64,6 +64,7 @@ func handleAuthStatus(inv clicontract.Invocation, stdout, stderr io.Writer) exit
 		fmt.Fprintf(stderr, "poo auth status: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo auth status", settings)
 	credentials, err := authCredentials(settings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo auth status: %v\n", err)
@@ -122,6 +123,7 @@ func handleAuthRefresh(ctx context.Context, inv clicontract.Invocation, stderr i
 		fmt.Fprintf(stderr, "poo auth refresh: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo auth refresh", settings)
 	credentials, err := authCredentials(settings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo auth refresh: %v\n", err)

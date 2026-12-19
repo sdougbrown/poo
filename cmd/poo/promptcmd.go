@@ -71,6 +71,7 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo prompt", settings)
 	model := runtime.Options.Model
 	edits, err := runtime.SessionPrompt(workDir)
 	if err != nil {

@@ -37,7 +37,7 @@ var frontDoors = map[string]func(io.Writer) *clicontract.Command{
 // settings name — or, without them, the binary's default — runs with the
 // settings file, so the session it opens reads what it read.
 func runUI() int {
-	path, settings, err := frontDoorSettings("", "")
+	path, settings, err := frontDoorSettings("", "", false)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
 		return usageExitCode
@@ -94,7 +94,7 @@ func runUIWith(extra []string) int {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", errContinueResume)
 		return usageExitCode
 	}
-	path, settings, err := frontDoorSettings(o.settingsFile, o.workingDir)
+	path, settings, err := frontDoorSettings(o.settingsFile, o.workingDir, o.strictSettings)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
 		return usageExitCode
@@ -108,16 +108,16 @@ func runUIWith(extra []string) int {
 }
 
 // frontDoorSettings resolves the settings a front-door invocation runs
-// under, from the line's own --settings and --working-dir: the
+// under, honoring --strict-settings. As with other commands, the
 // directory is resolved before the settings, so discovery walks up from
 // where the line's own --working-dir points, not from this process's
 // directory.
-func frontDoorSettings(settingsFile, workingDir string) (string, *config.Settings, error) {
+func frontDoorSettings(settingsFile, workingDir string, strictSettings bool) (string, *config.Settings, error) {
 	wd, err := workingDirectory(workingDir)
 	if err != nil {
 		return "", nil, err
 	}
-	return resolveSettings(settingsFile, wd)
+	return resolveSettings(settingsFile, wd, strictSettings)
 }
 
 // frontDoorOptions reads the alias's words the way the repl reads them,

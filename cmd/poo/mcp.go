@@ -126,6 +126,7 @@ func handleMCPList(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo mcp list: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo mcp list", settings)
 	workingDir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "poo mcp list: %v\n", err)
@@ -259,6 +260,7 @@ func handleMCPAdd(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo mcp add: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo mcp add", settings)
 	workingDir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "poo mcp add: %v\n", err)
@@ -324,6 +326,7 @@ func handleMCPRemove(inv clicontract.Invocation, stdout, stderr io.Writer) exit 
 		fmt.Fprintf(stderr, "poo mcp remove: %v\n", err)
 		return exit{usageExitCode}
 	}
+	reportSettingsWarnings(stderr, "poo mcp remove", settings)
 	workingDir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "poo mcp remove: %v\n", err)

@@ -1,10 +1,12 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -324,10 +326,86 @@ func TestTheFormatsDecodeToTheSameSettings(t *testing.T) {
 	}
 }
 
-// TestAnUnknownKeyIsRejected covers the strict decode: a key the
-// settings do not have is a failure, and the failure names the key.
-func TestAnUnknownKeyIsRejected(t *testing.T) {
-	_, err := config.Parse([]byte("version: 1\ncolour: blue\n"), config.FormatYAML)
+// TestAnUnknownKeyWarns covers the lenient decode: a key the settings
+// do not have — one a newer release names, or a key the operator put in
+// a map the settings leave open — loads, and the load records a warning
+// that names the key by its path.
+func TestAnUnknownKeyWarns(t *testing.T) {
+	parsed, err := config.Parse([]byte("version: 1\ntools:\n  bash:\n    future_flag: true\nfuture_feature:\n  enabled: true\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("the forward-compat keys failed the load: %v", err)
+	}
+	// The walk does not descend into a key it does not know, so the
+	// unknown subtree is one warning, not two.
+	warnings := parsed.Warnings()
+	if len(warnings) != 2 {
+		t.Fatalf("the load recorded %d warnings, want 2: %v", len(warnings), warnings)
+	}
+	for _, key := range []string{"tools.bash.future_flag", "future_feature"} {
+		want := fmt.Sprintf("settings: unknown key %q (ignored; upgrade poo or check spelling)", key)
+		if !slices.Contains(warnings, want) {
+			t.Errorf("the warnings are %v, want %q among them", warnings, want)
+		}
+	}
+}
+
+// TestASettingsTypoIsRefused covers the typo guard: a key a known field
+// nearly spells fails the load, and the failure names its neighbor.
+func TestASettingsTypoIsRefused(t *testing.T) {
+	_, err := config.Parse([]byte("version: 1\ndecider:\n  timeout_ms: 100\n  timeot_s: 5\n"), config.FormatYAML)
+	if err == nil {
+		t.Fatal("the settings decoded, want a failure")
+	}
+	code, ok := config.CodeOf(err)
+	if !ok || code != config.CodeUnknownField {
+		t.Fatalf("the failure is %v, want an unknown field", err)
+	}
+	field, ok := config.FieldOf(err)
+	if !ok || field != "decider.timeot_s" {
+		t.Errorf("the failure names %q, want decider.timeot_s", field)
+	}
+	if !strings.Contains(err.Error(), `did you mean "timeout_ms"?`) {
+		t.Errorf("the failure %q does not name the nearest known key", err)
+	}
+	// A top-level key one edit from a known one is refused too.
+	if _, err := config.Parse([]byte("version: 1\nversionn: 2\n"), config.FormatYAML); err == nil {
+		t.Error("a misspelled version key loaded")
+	}
+}
+
+// TestAShortUnknownKeyIsNotATypo covers the short-key guard: a key of
+// one or two letters is never read as a misspelling, because a single
+// edit separates short names that have nothing to do with each other.
+func TestAShortUnknownKeyIsNotATypo(t *testing.T) {
+	parsed, err := config.Parse([]byte("version: 1\nid: x\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("the short key failed the load: %v", err)
+	}
+	if len(parsed.Warnings()) != 1 {
+		t.Errorf("the load recorded %v, want the id key's warning alone", parsed.Warnings())
+	}
+}
+
+// TestTheSettingsWarningsReachTheRuntime covers the forwarding: the
+// warnings the load recorded are the runtime's own, so a command prints
+// them with the rest.
+func TestTheSettingsWarningsReachTheRuntime(t *testing.T) {
+	parsed, err := config.Parse([]byte(theModelSettings+"tools:\n  bash:\n    future_flag: true\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("the settings did not load: %v", err)
+	}
+	runtime := buildIn(t, parsed, config.Overrides{}, t.TempDir(), theExecutors())
+	want := `settings: unknown key "tools.bash.future_flag" (ignored; upgrade poo or check spelling)`
+	if !strings.Contains(runtime.Warning, want) {
+		t.Errorf("the runtime's warning is %q, want it to name the key", runtime.Warning)
+	}
+}
+
+// TestStrictParsingRefusesEveryUnknownKey covers ParseStrict: a key the
+// settings do not have is a failure whatever it reads as, and the
+// failure names the key.
+func TestStrictParsingRefusesEveryUnknownKey(t *testing.T) {
+	_, err := config.ParseStrict([]byte("version: 1\ncolour: blue\n"), config.FormatYAML)
 	if err == nil {
 		t.Fatal("the settings decoded, want a failure")
 	}
@@ -338,6 +416,10 @@ func TestAnUnknownKeyIsRejected(t *testing.T) {
 	field, ok := config.FieldOf(err)
 	if !ok || field != "colour" {
 		t.Errorf("the failure names %q, want colour", field)
+	}
+	// A document that names no unknown key still loads.
+	if _, err := config.ParseStrict([]byte("version: 1\n"), config.FormatYAML); err != nil {
+		t.Errorf("the strict load refused the settings: %v", err)
 	}
 }
 
@@ -669,7 +751,7 @@ func TestAnOldBaseURLKeyStillLoads(t *testing.T) {
 	if !reflect.DeepEqual(fromOld.Endpoints["grace"], fromNew.Endpoints["grace"]) {
 		t.Errorf("the old key loaded %+v, want %+v", fromOld.Endpoints["grace"], fromNew.Endpoints["grace"])
 	}
-	both, err := config.Parse([]byte("version: 1\nendpoints:\n  grace:\n    base_url: \"http://a:4000/v1\"\n    endpoint: \"http://b:4000/v1\"\n"), config.FormatYAML)
+	both, err := config.ParseStrict([]byte("version: 1\nendpoints:\n  grace:\n    base_url: \"http://a:4000/v1\"\n    endpoint: \"http://b:4000/v1\"\n"), config.FormatYAML)
 	if err == nil {
 		t.Fatalf("the settings named both keys and loaded: %+v", both)
 	}
@@ -679,16 +761,16 @@ func TestAnOldBaseURLKeyStillLoads(t *testing.T) {
 	}
 	// Outside an endpoint the old name is not renamed: a base_url key
 	// anywhere else stays unknown.
-	if _, err := config.Parse([]byte("version: 1\nbase_url: \"http://a:4000/v1\"\n"), config.FormatYAML); err == nil {
+	if _, err := config.ParseStrict([]byte("version: 1\nbase_url: \"http://a:4000/v1\"\n"), config.FormatYAML); err == nil {
 		t.Error("a base_url key outside the endpoints loaded")
 	}
 }
 
-// TestAnUnknownTOMLKeyIsRejected covers the strict decode in the TOML
-// path: the formats normalize to the same JSON, and the same unknown
-// key is refused.
+// TestAnUnknownTOMLKeyIsRejected covers ParseStrict in the TOML path:
+// the formats normalize to the same JSON, and the same unknown key is
+// refused.
 func TestAnUnknownTOMLKeyIsRejected(t *testing.T) {
-	_, err := config.Parse([]byte("version = 1\ncolour = \"blue\"\n"), config.FormatTOML)
+	_, err := config.ParseStrict([]byte("version = 1\ncolour = \"blue\"\n"), config.FormatTOML)
 	if err == nil {
 		t.Fatal("the TOML settings decoded, want a failure")
 	}

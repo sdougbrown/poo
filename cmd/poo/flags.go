@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +54,9 @@ type sharedFlags struct {
 	// cliRegistryPaths are cli registry manifest paths added to the
 	// settings' paths.
 	cliRegistryPaths []string
+	// strictSettings fails the settings load on any key the settings do
+	// not know, even one a newer release would accept.
+	strictSettings bool
 }
 
 // sharedFlagSpecs declares the flags every command takes, in the order
@@ -73,6 +77,7 @@ func sharedFlagSpecs() []clicontract.Flag {
 		{Name: "mcp-path", Kind: clicontract.Repeat, Usage: "Additional mcp manifest path (repeatable)"},
 		{Name: "lsp-path", Kind: clicontract.Repeat, Usage: "Additional lsp manifest path (repeatable)"},
 		{Name: "cli-registry-path", Kind: clicontract.Repeat, Usage: "Additional cli registry manifest path (repeatable)"},
+		{Name: "strict-settings", Kind: clicontract.Bool, Usage: "Fail on any settings key poo does not know"},
 	}
 }
 
@@ -96,6 +101,7 @@ func (f *sharedFlags) bind(inv clicontract.Invocation) {
 	f.mcpPaths = nonEmpty(inv.Repeated["mcp-path"])
 	f.lspPaths = nonEmpty(inv.Repeated["lsp-path"])
 	f.cliRegistryPaths = nonEmpty(inv.Repeated["cli-registry-path"])
+	f.strictSettings = inv.Bools["strict-settings"]
 }
 
 // nonEmpty drops the empty values from a repeated flag.
@@ -125,7 +131,7 @@ func modelSource(model string) string {
 // a command that finds none runs on the defaults, and the flags
 // change them.
 func (f *sharedFlags) settings(workingDir string) (*config.Settings, error) {
-	_, settings, err := resolveSettings(f.settingsFile, workingDir)
+	_, settings, err := resolveSettings(f.settingsFile, workingDir, f.strictSettings)
 	return settings, err
 }
 
@@ -133,15 +139,16 @@ func (f *sharedFlags) settings(workingDir string) (*config.Settings, error) {
 // hand both to the interface, so the exit hint can carry the settings
 // the session actually read.
 func (f *sharedFlags) settingsResolved(workingDir string) (string, *config.Settings, error) {
-	return resolveSettings(f.settingsFile, workingDir)
+	return resolveSettings(f.settingsFile, workingDir, f.strictSettings)
 }
 
 // resolveSettings finds and loads the settings a command runs under:
 // the explicit file a flag or the environment names, then discovery
 // walking up from the working directory, then the defaults. The path
 // comes back with the settings, for the commands that hand it to a
-// child.
-func resolveSettings(explicit, workingDir string) (string, *config.Settings, error) {
+// child. Strict refuses every key the settings do not know; a lenient
+// load warns about them instead.
+func resolveSettings(explicit, workingDir string, strict bool) (string, *config.Settings, error) {
 	path, err := config.FindSettings(explicit, workingDir)
 	if err != nil {
 		return "", nil, err
@@ -156,8 +163,25 @@ func resolveSettings(explicit, workingDir string) (string, *config.Settings, err
 		}
 		return "", settings, nil
 	}
+	if strict {
+		loaded, err := config.LoadStrict(path)
+		return path, loaded, err
+	}
 	settings, err := config.Load(path)
 	return path, settings, err
+}
+
+// reportSettingsWarnings prints the warnings a settings load recorded,
+// under the command's own name.
+//
+// A command that builds a runtime prints the settings' warnings with
+// the runtime's own; a command that reads the settings alone prints
+// them here, on stderr, because its stdout may be structured output a
+// warning in it would corrupt.
+func reportSettingsWarnings(stderr io.Writer, command string, settings *config.Settings) {
+	for _, warning := range settings.Warnings() {
+		fmt.Fprintf(stderr, "%s: warning: %s\n", command, warning)
+	}
 }
 
 // overrides returns the overrides the flags make.
