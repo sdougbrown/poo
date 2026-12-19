@@ -68,13 +68,11 @@ func (s *Session) inspectJob(runID, id string, poll jobsPollSlot) (ToolResult, e
 	if IsFeedOrigin(Origin(id)) {
 		result, err := s.inspectFeedLocked(id)
 		s.mu.Unlock()
-		poll.clear(s)
 		return result, err
 	}
 	job := s.jobs[id]
 	if job == nil {
 		s.mu.Unlock()
-		poll.clear(s)
 		return ToolResult{}, ErrUnknownJob
 	}
 	status, output, timeout := job.status, job.output, job.timeout.String()
@@ -87,9 +85,6 @@ func (s *Session) inspectJob(runID, id string, poll jobsPollSlot) (ToolResult, e
 	guard := !job.service && !job.ended
 	s.mu.Unlock()
 
-	if !guard {
-		poll.clear(s)
-	}
 	detachable := false
 	if detach != nil {
 		claim := detach.currentClaim()
@@ -106,8 +101,8 @@ func (s *Session) inspectJob(runID, id string, poll jobsPollSlot) (ToolResult, e
 		var repeat bool
 		poll.check(func() {
 			s.mu.Lock()
-			repeat = s.lastJobsPollKey == key
-			s.lastJobsPollKey = key
+			repeat = s.lastJobsInspectKey == key
+			s.lastJobsInspectKey = key
 			s.mu.Unlock()
 		})
 		if repeat {

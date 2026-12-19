@@ -2340,6 +2340,7 @@ func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
 
 	s.mu.Lock()
 	s.lastJobsPollKey = ""
+	s.lastJobsInspectKey = ""
 	if s.run != run {
 		s.mu.Unlock()
 		// The run is no longer the session's: it is winding down, and
@@ -2942,6 +2943,7 @@ func JobWaitAdvice(runningJobs []string) string {
 func (s *Session) clearJobsPollKey() {
 	s.mu.Lock()
 	s.lastJobsPollKey = ""
+	s.lastJobsInspectKey = ""
 	s.mu.Unlock()
 }
 

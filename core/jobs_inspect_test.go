@@ -60,11 +60,14 @@ func TestJobsInspectBoundedProgressAndPollGuard(t *testing.T) {
 	if results[1].Outcome != core.OutcomeError || !strings.Contains(results[1].Text, "end your turn") {
 		t.Fatalf("repeated inspect: %s", results[1].Text)
 	}
-	for _, i := range []int{2, 3, 5} {
+	for _, i := range []int{2, 3} {
 		_, tail, _ := strings.Cut(results[i].Text, "\nOutput:\n")
 		if !utf8.ValidString(tail) || len(tail) > 4096 || !strings.HasSuffix(tail, "界done") || len(tail) < 4094 {
 			t.Errorf("inspect %d: %d bytes, %.200q", i, len(tail), results[i].Text)
 		}
+	}
+	if results[5].Outcome != core.OutcomeError || !strings.Contains(results[5].Text, "unchanged") {
+		t.Fatalf("inspect after list should be refused when unchanged: %+v", results[5])
 	}
 }
 
@@ -237,5 +240,76 @@ func TestJobsInspectPermissionsAndUnknownTargets(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestJobsPollGuardBlocksListAndInspectAlternation(t *testing.T) {
+	bounded := &autoBgTool{name: "bounded", started: make(chan struct{}, 1), release: make(chan struct{}), progress: "working"}
+	svc := newServiceTool()
+	listCall := func(id string) core.ToolCall {
+		return core.ToolCall{CallID: id, Name: "jobs", Arguments: []byte(`{"action":"list"}`)}
+	}
+	inspectCall := func(id, job string) core.ToolCall {
+		return core.ToolCall{CallID: id, Name: "jobs", Arguments: []byte(`{"action":"inspect","job":"` + job + `"}`)}
+	}
+	cancelCall := func(id, job string) core.ToolCall {
+		return core.ToolCall{CallID: id, Name: "jobs", Arguments: []byte(`{"action":"cancel","job":"` + job + `"}`)}
+	}
+
+	tr := &hookedScriptedTransport{
+		ChatTransport: scripted([]fakeResponse{
+			// Start bounded j1 and service j2.
+			{calls: []core.ToolCall{
+				{CallID: "start-b", Name: "bounded", Arguments: []byte(`{"background":true}`)},
+				jobCall("service", false),
+			}},
+			// First list and first inspect(j1) both succeed; alternating back to list or inspect(j1) fails.
+			{calls: []core.ToolCall{listCall("l1")}},
+			{calls: []core.ToolCall{inspectCall("i1", "j1")}},
+			{calls: []core.ToolCall{listCall("l2")}},
+			{calls: []core.ToolCall{inspectCall("i2", "j1")}},
+			// Inspecting a service does not reset either the list or bounded-inspect poll guard.
+			{calls: []core.ToolCall{inspectCall("svc1", "j2")}},
+			{calls: []core.ToolCall{listCall("l3")}},
+			{calls: []core.ToolCall{inspectCall("i3", "j1")}},
+			// Clean up both jobs so the run settles.
+			{calls: []core.ToolCall{cancelCall("c1", "j1"), cancelCall("c2", "j2")}},
+			{text: "done"},
+		}),
+		beforeTurn: func(turn int) {
+			if turn == 2 {
+				<-bounded.started
+				env := <-svc.started
+				env.SetInspect("svc.log", func(int) (string, int64) { return "ready", 5 })
+			}
+		},
+	}
+	sink := &recordingSink{}
+	opts := jobOptions(t, tr, svc, sink)
+	opts.Tools["bounded"] = bounded
+	opts.ToolOrder = append(opts.ToolOrder, "bounded")
+	runSession(t, newTestSession(t, opts), "poll")
+
+	results := toolResults(sink, "jobs")
+	if len(results) != 9 {
+		t.Fatalf("got %d jobs results, want 9: %+v", len(results), results)
+	}
+	if results[0].IsError || results[1].IsError {
+		t.Fatalf("initial list and inspect should succeed: l1=%+v i1=%+v", results[0], results[1])
+	}
+	if !results[2].IsError || !strings.Contains(results[2].Text, "refused repeated poll") {
+		t.Fatalf("l2 after inspect(j1) should be refused: %+v", results[2])
+	}
+	if !results[3].IsError || !strings.Contains(results[3].Text, "unchanged") {
+		t.Fatalf("i2 after list should be refused: %+v", results[3])
+	}
+	if results[4].IsError || !strings.Contains(results[4].Text, "ready") {
+		t.Fatalf("service inspect should remain free: %+v", results[4])
+	}
+	if !results[5].IsError || !strings.Contains(results[5].Text, "refused repeated poll") {
+		t.Fatalf("l3 after service inspect should still be refused: %+v", results[5])
+	}
+	if !results[6].IsError || !strings.Contains(results[6].Text, "unchanged") {
+		t.Fatalf("i3 after service inspect should still be refused: %+v", results[6])
 	}
 }
