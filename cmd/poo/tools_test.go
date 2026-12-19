@@ -49,4 +49,7 @@ func TestTheCallToolAnswersEveryBuiltInToolWithTheCorrection(t *testing.T) {
 			t.Errorf("the refusal of %q does not name it a built-in tool: %v", name, err)
 		}
 	}
+	if _, err := cliregistry.NewCall(catalog).Prepare(json.RawMessage(`{"command":"subscribe_feed"}`), core.PrepareEnv{}); err == nil || strings.Contains(err.Error(), "is a built-in tool") {
+		t.Errorf("retired subscribe_feed was still reported as a built-in tool: %v", err)
+	}
 }

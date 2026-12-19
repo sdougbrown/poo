@@ -1089,7 +1089,7 @@ func (r *Runtime) hasFeed(name string) bool {
 // the core's timer feed is part of every session. A check that needs a feed
 // to run a command or a server must use hasCommandFeeds instead.
 func (r *Runtime) hasFeeds() bool {
-	return len(r.sessionFeeds()) > 0 || r.adHocFeedsAvailable()
+	return len(r.sessionFeeds()) > 0
 }
 
 // hasCommandFeeds reports whether the session runs a model-targeted feed that
