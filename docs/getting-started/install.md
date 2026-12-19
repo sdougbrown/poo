@@ -1,27 +1,43 @@
 ---
 title: Install
-description: Install poo via the release script, go install, or build from source with mise, and verify with poo version.
+description: Install poo via Homebrew, mise, the release script, Linux packages, go install, or from source, and verify with poo version.
 ---
 
 # Install
 
 `poo` ships as a single static binary for Linux and macOS (`amd64` and `arm64`).
 
-## Release script (recommended)
+## Homebrew (macOS)
+
+```bash
+brew install sdougbrown/tap/poo
+```
+
+## mise (macOS and Linux)
+
+```bash
+mise use -g github:sdougbrown/poo
+```
+
+## Release script (macOS and Linux)
 
 Download the latest GitHub release binary, verify its SHA-256 checksum against `checksums.txt`, and install it to `~/.local/bin`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sdougbrown/poo/main/install.sh | sh
+curl -fsSL https://gopoo.dev/install.sh | sh
 ```
 
 To install into a different directory, set `BINDIR`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sdougbrown/poo/main/install.sh | BINDIR=/usr/local/bin sh
+curl -fsSL https://gopoo.dev/install.sh | BINDIR=/usr/local/bin sh
 ```
 
 If `BINDIR` is not on your `PATH`, the script prints the `export PATH=...` line to add to your shell profile.
+
+## Linux packages (`.deb` / `.rpm`)
+
+Download `.deb` or `.rpm` packages from [GitHub Releases](https://github.com/sdougbrown/poo/releases/latest).
 
 ## `go install`
 
