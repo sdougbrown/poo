@@ -280,7 +280,7 @@ func TestTheNativeModeRunSendsTheToolsNatively(t *testing.T) {
 		name, _ := fn["name"].(string)
 		names[name] = true
 	}
-	for _, want := range []string{"bash", "read", "grep", "codegraph", "history", "edit", "write", "patch", "fetch", "codemode", "jobs", "subscribe_feed"} {
+	for _, want := range []string{"bash", "read", "grep", "codegraph", "history", "edit", "write", "patch", "fetch", "codemode", "jobs", "feeds"} {
 		if !names[want] {
 			t.Errorf("the request does not offer the %q tool", want)
 		}

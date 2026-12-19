@@ -15,10 +15,10 @@ import (
 // The end condition: a subscription that stops by itself, when a job it
 // watches ends or after it delivered its first input.
 
-// subscribeWithEndCall is a subscribe_feed call that names the end
+// subscribeWithEndCall is a feeds call that names the end
 // condition beside the feed and the scope.
 func subscribeWithEndCall(callID, feed string, scope map[string]string, end map[string]any) core.ToolCall {
-	args := map[string]any{"feed": feed}
+	args := map[string]any{"action": "subscribe", "feed": feed}
 	if scope != nil {
 		args["scope"] = scope
 	}
@@ -26,7 +26,7 @@ func subscribeWithEndCall(callID, feed string, scope map[string]string, end map[
 		args[name] = value
 	}
 	raw, _ := json.Marshal(args)
-	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+	return core.ToolCall{CallID: callID, Name: core.FeedsToolName, Arguments: raw}
 }
 
 // gitFeedbackScope is the scope the test's optional feed takes.
@@ -81,14 +81,14 @@ func listedJob(s *core.Session, id string) bool {
 	return false
 }
 
-// waitSubscribeResults waits for the subscribe_feed results the calls left
+// waitSubscribeResults waits for the feeds results the calls left
 // on the log: the feed starts before the call's own result is recorded.
 func waitSubscribeResults(t *testing.T, sink *recordingSink, n int) []*core.ToolResultRecord {
 	t.Helper()
 	waitForSink(t, sink, "the subscribe call's result", func() bool {
-		return len(toolResults(sink, core.SubscribeFeedToolName)) >= n
+		return len(toolResults(sink, core.FeedsToolName)) >= n
 	})
-	return toolResults(sink, core.SubscribeFeedToolName)
+	return toolResults(sink, core.FeedsToolName)
 }
 
 // endFeedOptions is a session that runs the job tool beside the echo tool,

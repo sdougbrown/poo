@@ -117,6 +117,67 @@ func runMigration(t *testing.T, opts core.Options, records ...core.Record) []cor
 	return readResumeLog(t, dir, "s1")
 }
 
+func TestLegacySubscribeFeedReplay(t *testing.T) {
+	const old = "subscribe_feed"
+	for _, tc := range []struct{ name, args, wantErr string }{
+		{"pending", `{"feed":"git-feedback","scope":{"url":"https://example.test"},"once":true}`, ""},
+		{"conflicting action", `{"action":"list","feed":"git-feedback"}`, "conflicting subscription action"},
+		{"not an object", `[]`, "expected a subscription object"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := resumeOptions(t, scripted([]fakeResponse{{text: "done"}}))
+			opts.Feeds = []core.FeedSpec{theOptionalFeedSpec(waitingFeed, "")}
+			header := resumeHeader(t, &resumeTool{name: old, class: core.ClassReadOnly})
+			call := callRecord("r1", 1, "r1", "c1", old, tc.args)
+			call.Class = core.ClassReadOnly
+			recs := runMigration(t, opts, header, startedRun("r1"), userMessage("r1", 0, "work"), assistantCall("r1", 1, callBlock("c1", old, tc.args)), call)
+			calls := namedRecords(recs, "tool.call")
+			results := namedRecords(recs, "tool.result")
+			if len(calls) != 1 || len(results) != 1 {
+				t.Fatalf("calls/results: %v", recs)
+			}
+			original := calls[0].(*core.ToolCallRecord)
+			if original.Tool != old || string(original.Arguments) != tc.args {
+				t.Fatalf("rewrote history: %+v", original)
+			}
+			r := results[0].(*core.ToolResultRecord)
+			if r.Tool != core.FeedsToolName || r.IsError != (tc.wantErr != "") || !strings.Contains(r.Text, tc.wantErr) {
+				t.Fatalf("result: %+v", r)
+			}
+			if tc.wantErr == "" && (!strings.Contains(r.Text, "feed:git-feedback") || !strings.Contains(r.Text, "first input")) {
+				t.Fatalf("subscription: %+v", r)
+			}
+		})
+	}
+}
+
+func TestLegacySubscribeFeedLiveAsk(t *testing.T) {
+	const old, args = "subscribe_feed", `{"feed":"audit"}`
+	opts := resumeOptions(t, scripted([]fakeResponse{{text: "done"}}))
+	opts.Feeds = []core.FeedSpec{{Name: "audit", Optional: true, Run: waitingFeed}}
+	asker := &allowAsker{asks: make(chan perm.Ask, 1)}
+	policy, err := perm.New(perm.Options{Rules: []perm.Rule{{Tool: core.FeedsToolName, ToolAction: "subscribe", Action: perm.ActionAsk}}, Askers: []perm.Asker{asker}, Fallback: perm.ActionDeny})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Policy = policy
+	header := resumeHeader(t, &resumeTool{name: old, class: core.ClassReadOnly})
+	call := callRecord("r1", 1, "r1", "c1", old, args)
+	call.Class = core.ClassReadOnly
+	recs := runMigration(t, opts, header, startedRun("r1"), assistantCall("r1", 1, callBlock("c1", old, args)), call, askedRecord("r1", "a1", "r1", old, string(core.ClassReadOnly), migrationDeadline, "allow"))
+	select {
+	case ask := <-asker.asks:
+		if ask.AskID != "a1" || ask.Tool != core.FeedsToolName || ask.Action != "subscribe" {
+			t.Fatalf("restored ask: %+v", ask)
+		}
+	default:
+		t.Fatal("missing restored subscription ask")
+	}
+	if results := namedRecords(recs, "tool.result"); len(results) != 1 || results[0].(*core.ToolResultRecord).Outcome != core.OutcomeOK {
+		t.Fatalf("results: %+v", results)
+	}
+}
+
 func TestToolMigrationReplaysCallsAndLiveAsks(t *testing.T) {
 	legacy := &resumeTool{name: "legacy", class: core.ClassSideEffecting}
 	m := core.ToolMigration{From: "legacy", To: "job", RewriteArgs: func(raw json.RawMessage) (json.RawMessage, error) {

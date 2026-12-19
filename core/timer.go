@@ -19,7 +19,7 @@ const TimerFeedName = "timer"
 //
 // The feed wakes the session on a schedule the subscription names: a
 // five-field cron expression or a Go duration. It does not run until the
-// model subscribes to it with subscribe_feed, and it keeps firing until
+// model subscribes to it with feeds (action: "subscribe"), and it keeps firing until
 // jobs (action: "cancel") stops it.
 //
 // The schedule is local time. A cron expression is minute hour day of

@@ -11,7 +11,7 @@ import (
 )
 
 // The optional feed: a feed the session loads and does not start, and the
-// subscribe_feed tool that starts one instance of it with the scope the
+// feeds tool that starts one instance of it with the scope the
 // manifest declares.
 
 // theOptionalFeedSpec is a feed a subscription starts: its command is the
@@ -36,12 +36,12 @@ func waitingFeed(ctx context.Context, io core.FeedIO) error {
 
 // subscribeCall is a tool call that subscribes to a feed with a scope.
 func subscribeCall(callID, feed string, scope map[string]string) core.ToolCall {
-	args := map[string]any{"feed": feed}
+	args := map[string]any{"action": "subscribe", "feed": feed}
 	if scope != nil {
 		args["scope"] = scope
 	}
 	raw, _ := json.Marshal(args)
-	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+	return core.ToolCall{CallID: callID, Name: core.FeedsToolName, Arguments: raw}
 }
 
 // toolResults returns the results a session recorded for a tool, in order.
@@ -98,8 +98,8 @@ func TestAnOptionalFeedWaitsForASubscription(t *testing.T) {
 	// The prompt names the feed and the values a subscription supplies,
 	// so the model knows what it may ask for.
 	prompt := systemPromptOf(t, tr.Requests()[0])
-	if !strings.Contains(prompt, core.SubscribeFeedToolName) {
-		t.Fatalf("the prompt says nothing about %s:\n%s", core.SubscribeFeedToolName, prompt)
+	if !strings.Contains(prompt, core.FeedsToolName) {
+		t.Fatalf("the prompt says nothing about %s:\n%s", core.FeedsToolName, prompt)
 	}
 	if !strings.Contains(prompt, "git-feedback: Feedback on one repository's pull requests.") {
 		t.Errorf("the prompt does not describe the optional feed:\n%s", prompt)
@@ -114,10 +114,10 @@ func TestAnOptionalFeedWaitsForASubscription(t *testing.T) {
 	}
 }
 
-// TestTheSubscribeToolIsOfferedOnlyWithAnOptionalFeed covers the offer: a
+// TestFeedsOffersSubscribeOnlyWithAnOptionalFeed covers the offer: a
 // session that loads only feeds it starts itself gives the model no way to
 // start one.
-func TestTheSubscribeToolIsOfferedOnlyWithAnOptionalFeed(t *testing.T) {
+func TestFeedsOffersSubscribeOnlyWithAnOptionalFeed(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		spec  core.FeedSpec
@@ -138,15 +138,16 @@ func TestTheSubscribeToolIsOfferedOnlyWithAnOptionalFeed(t *testing.T) {
 			tr := scripted([]fakeResponse{{text: "the answer"}})
 			s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}), core.WithFeeds(tc.spec))
 			runSession(t, s, "the prompt")
-			offered := false
 			for _, tool := range tr.Requests()[0].Tools {
-				if tool.Name == core.SubscribeFeedToolName {
-					offered = true
+				if tool.Name != core.FeedsToolName {
+					continue
 				}
+				if offered := strings.Contains(string(tool.Schema), `"subscribe"`); offered != tc.wants {
+					t.Errorf("subscribe offered %v, want %v: %s", offered, tc.wants, tool.Schema)
+				}
+				return
 			}
-			if offered != tc.wants {
-				t.Errorf("the tool is offered %v, want %v", offered, tc.wants)
-			}
+			t.Fatal("feeds not offered")
 		})
 	}
 }
@@ -238,7 +239,7 @@ func TestSubscribeFeedStartsTheFeedWithItsScope(t *testing.T) {
 		t.Errorf("the woken run names the feeds %v, want [%s]", woke.Feeds, label)
 	}
 	// The call reports the instance it started.
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || results[0].IsError {
 		t.Fatalf("the call's results are %+v, want one that succeeded", results)
 	}
@@ -269,7 +270,7 @@ func TestSubscribingTheSameScopeReachesOneInstance(t *testing.T) {
 	if starts := feedStarts(sink); len(starts) != 1 {
 		t.Fatalf("the session started %d attempts, want the one instance", len(starts))
 	}
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if results[0].IsError || results[1].IsError {
 		t.Fatalf("a repeated subscription failed: %+v", results)
 	}
@@ -284,7 +285,7 @@ func TestSubscribingTheSameScopeReachesOneInstance(t *testing.T) {
 	}
 }
 
-// instanceOf returns the instance a subscribe_feed result names.
+// instanceOf returns the instance a feeds result names.
 func instanceOf(t *testing.T, text string) string {
 	t.Helper()
 	const open, shut = "The feed ", " is"
@@ -330,7 +331,7 @@ func TestResubscribingAStoppedFeedStartsItAgain(t *testing.T) {
 	if starts[1].Attempt != 2 {
 		t.Errorf("the re-armed attempt is #%d, want #2", starts[1].Attempt)
 	}
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 2 || results[1].IsError {
 		t.Fatalf("the second call's results are %+v, want a call that started it", results)
 	}
@@ -437,7 +438,7 @@ func TestSubscribingTwoScopesThatSpellEachOtherStartsTwoInstances(t *testing.T) 
 	if starts[0].Meta().Origin == starts[1].Meta().Origin {
 		t.Fatalf("the two scopes name one origin: %q", starts[0].Meta().Origin)
 	}
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 2 || results[0].IsError || results[1].IsError {
 		t.Fatalf("the calls' results are %+v, want two that started", results)
 	}
@@ -520,12 +521,13 @@ func TestSubscribeFeedRefusesWhatTheManifestCannotTake(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.args["action"] = "subscribe"
 			raw, err := json.Marshal(tc.args)
 			if err != nil {
 				t.Fatalf("encoding the call: %v", err)
 			}
 			tr := scripted([]fakeResponse{
-				{calls: []core.ToolCall{{CallID: "c1", Name: core.SubscribeFeedToolName, Arguments: raw}}},
+				{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: raw}}},
 				{text: "the answer"},
 			})
 			sink := &recordingSink{}
@@ -538,7 +540,7 @@ func TestSubscribeFeedRefusesWhatTheManifestCannotTake(t *testing.T) {
 			runSession(t, s, "subscribe")
 
 			waitRecords(t, sink, "tool.result", 1)
-			results := toolResults(sink, core.SubscribeFeedToolName)
+			results := toolResults(sink, core.FeedsToolName)
 			if len(results) == 0 {
 				t.Fatal("the log holds no subscribe result")
 			}

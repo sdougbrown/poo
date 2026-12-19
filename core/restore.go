@@ -594,7 +594,7 @@ func hasProfile(profiles []Profile, name string) bool {
 // background mode is a difference: the session was made under a tool
 // set this build does not have.
 //
-// The core's subscribe_feed is not: it exists to serve optional feeds, so
+// The core's feeds tool exists to serve model feeds, so
 // its absence means the feed set changed, which missingFeedWarnings
 // reports. Failing the restore here would make that warning unreachable.
 func toolDifferences(recorded []ToolInfo, current map[string]Tool, migrations map[string]ToolMigration) []string {
@@ -604,7 +604,7 @@ func toolDifferences(recorded []ToolInfo, current map[string]Tool, migrations ma
 		m, migrate := migrations[name]
 		if migrate {
 			name = m.To
-		} else if name == SubscribeFeedToolName || name == ScriptsToolName {
+		} else if name == ScriptsToolName || ((name == FeedsToolName || name == "subscribe_feed") && current[FeedsToolName] == nil) {
 			continue
 		}
 		tool, ok := current[name]

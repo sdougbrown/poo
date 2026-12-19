@@ -18,8 +18,24 @@ type ToolMigration struct {
 }
 
 var coreToolMigrations = []ToolMigration{
+	{From: "subscribe_feed", To: FeedsToolName, FromClass: ClassReadOnly, ToClass: ClassReadOnly, RewriteArgs: rewriteSubscribeFeedArgs},
 	{From: "cancel_job", To: JobsToolName, FromClass: ClassReadOnly, ToClass: ClassSideEffecting, RewriteArgs: rewriteCancelJobArgs},
 	{From: JobsToolName, To: JobsToolName, FromClass: ClassReadOnly, ToClass: ClassSideEffecting, RewriteArgs: rewriteListArgs},
+}
+
+func rewriteSubscribeFeedArgs(raw json.RawMessage) (json.RawMessage, error) {
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &args); err != nil || args == nil {
+		return nil, fmt.Errorf("expected a subscription object")
+	}
+	if v, ok := args["action"]; ok {
+		var action string
+		if json.Unmarshal(v, &action) != nil || action != "subscribe" {
+			return nil, fmt.Errorf("conflicting subscription action")
+		}
+	}
+	args["action"] = json.RawMessage(`"subscribe"`)
+	return json.Marshal(args)
 }
 
 func rewriteCancelJobArgs(raw json.RawMessage) (json.RawMessage, error) {
@@ -53,9 +69,11 @@ func (s *Session) indexToolMigrations() error {
 			}
 		}
 	}
-	migrations := s.opts.ToolMigrations
-	if _, linked := s.opts.Tools[JobsToolName]; linked {
-		migrations = slices.Concat(coreToolMigrations, migrations)
+	migrations := slices.Clone(s.opts.ToolMigrations)
+	for _, m := range coreToolMigrations {
+		if _, linked := s.opts.Tools[m.To]; linked {
+			migrations = append(migrations, m)
+		}
 	}
 	for _, m := range migrations {
 		if s.toolMigrations == nil {

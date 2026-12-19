@@ -43,7 +43,7 @@ func TestFeedInstanceCapReachesSessionOptions(t *testing.T) {
 }
 
 // TestTheAdHocGateAgreesWithTheProfile covers the offering: when ad-hoc
-// feeds are enabled the profile lists subscribe_feed only where the
+// feeds are enabled the profile lists feeds only where the
 // session can register it, and the build hands the session a Runner only
 // where the profile offers bash.
 func TestTheAdHocGateAgreesWithTheProfile(t *testing.T) {
@@ -78,10 +78,10 @@ func TestTheAdHocGateAgreesWithTheProfile(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			runtime := buildAdHocProfile(t, c.profile, theModelSettings+"feeds:\n  ad_hoc:\n    enabled: true\n"+c.extra)
 			listed := slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool {
-				return tool.Name == core.SubscribeFeedToolName
+				return tool.Name == core.FeedsToolName
 			})
 			if listed != c.wantTool {
-				t.Errorf("profile lists subscribe_feed = %v, want %v", listed, c.wantTool)
+				t.Errorf("profile lists feeds = %v, want %v", listed, c.wantTool)
 			}
 			if got := runtime.Options.AdHoc.Runner != nil; got != c.wantRun {
 				t.Errorf("ad-hoc runner present = %v, want %v", got, c.wantRun)

@@ -2410,7 +2410,7 @@ func TestTheSettingsDisableAProfileTool(t *testing.T) {
 
 // TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled covers the
 // tools the core adds for its own feeds: with every tool that may run in
-// the background disabled, the job tools and the subscribe tool stay for
+// the background disabled, the jobs and feeds tools stay for
 // the timer feed. bash and codemode are the two the code profile can run
 // in the background.
 func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
@@ -2426,7 +2426,7 @@ func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 	if !slices.Equal(runtime.Options.ToolOrder, want) {
 		t.Errorf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
-	for _, name := range []string{profile.JobsToolName, core.SubscribeFeedToolName} {
+	for _, name := range []string{profile.JobsToolName, core.FeedsToolName} {
 		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 			t.Errorf("the profile offers no %q for the timer feed", name)
 		}

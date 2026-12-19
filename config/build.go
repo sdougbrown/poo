@@ -913,8 +913,9 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	// run in the background or the session runs feeds, and the profile
 	// offers them with it; the tool that starts an optional feed comes
 	// with them.
-	r.Profile.Tools = withJobTools(r.Profile.Tools, r.hasFeeds())
-	r.Profile.Tools = withSubscribeTool(r.Profile.Tools, r.hasOptionalFeeds())
+	feeds := r.hasFeeds()
+	r.Profile.Tools = withJobTools(r.Profile.Tools, feeds)
+	r.Profile.Tools = withFeedsTool(r.Profile.Tools, feeds)
 	r.Profile.Tools = withScriptsTool(r.Profile.Tools, r.hasScriptEngine())
 	profiles, err := r.resolveProfiles(opts, definitions, workingDir)
 	if err != nil {
@@ -1088,7 +1089,7 @@ func (r *Runtime) hasFeed(name string) bool {
 // the core's timer feed is part of every session. A check that needs a feed
 // to run a command or a server must use hasCommandFeeds instead.
 func (r *Runtime) hasFeeds() bool {
-	return len(r.sessionFeeds()) > 0
+	return len(r.sessionFeeds()) > 0 || r.adHocFeedsAvailable()
 }
 
 // hasCommandFeeds reports whether the session runs a model-targeted feed that
@@ -1138,17 +1139,6 @@ func (r *Runtime) adHocFeedsAvailable() bool {
 		return false
 	}
 	return slices.Contains(r.toolNames, ToolBash)
-}
-
-// hasOptionalFeeds reports whether the session loads a feed the model may
-// start.
-func (r *Runtime) hasOptionalFeeds() bool {
-	for _, optional := range r.sessionFeeds() {
-		if optional {
-			return true
-		}
-	}
-	return r.adHocFeedsAvailable()
 }
 
 // resolveSkills loads the skills the settings name.
@@ -2653,7 +2643,7 @@ func toolInfo(factory ToolFactory) poo.ToolInfo {
 //
 // They are not the profile's to give up, so the settings cannot disable
 // one.
-var coreToolNames = []string{profile.JobsToolName, poo.SubscribeFeedToolName, poo.FinishToolName, poo.ScriptsToolName}
+var coreToolNames = []string{profile.JobsToolName, poo.FeedsToolName, poo.FinishToolName, poo.ScriptsToolName}
 
 // withJobTools adds the core's job tools to a profile's tools.
 //
@@ -2673,15 +2663,12 @@ func withJobTools(tools []poo.ToolInfo, feeds bool) []poo.ToolInfo {
 	return append(tools, poo.ToolInfo{Name: profile.JobsToolName, Class: poo.ClassReadOnly})
 }
 
-// withSubscribeTool adds the core's subscribe tool to a profile's tools.
-//
-// The core adds the tool when the session loads a feed the model may
-// start, so the profile offers it with the tool it takes.
-func withSubscribeTool(tools []poo.ToolInfo, optionalFeed bool) []poo.ToolInfo {
-	if !optionalFeed {
+// withFeedsTool mirrors the session's model-feed gate.
+func withFeedsTool(tools []poo.ToolInfo, feeds bool) []poo.ToolInfo {
+	if !feeds {
 		return tools
 	}
-	return append(tools, poo.ToolInfo{Name: poo.SubscribeFeedToolName, Class: poo.ClassReadOnly, Background: poo.BackgroundNever})
+	return append(tools, poo.ToolInfo{Name: poo.FeedsToolName, Class: poo.ClassReadOnly, Background: poo.BackgroundNever})
 }
 
 // withScriptsTool adds the core's scripts tool when the session offers
@@ -2873,32 +2860,10 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			// always a variant's.
 			r.warn(fmt.Sprintf("profiles.%s: the manifests its defaults word selects do not load: %v", definition.Name, err))
 		}
-		// The core's own feeds are available to every profile. The session
-		// and the listing both earn the job tools and the subscribe tool
-		// from the same coreFeeds map. A manifest's feeds and a selected
-		// server's resource feeds add to that.
-		core := r.coreFeeds()
-		feeds := len(core) > 0
-		optionalFeed := false
-		for _, optional := range core {
-			if optional {
-				optionalFeed = true
-				break
-			}
-		}
-		for _, spec := range pair.feeds.Specs() {
-			if !spec.TargetsModel() {
-				continue
-			}
-			feeds = true
-			if spec.Optional {
-				optionalFeed = true
-			}
-		}
+		feeds := len(r.coreFeeds()) > 0 || slices.ContainsFunc(pair.feeds.Specs(), func(spec feed.Spec) bool { return spec.TargetsModel() })
 
 		// A selected server's resource feed is a feed the session runs, so
-		// it earns the job tools the way a manifest's feed does; it is
-		// never optional, so it earns no subscribe tool. A feed whose name
+		// it earns the jobs and feeds tools. A feed whose name
 		// a manifest's feed or the core's timer already holds is one the
 		// session refuses (checkMCPFeedNames), so that server's feeds earn
 		// no tools here: the profile is offered without them, and the
@@ -2969,11 +2934,10 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		// profile must offer bash, whose executor runs the command.
 		if r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled &&
 			slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }) {
-			optionalFeed = true
 			feeds = true
 		}
 		resolved.Tools = withJobTools(resolved.Tools, feeds)
-		resolved.Tools = withSubscribeTool(resolved.Tools, optionalFeed)
+		resolved.Tools = withFeedsTool(resolved.Tools, feeds)
 		resolved.Tools = withScriptsTool(resolved.Tools, offersScriptEngine(resolved.Tools))
 		out = append(out, resolved)
 	}
@@ -3216,7 +3180,7 @@ func linksTool(opts BuildOptions, name string) bool {
 // The core's own job and feed tools are linked by the core, so a rule may
 // name them.
 func linkedTool(opts BuildOptions, name string) bool {
-	if name == profile.JobsToolName || name == poo.SubscribeFeedToolName || name == poo.ScriptsToolName {
+	if name == profile.JobsToolName || name == poo.FeedsToolName || name == poo.ScriptsToolName {
 		return true
 	}
 	return linksTool(opts, name)
@@ -4638,7 +4602,7 @@ func promptSources(opts BuildOptions, r *Runtime) prompt.Sources {
 		sources[prompt.ToolSection(name)] = nil
 	}
 	sources[prompt.ToolSection(profile.JobsToolName)] = nil
-	sources[prompt.ToolSection(poo.SubscribeFeedToolName)] = nil
+	sources[prompt.ToolSection(poo.FeedsToolName)] = nil
 	sources[prompt.ToolSection(poo.ScriptsToolName)] = nil
 	linksCall := linksTool(opts, cli.CallToolName)
 	if r.Registry != nil || linksCall {

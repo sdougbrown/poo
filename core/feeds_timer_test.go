@@ -116,7 +116,7 @@ func TestTheTimerFeedRefusesAnUnreadableSchedule(t *testing.T) {
 	if got := feedStarts(sink); len(got) != 0 {
 		t.Fatalf("the session started %d feeds, want the refused call to start none", len(got))
 	}
-	results := toolResults(sink, core.SubscribeFeedToolName)
+	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 1 || !results[0].IsError {
 		t.Fatalf("the call's results are %+v, want one refusal", results)
 	}

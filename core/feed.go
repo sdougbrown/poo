@@ -95,7 +95,7 @@ type FeedIO struct {
 //
 // The prompt replaces the manifest's question while it is set, and
 // clearing it restores the manifest's. The model sets it with
-// subscribe_feed, and setting one is the model's judgment about what is
+// feeds, and setting one is the model's judgment about what is
 // worth delivering, where the manifest's question is the operator's.
 type FeedFilterPrompt struct {
 	// Question is asked about each message the filter sees. Phrase it so
@@ -222,7 +222,7 @@ type FeedSpec struct {
 	// names the drop. Zero means DefaultFeedBacklog.
 	MaxPending int
 	// Optional says the feed does not run at the session's start: the
-	// model starts it with the subscribe_feed tool, and Scope is what a
+	// model starts it with the feeds tool, and Scope is what a
 	// subscription must supply.
 	Optional bool
 	// Scope is the schema of the values a subscription supplies, in name
@@ -250,7 +250,7 @@ type FeedSpec struct {
 // supplies, and the shape the value takes.
 type FeedScopeField struct {
 	// Name is the field's name, as a manifest's `scope:NAME` reference
-	// and the subscribe_feed call both spell it.
+	// and the feeds call both spell it.
 	Name string
 	// Type is the field's type. Only "string" is accepted: a scope value
 	// reaches the feed as an environment variable's value.
@@ -306,7 +306,7 @@ func (spec FeedSpec) isStateView() bool {
 //
 // The session starts the feeds that are not optional when it is built, or,
 // for a restored session, once the results the restore queued are on the
-// queue. An optional feed waits for the subscribe_feed tool. A feed runs
+// queue. An optional feed waits for the feeds tool. A feed runs
 // until the model cancels it, the session closes, or the store breaks.
 func WithFeeds(specs ...FeedSpec) Option {
 	return func(opts *Options) {
@@ -662,7 +662,7 @@ func (s *Session) hasModelFeeds() bool {
 // indexOptionalFeeds records the feeds a subscription may start, by name.
 //
 // It runs before the tools are registered, so the session offers the
-// subscribe_feed tool exactly when it loads a feed the tool can start.
+// subscribe action when it loads a feed the model can start.
 func (s *Session) indexOptionalFeeds() {
 	for _, spec := range s.opts.Feeds {
 		if !spec.targetsModel() {
@@ -680,7 +680,7 @@ func (s *Session) indexOptionalFeeds() {
 //
 // The contexts come from the session's job context, so they are built
 // with it, after every fallible step of the construction. An optional feed
-// gets no state here: it waits for the subscribe_feed tool. Construction
+// gets no state here: it waits for the feeds tool. Construction
 // publishes no live-state revision; declared feed rows join the single
 // opening baseline once construction finishes.
 func (s *Session) buildFeeds() {
@@ -1506,7 +1506,7 @@ func (r *feedFault) remedy() string {
 		return "This feed is one the session starts itself, so it stays suspended until the session closes.\n"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Resubscribe with %s, naming the feed %q", SubscribeFeedToolName, r.name)
+	fmt.Fprintf(&b, "Resubscribe with %s (action: \"subscribe\"), naming the feed %q", FeedsToolName, r.name)
 	if len(r.scope) > 0 {
 		fields := slices.Sorted(maps.Keys(r.scope))
 		b.WriteString(" and the scope ")
@@ -1680,7 +1680,7 @@ func (s *Session) checkUntilJobLocked(end feedEnd) error {
 	return nil
 }
 
-// feedSubscription is one subscribe_feed call: the values the instance it
+// feedSubscription is one subscribe call: the values the instance it
 // reaches runs with.
 type feedSubscription struct {
 	// feed is the feed's name, as the call spells it.
@@ -1748,7 +1748,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 	} else {
 		found, ok := s.optionalFeeds[sub.feed]
 		if !ok {
-			return "", false, InvalidArgsf("%s: the feed %q is not one this session starts on demand", SubscribeFeedToolName, sub.feed)
+			return "", false, InvalidArgsf("%s: the feed %q is not one this session starts on demand", FeedsToolName, sub.feed)
 		}
 		spec = found
 	}
@@ -1758,7 +1758,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 	} else {
 		checked, err := checkFeedScope(spec, sub.scope)
 		if err != nil {
-			return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
+			return "", false, InvalidArgsf("%s: %v", FeedsToolName, err)
 		}
 		values = checked
 	}
@@ -1766,7 +1766,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 	if sub.prompt != nil {
 		applied, err := checkFeedPrompt(spec, s.Decider() != nil, *sub.prompt, sub.hasMinNoProbability)
 		if err != nil {
-			return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
+			return "", false, InvalidArgsf("%s: %v", FeedsToolName, err)
 		}
 		change = &applied
 	}
@@ -1789,7 +1789,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 		}
 		if err := s.checkUntilJobLocked(sub.end); err != nil {
 			s.mu.Unlock()
-			return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
+			return "", false, InvalidArgsf("%s: %v", FeedsToolName, err)
 		}
 		f, known := s.feeds[id]
 		if known && f.starting != nil {
@@ -1824,7 +1824,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			// time would otherwise start a process per value without bound.
 			if limit := s.opts.MaxFeedInstances; s.listedFeedCountLocked() >= limit {
 				s.mu.Unlock()
-				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with jobs (action: \"cancel\") first", SubscribeFeedToolName, limit)
+				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with feeds (action: \"cancel\") first", FeedsToolName, limit)
 			}
 			f = s.newFeedState(spec, values, sub.end)
 			if sub.adHoc {
@@ -1915,7 +1915,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			// unsubscribe is on its way, its context never runs, and the
 			// call reports the instance it did not start.
 			if job, ok := s.jobs[f.end.untilJob]; f.end.untilJob != "" && ok && job.ended {
-				stillbornErr = InvalidArgsf("%s: the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", SubscribeFeedToolName, f.end.untilJob)
+				stillbornErr = InvalidArgsf("%s: the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", FeedsToolName, f.end.untilJob)
 				writeUnsub = !f.letGo
 				f.letGo = true
 				f.ending = true
