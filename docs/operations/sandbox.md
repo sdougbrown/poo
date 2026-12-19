@@ -72,8 +72,9 @@ namespace when its init dies. A descendant that leaves the process
 group (`setsid`, a double fork into a new session) therefore dies with
 the call, which is the escape the `local` executor cannot close.
 
-A background job runs in a sandbox of its own, and `cancel_job` or
-`session/close` stops it the same way.
+Each background job runs in its own sandbox. Use `jobs` with `action: "cancel"` or close the session to stop it.
+
+For a [service job](/capabilities/tools-and-jobs#service-jobs), use `nohup CMD >service.log 2>&1 &`. The service stays inside the sandbox across turns. `bwrap` refuses the `detach` action and directs `setsid` launches to `nohup` instead.
 
 The sandbox ends with poo as well. The helper that runs the command is
 the sandbox's init, and it holds one end of a pipe whose other end poo

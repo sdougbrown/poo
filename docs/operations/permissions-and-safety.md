@@ -21,16 +21,17 @@ The policy evaluates each tool call in a fixed order:
 
 The first matching rule in `permission.rules` wins. Each rule sets `action` to `allow`, `ask`, or `deny`. Match either a `tool` name or a call's `class`, never both.
 
-If a tool names its actions, use `tool_action` to match one of them. For example, a custom `cache` tool might support `list` and `clear`. To ask before clearing the cache, put the specific rule first:
+A bare `tool: jobs` rule covers all three actions: `list`, `cancel` and `detach`. If you previously allowed `jobs` only for inspection, narrow that rule with `tool_action: list`. Put specific rules before the general rule:
 
 ```yaml
 permission:
   rules:
-    - {tool: cache, tool_action: clear, action: ask}
-    - {tool: cache, action: allow}
+    - {tool: jobs, tool_action: list, action: allow}
+    - {tool: jobs, tool_action: cancel, action: ask}
+    - {tool: jobs, action: deny}
 ```
 
-The second rule allows every other `cache` action. Putting it first would allow `clear` too. A call that names no action cannot match a `tool_action` rule.
+This policy allows listing, asks before cancellation and denies detachment. Calling `jobs` without arguments counts as `list`. Only `list` is read-only. A call that names no action cannot match a `tool_action` rule.
 
 For tools that match commands or URLs, you can also narrow the rule by argument:
 

@@ -140,7 +140,7 @@ How resource feeds run:
 - Each text content block is emitted as a record with the server name as `from` and the text verbatim (empty text and binary contents are skipped). Reads are drained at-most-once.
 - Declared `command` filters run through the session's executor and working directory. Standard feed caps apply: 1 MiB per record, and 4 MiB or 256 records per filter run.
 - Feed names must be lowercase letters, digits, `-`, and `_`, and must be unique across all MCP servers and configured command feeds. Two feeds cannot subscribe to the same server resource.
-- Running resource feeds appear in `jobs` as `feed:<name>` and can be stopped with `cancel_job`.
+- Running resource feeds appear in `jobs` as `feed:<name>`. To stop one, call `jobs` with `action: "cancel"` and its feed ID.
 
 ## Claude Channel feeds
 
@@ -192,5 +192,5 @@ poo run --settings _examples/avenor-mcp/settings.yaml \
 
 - [CLI Registry & Script Tools](/capabilities/cli-registry) — wrap local CLIs and scripts without an MCP server
 - [Feeds & Daemon](/capabilities/feeds-and-daemon) — command feeds, filters, and idle wake behavior
-- [Built-in Tools & Jobs](/capabilities/tools-and-jobs) — `jobs`, `cancel_job`, and background execution
+- [Built-in Tools & Jobs](/capabilities/tools-and-jobs) — `jobs` and background execution
 - [Manifests Reference](/reference/manifests) — complete manifest reference
