@@ -25,6 +25,57 @@ func noCalls(_ context.Context, calls []core.NestedCall) ([]core.NestedResult, e
 	panic("unexpected tool call: " + calls[0].Tool)
 }
 
+type jsScripts map[string]string
+
+func (s jsScripts) ResolveScript(engine, name string) (core.Script, error) {
+	return core.Script{Name: name, Engine: engine, Source: s[name]}, nil
+}
+
+func TestConcurrentSavedScriptsKeepTheirFrames(t *testing.T) {
+	const branch = `await 0; if (globalThis.args !== undefined || globalThis.input !== undefined) throw Error("leaked globals"); const n = await scripts.call("sum", args, input); return [args, input, n];`
+	opts := codemode.RunOptions{
+		Script: `if (globalThis.__pooResolveScript || globalThis.args !== undefined || globalThis.input !== undefined || Object.getPrototypeOf(scripts) || !Object.isFrozen(scripts)) throw Error("bridge");
+const values = await Promise.all([scripts.call("a", 1, 10), scripts.call("b", 2, 20)]);
+return [args, input, values];`,
+		Args: json.RawMessage(`3`), Input: json.RawMessage(`30`), Nested: nested(noCalls),
+		Scripts: jsScripts{"a": branch, "b": branch, "sum": `await 0; return args + input;`},
+		Limits:  codemode.Limits{MaxScriptDepth: 2, MaxScriptCalls: 4},
+	}
+	res, err := quickjs.New().Run(t.Context(), opts)
+	if err != nil || string(res.Value) != `[3,30,[[1,10,11],[2,20,22]]]` {
+		t.Fatalf("value = %s, %v", res.Value, err)
+	}
+	opts.Limits.MaxScriptCalls = 3
+	if _, err := quickjs.New().Run(t.Context(), opts); err == nil || !strings.Contains(err.Error(), "tools.codemode.max_script_calls (3)") {
+		t.Fatalf("expected run-wide call limit refusal across siblings, got %v", err)
+	}
+}
+
+func TestSavedScriptCallBoundaries(t *testing.T) {
+	for _, tc := range []struct{ name, script, failure string }{
+		{"collector", `await parallel(() => [scripts.call("helper")]);`, "parallel callback"},
+		{"cycle", `const a = {}; a.cycle = a; await scripts.call("helper", a);`, "circular"},
+		{"returned frame", `await scripts.call("hold"); await globalThis.later();`, "after returning"},
+		{"inflight after return", `await scripts.call("race"); await globalThis.pending;`, "after returning"},
+		{"non-JSON return", `return await scripts.call("badret");`, "JSON values"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+				Script: tc.script, Nested: nested(noCalls),
+				Scripts: jsScripts{
+					"hold":   `globalThis.later = () => scripts.call("helper");`,
+					"race":   `globalThis.pending = scripts.call("helper");`,
+					"badret": `return () => 1;`,
+					"helper": `print("unexpected");`,
+				},
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.failure) || len(res.Output) != 0 {
+				t.Fatalf("output = %v, %v", res.Output, err)
+			}
+		})
+	}
+}
+
 func TestQuickJSReportsOnlyWhatTheScriptKeeps(t *testing.T) {
 	var batches [][]core.NestedCall
 	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{

@@ -492,6 +492,15 @@ func TestTheDecideAskerNeedsADecider(t *testing.T) {
 	}
 }
 
+func TestCodemodeRefusesNegativeScriptLimits(t *testing.T) {
+	for _, name := range []string{"max_script_depth", "max_script_calls"} {
+		_, err := config.Parse([]byte("version: 1\ntools:\n  codemode:\n    "+name+": -1\n"), config.FormatYAML)
+		if field, ok := config.FieldOf(err); !ok || field != "tools.codemode."+name {
+			t.Errorf("negative %s: %v, want a refusal naming the setting", name, err)
+		}
+	}
+}
+
 // TestTheDefaultCodemodeEngineRefusesExecSteps covers the limit the
 // default engine cannot honor: a settings file that names no engine gets
 // QuickJS, so exec_steps is refused there too, and starlark is the engine

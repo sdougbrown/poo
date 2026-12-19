@@ -106,6 +106,8 @@ type SettingsFields struct {
 	ToolsCodegraphFrozen            *bool          "json:\"tools.codegraph.frozen,omitempty\""
 	ToolsCodemodeEngine             *string        "json:\"tools.codemode.engine,omitempty\""
 	ToolsCodemodeExecSteps          *float64       "json:\"tools.codemode.exec_steps,omitempty\""
+	ToolsCodemodeMaxScriptCalls     *float64       "json:\"tools.codemode.max_script_calls,omitempty\""
+	ToolsCodemodeMaxScriptDepth     *float64       "json:\"tools.codemode.max_script_depth,omitempty\""
 	ToolsCodemodeOutputCapChars     *float64       "json:\"tools.codemode.output_cap_chars,omitempty\""
 	ToolsCodemodeScriptMaxBytes     *float64       "json:\"tools.codemode.script_max_bytes,omitempty\""
 	ToolsCodemodeTimeoutS           *float64       "json:\"tools.codemode.timeout_s,omitempty\""
@@ -239,6 +241,8 @@ type SettingsAvailability struct {
 	ToolsCodegraphFrozen            FieldStatus
 	ToolsCodemodeEngine             FieldStatus
 	ToolsCodemodeExecSteps          FieldStatus
+	ToolsCodemodeMaxScriptCalls     FieldStatus
+	ToolsCodemodeMaxScriptDepth     FieldStatus
 	ToolsCodemodeOutputCapChars     FieldStatus
 	ToolsCodemodeScriptMaxBytes     FieldStatus
 	ToolsCodemodeTimeoutS           FieldStatus
@@ -501,6 +505,10 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	ToolsCodemodeEngineSatisfied := func() bool { v := f.ToolsCodemodeEngine; return v != nil && *v != "" }()
 	ToolsCodemodeExecStepsEnabled := true
 	ToolsCodemodeExecStepsSatisfied := f.ToolsCodemodeExecSteps != nil
+	ToolsCodemodeMaxScriptCallsEnabled := true
+	ToolsCodemodeMaxScriptCallsSatisfied := f.ToolsCodemodeMaxScriptCalls != nil
+	ToolsCodemodeMaxScriptDepthEnabled := true
+	ToolsCodemodeMaxScriptDepthSatisfied := f.ToolsCodemodeMaxScriptDepth != nil
 	ToolsCodemodeOutputCapCharsEnabled := true
 	ToolsCodemodeOutputCapCharsSatisfied := f.ToolsCodemodeOutputCapChars != nil
 	ToolsCodemodeScriptMaxBytesEnabled := true
@@ -3009,6 +3017,50 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		ToolsCodemodeMaxScriptCalls: FieldStatus{
+			Required:  ToolsCodemodeMaxScriptCallsEnabled && false,
+			Enabled:   ToolsCodemodeMaxScriptCallsEnabled,
+			Satisfied: ToolsCodemodeMaxScriptCallsSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		ToolsCodemodeMaxScriptDepth: FieldStatus{
+			Required:  ToolsCodemodeMaxScriptDepthEnabled && false,
+			Enabled:   ToolsCodemodeMaxScriptDepthEnabled,
+			Satisfied: ToolsCodemodeMaxScriptDepthSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		ToolsCodemodeOutputCapChars: FieldStatus{
 			Required:  ToolsCodemodeOutputCapCharsEnabled && false,
 			Enabled:   ToolsCodemodeOutputCapCharsEnabled,
@@ -3819,6 +3871,10 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return v != nil && *v != ""
 	case "ToolsCodemodeExecSteps":
 		return f.ToolsCodemodeExecSteps != nil
+	case "ToolsCodemodeMaxScriptCalls":
+		return f.ToolsCodemodeMaxScriptCalls != nil
+	case "ToolsCodemodeMaxScriptDepth":
+		return f.ToolsCodemodeMaxScriptDepth != nil
 	case "ToolsCodemodeOutputCapChars":
 		return f.ToolsCodemodeOutputCapChars != nil
 	case "ToolsCodemodeScriptMaxBytes":
@@ -4692,6 +4748,18 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "ToolsCodemodeExecSteps", "tools.codemode.exec_steps":
 		found = true
 		status = avail.ToolsCodemodeExecSteps
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ToolsCodemodeMaxScriptCalls", "tools.codemode.max_script_calls":
+		found = true
+		status = avail.ToolsCodemodeMaxScriptCalls
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ToolsCodemodeMaxScriptDepth", "tools.codemode.max_script_depth":
+		found = true
+		status = avail.ToolsCodemodeMaxScriptDepth
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

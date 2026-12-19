@@ -334,6 +334,8 @@ type ToolResultRecord struct {
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Structured is the optional side-channel payload.
 	Structured json.RawMessage `json:"structured,omitempty"`
+	// ScriptDeps lists nested saved script revisions in first-use order.
+	ScriptDeps []ScriptRef `json:"script_deps,omitempty"`
 	// Original is the result the tool produced, when a hook replaced
 	// it. The model has not seen that result yet, so the log keeps it.
 	//

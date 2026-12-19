@@ -158,6 +158,12 @@ func (s *Settings) checkValues() error {
 		return err
 	}
 	code := s.Tools.Codemode
+	if n := code.MaxScriptDepth; n != nil && *n < 0 {
+		return &Error{Code: CodeInvalid, Field: "tools.codemode.max_script_depth", Message: "must not be negative"}
+	}
+	if n := code.MaxScriptCalls; n != nil && *n < 0 {
+		return &Error{Code: CodeInvalid, Field: "tools.codemode.max_script_calls", Message: "must not be negative"}
+	}
 	// An unset engine is the default one, so a settings file that names
 	// no engine still cannot ask for a limit the engine it gets does not
 	// honor.

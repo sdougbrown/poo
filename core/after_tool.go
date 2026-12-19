@@ -84,8 +84,10 @@ func (s *Session) runAfterTool(ctx context.Context, runID, job string, turn int,
 	for _, h := range s.opts.AfterTool {
 		hookInfo := info
 		hookInfo.Arguments = cloneArguments(info.Arguments)
+		hookResult := current
+		hookResult.ScriptDeps = cloneScriptRefs(current.ScriptDeps)
 		hookOut, err := s.callHook(ctx, h, func(hctx context.Context) (any, error) {
-			return h.AfterTool(s.hookContextFor(hctx, runID, job, turn, false), hookInfo, current)
+			return h.AfterTool(s.hookContextFor(hctx, runID, job, turn, false), hookInfo, hookResult)
 		})
 		if hookOut.interrupted {
 			out.interrupted = true
@@ -125,6 +127,12 @@ func (s *Session) runAfterTool(ctx context.Context, runID, job string, turn int,
 			} else {
 				current.Text = current.Text + "\n" + decision.Annotated
 			}
+		}
+		// A replacement changes the output, not the revisions that ran.
+		if out.redacted {
+			current.ScriptDeps = nil
+		} else {
+			current.ScriptDeps = result.ScriptDeps
 		}
 		out.result = current
 	}

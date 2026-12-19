@@ -218,6 +218,12 @@
     "tools.codemode.script_max_bytes": {
       "isEmpty": "number"
     },
+    "tools.codemode.max_script_depth": {
+      "isEmpty": "number"
+    },
+    "tools.codemode.max_script_calls": {
+      "isEmpty": "number"
+    },
     "tools.codemode.output_cap_chars": {
       "isEmpty": "number"
     },

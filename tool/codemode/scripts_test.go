@@ -66,6 +66,35 @@ func TestSavedCodemodeScriptReadsArgsAndInput(t *testing.T) {
 	}
 }
 
+func TestNestedScriptsUseSessionLimitsAndResolver(t *testing.T) {
+	tool := toolcodemode.New(quickjs.New())
+	resolver := scriptResolver{
+		"a":     {Name: "a", Engine: core.ScriptEngineCodemode, Source: `return scripts.call("b");`},
+		"b":     {Name: "b", Engine: core.ScriptEngineCodemode, Source: `return 42;`},
+		"shell": {Name: "shell", Engine: core.ScriptEngineBash, Source: `echo no`},
+	}
+	for _, tc := range []struct {
+		name     string
+		settings core.ToolSettings
+		failure  string
+	}{
+		{"a", core.ToolSettings{CodemodeMaxScriptDepth: 1}, "tools.codemode.max_script_depth (1)"},
+		{"a", core.ToolSettings{CodemodeMaxScriptCalls: 1}, "tools.codemode.max_script_calls (1)"},
+		{"a", core.ToolSettings{}, ""},
+		{"shell", core.ToolSettings{}, "unknown saved script shell"},
+	} {
+		e := env(noopNested{}, tc.settings)
+		e.Scripts = resolver
+		result, err := tool.Call(t.Context(), prepare(t, `return scripts.call("`+tc.name+`");`), e)
+		if err != nil || result.IsError != (tc.failure != "") || !strings.Contains(result.Text, tc.failure) {
+			t.Fatalf("%s: %+v, %v", tc.name, result, err)
+		}
+		if tc.failure == "" && (!strings.Contains(result.Text, "returned: 42") || len(result.ScriptDeps) != 2) {
+			t.Fatalf("missing value or revisions: %+v", result)
+		}
+	}
+}
+
 func TestCodemodeRefusesBothOrNeitherSource(t *testing.T) {
 	tool := toolcodemode.New(quickjs.New())
 	for _, raw := range []string{
