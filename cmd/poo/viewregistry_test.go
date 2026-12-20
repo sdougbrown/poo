@@ -102,8 +102,8 @@ func TestTheRegistryRunnerRunsTheSessionEntry(t *testing.T) {
 		}
 		return nil, hook.ProbeEnv{}
 	})
-	if _, err := runner.Run(t.Context(), viewhost.RegistryCall{SessionID: "s2", Command: "probe", Args: map[string]any{"name": "release-scout"}}); err == nil {
-		t.Fatal("unregistered session ran another session's command")
+	if _, err := runner.Run(t.Context(), viewhost.RegistryCall{SessionID: "s2", Command: "probe", Args: map[string]any{"name": "release-scout"}}); !isRefusal(err) {
+		t.Fatalf("unregistered session err = %v, want RegistryRefusal", err)
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
