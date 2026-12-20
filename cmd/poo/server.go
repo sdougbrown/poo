@@ -71,6 +71,11 @@ func handleServer(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	return exit{}
 }
 
+// serverRootIndexPath stores the cross-repo session-root index in the user
+// state directory ($XDG_STATE_HOME/poo or ~/.local/state/poo). Unlike the
+// Unix socket (client.DefaultServerSocket, which intentionally ignores
+// XDG_STATE_HOME so socket paths stay short and local), this file has no
+// sun_path length limit and follows XDG state conventions.
 func serverRootIndexPath() (string, error) {
 	dir, err := configdir.State()
 	if err != nil {
