@@ -23,6 +23,28 @@ func writeProject(t *testing.T, root string, body string) string {
 	return path
 }
 
+func TestFindUserSettings(t *testing.T) {
+	root := t.TempDir()
+	project := writeProject(t, root, "version: 1\n")
+	t.Chdir(root)
+	user := writeSettingsFile(t, filepath.Join(tempUserConfigDir(t), "poo"), SettingsFileName, "version: 1\n")
+	t.Setenv(EnvSettings, "")
+	if path, err := FindSettings("", ""); err != nil || path != project {
+		t.Fatalf("project discovery: %q, %v", path, err)
+	}
+	check := func(explicit, want string) {
+		t.Helper()
+		if path, err := FindUserSettings(explicit); err != nil || path != want {
+			t.Fatalf("user discovery: %q, %v; want %q", path, err, want)
+		}
+	}
+	check("", user)
+	env := writeProject(t, t.TempDir(), "version: 1\n")
+	t.Setenv(EnvSettings, env)
+	check("", env)
+	check(project, project)
+}
+
 // TestTheExplicitSettingsFileWins covers the first place a command
 // looks: a path a flag or the environment names is the file it names.
 func TestTheExplicitSettingsFileWins(t *testing.T) {

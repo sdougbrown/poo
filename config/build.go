@@ -42,6 +42,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -251,6 +252,11 @@ type BuildOptions struct {
 	Logger *slog.Logger
 	// HTTPClient is the client the transports use.
 	HTTPClient *http.Client
+	// BaseRuntime supplies a shared HTTP client and, only for identical
+	// effective model inputs, its live catalog.
+	BaseRuntime *Runtime
+	// ProjectSkills includes the working directory's .agents/skills if present.
+	ProjectSkills bool
 	// Build names the binary that owns the sessions.
 	Build poo.BuildInfo
 	// NoChatModel lets the build succeed without a chat model.
@@ -711,6 +717,9 @@ type ToolOptions struct {
 // It builds options and nothing else: every piece it returns is a
 // thing a Go consumer could build by hand.
 func Build(opts BuildOptions) (*Runtime, error) {
+	if opts.BaseRuntime != nil && opts.HTTPClient == nil {
+		opts.HTTPClient = opts.BaseRuntime.httpClient
+	}
 	settings := opts.Settings
 	if settings == nil {
 		return nil, &Error{Code: CodeInvalid, Message: "the build has no settings"}
@@ -1175,6 +1184,12 @@ func (r *Runtime) resolveSkills(opts BuildOptions, workingDir string) error {
 			Field:   "skills.paths",
 			Message: "the skills paths cannot be resolved",
 			Err:     err,
+		}
+	}
+	if opts.ProjectSkills {
+		project := filepath.Join(workingDir, ".agents", "skills")
+		if info, err := os.Stat(project); err == nil && info.IsDir() && !slices.Contains(resolved, project) {
+			resolved = append(resolved, project)
 		}
 	}
 	for _, path := range resolved {
@@ -3074,14 +3089,24 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	// layer twice and warn twice when the cache is unreadable. A deferred build
 	// probes, so its layer comes from the probe's own read of the cache.
 	catalogOptions.Cached = opts.NoChatModel
-	cat := catalog.New(catalogOptions)
+	var cat *catalog.Catalog
+	if base := opts.BaseRuntime; base != nil && base.Catalog != nil && base.httpClient == opts.HTTPClient &&
+		base.Build.UserAgent() == catalogOptions.UserAgent &&
+		base.Settings.ModelsFile == r.Settings.ModelsFile &&
+		base.Settings.CredentialFile() == r.Settings.CredentialFile() &&
+		reflect.DeepEqual(base.Settings.modelsFileLayer, catalogOptions.File) &&
+		reflect.DeepEqual(base.Settings.CatalogSettings(), catalogOptions.Settings) {
+		cat = base.Catalog
+	} else {
+		cat = catalog.New(catalogOptions)
+	}
 	// A command-backed endpoint's models live behind its CLI, and the probe
 	// that asks costs a CLI launch. A deferred build asks only the endpoints a
 	// launch role's model is served by: the cache can name a model the CLI has
 	// retired, and the role has to be checked against what the CLI says now.
 	// Every other build asks every command-backed endpoint, which is what a
 	// command line does — an HTTP endpoint is never reached either way.
-	if !opts.NoChatModel {
+	if !opts.NoChatModel && (opts.BaseRuntime == nil || cat != opts.BaseRuntime.Catalog) {
 		if opts.DeferCommandDiscovery {
 			if err := cat.RefreshCommandBackedEndpoints(context.Background(), r.launchModelEndpoints()); err != nil {
 				return fmt.Errorf("config: %w", err)
