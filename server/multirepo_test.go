@@ -330,3 +330,29 @@ func TestMultiRepoSerializesSessionTools(t *testing.T) {
 		t.Fatalf("SessionTools calls = %d, want at least %d", calls, workers+1)
 	}
 }
+
+func TestMultiRepoProfileSkillsDefaultsFalseSkipsProjectSkills(t *testing.T) {
+	opts := sharedOptions(t)
+	b := repo(t, "beta")
+	projectFile(t, filepath.Join(b, ".poo", "settings.yaml"), fmt.Sprintf(`version: 1
+session: {mode: logged, dir: %q}
+endpoints:
+  local: {endpoint: 'http://localhost:4000/v1'}
+models:
+  beta: {endpoint: local, model_id: beta, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
+roles: {chat: beta}
+profiles:
+  quiet:
+    base: search
+    skills_defaults: false
+`, filepath.Join(b, "sessions")))
+	s := startShared(t, opts)
+	sess, info, err := s.Create(t.Context(), protocol.CreateParams{WorkingDir: b, Profile: "quiet"}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseOpening(t, sess, info)
+	if len(info.Skills) != 0 {
+		t.Fatalf("skills_defaults: false offered project skills: %+v", info.Skills)
+	}
+}

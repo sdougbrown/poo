@@ -414,6 +414,12 @@ func (f *Server) openingModel(o openingState, name string) (core.ModelInfo, bool
 	return model, err == nil
 }
 
+// projectRuntime resolves and builds a fresh runtime for one opening's working
+// directory. Unlike runtimeFor, it intentionally avoids memoizing per directory
+// so edits to a repository's settings, skills, CLI registry, or models file
+// take effect on the next session open without restarting the shared server;
+// base HTTP transport and identical base catalogs are still reused via
+// opts.BaseRuntime.
 func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (openingState, error) {
 	path, err := config.FindSettings(f.explicitSettings, dir)
 	if err != nil {
@@ -450,6 +456,7 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 	if profileName != "" {
 		opts.Overrides.Profile = profileName
 	}
+	var r *config.Runtime
 	if _, known := opts.Settings.Models[model]; restoring && model != "" && !known {
 		base, err := config.Build(opts)
 		if err != nil {
@@ -457,15 +464,18 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 		}
 		if _, ok := f.openingModel(openingState{runtime: base, qualified: aliases}, model); !ok {
 			model = ""
+			r = base
 		}
 	}
-	if model != "" {
-		opts.Overrides.Model = model
-		opts.Overrides.ModelSource = "wire"
-	}
-	r, err := config.Build(opts)
-	if err != nil {
-		return openingState{}, err
+	if r == nil {
+		if model != "" {
+			opts.Overrides.Model = model
+			opts.Overrides.ModelSource = "wire"
+		}
+		r, err = config.Build(opts)
+		if err != nil {
+			return openingState{}, err
+		}
 	}
 	qualified, err := qualifiedModelNames(r.Settings, r.Models)
 	if err != nil {

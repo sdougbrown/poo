@@ -1,7 +1,6 @@
 package config
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -27,7 +26,6 @@ func TestSameCatalogInputsCoversOptionsFields(t *testing.T) {
 		t.Fatal("identical options did not match")
 	}
 
-	otherProbe := func(context.Context, catalog.Endpoint) (map[string]catalog.Discovered, error) { return nil, nil }
 	cases := []struct {
 		name   string
 		mutate func(*catalog.Options, *string)
@@ -40,7 +38,6 @@ func TestSameCatalogInputsCoversOptionsFields(t *testing.T) {
 		{"user agent", func(o *catalog.Options, _ *string) { o.UserAgent = "poo/2" }},
 		{"cached", func(o *catalog.Options, _ *string) { o.Cached = true }},
 		{"probe cli nil", func(o *catalog.Options, _ *string) { o.ProbeCLI = nil }},
-		{"probe cli different", func(o *catalog.Options, _ *string) { o.ProbeCLI = otherProbe }},
 		{"endpoint key nil", func(o *catalog.Options, _ *string) { o.EndpointKey = nil }},
 		{"settings", func(o *catalog.Options, _ *string) {
 			o.Settings = catalog.Settings{Roles: map[string]string{"chat": "b"}}

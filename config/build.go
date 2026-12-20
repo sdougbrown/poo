@@ -1155,10 +1155,12 @@ func (r *Runtime) hasViewCommandFeeds() bool {
 func (r *Runtime) resolveSkills(opts BuildOptions, workingDir string) error {
 	settings := r.Settings.Skills
 	// The profile's word turns the settings' own catalog off: the
-	// default directory and the person's user_path are both settings'
-	// words, and skills.paths load whatever the word says.
+	// default directory, the person's user_path, and project-local
+	// .agents/skills all stay off while explicit skills.paths still load.
+	skillsDefaults := true
 	if chosen := r.chosenProfile(opts); chosen.skillsDefaults != nil && !*chosen.skillsDefaults {
 		settings.Default, settings.UserPath = nil, nil
+		skillsDefaults = false
 	}
 	dirs := make([]string, 0, len(settings.Paths)+1)
 	switch {
@@ -1191,7 +1193,7 @@ func (r *Runtime) resolveSkills(opts BuildOptions, workingDir string) error {
 			Err:     err,
 		}
 	}
-	if opts.ProjectSkills {
+	if opts.ProjectSkills && skillsDefaults {
 		project := filepath.Join(workingDir, ".agents", "skills")
 		if info, err := os.Stat(project); err == nil && info.IsDir() && !slices.Contains(resolved, project) {
 			resolved = append(resolved, project)
@@ -3088,9 +3090,6 @@ func sameCatalogInputs(a catalog.Options, aCred string, b catalog.Options, bCred
 		return false
 	}
 	if (a.ProbeCLI == nil) != (b.ProbeCLI == nil) {
-		return false
-	}
-	if a.ProbeCLI != nil && reflect.ValueOf(a.ProbeCLI).Pointer() != reflect.ValueOf(b.ProbeCLI).Pointer() {
 		return false
 	}
 	if (a.EndpointKey == nil) != (b.EndpointKey == nil) {
