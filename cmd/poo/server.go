@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	clicontract "github.com/sdougbrown/cli-contract"
+
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/server"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+func handleServer(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) exit {
+	var o serveOptions
+	o.bind(inv)
+	if !o.validate("poo server", stderr) {
+		return exit{usageExitCode}
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := runServer(ctx, o, inv.Flags["listen"], stderr); err != nil {
+		fmt.Fprintf(stderr, "poo server: %v\n", err)
+		return exit{operationalExitCode}
+	}
+	return exit{}
+}
+
+func runServer(ctx context.Context, o serveOptions, path string, stderr io.Writer) error {
+	settings, err := o.userSettings()
+	if err != nil {
+		return err
+	}
+	if path == "" {
+		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
+		if err != nil {
+			return err
+		}
+	}
+	dir, err := workingDirectory(o.workingDir)
+	if err != nil {
+		return err
+	}
+	overrides, err := o.overrides()
+	if err != nil {
+		return err
+	}
+	o.endpointFlags.apply(settings)
+	o.endpointFlags.applyChatOverride(&overrides)
+	if o.executor != "" {
+		settings.Tools.Bash.Executor = &o.executor
+	}
+	socket, err := listenServer(path)
+	if err != nil {
+		return err
+	}
+	path = socket.Addr().String()
+	fleet := wire.NewFleet()
+	observe := &observeSocket{fleet: fleet}
+	options := pooOptions(settings, overrides, dir)
+	options.DiscoverPerWorkingDir = true
+	options.ExplicitSettingsPath = o.settingsFile
+	options.RootIndexPath = filepath.Join(filepath.Dir(path), "session-roots.json")
+	options.ObserveSocket = observe.Open
+	srv, err := server.New(options)
+	if err == nil && srv.ObservationEnabled() {
+		_, err = observe.Open()
+	}
+	if err != nil {
+		observe.Close()
+		return errors.Join(err, socket.release())
+	}
+	if warning := srv.Warning(); warning != "" {
+		fmt.Fprintf(stderr, "poo server: warning: %s\n", warning)
+	}
+	hub := wire.NewHub()
+	version := buildVersion().String()
+	opts := wire.Options{Hub: hub, Observe: fleet, Factory: srv, View: linkedView(srv), Extension: linkedExtension(), Build: protocol.Build{Name: "poo", Version: version, PooVersion: version}}
+	fmt.Fprintf(stderr, "listening on %s\n", path)
+	stop := context.AfterFunc(ctx, func() { socket.Close() })
+	defer stop()
+	var handlers sync.WaitGroup
+	var clients sync.Map
+	for {
+		conn, acceptErr := socket.Accept()
+		if acceptErr != nil {
+			if ctx.Err() == nil || !errors.Is(acceptErr, net.ErrClosed) {
+				err = acceptErr
+			}
+			break
+		}
+		clients.Store(conn, true)
+		handlers.Go(func() {
+			defer clients.Delete(conn)
+			defer conn.Close()
+			session := opts
+			session.In = conn
+			session.Out = conn
+			// A transport failure ends only this connection, not its sessions.
+			_ = wire.Serve(session)
+		})
+	}
+	socket.Close()
+	hub.Close()
+	clients.Range(func(key, _ any) bool { key.(net.Conn).Close(); return true })
+	// Keep ownership even when the caller stops waiting for teardown.
+	done := make(chan error, 1)
+	go func() {
+		waitErr := hub.Wait(context.Background())
+		handlers.Wait()
+		observe.Close()
+		done <- errors.Join(waitErr, socket.release())
+	}()
+	select {
+	case closeErr := <-done:
+		return errors.Join(err, closeErr)
+	case <-time.After(30 * time.Second):
+		return errors.Join(err, fmt.Errorf("server shutdown: %w", context.DeadlineExceeded))
+	}
+}
+
+func serverControl(ctx context.Context, inv clicontract.Invocation, stdout io.Writer) error {
+	path := inv.Flags["server"]
+	if path == "" {
+		var flags sharedFlags
+		flags.bind(inv)
+		settings, err := flags.userSettings()
+		if err != nil {
+			return err
+		}
+		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
+		if err != nil {
+			return err
+		}
+	}
+	in, out, closeSocket, err := client.Dial(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer closeSocket()
+	stop := context.AfterFunc(ctx, func() { closeSocket() })
+	defer stop()
+	c := client.Start(out, in)
+	params := protocol.InitializeParams{ProtocolVersions: []int{protocol.Version}, Client: protocol.Client{Name: "poo", Version: buildVersion().String()}}
+	if err = c.Call(protocol.MethodInitialize, params, nil); err != nil {
+		return err
+	}
+	if len(inv.Args) > 0 {
+		id := inv.Args[0]
+		if err = c.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id, IfIdle: false}, nil); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "Closed session %s.\n", id)
+		return err
+	}
+	rows := []protocol.SessionRow{}
+	query := protocol.ListParams{LiveOnly: true, Limit: protocol.DefaultSessionListLimit}
+	for {
+		var page protocol.ListResult
+		if err = c.Call(protocol.MethodSessionList, query, &page); err != nil {
+			return err
+		}
+		rows = append(rows, page.Sessions...)
+		if !page.HasMore {
+			break
+		}
+		if len(page.Sessions) == 0 {
+			return errors.New("session/list returned an empty non-final page")
+		}
+		query.Before = rows[len(rows)-1].SessionID
+	}
+	if inv.Bools["json"] {
+		return json.NewEncoder(stdout).Encode(rows)
+	}
+	if len(rows) == 0 {
+		_, err = fmt.Fprintln(stdout, "No live sessions.")
+		return err
+	}
+	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(table, "ID\tNAME\tWORKDIR\tATTACHED\tRUN\tJOBS\tFEEDS")
+	for _, row := range rows {
+		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%t\t%d\t%d\n", row.SessionID, row.Name, row.WorkingDir, row.Attachments, row.Running, row.ActiveJobs, row.ActiveFeeds)
+	}
+	return table.Flush()
+}
