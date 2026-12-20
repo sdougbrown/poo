@@ -370,9 +370,10 @@ type Decide struct {
 	TimeoutMS *int `json:"timeout_ms,omitempty"`
 }
 
-// ServerSettings controls the local shared server socket.
+// ServerSettings controls attachment to the local shared server.
 type ServerSettings struct {
-	Socket string `json:"socket,omitempty"`
+	AutoAttach *bool  `json:"auto_attach,omitempty"` // Off unless explicitly enabled.
+	Socket     string `json:"socket,omitempty"`
 }
 
 // ObserveSettings controls which sessions appear on the local observer socket.
