@@ -218,7 +218,7 @@ func TestMultiRepoIsolationAndReload(t *testing.T) {
 	if _, _, err := s.Create(t.Context(), params, wire.FactoryEnv{}); err == nil {
 		t.Fatal("accepted base-only model")
 	}
-	result, err := s.Configure(t.Context(), sess, protocol.ConfigureParams{Models: &protocol.ModelRoles{Chat: "beta-alt"}})
+	result, err := s.Configure(t.Context(), sess, protocol.ConfigureParams{Models: &protocol.ModelRoles{Chat: "local/beta-alt"}})
 	if err != nil || result.Models.Chat != "beta-alt" {
 		t.Fatalf("existing opening: %v %v", result, err)
 	}

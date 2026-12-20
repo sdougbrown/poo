@@ -154,7 +154,7 @@ func New(opts Options) (*Server, error) {
 			return nil, err
 		}
 		s.explicitSettings = opts.ExplicitSettingsPath
-		s.openings = make(map[string]*config.Runtime)
+		s.openings = make(map[string]openingState)
 	}
 	if err := s.decorateRuntime(runtime); err != nil {
 		return nil, err
@@ -224,7 +224,7 @@ func (s *Server) decorateRuntime(runtime *config.Runtime) error {
 type Server struct {
 	roots            *rootIndex
 	explicitSettings string
-	openings         map[string]*config.Runtime // guarded by mu
+	openings         map[string]openingState // guarded by mu
 	// runtime is what the settings built. It is the runtime the
 	// handshake reports and the runtime a session runs under when it
 	// names no profile and no model.
@@ -283,22 +283,28 @@ func (f *Server) servesModel(name string) bool {
 // its bare key, and the qualified form resolves to it as an alias: the
 // one the endpoint and the model id name. A form two models answer to
 // never reaches here — New refuses the ambiguity.
-func (f *Server) modelFor(name string) (core.ModelInfo, bool) {
-	f.modelsMu.RLock()
-	if model, ok := f.runtime.Models[name]; ok {
-		f.modelsMu.RUnlock()
+func lookupModel(models map[string]core.ModelInfo, qualified map[string]string, name string) (core.ModelInfo, bool) {
+	if model, ok := models[name]; ok {
 		return model, true
 	}
-	if key, ok := f.qualified[name]; ok {
+	if key, ok := qualified[name]; ok {
 		// The catalog holds the key only when the model is reachable:
 		// a settings model whose endpoint is not configured is skipped
 		// with a warning, and an alias for it is unknown the way the
 		// bare key is.
-		model, ok := f.runtime.Models[key]
-		f.modelsMu.RUnlock()
+		model, ok := models[key]
 		return model, ok
 	}
+	return core.ModelInfo{}, false
+}
+
+func (f *Server) modelFor(name string) (core.ModelInfo, bool) {
+	f.modelsMu.RLock()
+	model, ok := lookupModel(f.runtime.Models, f.qualified, name)
 	f.modelsMu.RUnlock()
+	if ok {
+		return model, true
+	}
 	// The catalog is the wider answer: a probe reports models the settings never
 	// named, and one of those is a model a session may switch to before the next
 	// build. The map above is what the build put there; this is what the endpoints
@@ -330,15 +336,24 @@ func (f *Server) adoptCatalog(runtime *config.Runtime) error {
 
 type runtimeKey struct{ profile, model string }
 
-func (f *Server) openingRuntime(id string) *config.Runtime {
+type openingState struct {
+	runtime   *config.Runtime
+	qualified map[string]string
+}
+
+func (f *Server) openingFor(id string) openingState {
 	if f.roots != nil {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if r := f.openings[id]; r != nil {
-			return r
+		if o, ok := f.openings[id]; ok && o.runtime != nil {
+			return o
 		}
 	}
-	return f.runtime
+	return openingState{runtime: f.runtime}
+}
+
+func (f *Server) openingRuntime(id string) *config.Runtime {
+	return f.openingFor(id).runtime
 }
 
 // DiscoversPerWorkingDir reports whether a session can supply its own registry.
@@ -350,7 +365,7 @@ func (f *Server) RegistryFor(id string) *cli.Catalog { return f.openingRuntime(i
 // ProbeEnvFor returns the opening's executor and child environment.
 func (f *Server) ProbeEnvFor(id string) hook.ProbeEnv { return f.openingRuntime(id).ProbeEnv() }
 
-func (f *Server) bind(sess *core.Session, info *wire.Info, r *config.Runtime) (*core.Session, *wire.Info, error) {
+func (f *Server) bind(sess *core.Session, info *wire.Info, o openingState) (*core.Session, *wire.Info, error) {
 	if f.roots == nil {
 		return sess, info, nil
 	}
@@ -369,12 +384,12 @@ func (f *Server) bind(sess *core.Session, info *wire.Info, r *config.Runtime) (*
 		_ = info.Release()
 		return nil, nil, session.ErrSessionLocked
 	}
-	f.openings[id] = r
+	f.openings[id] = o
 	f.mu.Unlock()
 	release := info.Release
 	info.Release = func() error {
 		f.mu.Lock()
-		if f.openings[id] == r {
+		if f.openings[id].runtime == o.runtime {
 			delete(f.openings, id)
 		}
 		f.mu.Unlock()
@@ -383,27 +398,21 @@ func (f *Server) bind(sess *core.Session, info *wire.Info, r *config.Runtime) (*
 	return sess, info, nil
 }
 
-func (f *Server) openingModel(r *config.Runtime, name string) (core.ModelInfo, bool) {
-	if f.roots == nil || r == f.runtime {
+func (f *Server) openingModel(o openingState, name string) (core.ModelInfo, bool) {
+	if f.roots == nil || o.runtime == f.runtime {
 		return f.modelFor(name)
 	}
-	if model, ok := r.Models[name]; ok {
+	if model, ok := lookupModel(o.runtime.Models, o.qualified, name); ok {
 		return model, true
 	}
-	for key, m := range r.Settings.Models {
-		if m.Endpoint != "" && m.ModelID != "" && m.Endpoint+"/"+m.ModelID == name {
-			model, ok := r.Models[key]
-			return model, ok
-		}
-	}
-	model, err := r.Catalog.Resolve(name)
+	model, err := o.runtime.Catalog.Resolve(name)
 	return model, err == nil
 }
 
-func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (*config.Runtime, error) {
+func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (openingState, error) {
 	path, err := config.FindSettings(f.explicitSettings, dir)
 	if err != nil {
-		return nil, err
+		return openingState{}, err
 	}
 	opts := f.build
 	opts.WorkingDir = dir
@@ -415,12 +424,12 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 		opts.Settings, err = config.Load(path)
 	}
 	if err != nil {
-		return nil, err
+		return openingState{}, err
 	}
 	if opts.Overrides.SessionDir == "" && opts.Settings.Session.Dir != nil {
 		root, err := config.SessionDirectory(opts.Settings, opts.Overrides)
 		if err != nil {
-			return nil, err
+			return openingState{}, err
 		}
 		if !filepath.IsAbs(root) {
 			opts.Overrides.SessionDir = filepath.Join(dir, root)
@@ -428,7 +437,7 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 	}
 	aliases, err := qualifiedModelNames(opts.Settings, nil)
 	if err != nil {
-		return nil, err
+		return openingState{}, err
 	}
 	if key, ok := aliases[model]; ok {
 		model = key
@@ -439,9 +448,9 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 	if _, known := opts.Settings.Models[model]; restoring && model != "" && !known {
 		base, err := config.Build(opts)
 		if err != nil {
-			return nil, err
+			return openingState{}, err
 		}
-		if _, ok := f.openingModel(base, model); !ok {
+		if _, ok := f.openingModel(openingState{runtime: base, qualified: aliases}, model); !ok {
 			model = ""
 		}
 	}
@@ -451,15 +460,16 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 	}
 	r, err := config.Build(opts)
 	if err != nil {
-		return nil, err
+		return openingState{}, err
 	}
-	if _, err := qualifiedModelNames(r.Settings, r.Models); err != nil {
-		return nil, err
+	qualified, err := qualifiedModelNames(r.Settings, r.Models)
+	if err != nil {
+		return openingState{}, err
 	}
 	if err := f.decorateRuntime(r); err != nil {
-		return nil, err
+		return openingState{}, err
 	}
-	return r, nil
+	return openingState{runtime: r, qualified: qualified}, nil
 }
 
 // runtimeFor returns the runtime a session runs under.
@@ -683,18 +693,21 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if workDir == "" {
 		workDir = f.workDir
 	}
-	var runtime *config.Runtime
+	var opening openingState
 	if f.roots != nil {
 		workDir, err = filepath.Abs(workDir)
 		if err == nil {
-			runtime, err = f.projectRuntime(workDir, params.Profile, model, false)
+			opening, err = f.projectRuntime(workDir, params.Profile, model, false)
 		}
 	} else {
-		runtime, err = f.runtimeFor(params.Profile, model)
+		var r *config.Runtime
+		r, err = f.runtimeFor(params.Profile, model)
+		opening = openingState{runtime: r}
 	}
 	if err != nil {
 		return nil, nil, err
 	}
+	runtime := opening.runtime
 	// The decision model must be one the settings name, and it is built
 	// before the session is so a bad name leaves nothing behind. The
 	// header says which model decides: the one the runtime holds, and
@@ -703,7 +716,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	var deciderModel core.ModelInfo
 	var decider decide.Decider
 	if deciderName != "" {
-		resolved, ok := f.openingModel(runtime, deciderName)
+		resolved, ok := f.openingModel(opening, deciderName)
 		if !ok {
 			return nil, nil, core.ErrUnknownModel
 		}
@@ -809,7 +822,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if mode == string(session.ModeLogged) || mode == string(session.ModeDurable) {
 		info.SessionDir = session.StoreDir(store)
 	}
-	return f.bind(sess, info, runtime)
+	return f.bind(sess, info, opening)
 }
 
 // Load opens a recorded session.
@@ -824,11 +837,12 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	if err != nil {
 		return nil, nil, err
 	}
-	runtime, err := f.runtimeForLoad(meta)
+	opening, err := f.runtimeForLoad(meta)
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, err
 	}
+	runtime := opening.runtime
 	// The header's mode is the session's own. The open by that mode is the
 	// refusal's one owner, so a process that does not serve the session's
 	// mode answers CodeUnsupported. Shared servers reopen even for the same
@@ -904,7 +918,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	// warn about again. A session that never ran is still on the
 	// build's prompt, and opening it says what creating it did.
 	info.Warnings = append(info.Warnings, resumed.Session.StartWarnings()...)
-	return f.bind(resumed.Session, info, runtime)
+	return f.bind(resumed.Session, info, opening)
 }
 
 // Fork copies a session up to a cut into a new session.
@@ -1030,7 +1044,7 @@ func (f *Server) refuseEphemeral() error {
 // model decides the endpoint it talks to. A model the settings do not
 // name is left to the restore's own check: the session does not fit
 // this build.
-func (f *Server) runtimeForLoad(meta session.Metadata) (*config.Runtime, error) {
+func (f *Server) runtimeForLoad(meta session.Metadata) (openingState, error) {
 	model := ""
 	if meta.Roles.Chat != nil {
 		model = meta.Roles.Chat.Name
@@ -1042,14 +1056,15 @@ func (f *Server) runtimeForLoad(meta session.Metadata) (*config.Runtime, error) 
 		}
 		dir, err := filepath.Abs(dir)
 		if err != nil {
-			return nil, err
+			return openingState{}, err
 		}
 		return f.projectRuntime(dir, meta.Profile, model, true)
 	}
 	if model != "" && !f.servesModel(model) {
 		model = ""
 	}
-	return f.runtimeFor(meta.Profile, model)
+	r, err := f.runtimeFor(meta.Profile, model)
+	return openingState{runtime: r}, err
 }
 
 // Configure applies a configuration change to a session.
@@ -1070,7 +1085,8 @@ func sameChatModel(a, b core.ModelInfo) bool {
 }
 
 func (f *Server) Configure(ctx context.Context, sess *core.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
-	runtime := f.openingRuntime(sess.ID())
+	opening := f.openingFor(sess.ID())
+	runtime := opening.runtime
 	roles := rolesOf(sess, runtime)
 	var (
 		cfg     core.Configuration
@@ -1088,7 +1104,7 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 		}
 	}
 	if params.Models != nil && params.Models.Chat != "" {
-		model, ok := f.openingModel(runtime, params.Models.Chat)
+		model, ok := f.openingModel(opening, params.Models.Chat)
 		if !ok {
 			prepErr = core.ErrUnknownModel
 		} else {
@@ -1108,7 +1124,7 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 		}
 	}
 	if prepErr == nil && params.Models != nil && params.Models.Decider != "" {
-		resolved, ok := f.openingModel(runtime, params.Models.Decider)
+		resolved, ok := f.openingModel(opening, params.Models.Decider)
 		if !ok {
 			prepErr = core.ErrUnknownModel
 		} else if model, decider, err := runtime.DeciderFor(resolved.Name); err != nil {

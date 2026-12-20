@@ -577,6 +577,10 @@ type Runtime struct {
 	toolNames []string
 	// httpClient is the client the transports and the probes use.
 	httpClient *http.Client
+	// catalogOptions and catalogCredFile record the catalog inputs used to build
+	// Catalog so a child runtime can reuse it only for identical catalog options.
+	catalogOptions  catalog.Options
+	catalogCredFile string
 	// projectPromptField names what asked for the working directory's
 	// project instructions, and is empty when nothing did.
 	projectPromptField string
@@ -3074,6 +3078,30 @@ func (r *Runtime) modelEndpoint(name string) (string, bool) {
 	return endpoint, found
 }
 
+// sameCatalogInputs reports whether two catalog.Options values and their
+// EndpointKey credential paths represent identical catalog construction inputs.
+// All non-function fields of catalog.Options are compared via reflect.DeepEqual
+// so new fields added to catalog.Options participate automatically.
+func sameCatalogInputs(a catalog.Options, aCred string, b catalog.Options, bCred string) bool {
+	if aCred != bCred || a.HTTPClient != b.HTTPClient || a.Logger != b.Logger {
+		return false
+	}
+	if (a.ProbeCLI == nil) != (b.ProbeCLI == nil) {
+		return false
+	}
+	if a.ProbeCLI != nil && reflect.ValueOf(a.ProbeCLI).Pointer() != reflect.ValueOf(b.ProbeCLI).Pointer() {
+		return false
+	}
+	if (a.EndpointKey == nil) != (b.EndpointKey == nil) {
+		return false
+	}
+	a.ProbeCLI, b.ProbeCLI = nil, nil
+	a.EndpointKey, b.EndpointKey = nil, nil
+	a.HTTPClient, b.HTTPClient = nil, nil
+	a.Logger, b.Logger = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
 // resolveModels builds the catalog and resolves the roles.
 //
 // The catalog is built from the settings and the models file, as the settings
@@ -3089,13 +3117,12 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	// layer twice and warn twice when the cache is unreadable. A deferred build
 	// probes, so its layer comes from the probe's own read of the cache.
 	catalogOptions.Cached = opts.NoChatModel
+	credFile := r.Settings.CredentialFile()
+	r.catalogOptions = catalogOptions
+	r.catalogCredFile = credFile
 	var cat *catalog.Catalog
-	if base := opts.BaseRuntime; base != nil && base.Catalog != nil && base.httpClient == opts.HTTPClient &&
-		base.Build.UserAgent() == catalogOptions.UserAgent &&
-		base.Settings.ModelsFile == r.Settings.ModelsFile &&
-		base.Settings.CredentialFile() == r.Settings.CredentialFile() &&
-		reflect.DeepEqual(base.Settings.modelsFileLayer, catalogOptions.File) &&
-		reflect.DeepEqual(base.Settings.CatalogSettings(), catalogOptions.Settings) {
+	if base := opts.BaseRuntime; base != nil && base.Catalog != nil &&
+		sameCatalogInputs(base.catalogOptions, base.catalogCredFile, catalogOptions, credFile) {
 		cat = base.Catalog
 	} else {
 		cat = catalog.New(catalogOptions)
