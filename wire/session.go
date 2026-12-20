@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	storesession "github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -296,15 +297,7 @@ func (s *session) timestamps() (createdAt, lastActivity string, ok bool) {
 	if len(records) == 0 {
 		return "", "", false
 	}
-	if header, ok := records[0].(*core.SessionCreatedRecord); ok {
-		createdAt = header.CreatedAt
-	}
-	for i := len(records) - 1; i >= 0; i-- {
-		if ts := records[i].Meta().TS; ts != "" {
-			lastActivity = ts
-			break
-		}
-	}
+	createdAt, lastActivity = storesession.RecordTimestamps(records)
 	return createdAt, lastActivity, true
 }
 
