@@ -191,16 +191,27 @@ func TestTheToolLimitsComeFromTheSettings(t *testing.T) {
 // depth: a script that calls codemode gets an error result it can look
 // at, not a failure that ends the run.
 func TestTheToolWithoutTheSeamIsARecoverableError(t *testing.T) {
-	tool := toolcodemode.New(&fakeEngine{})
-	res, err := tool.Call(context.Background(), prepare(t, "x=1"), core.ToolEnv{Handle: "r7"})
-	if err != nil {
-		t.Fatalf("the call failed: %v", err)
-	}
-	if !res.IsError {
-		t.Error("the call without a seam is not an error result")
-	}
-	if res.Text != "codemode runs only as a call the model makes: a script cannot run codemode itself" {
-		t.Errorf("the result is %q, want the depth-limit message", res.Text)
+	for _, tc := range []struct {
+		name   string
+		engine codemode.Engine
+		want   string
+	}{
+		{"starlark", &fakeEngine{}, "codemode runs only as a call the model makes: a script cannot run codemode itself; use call_script(name, args, input) to run a saved codemode script"},
+		{"quickjs", quickjs.New(), "codemode runs only as a call the model makes: a script cannot run codemode itself; use await scripts.call(name, args, input) to run a saved codemode script"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := toolcodemode.New(tc.engine)
+			res, err := tool.Call(context.Background(), prepare(t, "x=1"), core.ToolEnv{Handle: "r7"})
+			if err != nil {
+				t.Fatalf("the call failed: %v", err)
+			}
+			if !res.IsError {
+				t.Error("the call without a seam is not an error result")
+			}
+			if res.Text != tc.want {
+				t.Errorf("the result is %q, want %q", res.Text, tc.want)
+			}
+		})
 	}
 }
 

@@ -41,9 +41,9 @@ writes more than the call keeps, `truncated` is true and the rest is
 dropped. An output too long to show whole comes back as `output_head`
 and `output_tail` in place of `output`.
 
-- `args` and `input` are values the caller supplied: `args` is the argument object and `input` is the payload object; both are `None` when omitted.
-- Pass `saved` instead of `script` to run a named codemode script saved with the `scripts` tool; `args` and `input` work the same either way.
-- `call_script(name, args, input)` runs a saved codemode script with JSON copies of the arguments. Its `exit(value)` returns to the caller. No value means `None`. Scripts share output and limits. The defaults allow 8 levels and 64 calls per run.
+- `args` and `input` hold the caller's values (`None` when omitted). Pass `saved` instead of `script` to run a saved codemode script.
+- To run a saved codemode script from inside a script, use `call_script(name, args, input)` — do not use `call("codemode", ...)`. For saved bash scripts, use `call("bash", {"saved": name, ...})`.
+- `call_script` runs the latest saved revision in this runtime with JSON copies of optional `args` and `input` (`None` when omitted). The child's `exit(value)` returns JSON to the caller (`None` if omitted), not a tool result dict. Unlike `call(...)`, a missing script or child error fails the run. Child `print` joins the run's output; defaults allow 8 nesting levels and 64 saved-script calls per run.
 
 The tools you can call are the ones this session offers; calling an
 unknown one is an error. Keep scripts short, each with a single job.

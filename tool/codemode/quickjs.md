@@ -54,8 +54,9 @@ return files.map(r => !r.ok ? r.text : r.text.split("\n")[0]);
 - Use `await tools.bash({command: "git status --short"}).then(text)` to show readable output.
 - For large JSON results, select the data you need. Return it as JSON or pass its `JSON.stringify` output to `text`.
 - `print(value)` keeps a line. `return value` reports a JSON value.
-- `args` and `input` are the caller's argument and payload values; both are `null` when omitted. Pass `saved` instead of `script` to run a named codemode script saved with the `scripts` tool.
-- `await scripts.call(name, args, input)` runs a saved codemode script in this run. It gets JSON copies and returns JSON or `null`. Use `Promise.all` for independent scripts, never the `parallel` callback. Scripts share output and limits. The defaults allow 8 levels and 64 calls per run.
+- `args` and `input` hold the caller's values (`null` when omitted). Pass `saved` instead of `script` to run a saved codemode script.
+- To run a saved codemode script from inside a script, use `await scripts.call(name, args, input)` — do not call `tools.codemode`. For saved bash scripts, use `await tools.bash({saved: name, ...})`.
+- `scripts.call` runs the latest saved revision in this runtime with JSON copies of optional `args` and `input` (`null` when omitted). It returns the child's JSON value (`null` if none), not a `{ok, outcome, text}` object, and throws on errors or non-JSON values. Child `print`/`text` joins the run's output; defaults allow 8 nesting levels and 64 saved-script calls per run. Use `Promise.all` for independent `scripts.call` runs (`parallel` only wraps direct `tools.<name>` calls).
 - A bash payload holds the command's stdout in `output`. When the
   output is too long to show whole, `output_head` and `output_tail`
   stand in its place, and `truncated` is true.
