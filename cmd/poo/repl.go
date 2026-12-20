@@ -37,6 +37,7 @@ type replOptions struct {
 	resume             string
 	attach, standalone bool
 	server             string
+	serverSupplied     bool
 	processFlag        string
 }
 
@@ -45,7 +46,8 @@ func (o *replOptions) bind(inv clicontract.Invocation) {
 	o.serveOptions.bind(inv)
 	o.cont = inv.Bools["continue"]
 	o.resume = inv.Flags["resume"]
-	o.attach = inv.Bools["attach"] || inv.Supplied["server"]
+	o.serverSupplied = inv.Supplied["server"]
+	o.attach = inv.Bools["attach"] || o.serverSupplied
 	o.server = inv.Flags["server"]
 	o.standalone = inv.Bools["standalone"]
 	o.processFlag = processOnlyFlag(inv)
@@ -112,10 +114,6 @@ type doorSession struct {
 // whether the line resolved. A store failure is operational rather than a
 // refusal: the line the person typed is not at fault.
 func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io.Writer) (doorSession, exit, bool) {
-	if inv.Supplied["server"] && o.server == "" {
-		fmt.Fprintf(stderr, "%s: --server requires a socket path\n", name)
-		return doorSession{}, exit{usageExitCode}, false
-	}
 	if err := o.transportConflict(); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return doorSession{}, exit{usageExitCode}, false
@@ -204,6 +202,9 @@ func (o *replOptions) requiresServer() bool {
 var errProcessFlag = errors.New("cannot configure a running server; use --standalone or configure poo server")
 
 func (o *replOptions) transportConflict() error {
+	if o.serverSupplied && o.server == "" {
+		return errors.New("--server requires a socket path")
+	}
 	if o.standalone && o.attach {
 		return errors.New("--standalone conflicts with --attach or --server")
 	}
@@ -228,6 +229,8 @@ func (o *replOptions) connect(dir string, settings *config.Settings) (doorSessio
 	if err != nil {
 		return doorSession{}, err
 	}
+	// Checked after Dial so auto_attach still falls back cleanly to standalone
+	// (where process flags are valid) when no server is running.
 	if o.processFlag != "" {
 		_ = wait()
 		return doorSession{}, fmt.Errorf("--%s %w", o.processFlag, errProcessFlag)

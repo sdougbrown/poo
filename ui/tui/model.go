@@ -232,6 +232,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case exitMsg:
 		if msg.err != nil {
 			m.exiting = false
+			if commands.ExitAlreadyEnded(msg.err) {
+				return m, tea.Quit
+			}
 			m.fail(msg.err.Error())
 			return m, nil
 		}
@@ -537,10 +540,10 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	name := keyName(msg)
-	if m.shared && (name == "ctrl+d" || msg.Code == 4) {
+	scope, base := m.focus(), m.base()
+	if m.shared && scope == scopeEditor && m.interruptQuits() && (name == "ctrl+d" || msg.Code == 4) {
 		return m.exit(commands.Quit)
 	}
-	scope, base := m.focus(), m.base()
 	if scope != base {
 		keys := m.keys
 		if scope == scopeOverlayAsk {

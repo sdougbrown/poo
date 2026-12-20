@@ -678,3 +678,23 @@ func TestTheContinueAliasIsTheFrontDoor(t *testing.T) {
 		})
 	}
 }
+
+func TestFrontDoorEqualsTransportAlias(t *testing.T) {
+	extra, ok := frontDoorAlias([]string{"--server=/tmp/poo.sock"})
+	if !ok {
+		t.Fatal("frontDoorAlias rejected --server=/tmp/poo.sock")
+	}
+	o, parsed := frontDoorOptions(extra)
+	if !parsed || !o.attach || o.server != "/tmp/poo.sock" || o.transportConflict() != nil {
+		t.Fatalf("parsed=%t opts=%+v conflict=%v", parsed, o, o.transportConflict())
+	}
+
+	emptyExtra, ok := frontDoorAlias([]string{"--server="})
+	if !ok {
+		t.Fatal("frontDoorAlias rejected --server=")
+	}
+	emptyOpts, parsed := frontDoorOptions(emptyExtra)
+	if !parsed || emptyOpts.transportConflict() == nil {
+		t.Fatalf("expected empty --server= conflict, got parsed=%t conflict=%v", parsed, emptyOpts.transportConflict())
+	}
+}

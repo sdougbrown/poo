@@ -137,7 +137,8 @@ func frontDoorOptions(extra []string) (replOptions, bool) {
 
 // Session and transport flags select the configured interactive interface.
 func frontDoorAlias(args []string) ([]string, bool) {
-	switch args[0] {
+	flag, _, _ := strings.Cut(args[0], "=")
+	switch flag {
 	case "-c", "--continue", "--resume", "--attach", "--server", "--standalone":
 		return args, true
 	}

@@ -304,3 +304,17 @@ func Exit(conn *client.Conn, id string, action Name) (string, error) {
 		return "", fmt.Errorf("unknown exit action %q", action)
 	}
 }
+
+// ExitAlreadyEnded reports whether an exit RPC failed because the session or
+// attachment is already gone, so the interface should close rather than trap
+// the user.
+func ExitAlreadyEnded(err error) bool {
+	var refusal *protocol.Error
+	if errors.As(err, &refusal) && refusal.Data != nil {
+		switch refusal.Data.Code {
+		case protocol.DataSessionNotFound, protocol.DataSessionClosed, protocol.DataNotAttached:
+			return true
+		}
+	}
+	return false
+}

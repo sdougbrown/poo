@@ -78,3 +78,19 @@ func TestSharedExit(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedCtrlDIgnoredWithNonEmptyDraft(t *testing.T) {
+	s := &fakeServer{t: t, shared: true}
+	m, sess := openTestModel(t, s, func(o *Options) { o.Attached = true })
+	defer sess.close()
+	size(t, m, 120, 30)
+	m.editor.paste("draft text")
+	if cmd := m.key(tea.KeyPressMsg{Code: 4}); cmd != nil {
+		t.Fatalf("ctrl+d with non-empty draft triggered exit cmd")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.exits) != 0 {
+		t.Fatalf("unexpected exits: %v", s.exits)
+	}
+}
