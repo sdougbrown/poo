@@ -1,7 +1,9 @@
 package wire_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 
@@ -37,13 +39,92 @@ type listingFactory struct {
 	*testFactory
 	mu    sync.Mutex
 	asked []protocol.ListParams
+	rows  []protocol.SessionRow
 }
 
 func (f *listingFactory) ListSessions(ctx context.Context, params protocol.ListParams) (protocol.ListResult, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, params)
 	f.mu.Unlock()
-	return protocol.ListResult{Sessions: []protocol.SessionRow{}}, nil
+	var page protocol.ListResult
+	for _, row := range f.rows {
+		if params.Before != "" && row.SessionID >= params.Before {
+			continue
+		}
+		if len(page.Sessions) == params.Limit {
+			page.HasMore = true
+			break
+		}
+		page.Sessions = append(page.Sessions, row)
+	}
+	return page, nil
+}
+
+func listPage(t *testing.T, h *harness, params protocol.ListParams) protocol.ListResult {
+	t.Helper()
+	raw, err := h.call(protocol.MethodSessionList, params)
+	var page protocol.ListResult
+	if err != nil || json.Unmarshal(raw, &page) != nil || page.Sessions == nil {
+		t.Fatalf("list: %s %v", raw, err)
+	}
+	return page
+}
+
+func TestHubListPagesStoredAndEphemeralSessions(t *testing.T) {
+	f := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	l := &listingFactory{testFactory: f, rows: []protocol.SessionRow{{SessionID: "sess-3", Name: "stored", Mode: "logged", Open: true}, {SessionID: "sess-1", Open: true}, {SessionID: "sess-0"}}}
+	private := newHarnessServed(t, l, f, wire.Bounds{}, nil, nil, nil)
+	private.initialize()
+	raw, err := private.call(protocol.MethodSessionList, protocol.ListParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"live", "attachments", "running", "active_jobs", "active_feeds"} {
+		if bytes.Contains(raw, []byte(key)) {
+			t.Fatalf("private list: %s", raw)
+		}
+	}
+	if page := listPage(t, private, protocol.ListParams{LiveOnly: true}); len(page.Sessions) != 0 || page.HasMore {
+		t.Fatal(page)
+	}
+	hub := liveTestHub(t)
+	h := newHarnessServed(t, l, f, wire.Bounds{}, hub, nil, nil)
+	h.initialize()
+	f.nextSessionID = "sess-2"
+	if _, err := h.call(protocol.MethodSessionCreate, protocol.CreateParams{Mode: "ephemeral", WorkingDir: f.dir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.call(protocol.MethodSessionRename, protocol.RenameParams{SessionID: "sess-2", Name: "temporary"}); err != nil {
+		t.Fatal(err)
+	}
+	f.nextSessionID = "sess-3"
+	id := createSession(t, h)
+	other := newHubHarness(t, f, hub)
+	attach(t, other, id, 0)
+	for _, live := range []bool{true, false} {
+		params := protocol.ListParams{Limit: 1, LiveOnly: live}
+		first := listPage(t, h, params)
+		if len(first.Sessions) != 1 || !first.HasMore {
+			t.Fatal(first)
+		}
+		a := first.Sessions[0]
+		if a.SessionID != id || !a.Live || !a.Open || a.Attachments != 2 || (!live && a.Name != "stored") {
+			t.Fatal(a)
+		}
+		params.Before = id
+		second := listPage(t, h, params)
+		if len(second.Sessions) != 1 || second.HasMore == live {
+			t.Fatal(second)
+		}
+		b := second.Sessions[0]
+		if b.SessionID != "sess-2" || b.Name != "temporary" || b.WorkingDir != f.dir || b.Mode != "ephemeral" || !b.Live || !b.Open || b.Attachments != 1 || b.CreatedAt == "" || b.LastActivity == "" {
+			t.Fatal(b)
+		}
+	}
+	last := listPage(t, h, protocol.ListParams{Before: "sess-2", Limit: 2})
+	if len(last.Sessions) != 2 || last.HasMore || !last.Sessions[0].Open || last.Sessions[0].Live || last.Sessions[1].SessionID != "sess-0" {
+		t.Fatal(last)
+	}
 }
 
 func (f *listingFactory) calls() []protocol.ListParams {

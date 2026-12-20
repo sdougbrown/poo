@@ -384,6 +384,9 @@
     "CloseParams": {
       "additionalProperties": false,
       "properties": {
+        "if_idle": {
+          "type": "boolean"
+        },
         "session_id": {
           "type": "string"
         }
@@ -723,6 +726,24 @@
     "ErrorData": {
       "additionalProperties": false,
       "properties": {
+        "active_feeds": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "active_jobs": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "attachments": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "code": {
           "type": "string"
         },
@@ -733,6 +754,12 @@
           "$ref": "#/$defs/AttachRecovery",
           "type": [
             "object",
+            "null"
+          ]
+        },
+        "running": {
+          "type": [
+            "boolean",
             "null"
           ]
         }
@@ -1945,6 +1972,9 @@
         },
         "limit": {
           "type": "integer"
+        },
+        "live_only": {
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -4265,11 +4295,23 @@
     "SessionRow": {
       "additionalProperties": false,
       "properties": {
+        "active_feeds": {
+          "type": "integer"
+        },
+        "active_jobs": {
+          "type": "integer"
+        },
+        "attachments": {
+          "type": "integer"
+        },
         "created_at": {
           "type": "string"
         },
         "last_activity": {
           "type": "string"
+        },
+        "live": {
+          "type": "boolean"
         },
         "mode": {
           "type": "string"
@@ -4278,6 +4320,9 @@
           "type": "string"
         },
         "open": {
+          "type": "boolean"
+        },
+        "running": {
           "type": "boolean"
         },
         "session_id": {

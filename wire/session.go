@@ -43,6 +43,11 @@ type session struct {
 	// reload of the same session id is an opening of its own, so a hint
 	// and a close name the registration they belong to.
 	opening int64
+	// Fresh openings may not retain the store's creation header.
+	openedAt string
+	// admission lets concurrent submissions enter core without holding mu
+	// across observer callbacks. Conditional close takes it before mu.
+	admission sync.RWMutex
 
 	// hub is the hub that owns the opening, nil when the server owns
 	// it on its own.
@@ -106,6 +111,7 @@ func newSession(sess *core.Session, info *Info) *session {
 func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget, settleWait time.Duration) *session {
 	entry := newSession(sess, info)
 	entry.hub = hub
+	entry.openedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	entry.buffer = newReplayBuffer(budget)
 	entry.ask = newAskFanout()
 	entry.settleWait = settleWait
@@ -606,6 +612,8 @@ func detailOf(detail core.SettleDetail) protocol.SettleDetail {
 // reports false when the hub or connection closed while the factory built the
 // session: nothing was registered, and the caller releases the opening.
 func (s *server) register(entry *session) bool {
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.hub != nil {
@@ -695,6 +703,48 @@ func (s *server) lookup(id string) (*session, *protocol.Error) {
 			"the session %q is closing", id)
 	}
 	return entry, nil
+}
+
+// beginAdmission orders the last check before entering core with an idle close.
+func (entry *session) beginAdmission() *protocol.Error {
+	entry.admission.RLock()
+	if entry.isClosed() {
+		entry.admission.RUnlock()
+		return protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed, "the session %q is closing", entry.id)
+	}
+	return nil
+}
+
+// markClosingIfIdle shares mu with attachAndReplay and registration. Detach
+// can only reduce the count; identify the caller from the same snapshot.
+func (entry *session) markClosingIfIdle(caller *server) *protocol.Error {
+	entry.admission.Lock()
+	defer entry.admission.Unlock()
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.closing || entry.closed || entry.closeDone != nil {
+		return protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed, "the session %q is closing", entry.id)
+	}
+	count, other := 1, false
+	if entry.hub != nil {
+		attachments := entry.hub.attachmentsFor(entry)
+		count = len(attachments)
+		for _, att := range attachments {
+			if att.srv != caller {
+				other = true
+				break
+			}
+		}
+	}
+	a := entry.sess.ActiveWork()
+	if other || a.Running || a.ActiveJobs > 0 || a.ActiveFeeds > 0 {
+		err := protocol.Errorf(protocol.CodeServerError, protocol.DataSessionBusy, "the session %q is busy", entry.id)
+		err.Data.Attachments, err.Data.Running = &count, &a.Running
+		err.Data.ActiveJobs, err.Data.ActiveFeeds = &a.ActiveJobs, &a.ActiveFeeds
+		return err
+	}
+	entry.closing = true
+	return nil
 }
 
 // closeAll closes every session the server's own teardown ends.

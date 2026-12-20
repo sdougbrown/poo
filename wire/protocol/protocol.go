@@ -194,6 +194,8 @@ const (
 	DataSessionIncompatible = "session_incompatible"
 	// DataBusy means the session already has a run.
 	DataBusy = "busy"
+	// DataSessionBusy means a conditional close would disrupt another client or active work.
+	DataSessionBusy = "session_busy"
 	// DataSubmissionConflict means the ID is bound to different input.
 	DataSubmissionConflict = "submission_conflict"
 	// DataNoPendingRun means the session has no run to continue.
@@ -348,6 +350,12 @@ type ErrorData struct {
 	Detail string `json:"detail,omitempty"`
 	// Recovery may accompany attach_reset for clients that negotiated live_state.
 	Recovery *AttachRecovery `json:"recovery,omitempty"`
+	// A session_busy refusal includes all four values, even zero. Attachments
+	// counts every connection, including the caller when attached.
+	Attachments *int  `json:"attachments,omitempty"`
+	Running     *bool `json:"running,omitempty"`
+	ActiveJobs  *int  `json:"active_jobs,omitempty"`
+	ActiveFeeds *int  `json:"active_feeds,omitempty"`
 }
 
 // AttachRecovery describes how to rebuild a view after an attach reset.
