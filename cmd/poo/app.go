@@ -433,7 +433,7 @@ func serverControlHandler(fn func(context.Context, clicontract.Invocation, io.Wr
 		defer stop()
 		if err := fn(ctx, inv, stdout); err != nil {
 			fmt.Fprintf(stderr, "poo server %s: %v\n", inv.Sub, err)
-			return exit{operationalExitCode}, nil
+			return exit{serverExitCode(err)}, nil
 		}
 		return exit{}, nil
 	}

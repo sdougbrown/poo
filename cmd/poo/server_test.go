@@ -391,3 +391,18 @@ func TestSocketPathValidationParity(t *testing.T) {
 		}
 	}
 }
+
+func TestServerUsageExitCodes(t *testing.T) {
+	cases := [][]string{
+		{"server", "--listen", "relative/sock"},
+		{"server", "--settings", filepath.Join(t.TempDir(), "missing.yaml")},
+		{"server", "ps", "--server", "relative/sock"},
+		{"server", "kill", "s1", "--server", "relative/sock"},
+	}
+	for _, args := range cases {
+		code, stderr, _ := runCLIWithStdout(t, args...)
+		if code != usageExitCode {
+			t.Errorf("poo %v exit = %d, want %d (stderr: %s)", args, code, usageExitCode, stderr)
+		}
+	}
+}

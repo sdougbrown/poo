@@ -35,6 +35,19 @@ func (o *serverOptions) bind(inv clicontract.Invocation) {
 	o.listen = inv.Flags["listen"]
 }
 
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+func serverExitCode(err error) int {
+	var u usageError
+	if errors.As(err, &u) {
+		return usageExitCode
+	}
+	return operationalExitCode
+}
+
 func handleServer(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) exit {
 	var o serverOptions
 	o.bind(inv)
@@ -44,9 +57,13 @@ func handleServer(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Restore default signal handling once shutdown begins so a second
+	// SIGINT/SIGTERM terminates immediately instead of leaving teardown stuck.
+	restore := context.AfterFunc(ctx, stop)
+	defer restore()
 	if err := runServer(ctx, o, stderr); err != nil {
 		fmt.Fprintf(stderr, "poo server: %v\n", err)
-		return exit{operationalExitCode}
+		return exit{serverExitCode(err)}
 	}
 	return exit{}
 }
@@ -66,22 +83,24 @@ func serverRootIndexPath() (string, error) {
 func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	settings, err := o.userSettings()
 	if err != nil {
-		return err
+		return usageError{err}
 	}
 	path := o.listen
 	if path == "" {
 		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
 		if err != nil {
-			return err
+			return usageError{err}
 		}
+	} else if path, err = client.ValidateSocketPath(path); err != nil {
+		return usageError{err}
 	}
 	dir, err := workingDirectory(o.workingDir)
 	if err != nil {
-		return err
+		return usageError{err}
 	}
 	overrides, err := o.overrides()
 	if err != nil {
-		return err
+		return usageError{err}
 	}
 	rootIndexPath, err := serverRootIndexPath()
 	if err != nil {
@@ -140,20 +159,10 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	socket.Close()
 	hub.Close()
 	clients.Range(func(key, _ any) bool { key.(net.Conn).Close(); return true })
-	// Keep ownership even when the caller stops waiting for teardown.
-	done := make(chan error, 1)
-	go func() {
-		waitErr := hub.Wait(context.Background())
-		handlers.Wait()
-		observe.Close()
-		done <- errors.Join(waitErr, socket.release())
-	}()
-	select {
-	case closeErr := <-done:
-		return errors.Join(err, closeErr)
-	case <-time.After(30 * time.Second):
-		return errors.Join(err, fmt.Errorf("server shutdown: %w", context.DeadlineExceeded))
-	}
+	waitErr := hub.Wait(context.Background())
+	handlers.Wait()
+	observe.Close()
+	return errors.Join(err, waitErr, socket.release())
 }
 
 func dialServerControl(ctx context.Context, inv clicontract.Invocation) (*client.Conn, func(), error) {
@@ -163,11 +172,17 @@ func dialServerControl(ctx context.Context, inv clicontract.Invocation) (*client
 		flags.bind(inv)
 		settings, err := flags.userSettings()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, usageError{err}
 		}
 		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, usageError{err}
+		}
+	} else {
+		var err error
+		path, err = client.ValidateSocketPath(path)
+		if err != nil {
+			return nil, nil, usageError{err}
 		}
 	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)

@@ -8,9 +8,6 @@
     "observe.enabled": {
       "isEmpty": "boolean"
     },
-    "server.auto_attach": {
-      "isEmpty": "boolean"
-    },
     "server.socket": {
       "isEmpty": "string"
     },
