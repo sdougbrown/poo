@@ -34,6 +34,8 @@ Every key in a poo settings file is optional except `version`. A key poo does no
 |---|---|---|---|
 | `server.socket` | `string` | unset | Absolute Unix socket path, at most 103 bytes. Exclude NUL, `/`, and `..` components. |
 
+See [interactive server flags](/reference/cli#interactive-server-flags) for overrides.
+
 ## Profiles
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for profile inheritance and layering details.
