@@ -19,6 +19,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/configdir"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/server"
@@ -238,21 +239,9 @@ func serverPS(ctx context.Context, inv clicontract.Invocation, stdout io.Writer)
 		return err
 	}
 	defer cleanup()
-	rows := []protocol.SessionRow{}
-	query := protocol.ListParams{LiveOnly: true, Limit: protocol.DefaultSessionListLimit}
-	for {
-		var page protocol.ListResult
-		if err = c.Call(protocol.MethodSessionList, query, &page); err != nil {
-			return err
-		}
-		rows = append(rows, page.Sessions...)
-		if !page.HasMore {
-			break
-		}
-		if len(page.Sessions) == 0 {
-			return errors.New("session/list returned an empty non-final page")
-		}
-		query.Before = rows[len(rows)-1].SessionID
+	rows, err := commands.ListSessions(c, protocol.ListParams{LiveOnly: true, Limit: protocol.DefaultSessionListLimit})
+	if err != nil {
+		return err
 	}
 	if inv.Bools["json"] {
 		return json.NewEncoder(stdout).Encode(rows)

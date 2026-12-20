@@ -109,7 +109,7 @@ func Run(opts Options) int {
 		// was refused; that is the part a person can act on.
 		fmt.Fprintf(out, "poo tui: %v\n", err)
 		printDiagnostics(out, diags.finish())
-		return 1
+		return commands.StartExitCode(err)
 	}
 	defer sess.close()
 

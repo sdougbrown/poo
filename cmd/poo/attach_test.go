@@ -48,6 +48,16 @@ func TestAttachedContinueSkipsExternalLock(t *testing.T) {
 	if err != nil || got.SessionID != older {
 		t.Fatalf("continue: got %q, %v; want %q", got.SessionID, err, older)
 	}
+	emptyDir := t.TempDir()
+	s, code, msg := resolveDoor(t, "--server", path, "--working-dir", emptyDir, "--continue")
+	if code != 0 || s.startServer == nil {
+		t.Fatalf("resolveDoor continue empty: %d %s", code, msg)
+	}
+	var out strings.Builder
+	code = repl.Run(repl.Options{WorkingDir: emptyDir, Attached: true, Continue: true, StartServer: s.startServer, In: strings.NewReader(""), Out: &out})
+	if code != usageExitCode || !strings.Contains(out.String(), "no session to continue") {
+		t.Fatalf("attached continue empty: exit %d; out %s", code, out.String())
+	}
 }
 
 func TestAttachmentFlags(t *testing.T) {

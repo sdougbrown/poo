@@ -263,7 +263,7 @@ func (m *machine) run() int {
 	defer m.shutdown()
 	if err := m.start(); err != nil {
 		m.r.failure(err.Error())
-		return 1
+		return commands.StartExitCode(err)
 	}
 
 	quit := make(chan struct{})

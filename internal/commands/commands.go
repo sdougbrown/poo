@@ -187,7 +187,19 @@ func HelpExtra(door Door, extras []Extra) string {
 	return strings.Join(lines, "\n")
 }
 
-var ErrUnsupported = errors.New("server does not support shared attachments")
+var (
+	ErrUnsupported         = errors.New("server does not support shared attachments")
+	ErrNoSessionToContinue = errors.New("no session to continue")
+)
+
+// StartExitCode maps a session startup failure to a CLI exit code: usage-class
+// refusals like --continue finding no session return 2, matching standalone.
+func StartExitCode(err error) int {
+	if errors.Is(err, ErrNoSessionToContinue) {
+		return 2
+	}
+	return 1
+}
 
 const (
 	NotAttached = "not attached to a shared server; use /quit to exit"
@@ -289,43 +301,56 @@ func PickContinue(candidates []ContinueCandidate, dir string) (string, bool) {
 	return best.ID, best.ID != ""
 }
 
+// ListSessions fetches every page of session/list matching query, guarding
+// against empty non-final pages and non-advancing cursors.
+func ListSessions(conn *client.Conn, query protocol.ListParams) ([]protocol.SessionRow, error) {
+	if query.Limit <= 0 {
+		query.Limit = protocol.MaxSessionListLimit
+	}
+	rows := []protocol.SessionRow{}
+	for {
+		var page protocol.ListResult
+		if err := conn.Call(protocol.MethodSessionList, query, &page); err != nil {
+			return nil, err
+		}
+		rows = append(rows, page.Sessions...)
+		if !page.HasMore {
+			return rows, nil
+		}
+		if len(page.Sessions) == 0 {
+			return nil, errors.New("empty session/list page with more sessions")
+		}
+		next := page.Sessions[len(page.Sessions)-1].SessionID
+		if next == "" || query.Before != "" && next >= query.Before {
+			return nil, errors.New("invalid session/list cursor")
+		}
+		query.Before = next
+	}
+}
+
 // Pages are ordered by ID, not by last activity. Only this hub's live
 // sessions can be joined while open.
 func latest(conn *client.Conn, dir string) (string, error) {
-	var candidates []ContinueCandidate
-	params := protocol.ListParams{Limit: protocol.MaxSessionListLimit}
-	for {
-		var page protocol.ListResult
-		if err := conn.Call(protocol.MethodSessionList, params, &page); err != nil {
-			return "", err
+	rows, err := ListSessions(conn, protocol.ListParams{Limit: protocol.MaxSessionListLimit})
+	if err != nil {
+		return "", err
+	}
+	candidates := make([]ContinueCandidate, len(rows))
+	for i, row := range rows {
+		at, err := time.Parse(time.RFC3339Nano, row.LastActivity)
+		if err != nil {
+			at, _ = time.Parse(time.RFC3339Nano, row.CreatedAt)
 		}
-		for _, row := range page.Sessions {
-			at, err := time.Parse(time.RFC3339Nano, row.LastActivity)
-			if err != nil {
-				at, _ = time.Parse(time.RFC3339Nano, row.CreatedAt)
-			}
-			candidates = append(candidates, ContinueCandidate{
-				ID:          row.SessionID,
-				WorkingDir:  row.WorkingDir,
-				Activity:    at,
-				Unavailable: row.Open && !row.Live,
-			})
+		candidates[i] = ContinueCandidate{
+			ID:          row.SessionID,
+			WorkingDir:  row.WorkingDir,
+			Activity:    at,
+			Unavailable: row.Open && !row.Live,
 		}
-		if !page.HasMore {
-			break
-		}
-		if len(page.Sessions) == 0 {
-			return "", errors.New("empty session/list page with more sessions")
-		}
-		next := page.Sessions[len(page.Sessions)-1].SessionID
-		if next == "" || params.Before != "" && next >= params.Before {
-			return "", errors.New("invalid session/list cursor")
-		}
-		params.Before = next
 	}
 	id, ok := PickContinue(candidates, dir)
 	if !ok {
-		return "", fmt.Errorf("no session to continue in %s", dir)
+		return "", fmt.Errorf("%w in %s", ErrNoSessionToContinue, dir)
 	}
 	return id, nil
 }
