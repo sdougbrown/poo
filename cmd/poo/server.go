@@ -183,6 +183,14 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	return errors.Join(err, waitErr, socket.release())
 }
 
+const serverDialTimeout = 5 * time.Second
+
+func dialServerSocket(ctx context.Context, path string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+	dialCtx, cancelDial := context.WithTimeout(ctx, serverDialTimeout)
+	defer cancelDial()
+	return client.Dial(dialCtx, path)
+}
+
 func dialServerControl(ctx context.Context, inv clicontract.Invocation) (*client.Conn, func(), error) {
 	var flags sharedFlags
 	flags.bind(inv)
@@ -190,9 +198,7 @@ func dialServerControl(ctx context.Context, inv clicontract.Invocation) (*client
 	if err != nil {
 		return nil, nil, err
 	}
-	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
-	defer cancelDial()
-	in, out, closeSocket, err := client.Dial(dialCtx, path)
+	in, out, closeSocket, err := dialServerSocket(ctx, path)
 	if err != nil {
 		return nil, nil, err
 	}

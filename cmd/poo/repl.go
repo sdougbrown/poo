@@ -12,6 +12,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/server/standard"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/ui/repl"
@@ -215,17 +216,11 @@ func (o *replOptions) transportConflict() error {
 }
 
 func (o *replOptions) connect(dir string, settings *config.Settings) (doorSession, error) {
-	var path string
-	var err error
-	if o.server != "" {
-		path, err = client.ValidateSocketPath(o.server)
-	} else {
-		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
-	}
+	path, err := resolveServerSocket(o.server, func() (*config.Settings, error) { return settings, nil })
 	if err != nil {
 		return doorSession{}, err
 	}
-	in, out, wait, err := client.Dial(context.Background(), path)
+	in, out, wait, err := dialServerSocket(context.Background(), path)
 	if err != nil {
 		return doorSession{}, err
 	}
@@ -431,43 +426,35 @@ func namedSession(storeDir, id, workingDir string) (string, error) {
 // activity is latest among the sessions that work in dir and that no
 // process holds.
 func pickContinue(listings []session.Listing, dir string) (session.Listing, bool) {
-	var newest session.Listing
-	for _, listing := range listings {
-		if listing.Locked || !sameDir(listing.WorkingDir, dir) {
-			continue
-		}
-		if newest.ID == "" || listing.LastActivity.After(newest.LastActivity) {
-			newest = listing
+	candidates := make([]commands.ContinueCandidate, len(listings))
+	for i, listing := range listings {
+		candidates[i] = commands.ContinueCandidate{
+			ID:          listing.ID,
+			WorkingDir:  listing.WorkingDir,
+			Activity:    listing.LastActivity,
+			Unavailable: listing.Locked,
 		}
 	}
-	return newest, newest.ID != ""
+	id, ok := commands.PickContinue(candidates, dir)
+	if !ok {
+		return session.Listing{}, false
+	}
+	for _, listing := range listings {
+		if listing.ID == id {
+			return listing, true
+		}
+	}
+	return session.Listing{}, false
 }
 
 // sameDir reports whether two paths name the same directory.
-//
-// A session records the directory it worked in as it was resolved then,
-// and a symbolic link may spell that directory another way: both sides
-// are made absolute and resolved before they are compared. A path that
-// will not resolve is compared as it is absolute, and an empty one names
-// no directory at all.
 func sameDir(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	return canonicalDir(a) == canonicalDir(b)
+	return commands.SameDir(a, b)
 }
 
 // canonicalDir resolves one side of a directory comparison.
 func canonicalDir(path string) string {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return path
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return abs
-	}
-	return resolved
+	return commands.CanonicalDir(path)
 }
 
 // historyPath is where the repl keeps its input history between

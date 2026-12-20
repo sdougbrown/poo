@@ -81,11 +81,21 @@ func sharedFlagSpecs() []clicontract.Flag {
 	}
 }
 
+// attachRepresentedFlags maps CLI flags forwarded by commands.Open in
+// protocol.CreateParams to the CreateParams struct field they populate.
+// Every other flag in serverFlagSpecs configures the server process itself
+// and is refused when attaching to a running server.
+var attachRepresentedFlags = map[string]string{
+	"working-dir": "WorkingDir",
+	"ephemeral":   "Mode",
+	"profile":     "Profile",
+	"model":       "Models",
+}
+
 // Only flags represented in session/create can configure a shared server.
 func processOnlyFlag(inv clicontract.Invocation) string {
 	for _, flag := range serverFlagSpecs() {
-		switch flag.Name {
-		case "working-dir", "ephemeral", "profile", "model":
+		if _, ok := attachRepresentedFlags[flag.Name]; ok {
 			continue
 		}
 		if inv.Supplied[flag.Name] {

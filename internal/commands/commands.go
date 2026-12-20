@@ -4,7 +4,7 @@ package commands
 import (
 	"errors"
 	"fmt"
-	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -222,12 +222,61 @@ func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
 	return info, err
 }
 
+// ContinueCandidate is one session considered by --continue.
+type ContinueCandidate struct {
+	ID          string
+	WorkingDir  string
+	Activity    time.Time
+	Unavailable bool
+}
+
+// CanonicalDir resolves a directory path for equality comparisons.
+func CanonicalDir(path string) string {
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return abs
+	}
+	return resolved
+}
+
+// SameDir reports whether two paths name the same directory.
+func SameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return CanonicalDir(a) == CanonicalDir(b)
+}
+
+// PickContinue returns the ID of the most recently active available
+// session whose WorkingDir matches dir.
+func PickContinue(candidates []ContinueCandidate, dir string) (string, bool) {
+	target := CanonicalDir(dir)
+	if target == "" {
+		return "", false
+	}
+	var best ContinueCandidate
+	for _, c := range candidates {
+		if c.Unavailable || c.WorkingDir == "" || CanonicalDir(c.WorkingDir) != target {
+			continue
+		}
+		if best.ID == "" || c.Activity.After(best.Activity) {
+			best = c
+		}
+	}
+	return best.ID, best.ID != ""
+}
+
 // Pages are ordered by ID, not by last activity. Only this hub's live
 // sessions can be joined while open.
 func latest(conn *client.Conn, dir string) (string, error) {
-	here, _ := os.Stat(dir)
-	var id string
-	var last time.Time
+	var candidates []ContinueCandidate
 	params := protocol.ListParams{Limit: protocol.MaxSessionListLimit}
 	for {
 		var page protocol.ListResult
@@ -235,22 +284,16 @@ func latest(conn *client.Conn, dir string) (string, error) {
 			return "", err
 		}
 		for _, row := range page.Sessions {
-			if row.Open && !row.Live {
-				continue
-			}
-			if row.WorkingDir != dir {
-				other, err := os.Stat(row.WorkingDir)
-				if err != nil || here == nil || !os.SameFile(here, other) {
-					continue
-				}
-			}
 			at, err := time.Parse(time.RFC3339Nano, row.LastActivity)
 			if err != nil {
 				at, _ = time.Parse(time.RFC3339Nano, row.CreatedAt)
 			}
-			if id == "" || at.After(last) {
-				id, last = row.SessionID, at
-			}
+			candidates = append(candidates, ContinueCandidate{
+				ID:          row.SessionID,
+				WorkingDir:  row.WorkingDir,
+				Activity:    at,
+				Unavailable: row.Open && !row.Live,
+			})
 		}
 		if !page.HasMore {
 			break
@@ -264,7 +307,8 @@ func latest(conn *client.Conn, dir string) (string, error) {
 		}
 		params.Before = next
 	}
-	if id == "" {
+	id, ok := PickContinue(candidates, dir)
+	if !ok {
 		return "", fmt.Errorf("no session to continue in %s", dir)
 	}
 	return id, nil

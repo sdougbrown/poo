@@ -1566,6 +1566,9 @@ func (m *machine) exit(action commands.Name) (int, bool) {
 	}
 	busy, err := commands.Exit(m.conn, m.sessionID, action)
 	if err != nil {
+		if commands.ExitAlreadyEnded(err) {
+			return 0, true
+		}
 		m.r.failure(err.Error())
 		return 1, true
 	}

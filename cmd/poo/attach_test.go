@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -165,5 +166,36 @@ func TestAttachedReopen(t *testing.T) {
 			t.Fatalf("after detach: %+v", page)
 		}
 		serverCall(t, owner, protocol.MethodSessionClose, protocol.CloseParams{SessionID: info.SessionID}, nil)
+	}
+}
+
+func TestAttachRepresentedFlagsParity(t *testing.T) {
+	specNames := map[string]bool{}
+	for _, flag := range serverFlagSpecs() {
+		specNames[flag.Name] = true
+	}
+	createType := reflect.TypeFor[protocol.CreateParams]()
+	representedFields := map[string]bool{}
+	for flagName, fieldName := range attachRepresentedFlags {
+		if !specNames[flagName] {
+			t.Errorf("attachRepresentedFlags[%q] is not in serverFlagSpecs", flagName)
+		}
+		if _, ok := createType.FieldByName(fieldName); !ok {
+			t.Errorf("attachRepresentedFlags[%q] references unknown CreateParams field %q", flagName, fieldName)
+		}
+		representedFields[fieldName] = true
+	}
+	// Fields on CreateParams that intentionally stay server-side / unforwarded
+	// from interactive CLI flags when attaching.
+	unforwardedFields := map[string]bool{
+		"Name":            true,
+		"PromptOverrides": true,
+		"SessionDir":      true,
+	}
+	for i := range createType.NumField() {
+		name := createType.Field(i).Name
+		if !representedFields[name] && !unforwardedFields[name] {
+			t.Errorf("CreateParams.%s is neither mapped in attachRepresentedFlags nor listed as unforwarded", name)
+		}
 	}
 }

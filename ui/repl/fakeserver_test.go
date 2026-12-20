@@ -18,8 +18,8 @@ import (
 // pipes and runs one scripted run. The decisions it received, and the
 // requests it answered, are fields the test reads back.
 type fakeServer struct {
-	shared, busy bool
-	exits        []string
+	shared, busy, gone bool
+	exits              []string
 	// t is the test the server runs in.
 	t *testing.T
 
@@ -561,6 +561,10 @@ func (s *fakeServer) line(line []byte) {
 		s.mu.Lock()
 		s.exits = append(s.exits, action)
 		s.mu.Unlock()
+		if s.gone {
+			s.write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "session not found", "data": map[string]any{"code": protocol.DataSessionNotFound}}})
+			return
+		}
 		if closeParams.IfIdle && s.busy {
 			s.write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "busy", "data": map[string]any{"code": protocol.DataSessionBusy, "attachments": 2, "running": true, "active_jobs": 3, "active_feeds": 4}}})
 			return

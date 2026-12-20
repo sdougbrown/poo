@@ -38,3 +38,13 @@ func TestSharedExit(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedExitAlreadyEnded(t *testing.T) {
+	s := &fakeServer{t: t, shared: true, gone: true}
+	in, out := pipeUp(t, s)
+	var buf bytes.Buffer
+	code := Run(Options{WorkingDir: t.TempDir(), Attached: true, In: strings.NewReader("/quit\n"), Out: &buf, StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, nil, nil }})
+	if code != 0 || strings.Contains(buf.String(), "session not found") {
+		t.Fatalf("exit %d; transcript %s", code, buf.String())
+	}
+}
