@@ -57,7 +57,7 @@ const gitTimeout = 2 * time.Second
 // hostless mode: the footer's place line names the branch, and the
 // repl is the surface the branch has always shown. The context limit
 // rides the snapshot's model row, so no catalog read feeds the line.
-func newLive(ctx context.Context, conn *client.Conn, session string, dir string, serveLiveState bool, chatModel string) (*live, error) {
+func newLive(ctx context.Context, conn *client.Conn, session string, dir string, serveLiveState, attached bool, chatModel string) (*live, error) {
 	l := &live{noLiveState: !serveLiveState}
 	if serveLiveState {
 		state, err := conn.LiveState(ctx, session)
@@ -78,7 +78,9 @@ func newLive(ctx context.Context, conn *client.Conn, session string, dir string,
 	if chatModel != "" {
 		l.state.Model.Chat = chatModel
 	}
-	l.state.Session.WorkingDir = dir
+	if !attached || l.state.Session.WorkingDir == "" {
+		l.state.Session.WorkingDir = dir
+	}
 	// The repository is the focus's when the first snapshot already names
 	// one: a session that resumed into another repository would otherwise
 	// draw its opening directory's branch until the focus next moved.

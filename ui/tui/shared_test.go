@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -97,5 +99,61 @@ func TestSharedCtrlDIgnoredWithNonEmptyDraft(t *testing.T) {
 	defer s.mu.Unlock()
 	if len(s.exits) != 0 {
 		t.Fatalf("unexpected exits: %v", s.exits)
+	}
+}
+
+func TestSharedExitErrors(t *testing.T) {
+	for _, cmdName := range []string{"/quit", "/detach"} {
+		t.Run("already_ended_"+cmdName, func(t *testing.T) {
+			s := &fakeServer{t: t, shared: true, gone: true}
+			m, sess := openTestModel(t, s, func(o *Options) { o.Attached = true })
+			defer sess.close()
+			size(t, m, 120, 30)
+			cmd := m.command(cmdName)
+			if cmd == nil {
+				t.Fatal("expected exit cmd")
+			}
+			next := feed(m, cmd())
+			if next == nil {
+				t.Fatal("expected tea.Quit for already-ended session")
+			}
+			if _, ok := next().(tea.QuitMsg); !ok {
+				t.Fatal("expected QuitMsg for already-ended session")
+			}
+		})
+	}
+	t.Run("generic_error_surfaces_without_quitting", func(t *testing.T) {
+		s := &fakeServer{t: t, shared: true, failClose: true}
+		m, sess := openTestModel(t, s, func(o *Options) { o.Attached = true })
+		defer sess.close()
+		size(t, m, 120, 30)
+		cmd := m.command("/quit")
+		if cmd == nil {
+			t.Fatal("expected exit cmd")
+		}
+		if next := feed(m, cmd()); next != nil {
+			t.Fatalf("generic exit error should not quit, got cmd")
+		}
+		if !strings.Contains(screenText(m), "close refused") {
+			t.Fatalf("expected failure in screen:\n%s", screenText(m))
+		}
+	})
+}
+
+func TestSharedUnsupportedCapability(t *testing.T) {
+	s := &fakeServer{t: t, shared: true, noAttachCap: true}
+	in, out := s.pipeUp()
+	var buf bytes.Buffer
+	code := Run(Options{
+		WorkingDir: t.TempDir(),
+		Attached:   true,
+		In:         strings.NewReader(""),
+		Out:        &buf,
+		StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return in, out, func() error { return nil }, nil
+		},
+	})
+	if code != 1 || !strings.Contains(buf.String(), "server does not support shared attachments") {
+		t.Fatalf("exit %d; out %s", code, buf.String())
 	}
 }

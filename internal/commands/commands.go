@@ -190,12 +190,14 @@ func HelpExtra(door Door, extras []Extra) string {
 var (
 	ErrUnsupported         = errors.New("server does not support shared attachments")
 	ErrNoSessionToContinue = errors.New("no session to continue")
+	ErrWrongWorkingDir     = errors.New("session works in a different directory")
 )
 
 // StartExitCode maps a session startup failure to a CLI exit code: usage-class
-// refusals like --continue finding no session return 2, matching standalone.
+// refusals like --continue finding no session or --resume directory mismatch
+// return 2, matching standalone.
 func StartExitCode(err error) int {
-	if errors.Is(err, ErrNoSessionToContinue) {
+	if errors.Is(err, ErrNoSessionToContinue) || errors.Is(err, ErrWrongWorkingDir) {
 		return 2
 	}
 	return 1
@@ -226,6 +228,7 @@ type Session struct {
 	WorkingDir, Profile, Model, Mode string
 	ResumeID                         string
 	Continue                         bool
+	VerifyResumeDir                  bool
 }
 
 func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
@@ -238,6 +241,11 @@ func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
 		opts.ResumeID = id
 	}
 	if opts.ResumeID != "" {
+		if opts.VerifyResumeDir && opts.WorkingDir != "" {
+			if err := verifyResumeDir(conn, opts.ResumeID, opts.WorkingDir); err != nil {
+				return info, err
+			}
+		}
 		// Loading an ID already in the hub joins the live session, even when ephemeral.
 		err := conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: opts.ResumeID}, &info)
 		return info, err
@@ -248,6 +256,23 @@ func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
 	}
 	err := conn.Call(protocol.MethodSessionCreate, params, &info)
 	return info, err
+}
+
+func verifyResumeDir(conn *client.Conn, id, dir string) error {
+	rows, err := ListSessions(conn, protocol.ListParams{Limit: protocol.MaxSessionListLimit})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.SessionID == id {
+			if row.WorkingDir != "" && !SameDir(row.WorkingDir, dir) {
+				return fmt.Errorf("%w: session %s works in %s: resume it from there, or pass --working-dir %s",
+					ErrWrongWorkingDir, id, row.WorkingDir, row.WorkingDir)
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 // ContinueCandidate is one session considered by --continue.

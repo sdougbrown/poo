@@ -55,6 +55,9 @@ type Options struct {
 	// WorkingDir is the directory the session's tools work in. It is
 	// also the folder the statusline names.
 	WorkingDir string
+	// VerifyResumeDir checks that an attached --resume session belongs to
+	// WorkingDir (set when --working-dir was explicitly supplied).
+	VerifyResumeDir bool
 	// ResumeID opens the session this id names instead of starting a
 	// new one. A resumed session keeps the working directory and the
 	// model it recorded.
@@ -612,7 +615,7 @@ func (m *machine) start() error {
 	if profile == "" && !m.opts.Attached {
 		profile = info.DefaultProfile
 	}
-	session, err := commands.Open(m.conn, commands.Session{WorkingDir: m.opts.WorkingDir, Profile: profile, Model: m.opts.Model, Mode: m.opts.Mode, ResumeID: m.opts.ResumeID, Continue: m.opts.Continue})
+	session, err := commands.Open(m.conn, commands.Session{WorkingDir: m.opts.WorkingDir, Profile: profile, Model: m.opts.Model, Mode: m.opts.Mode, ResumeID: m.opts.ResumeID, Continue: m.opts.Continue, VerifyResumeDir: m.opts.VerifyResumeDir})
 	if err != nil {
 		return err
 	}
@@ -630,7 +633,7 @@ func (m *machine) start() error {
 	// where the repl's own status fields stood. A server that does not
 	// serve live state — a documented configuration — rides the session
 	// answer's model row instead, and pulls stop for it.
-	l, err := newLive(m.ctx, m.conn, m.sessionID, m.opts.WorkingDir, info.Capabilities.LiveState, session.Models.Chat)
+	l, err := newLive(m.ctx, m.conn, m.sessionID, m.opts.WorkingDir, info.Capabilities.LiveState, m.opts.Attached, session.Models.Chat)
 	if err != nil {
 		abortStartup()
 		return err

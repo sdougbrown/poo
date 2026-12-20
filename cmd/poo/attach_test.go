@@ -58,6 +58,32 @@ func TestAttachedContinueSkipsExternalLock(t *testing.T) {
 	if code != usageExitCode || !strings.Contains(out.String(), "no session to continue") {
 		t.Fatalf("attached continue empty: exit %d; out %s", code, out.String())
 	}
+	// Attached --resume with explicit mismatched --working-dir refuses with exit 2.
+	s2, code, msg := resolveDoor(t, "--server", path, "--working-dir", emptyDir, "--resume", older)
+	if code != 0 || s2.startServer == nil || !s2.verifyResumeDir {
+		t.Fatalf("resolveDoor resume mismatch: %d %s", code, msg)
+	}
+	var out2 strings.Builder
+	code = repl.Run(repl.Options{WorkingDir: emptyDir, VerifyResumeDir: s2.verifyResumeDir, Attached: true, ResumeID: s2.resumeID, StartServer: s2.startServer, In: strings.NewReader(""), Out: &out2})
+	if code != usageExitCode || !strings.Contains(out2.String(), "works in") {
+		t.Fatalf("attached resume wrong dir: exit %d; out %s", code, out2.String())
+	}
+}
+
+func TestAutoAttachRefusesProcessFlagWhenServerRunning(t *testing.T) {
+	path, _ := startTestServer(t)
+	dir := socketDir(t)
+	t.Chdir(dir)
+	settings := filepath.Join(dir, "settings.yaml")
+	t.Setenv("POO_SETTINGS", settings)
+	t.Setenv(client.EnvServer, "")
+	if err := os.WriteFile(settings, []byte(fmt.Sprintf("version: 1\nserver: {auto_attach: true, socket: %q}\n", path)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, code, msg := resolveDoor(t, "--executor", "local")
+	if code != usageExitCode || !strings.Contains(msg, "cannot configure a running server") {
+		t.Fatalf("auto_attach + --executor: code=%d msg=%s", code, msg)
+	}
 }
 
 func TestAttachmentFlags(t *testing.T) {

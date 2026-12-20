@@ -17,8 +17,8 @@ import (
 // keeps what the client asked it, so a test reads the request back instead of
 // watching what was drawn.
 type fakeServer struct {
-	shared, busy bool
-	exits        []string
+	shared, busy, gone, failClose, noAttachCap bool
+	exits                                      []string
 	// t is the test the server runs in.
 	t *testing.T
 	// host says the server links a view host, so it announces the capability
@@ -272,7 +272,7 @@ func (s *fakeServer) line(line string) {
 		s.mu.Lock()
 		_ = json.Unmarshal(request.Params, &s.handshake)
 		s.mu.Unlock()
-		capabilities := map[string]any{"attach": s.shared}
+		capabilities := map[string]any{"attach": s.shared && !s.noAttachCap}
 		if s.host {
 			capabilities["view"] = map[string]any{"version": protocol.ViewVersion}
 		}
@@ -565,6 +565,14 @@ func (s *fakeServer) line(line string) {
 		s.mu.Lock()
 		s.exits = append(s.exits, "detach")
 		s.mu.Unlock()
+		if s.gone {
+			s.write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32000, "message": "session not found", "data": map[string]any{"code": protocol.DataSessionNotFound}}})
+			return
+		}
+		if s.failClose {
+			s.fail(request.ID, "detach_failed", "detach refused")
+			return
+		}
 		s.reply(request.ID, map[string]any{})
 	case protocol.MethodSessionClose:
 		var closeParams protocol.CloseParams
@@ -578,6 +586,14 @@ func (s *fakeServer) line(line string) {
 		s.mu.Lock()
 		s.exits = append(s.exits, action)
 		s.mu.Unlock()
+		if s.gone {
+			s.write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32000, "message": "session not found", "data": map[string]any{"code": protocol.DataSessionNotFound}}})
+			return
+		}
+		if s.failClose {
+			s.fail(request.ID, "close_failed", "close refused")
+			return
+		}
 		if closeParams.IfIdle && s.busy {
 			s.write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32000, "message": "busy", "data": map[string]any{"code": protocol.DataSessionBusy, "attachments": 2, "running": true, "active_jobs": 3, "active_feeds": 4}}})
 			return

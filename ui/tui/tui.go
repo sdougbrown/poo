@@ -45,6 +45,9 @@ type Options struct {
 	ServerArgs []string
 	// WorkingDir is the directory the session's tools work in.
 	WorkingDir string
+	// VerifyResumeDir checks that an attached --resume session belongs to
+	// WorkingDir (set when --working-dir was explicitly supplied).
+	VerifyResumeDir bool
 	// ResumeID opens the session this id names instead of starting a new one.
 	ResumeID string
 	// Attached connects to a shared server. Continue selects a session there.
@@ -252,7 +255,7 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 	if !sess.resumed {
 		sess.openedProfile = profile
 	}
-	sess.info, err = commands.Open(conn, commands.Session{WorkingDir: opts.WorkingDir, Profile: profile, Model: opts.Model, Mode: opts.Mode, ResumeID: opts.ResumeID, Continue: opts.Continue})
+	sess.info, err = commands.Open(conn, commands.Session{WorkingDir: opts.WorkingDir, Profile: profile, Model: opts.Model, Mode: opts.Mode, ResumeID: opts.ResumeID, Continue: opts.Continue, VerifyResumeDir: opts.VerifyResumeDir})
 	if err != nil {
 		sess.close()
 		return nil, err

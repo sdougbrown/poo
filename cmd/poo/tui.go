@@ -83,6 +83,7 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 		Model:           session.model,
 		Mode:            session.mode,
 		WorkingDir:      session.workingDir,
+		VerifyResumeDir: session.verifyResumeDir,
 		SettingsPath:    session.settingsPath,
 		SessionDir:      session.sessionDir,
 		ResumeID:        session.resumeID,
