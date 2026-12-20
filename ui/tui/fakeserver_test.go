@@ -17,6 +17,8 @@ import (
 // keeps what the client asked it, so a test reads the request back instead of
 // watching what was drawn.
 type fakeServer struct {
+	shared, busy bool
+	exits        []string
 	// t is the test the server runs in.
 	t *testing.T
 	// host says the server links a view host, so it announces the capability
@@ -270,7 +272,7 @@ func (s *fakeServer) line(line string) {
 		s.mu.Lock()
 		_ = json.Unmarshal(request.Params, &s.handshake)
 		s.mu.Unlock()
-		capabilities := map[string]any{}
+		capabilities := map[string]any{"attach": s.shared}
 		if s.host {
 			capabilities["view"] = map[string]any{"version": protocol.ViewVersion}
 		}
@@ -559,7 +561,27 @@ func (s *fakeServer) line(line string) {
 			result.Roots = []string{params.Dir}
 		}
 		s.reply(request.ID, result)
+	case protocol.MethodSessionDetach:
+		s.mu.Lock()
+		s.exits = append(s.exits, "detach")
+		s.mu.Unlock()
+		s.reply(request.ID, map[string]any{})
 	case protocol.MethodSessionClose:
+		var closeParams protocol.CloseParams
+		if err := json.Unmarshal(request.Params, &closeParams); err != nil {
+			s.t.Error(err)
+		}
+		action := "close"
+		if closeParams.IfIdle {
+			action = "conditional"
+		}
+		s.mu.Lock()
+		s.exits = append(s.exits, action)
+		s.mu.Unlock()
+		if closeParams.IfIdle && s.busy {
+			s.write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32000, "message": "busy", "data": map[string]any{"code": protocol.DataSessionBusy, "attachments": 2, "running": true, "active_jobs": 3, "active_feeds": 4}}})
+			return
+		}
 		s.mu.Lock()
 		s.closed = true
 		s.mu.Unlock()

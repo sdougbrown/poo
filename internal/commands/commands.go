@@ -1,10 +1,17 @@
-// Package commands is the slash-command vocabulary of both terminal interfaces.
+// Package commands shares the slash-command vocabulary and session actions of both terminal interfaces.
 package commands
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 type Door uint8
@@ -19,6 +26,8 @@ type Name string
 
 const (
 	Quit     Name = "/quit"
+	Detach   Name = "/detach"
+	Kill     Name = "/kill"
 	HelpList Name = "/help"
 	Less     Name = "/less"
 	Model    Name = "/model"
@@ -43,6 +52,8 @@ type Command struct {
 
 var table = []Command{
 	{Name: Quit, Help: "leave the session", doors: both, aliases: []string{"/q", "/exit"}},
+	{Name: Detach, Help: "leave the session running on the server", doors: both},
+	{Name: Kill, Help: "close the session and stop its jobs and feeds", doors: both},
 	{Name: Less, Help: "read the transcript again in less", doors: REPL},
 	{Name: Model, arg: "model", Help: "list or switch chat models", doors: both},
 	{Name: Models, arg: "model", Help: "re-probe endpoints, then list or switch chat models", doors: both},
@@ -172,4 +183,111 @@ func HelpExtra(door Door, extras []Extra) string {
 		lines = append(lines, fmt.Sprintf("%-18s%s", entry.Usage(), help))
 	}
 	return strings.Join(lines, "\n")
+}
+
+var ErrUnsupported = errors.New("server does not support shared attachments")
+
+const (
+	NotAttached = "not attached to a shared server; use /quit to exit"
+	Choices     = "detach (d) / kill (k) / cancel (c)"
+)
+
+type Session struct {
+	WorkingDir, Profile, Model, Mode string
+	ResumeID                         string
+	Continue                         bool
+}
+
+func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
+	var info protocol.SessionInfo
+	if opts.Continue {
+		id, err := latest(conn, opts.WorkingDir)
+		if err != nil {
+			return info, err
+		}
+		opts.ResumeID = id
+	}
+	if opts.ResumeID != "" {
+		// Loading an ID already in the hub joins the live session, even when ephemeral.
+		err := conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: opts.ResumeID}, &info)
+		return info, err
+	}
+	params := protocol.CreateParams{WorkingDir: opts.WorkingDir, Profile: opts.Profile, Mode: opts.Mode}
+	if opts.Model != "" {
+		params.Models = &protocol.ModelRoles{Chat: opts.Model}
+	}
+	err := conn.Call(protocol.MethodSessionCreate, params, &info)
+	return info, err
+}
+
+// Pages are ordered by ID, not by last activity. An open session is
+// eligible: unlike a private child, the shared server can join it.
+func latest(conn *client.Conn, dir string) (string, error) {
+	here, _ := os.Stat(dir)
+	var id string
+	var last time.Time
+	params := protocol.ListParams{Limit: protocol.MaxSessionListLimit}
+	for {
+		var page protocol.ListResult
+		if err := conn.Call(protocol.MethodSessionList, params, &page); err != nil {
+			return "", err
+		}
+		for _, row := range page.Sessions {
+			if row.WorkingDir != dir {
+				other, err := os.Stat(row.WorkingDir)
+				if err != nil || here == nil || !os.SameFile(here, other) {
+					continue
+				}
+			}
+			at, err := time.Parse(time.RFC3339Nano, row.LastActivity)
+			if err != nil {
+				at, _ = time.Parse(time.RFC3339Nano, row.CreatedAt)
+			}
+			if id == "" || at.After(last) {
+				id, last = row.SessionID, at
+			}
+		}
+		if !page.HasMore {
+			break
+		}
+		if len(page.Sessions) == 0 {
+			return "", errors.New("empty session/list page with more sessions")
+		}
+		next := page.Sessions[len(page.Sessions)-1].SessionID
+		if next == "" || params.Before != "" && next >= params.Before {
+			return "", errors.New("invalid session/list cursor")
+		}
+		params.Before = next
+	}
+	if id == "" {
+		return "", fmt.Errorf("no session to continue in %s", dir)
+	}
+	return id, nil
+}
+
+func Reconnect(id string) string {
+	return fmt.Sprintf("Session %[1]s detached; reconnect with: poo --attach --resume %[1]s", sanitize.Line(id))
+}
+
+// Exit returns a nonempty prompt only when the server refused the
+// conditional close. Never retry an ambiguous failure as a kill.
+func Exit(conn *client.Conn, id string, action Name) (string, error) {
+	switch action {
+	case Detach:
+		return "", conn.Call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: id}, nil)
+	case Kill, Quit:
+		params := protocol.CloseParams{SessionID: id, IfIdle: action == Quit}
+		err := conn.Call(protocol.MethodSessionClose, params, nil)
+		var refusal *protocol.Error
+		if params.IfIdle && errors.As(err, &refusal) && refusal.Data != nil && refusal.Data.Code == protocol.DataSessionBusy {
+			d := refusal.Data
+			if d.Attachments == nil || d.Running == nil || d.ActiveJobs == nil || d.ActiveFeeds == nil {
+				return "session busy", nil
+			}
+			return fmt.Sprintf("attachments=%d running=%t jobs=%d feeds=%d", *d.Attachments, *d.Running, *d.ActiveJobs, *d.ActiveFeeds), nil
+		}
+		return "", err
+	default:
+		return "", fmt.Errorf("unknown exit action %q", action)
+	}
 }

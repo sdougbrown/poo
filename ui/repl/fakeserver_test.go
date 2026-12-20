@@ -18,6 +18,8 @@ import (
 // pipes and runs one scripted run. The decisions it received, and the
 // requests it answered, are fields the test reads back.
 type fakeServer struct {
+	shared, busy bool
+	exits        []string
 	// t is the test the server runs in.
 	t *testing.T
 
@@ -221,7 +223,7 @@ func (s *fakeServer) line(line []byte) {
 			"build":            map[string]any{"name": "poo-test"},
 			"profiles":         []any{},
 			"models":           map[string]any{},
-			"capabilities":     map[string]any{"live_state": true},
+			"capabilities":     map[string]any{"live_state": true, "attach": s.shared},
 		})
 		if s.changedAtStartup != nil {
 			// Queued right behind the handshake's answer, the way the
@@ -542,7 +544,27 @@ func (s *fakeServer) line(line []byte) {
 		s.mu.Unlock()
 		s.signal()
 		s.reply(req.ID, map[string]any{})
+	case protocol.MethodSessionDetach:
+		s.mu.Lock()
+		s.exits = append(s.exits, "detach")
+		s.mu.Unlock()
+		s.reply(req.ID, map[string]any{})
 	case protocol.MethodSessionClose:
+		var closeParams protocol.CloseParams
+		if err := json.Unmarshal(req.Params, &closeParams); err != nil {
+			s.t.Error(err)
+		}
+		action := "close"
+		if closeParams.IfIdle {
+			action = "conditional"
+		}
+		s.mu.Lock()
+		s.exits = append(s.exits, action)
+		s.mu.Unlock()
+		if closeParams.IfIdle && s.busy {
+			s.write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "busy", "data": map[string]any{"code": protocol.DataSessionBusy, "attachments": 2, "running": true, "active_jobs": 3, "active_feeds": 4}}})
+			return
+		}
 		if s.beforeClose != nil {
 			s.beforeClose()
 		}

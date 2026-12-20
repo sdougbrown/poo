@@ -59,6 +59,12 @@ type Options struct {
 	// new one. A resumed session keeps the working directory and the
 	// model it recorded.
 	ResumeID string
+	// Attached connects to a shared server. Continue selects a session there.
+	Attached bool
+	Continue bool
+	// Model and Mode override the chat role and persistence on create.
+	Model string
+	Mode  string
 	// Profile is the profile the session runs under. An empty name
 	// takes the server's default.
 	Profile string
@@ -115,6 +121,12 @@ func Run(opts Options) int {
 		ctx:  context.Background(),
 	}
 	code := m.run()
+	if opts.Attached {
+		if m.detached {
+			fmt.Fprintln(out, commands.Reconnect(m.sessionID))
+		}
+		return code
+	}
 	identity := sessionhint.Identity{
 		ID:         m.sessionID,
 		Mode:       m.sessionMode,
@@ -143,12 +155,15 @@ type machine struct {
 	// live is the state the shared footer renders.
 	live *live
 
-	conn        *client.Conn
-	sessionID   string
-	sessionName string
-	sessionMode string
-	wait        func() error
-	serverStdin io.WriteCloser
+	conn            *client.Conn
+	sessionID       string
+	sessionName     string
+	sessionMode     string
+	wait            func() error
+	serverStdin     io.WriteCloser
+	closeOnShutdown bool
+	confirmExit     bool
+	detached        bool
 	// catalog holds the models models/list reported, by name: the
 	// listing and the statusline read it instead of calling again.
 	catalog map[string]protocol.ModelInfo
@@ -250,6 +265,7 @@ func (m *machine) run() int {
 		return 1
 	}
 
+	m.closeOnShutdown = !m.opts.Attached
 	quit := make(chan struct{})
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
@@ -287,7 +303,7 @@ func (m *machine) run() int {
 	}
 	go func() {
 		for range interrupts {
-			if runID := m.activeRun(); runID != "" {
+			if runID := m.activeRun(); runID != "" && !m.opts.Attached {
 				m.cancelRun(runID)
 			} else {
 				// An idle Ctrl-C ends the session, the way every
@@ -397,7 +413,7 @@ func (m *machine) readLines(input input, stop <-chan struct{}) {
 			case <-stop:
 				return
 			}
-			if err != nil && !errors.Is(err, readline.ErrInterrupt) {
+			if err != nil && !errors.Is(err, readline.ErrInterrupt) && !(m.opts.Attached && errors.Is(err, io.EOF)) {
 				return
 			}
 		case <-stop:
@@ -426,6 +442,14 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 			m.r.failure(res.err.Error())
 			return 0, true
 		}
+		if m.opts.Attached {
+			// Ctrl-D at a terminal can be followed by a confirmation. A
+			// closed pipe cannot answer: disconnect without killing.
+			if m.confirmExit {
+				return 0, true
+			}
+			return m.exit(commands.Quit)
+		}
 		// An input that ended is the session's end, but a run that
 		// streams still has events worth reading: the end waits for
 		// the settle.
@@ -452,6 +476,22 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 	}
 	command, arg := commands.Resolve(text)
 	switch {
+	case m.confirmExit:
+		m.confirmExit = false
+		switch strings.ToLower(text) {
+		case "d", "detach":
+			return m.exit(commands.Detach)
+		case "k", "kill":
+			return m.exit(commands.Kill)
+		case "c", "cancel", "":
+			return 0, false
+		default:
+			m.confirmExit = true
+			m.r.notice(commands.Choices)
+			return 0, false
+		}
+	case m.opts.Attached && (command.Name == commands.Quit || command.Name == commands.Kill || command.Name == commands.Detach):
+		return m.exit(command.Name)
 	case m.ask != nil:
 		m.answer(text, input)
 		return 0, false
@@ -554,27 +594,18 @@ func (m *machine) start() error {
 		return err
 	}
 
+	if m.opts.Attached && !info.Capabilities.Attach {
+		return commands.ErrUnsupported
+	}
 	profile := m.opts.Profile
-	if profile == "" {
+	if profile == "" && !m.opts.Attached {
 		profile = info.DefaultProfile
 	}
-	var session protocol.SessionInfo
-	if m.opts.ResumeID != "" {
-		// The session is on disk. The server resolves the store the
-		// way this process did, so the id alone opens it, and its own
-		// header says where it works and what it talks to.
-		err = m.conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{
-			SessionID: m.opts.ResumeID,
-		}, &session)
-	} else {
-		err = m.conn.Call(protocol.MethodSessionCreate, protocol.CreateParams{
-			WorkingDir: m.opts.WorkingDir,
-			Profile:    profile,
-		}, &session)
-	}
+	session, err := commands.Open(m.conn, commands.Session{WorkingDir: m.opts.WorkingDir, Profile: profile, Model: m.opts.Model, Mode: m.opts.Mode, ResumeID: m.opts.ResumeID, Continue: m.opts.Continue})
 	if err != nil {
 		return err
 	}
+	m.closeOnShutdown = m.opts.ResumeID == "" && !m.opts.Continue
 	m.sessionID = session.SessionID
 	m.sessionName = session.Name
 	m.sessionMode = session.Mode
@@ -609,7 +640,7 @@ func (m *machine) start() error {
 		return err
 	}
 
-	if m.opts.ResumeID != "" {
+	if m.opts.ResumeID != "" || m.opts.Continue {
 		m.replay()
 	}
 	return nil
@@ -789,6 +820,10 @@ func (m *machine) newInput() input {
 
 // greet says the session is open.
 func (m *machine) greet() {
+	if m.opts.Attached {
+		m.r.notice("poo repl · attached — /help for the commands, /detach to leave running")
+		return
+	}
 	m.r.notice("poo repl — /help for the commands, /quit to leave")
 }
 
@@ -800,8 +835,8 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 		return 0, false
 	}
 	switch command.Name {
-	case commands.Quit:
-		return 0, true
+	case commands.Quit, commands.Kill, commands.Detach:
+		return m.exit(command.Name)
 	case commands.HelpList:
 		m.r.notice("%s\nanything else     a prompt for the session", commands.Help(commands.REPL))
 		return 0, false
@@ -1520,11 +1555,33 @@ func (m *machine) answer(text string, input input) {
 	input.prompt(m.prompt())
 }
 
-// shutdown closes the session, closes the server's input so its read
-// loop ends, and waits for the process to leave.
+func (m *machine) exit(action commands.Name) (int, bool) {
+	if !m.opts.Attached {
+		if action == commands.Detach {
+			m.r.notice(commands.NotAttached)
+			return 0, false
+		}
+		return 0, true
+	}
+	busy, err := commands.Exit(m.conn, m.sessionID, action)
+	if err != nil {
+		m.r.failure(err.Error())
+		return 1, true
+	}
+	if busy != "" {
+		m.confirmExit = true
+		m.r.notice("%s — %s", busy, commands.Choices)
+		return 0, false
+	}
+	m.detached = action == commands.Detach
+	return 0, true
+}
+
+// Shared sessions outlive the stream. Only startup of a new session
+// can leave cleanup to shutdown; the loop owns explicit exit requests.
 func (m *machine) shutdown() {
-	if m.conn != nil && m.sessionID != "" {
-		_ = m.conn.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: m.sessionID}, nil)
+	if m.closeOnShutdown && m.sessionID != "" {
+		_, _ = commands.Exit(m.conn, m.sessionID, commands.Kill)
 	}
 	if m.serverStdin != nil {
 		m.serverStdin.Close()

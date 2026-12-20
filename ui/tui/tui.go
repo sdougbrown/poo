@@ -27,6 +27,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/internal/sessionhint"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -46,6 +47,12 @@ type Options struct {
 	WorkingDir string
 	// ResumeID opens the session this id names instead of starting a new one.
 	ResumeID string
+	// Attached connects to a shared server. Continue selects a session there.
+	Attached bool
+	Continue bool
+	// Model and Mode override the chat role and persistence on create.
+	Model string
+	Mode  string
 	// Profile is the profile the session runs under. An empty name takes the
 	// server's default.
 	Profile string
@@ -118,7 +125,9 @@ func Run(opts Options) int {
 	// The title is cleared on the way out, the way the renderer clears one
 	// a view set.
 	_, _ = io.WriteString(out, term.title(""))
-	if line := sessionhint.Exit("poo tui", tuiIdentity(sess, m, opts)); line != "" {
+	if m.detached {
+		fmt.Fprintln(out, commands.Reconnect(m.sessionID))
+	} else if line := sessionhint.Exit("poo tui", tuiIdentity(sess, m, opts)); !opts.Attached && line != "" {
 		fmt.Fprintln(out, line)
 	}
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
@@ -145,6 +154,8 @@ func (o Options) streams() (io.Reader, io.Writer) {
 // session is one session on the wire, with the facts the client assembled
 // about it.
 type session struct {
+	shared          bool
+	closeOnShutdown bool
 	// conn is the connection the interface speaks through.
 	conn *client.Conn
 	// info is what the handshake and the create or load answered.
@@ -201,7 +212,7 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 	}
 	capability := protocol.ViewCapability{Version: protocol.ViewVersion, Slots: declaredSlots()}
 	conn := client.Start(stdout, stdin, client.WithView(capability))
-	sess := &session{conn: conn, stdin: stdin, wait: wait, diags: diags}
+	sess := &session{conn: conn, stdin: stdin, wait: wait, diags: diags, shared: opts.Attached}
 
 	var info protocol.InitializeResult
 	err = conn.Call(protocol.MethodInitialize, protocol.InitializeParams{
@@ -218,6 +229,10 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 		sess.close()
 		return nil, handshakeFailure(err)
 	}
+	if opts.Attached && !info.Capabilities.Attach {
+		sess.close()
+		return nil, commands.ErrUnsupported
+	}
 	sess.init = info
 	sess.host = info.Capabilities.View != nil
 	if !sess.host {
@@ -229,25 +244,14 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 	}
 
 	profile := opts.Profile
-	if profile == "" {
+	if profile == "" && !opts.Attached {
 		profile = info.DefaultProfile
 	}
-	sess.resumed = opts.ResumeID != ""
-	if opts.ResumeID != "" {
-		// The session is on disk, and the server resolves the store the way
-		// this process did: the id alone opens it, and its own header says
-		// where it works.
-		err = conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: opts.ResumeID}, &sess.info)
-	} else {
-		// The welcome reads the profile the session was opened under, and
-		// only a create names one: session/load takes no profile, and the
-		// session a restore builds runs the one its records hold.
+	sess.resumed = opts.ResumeID != "" || opts.Continue
+	if !sess.resumed {
 		sess.openedProfile = profile
-		err = conn.Call(protocol.MethodSessionCreate, protocol.CreateParams{
-			WorkingDir: opts.WorkingDir,
-			Profile:    profile,
-		}, &sess.info)
 	}
+	sess.info, err = commands.Open(conn, commands.Session{WorkingDir: opts.WorkingDir, Profile: profile, Model: opts.Model, Mode: opts.Mode, ResumeID: opts.ResumeID, Continue: opts.Continue})
 	if err != nil {
 		sess.close()
 		return nil, err
@@ -255,6 +259,7 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 	// The decider and compaction roles have no snapshot row of their own,
 	// so the session answer is where they read from, and the state keeps
 	// them beside the facts only this machine knows.
+	sess.closeOnShutdown = !sess.resumed
 	sess.roles = sess.info.Models
 
 	// The read spends any catalog change the server sent before it: the server
@@ -279,6 +284,7 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 		sess.assemble(state)
 	}
 	sess.resume()
+	sess.closeOnShutdown = !sess.shared
 	return sess, nil
 }
 
@@ -315,11 +321,12 @@ func printDiagnostics(out io.Writer, lines []string) {
 	}
 }
 
-// close ends the session and the server it runs on.
+// Shared sessions outlive the connection except for a failed startup
+// after create. Explicit exits send their own request from the model.
 func (s *session) close() {
 	s.closed.Do(func() {
-		if s.conn != nil && s.info.SessionID != "" {
-			_ = s.conn.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: s.info.SessionID}, nil)
+		if s.closeOnShutdown && s.info.SessionID != "" {
+			_, _ = commands.Exit(s.conn, s.info.SessionID, commands.Kill)
 		}
 		if s.stdin != nil {
 			_ = s.stdin.Close()

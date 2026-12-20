@@ -7,7 +7,7 @@ import (
 )
 
 func TestBothDoorsRecognizeTheSameSlashNames(t *testing.T) {
-	for _, line := range []string{"/quit", "/q", "/exit", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/roles", "/roles decider some model", "/thinking", "/thinking high", "/cancel", "/bg", "/copy"} {
+	for _, line := range []string{"/quit", "/q", "/exit", "/detach", "/kill", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/roles", "/roles decider some model", "/thinking", "/thinking high", "/cancel", "/bg", "/copy"} {
 		r, _ := Resolve(line)
 		name := string(r.Name)
 		tuiOK := line != "/less" && !strings.HasPrefix(line, "/roles")
@@ -81,7 +81,7 @@ func TestExtrasAreOfferedAndHelped(t *testing.T) {
 
 func TestReservedNamesCoverTheTable(t *testing.T) {
 	reserved := Reserved()
-	for _, want := range []string{"/quit", "/q", "/exit", "/help", "/h", "?"} {
+	for _, want := range []string{"/quit", "/q", "/exit", "/detach", "/kill", "/help", "/h", "?"} {
 		if !slices.Contains(reserved, want) {
 			t.Errorf("reserved names omit %q", want)
 		}
