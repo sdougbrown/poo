@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -280,5 +282,51 @@ func TestMultiRepoRestartConfigureFork(t *testing.T) {
 	defer releaseOpening(t, fork, fi)
 	if _, ok := s.RegistryFor(fork.ID()).Lookup("beta"); !ok || fi.Models.Chat != "beta-alt" {
 		t.Fatalf("fork: %v", fi.Models)
+	}
+}
+
+func TestMultiRepoSerializesSessionTools(t *testing.T) {
+	opts := sharedOptions(t)
+	var inFlight atomic.Int32
+	var overlap atomic.Bool
+	calls := 0
+	opts.SessionTools = func(*config.Runtime) error {
+		if inFlight.Add(1) > 1 {
+			overlap.Store(true)
+		}
+		calls++
+		inFlight.Add(-1)
+		return nil
+	}
+	s := startShared(t, opts)
+	b := repo(t, "beta")
+	const workers = 4
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			sess, info, err := s.Create(t.Context(), protocol.CreateParams{WorkingDir: b}, wire.FactoryEnv{})
+			if err != nil {
+				errs <- err
+				return
+			}
+			releaseOpening(t, sess, info)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if overlap.Load() {
+		t.Fatal("SessionTools ran concurrently across projectRuntime calls")
+	}
+	if calls < workers+1 {
+		t.Fatalf("SessionTools calls = %d, want at least %d", calls, workers+1)
 	}
 }

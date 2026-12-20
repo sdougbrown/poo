@@ -211,6 +211,8 @@ func (s *Server) decorateRuntime(runtime *config.Runtime) error {
 	if s.decorate == nil {
 		return nil
 	}
+	s.decorateMu.Lock()
+	defer s.decorateMu.Unlock()
 	return s.decorate(runtime)
 }
 
@@ -249,6 +251,9 @@ type Server struct {
 	// runtimes are the runtimes the sessions run under, by profile and
 	// model.
 	runtimes map[runtimeKey]*config.Runtime
+	// decorateMu serializes SessionTools callbacks across runtimeFor and
+	// projectRuntime.
+	decorateMu sync.Mutex
 	// decorate changes a runtime the server built, before a session is
 	// created from it.
 	decorate func(*config.Runtime) error

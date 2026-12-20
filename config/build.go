@@ -579,8 +579,9 @@ type Runtime struct {
 	httpClient *http.Client
 	// catalogOptions and catalogCredFile record the catalog inputs used to build
 	// Catalog so a child runtime can reuse it only for identical catalog options.
-	catalogOptions  catalog.Options
-	catalogCredFile string
+	catalogOptions           catalog.Options
+	catalogCredFile          string
+	deferredCommandDiscovery bool
 	// projectPromptField names what asked for the working directory's
 	// project instructions, and is empty when nothing did.
 	projectPromptField string
@@ -3127,19 +3128,24 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	} else {
 		cat = catalog.New(catalogOptions)
 	}
+	r.deferredCommandDiscovery = opts.DeferCommandDiscovery
 	// A command-backed endpoint's models live behind its CLI, and the probe
 	// that asks costs a CLI launch. A deferred build asks only the endpoints a
 	// launch role's model is served by: the cache can name a model the CLI has
 	// retired, and the role has to be checked against what the CLI says now.
+	// Reusing the base catalog still refreshes the child's own launch endpoints
+	// so overrides outside the base launch set do not race startup refresh.
 	// Every other build asks every command-backed endpoint, which is what a
 	// command line does — an HTTP endpoint is never reached either way.
-	if !opts.NoChatModel && (opts.BaseRuntime == nil || cat != opts.BaseRuntime.Catalog) {
+	if !opts.NoChatModel {
 		if opts.DeferCommandDiscovery {
 			if err := cat.RefreshCommandBackedEndpoints(context.Background(), r.launchModelEndpoints()); err != nil {
 				return fmt.Errorf("config: %w", err)
 			}
-		} else if err := cat.RefreshCommandBacked(context.Background()); err != nil {
-			return fmt.Errorf("config: %w", err)
+		} else if opts.BaseRuntime == nil || cat != opts.BaseRuntime.Catalog || opts.BaseRuntime.deferredCommandDiscovery {
+			if err := cat.RefreshCommandBacked(context.Background()); err != nil {
+				return fmt.Errorf("config: %w", err)
+			}
 		}
 	}
 	if err := cat.CheckRoles(); err != nil {

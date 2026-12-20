@@ -1028,3 +1028,53 @@ func TestADeferredBuildRejectsARoleTheCLIRetired(t *testing.T) {
 		t.Fatal("the deferred build rejected the role without asking the CLI")
 	}
 }
+
+func TestSharedCatalogDeferredBuildProbesChildCommandEndpoint(t *testing.T) {
+	fake := buildFakeCLI(t)
+	probeState := t.TempDir()
+	t.Setenv(catalog.StateRootEnv, t.TempDir())
+	t.Setenv("FAKE_CLAUDE_STATE", probeState)
+	settingsYAML := "version: 1\n" +
+		"endpoints:\n" +
+		"  hosted:\n" +
+		"    endpoint: http://localhost:11434/v1\n" +
+		"    skip_probe: true\n" +
+		"  claude-agent:\n" +
+		"    command: " + fake + "\n" +
+		"models:\n" +
+		"  chat-model:\n" +
+		"    endpoint: hosted\n" +
+		"    model_id: chat-model\n" +
+		"    ops: [chat]\n" +
+		"    context_limit: 32768\n" +
+		"roles:\n" +
+		"  chat: chat-model\n"
+	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	base := buildWith(t, config.BuildOptions{
+		Settings:              settings,
+		WorkingDir:            t.TempDir(),
+		DeferCommandDiscovery: true,
+	})
+	if launches := cliLaunches(t, probeState); len(launches) != 0 {
+		t.Fatalf("base deferred build launched unrelated CLI %d times, want 0", len(launches))
+	}
+
+	child := buildWith(t, config.BuildOptions{
+		Settings:              settings,
+		WorkingDir:            t.TempDir(),
+		BaseRuntime:           base,
+		DeferCommandDiscovery: false,
+	})
+	if child.Catalog != base.Catalog {
+		t.Fatal("child build did not reuse the base catalog")
+	}
+	if _, err := child.Catalog.Resolve("claude-agent/opus"); err != nil {
+		t.Fatalf("child Catalog.Resolve(claude-agent/opus) = %v, want resolved", err)
+	}
+	if launches := cliLaunches(t, probeState); len(launches) == 0 {
+		t.Fatal("child build reusing deferred base catalog did not probe command-backed endpoints")
+	}
+}
