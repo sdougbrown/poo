@@ -60,8 +60,9 @@ type Options struct {
 	// model it recorded.
 	ResumeID string
 	// Attached connects to a shared server. Continue selects a session there.
-	Attached bool
-	Continue bool
+	Attached        bool
+	ReconnectServer string
+	Continue        bool
 	// Model and Mode override the chat role and persistence on create.
 	Model string
 	Mode  string
@@ -123,7 +124,7 @@ func Run(opts Options) int {
 	code := m.run()
 	if opts.Attached {
 		if m.detached {
-			fmt.Fprintln(out, commands.Reconnect(m.sessionID))
+			fmt.Fprintln(out, commands.Reconnect(m.sessionID, opts.ReconnectServer))
 		}
 		return code
 	}

@@ -74,19 +74,20 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 		return code
 	}
 	return exit{runTUI(tui.Options{
-		ServerArgs:   session.serverArgs,
-		StartServer:  session.startServer,
-		Attached:     session.startServer != nil,
-		Continue:     session.cont,
-		Profile:      session.profile,
-		Model:        session.model,
-		Mode:         session.mode,
-		WorkingDir:   session.workingDir,
-		SettingsPath: session.settingsPath,
-		SessionDir:   session.sessionDir,
-		ResumeID:     session.resumeID,
-		Mouse:        mouseCapture(inv),
-		CopyScreen:   session.copyScreen,
+		ServerArgs:      session.serverArgs,
+		StartServer:     session.startServer,
+		Attached:        session.startServer != nil,
+		ReconnectServer: session.reconnectServer,
+		Continue:        session.cont,
+		Profile:         session.profile,
+		Model:           session.model,
+		Mode:            session.mode,
+		WorkingDir:      session.workingDir,
+		SettingsPath:    session.settingsPath,
+		SessionDir:      session.sessionDir,
+		ResumeID:        session.resumeID,
+		Mouse:           mouseCapture(inv),
+		CopyScreen:      session.copyScreen,
 	})}
 }
 

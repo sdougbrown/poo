@@ -60,18 +60,19 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return code
 	}
 	return exit{repl.Run(repl.Options{
-		ServerArgs:   session.serverArgs,
-		StartServer:  session.startServer,
-		Attached:     session.startServer != nil,
-		Continue:     session.cont,
-		Profile:      session.profile,
-		Model:        session.model,
-		Mode:         session.mode,
-		WorkingDir:   session.workingDir,
-		SettingsPath: session.settingsPath,
-		SessionDir:   session.sessionDir,
-		ResumeID:     session.resumeID,
-		HistoryFile:  historyPath(),
+		ServerArgs:      session.serverArgs,
+		StartServer:     session.startServer,
+		Attached:        session.startServer != nil,
+		ReconnectServer: session.reconnectServer,
+		Continue:        session.cont,
+		Profile:         session.profile,
+		Model:           session.model,
+		Mode:            session.mode,
+		WorkingDir:      session.workingDir,
+		SettingsPath:    session.settingsPath,
+		SessionDir:      session.sessionDir,
+		ResumeID:        session.resumeID,
+		HistoryFile:     historyPath(),
 	})}
 }
 
@@ -83,6 +84,7 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 // resolution is here once, and a line the repl refuses is the line the
 // fullscreen interface refuses, in the same words.
 type doorSession struct {
+	reconnectServer      string
 	startServer          func([]string) (io.WriteCloser, io.ReadCloser, func() error, error)
 	profile, model, mode string
 	cont                 bool
@@ -110,6 +112,10 @@ type doorSession struct {
 // whether the line resolved. A store failure is operational rather than a
 // refusal: the line the person typed is not at fault.
 func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io.Writer) (doorSession, exit, bool) {
+	if inv.Supplied["server"] && o.server == "" {
+		fmt.Fprintf(stderr, "%s: --server requires a socket path\n", name)
+		return doorSession{}, exit{usageExitCode}, false
+	}
 	if err := o.transportConflict(); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return doorSession{}, exit{usageExitCode}, false
@@ -229,6 +235,9 @@ func (o *replOptions) connect(dir string, settings *config.Settings) (doorSessio
 	// Hand off the verified connection rather than racing a second dial.
 	s := doorSession{workingDir: dir, profile: o.profile, model: o.model, cont: o.cont, resumeID: o.resume, copyScreen: settings.UICopy == "screen",
 		startServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, wait, nil },
+	}
+	if o.server != "" || os.Getenv(client.EnvServer) != "" || settings.Server.Socket != "" {
+		s.reconnectServer = path
 	}
 	if o.ephemeral {
 		s.mode = "ephemeral"

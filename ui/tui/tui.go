@@ -48,8 +48,9 @@ type Options struct {
 	// ResumeID opens the session this id names instead of starting a new one.
 	ResumeID string
 	// Attached connects to a shared server. Continue selects a session there.
-	Attached bool
-	Continue bool
+	Attached        bool
+	ReconnectServer string
+	Continue        bool
 	// Model and Mode override the chat role and persistence on create.
 	Model string
 	Mode  string
@@ -126,7 +127,7 @@ func Run(opts Options) int {
 	// a view set.
 	_, _ = io.WriteString(out, term.title(""))
 	if m.detached {
-		fmt.Fprintln(out, commands.Reconnect(m.sessionID))
+		fmt.Fprintln(out, commands.Reconnect(m.sessionID, opts.ReconnectServer))
 	} else if line := sessionhint.Exit("poo tui", tuiIdentity(sess, m, opts)); !opts.Attached && line != "" {
 		fmt.Fprintln(out, line)
 	}

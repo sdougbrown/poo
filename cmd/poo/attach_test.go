@@ -11,10 +11,43 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/ui/repl"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+func TestAttachEmptyServer(t *testing.T) {
+	t.Setenv(client.EnvServer, "relative")
+	for _, door := range []string{"repl", "tui"} {
+		if code, msg := runCLI(t, door, "--server="); code != 2 || !strings.Contains(msg, "--server") {
+			t.Errorf("%s: %d %s", door, code, msg)
+		}
+	}
+}
+
+func TestAttachedContinueSkipsExternalLock(t *testing.T) {
+	path, _ := startTestServer(t)
+	dir := filepath.Dir(path)
+	conn, _ := dialTestServer(t, path)
+	create := func(mode string) string {
+		var info protocol.SessionInfo
+		serverCall(t, conn, protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: dir, Mode: mode}, &info)
+		return info.SessionID
+	}
+	older := create("ephemeral")
+	newer := create("logged")
+	serverCall(t, conn, protocol.MethodSessionClose, protocol.CloseParams{SessionID: newer}, nil)
+	lock, err := session.Acquire(session.LockPath(filepath.Join(dir, "sessions"), newer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	got, err := commands.Open(conn, commands.Session{WorkingDir: dir, Continue: true})
+	if err != nil || got.SessionID != older {
+		t.Fatalf("continue: got %q, %v; want %q", got.SessionID, err, older)
+	}
+}
 
 func TestAttachmentFlags(t *testing.T) {
 	t.Setenv(client.EnvServer, "")
@@ -91,8 +124,8 @@ func TestAttachedCreateUsesRepoProfile(t *testing.T) {
 		t.Fatal(code, msg)
 	}
 	var out strings.Builder
-	code = repl.Run(repl.Options{WorkingDir: s.workingDir, Attached: true, Profile: s.profile, Model: s.model, StartServer: s.startServer, In: strings.NewReader("/detach\n"), Out: &out})
-	if code != 0 {
+	code = repl.Run(repl.Options{WorkingDir: s.workingDir, Attached: true, ReconnectServer: s.reconnectServer, Profile: s.profile, Model: s.model, StartServer: s.startServer, In: strings.NewReader("/detach\n"), Out: &out})
+	if code != 0 || !strings.Contains(out.String(), "poo --server "+path+" --resume ") {
 		t.Fatal(out.String())
 	}
 	t.Setenv(client.EnvServer, "")

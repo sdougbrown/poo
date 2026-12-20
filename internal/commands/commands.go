@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -220,8 +222,8 @@ func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
 	return info, err
 }
 
-// Pages are ordered by ID, not by last activity. An open session is
-// eligible: unlike a private child, the shared server can join it.
+// Pages are ordered by ID, not by last activity. Only this hub's live
+// sessions can be joined while open.
 func latest(conn *client.Conn, dir string) (string, error) {
 	here, _ := os.Stat(dir)
 	var id string
@@ -233,6 +235,9 @@ func latest(conn *client.Conn, dir string) (string, error) {
 			return "", err
 		}
 		for _, row := range page.Sessions {
+			if row.Open && !row.Live {
+				continue
+			}
 			if row.WorkingDir != dir {
 				other, err := os.Stat(row.WorkingDir)
 				if err != nil || here == nil || !os.SameFile(here, other) {
@@ -265,8 +270,16 @@ func latest(conn *client.Conn, dir string) (string, error) {
 	return id, nil
 }
 
-func Reconnect(id string) string {
-	return fmt.Sprintf("Session %[1]s detached; reconnect with: poo --attach --resume %[1]s", sanitize.Line(id))
+func Reconnect(id, server string) string {
+	transport := "--attach"
+	if server != "" {
+		path, err := syntax.Quote(server, syntax.LangBash)
+		if err != nil {
+			return fmt.Sprintf("Session %s detached", sanitize.Line(id))
+		}
+		transport = "--server " + path
+	}
+	return fmt.Sprintf("Session %[1]s detached; reconnect with: poo %[2]s --resume %[1]s", sanitize.Line(id), transport)
 }
 
 // Exit returns a nonempty prompt only when the server refused the

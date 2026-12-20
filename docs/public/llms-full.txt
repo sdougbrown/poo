@@ -269,7 +269,7 @@ When stdin and stdout are both terminals, the REPL pins the input editor and sta
 
 Start `poo server` in one terminal. In another, run `poo --attach` or specify the socket with `poo --server <path>`. Both require a running server. Use `poo --standalone` instead to ignore `POO_SERVER` and `server.auto_attach`.
 
-Type `/detach` to leave work running. Find the session ID with `poo server ps`, then reconnect with `poo --attach --resume <session-id>`.
+Type `/detach` to leave work running. Find the session ID with `poo server ps`, then reconnect with `poo --attach --resume <session-id>`. For a custom socket, use `poo --server <path> --resume <session-id>`.
 
 On a shared server, `/quit` requests a close with `IfIdle` set. Another attached client or an active run, job, or feed triggers `session_busy`. Choose detach (`d`), kill (`k`), or cancel (`c`) to stay connected.
 
