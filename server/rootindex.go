@@ -9,7 +9,10 @@ import (
 	"slices"
 	"sync"
 	"syscall"
+	"time"
 )
+
+var rootLockTimeout = 5 * time.Second
 
 // A root, not a session, is the unit of discovery: other processes can
 // create sessions in the same store without updating this index.
@@ -52,14 +55,16 @@ func (i *rootIndex) record(dir string) error {
 		return err
 	}
 	i.mu.Lock()
-	defer i.mu.Unlock()
 	if slices.Contains(i.roots, root) {
+		i.mu.Unlock()
 		return nil
 	}
 	if i.path == "" {
 		i.roots = append(i.roots, root)
+		i.mu.Unlock()
 		return nil
 	}
+	i.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(i.path), 0700); err != nil {
 		return err
 	}
@@ -68,14 +73,25 @@ func (i *rootIndex) record(dir string) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
+	deadline := time.Now().Add(rootLockTimeout)
+	for {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN {
+			return err
+		}
+		time.Sleep(min(10*time.Millisecond, time.Until(deadline)))
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("timed out acquiring session roots lock %s", lock.Name())
+		}
 	}
 	disk, err := openRootIndex(i.path)
 	if err != nil {
 		return err
 	}
-	for _, entry := range append(i.roots, root) {
+	for _, entry := range i.dirs(root) {
 		if !slices.Contains(disk.roots, entry) {
 			disk.roots = append(disk.roots, entry)
 		}
@@ -83,7 +99,9 @@ func (i *rootIndex) record(dir string) error {
 	if err := saveRoots(i.path, disk.roots); err != nil {
 		return fmt.Errorf("saving session roots: %w", err)
 	}
+	i.mu.Lock()
 	i.roots = disk.roots
+	i.mu.Unlock()
 	return nil
 }
 
