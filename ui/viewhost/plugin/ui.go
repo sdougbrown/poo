@@ -95,6 +95,7 @@ func (s *Session) uiState(view View) *uiState {
 		"width":     starlark.MakeInt(view.Width),
 		"height":    starlark.MakeInt(view.Height),
 		"cwd":       cwd,
+		"name":      starlark.String(state.Session.Name),
 		"admission": starlark.String(state.Admission),
 		"run":       record(run),
 		"model": record(starlark.StringDict{

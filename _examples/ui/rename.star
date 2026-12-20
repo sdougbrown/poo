@@ -9,14 +9,12 @@
 #
 # The before-handler runs first, on the session's own view: rename() records
 # the name in the session log, so the listing, the wire and attached clients
-# see it. publish("name", name) mirrors the name as rename.name, for
-# footer plugins to draw. Then the registered command renames the Avenor peer.
+# see it. Then the registered command renames the Avenor peer.
 
 plugin(name = "rename")
 
 def set_name(self, ui, name):
     rename(name)
-    publish("name", name)
 
 slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"},
       before = set_name, help = "Rename this session for poo and Avenor peers")
