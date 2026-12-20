@@ -155,6 +155,7 @@ return files.map(r => !r.ok ? r.text : r.text.split("\n")[0]);
 - `args` and `input` hold the caller's values (`null` when omitted). Pass `saved` instead of `script` to run a saved codemode script.
 - To run a saved codemode script from inside a script, use `await scripts.call(name, args, input)` — do not call `tools.codemode`. For saved bash scripts, use `await tools.bash({saved: name, ...})`.
 - `scripts.call` runs the latest saved revision in this runtime with JSON copies of optional `args` and `input` (`null` when omitted). It returns the child's JSON value (`null` if none), not a `{ok, outcome, text}` object, and throws on errors or non-JSON values. Child `print`/`text` joins the run's output; defaults allow 8 nesting levels and 64 saved-script calls per run. Use `Promise.all` for independent `scripts.call` runs (`parallel` only wraps direct `tools.<name>` calls).
+- Manage saved scripts with `await tools.scripts({action: "list" | "inspect" | "save" | "remove", ...})`. It is a normal tool call: check `r.ok` after a save before calling the script. In a background `codemode` job, any nested call needing approval is auto-denied without prompting. Save scripts in the foreground if approval is needed.
 - A bash payload holds the command's stdout in `output`. When the
   output is too long to show whole, `output_head` and `output_tail`
   stand in its place, and `truncated` is true.

@@ -2,13 +2,8 @@ package core
 
 import "fmt"
 
-// coreToolNames is the set of tool names the core owns: the job tools
-// it registers below, the feeds tool it registers for model feeds, and the finish tool the consumer links.
-//
-// A nested call may not run any of them: the job tools are the run's own
-// way of reaching its jobs, the feeds tool starts a feed that outlives
-// the call, and the finish tool would settle the run out from under the
-// script that called it.
+// coreToolNames reserves the core's names even when a session does not
+// offer the corresponding tools.
 var coreToolNames = map[string]struct{}{
 	FinishToolName:   {},
 	JobsToolName:     {},
@@ -21,17 +16,11 @@ var coreToolNames = map[string]struct{}{
 // nestedRefusal reports why a codemode script may not call a tool by
 // name, or "" when it may.
 //
-// The run's own tools are outside a script's reach: the finish tool would
-// settle the run the script runs in, and the job tools drive it. A tool
-// that only runs in the background is out too, because a nested call runs
-// in the turn its parent runs in. The tools a script is offered and the
-// tools a nested batch may call both come from this one rule, so the two
-// cannot drift.
+// A script may manage the library, but it cannot settle the run, manage
+// jobs or start a feed. Nested calls run in their parent's turn.
 func nestedRefusal(name string, spec ToolSpec) string {
-	if _, core := coreToolNames[name]; core {
-		return fmt.Sprintf("the tool %q cannot run as a nested call", name)
-	}
-	if spec.Background == BackgroundAlways {
+	_, core := coreToolNames[name]
+	if (core && name != ScriptsToolName) || spec.Background == BackgroundAlways {
 		return fmt.Sprintf("the tool %q cannot run as a nested call", name)
 	}
 	return ""
