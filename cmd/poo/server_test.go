@@ -217,7 +217,15 @@ func serverRows(t *testing.T, path string) []protocol.SessionRow {
 func TestServerCommands(t *testing.T) {
 	path, _ := startTestServer(t)
 	t.Setenv(client.EnvServer, path)
-	for _, args := range [][]string{{"server", "kill"}, {"server", "kill", "one", "two"}, {"server", "ps", "extra"}} {
+	for _, args := range [][]string{
+		{"server", "kill"},
+		{"server", "kill", "one", "two"},
+		{"server", "ps", "extra"},
+		{"server", "--listen", path, "ps"},
+		{"server", "--working-dir", t.TempDir(), "ps"},
+		{"server", "--listen", path, "kill", "s1"},
+		{"server", "--working-dir", t.TempDir(), "kill", "s1"},
+	} {
 		if code, stderr := runCLI(t, args...); code != usageExitCode {
 			t.Fatalf("%v: %d %s", args, code, stderr)
 		}

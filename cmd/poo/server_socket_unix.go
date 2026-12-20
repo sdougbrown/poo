@@ -51,7 +51,16 @@ func listenServer(raw string) (*serverSocket, error) {
 	}
 	for i := len(missing) - 1; i >= 0; i-- {
 		if err := os.Mkdir(missing[i], 0700); err != nil {
-			return nil, err
+			if !errors.Is(err, os.ErrExist) {
+				return nil, err
+			}
+			info, statErr := os.Lstat(missing[i])
+			if statErr != nil {
+				return nil, statErr
+			}
+			if !info.IsDir() {
+				return nil, fmt.Errorf("socket directory %s must be a directory, not a symlink or file", missing[i])
+			}
 		}
 	}
 	root, err := os.OpenRoot(dir)

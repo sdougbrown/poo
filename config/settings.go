@@ -32,7 +32,7 @@ import (
 type Settings struct {
 	// Version is the settings format version. It is 1.
 	Version int             `json:"version"`
-	Server  ServerSettings  `json:"server,omitempty"`
+	Server  ServerSettings  `json:"server,omitzero"`
 	Observe ObserveSettings `json:"observe,omitzero"`
 	// Endpoints are the endpoints the models are served by, by name.
 	Endpoints map[string]Endpoint `json:"endpoints,omitempty"`

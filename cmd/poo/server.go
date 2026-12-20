@@ -18,7 +18,9 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/internal/configdir"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -77,19 +79,33 @@ func serverRootIndexPath() (string, error) {
 	return filepath.Join(dir, "session-roots.json"), nil
 }
 
+func resolveServerSocket(explicit string, loadSettings func() (*config.Settings, error)) (string, error) {
+	if explicit != "" {
+		path, err := client.ValidateSocketPath(explicit)
+		if err != nil {
+			return "", usageError{err}
+		}
+		return path, nil
+	}
+	settings, err := loadSettings()
+	if err != nil {
+		return "", usageError{err}
+	}
+	path, err := client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
+	if err != nil {
+		return "", usageError{err}
+	}
+	return path, nil
+}
+
 func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	settings, err := o.userSettings()
 	if err != nil {
 		return usageError{err}
 	}
-	path := o.listen
-	if path == "" {
-		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
-		if err != nil {
-			return usageError{err}
-		}
-	} else if path, err = client.ValidateSocketPath(path); err != nil {
-		return usageError{err}
+	path, err := resolveServerSocket(o.listen, func() (*config.Settings, error) { return settings, nil })
+	if err != nil {
+		return err
 	}
 	dir, err := workingDirectory(o.workingDir)
 	if err != nil {
@@ -163,24 +179,11 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 }
 
 func dialServerControl(ctx context.Context, inv clicontract.Invocation) (*client.Conn, func(), error) {
-	path := inv.Flags["server"]
-	if path == "" {
-		var flags sharedFlags
-		flags.bind(inv)
-		settings, err := flags.userSettings()
-		if err != nil {
-			return nil, nil, usageError{err}
-		}
-		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
-		if err != nil {
-			return nil, nil, usageError{err}
-		}
-	} else {
-		var err error
-		path, err = client.ValidateSocketPath(path)
-		if err != nil {
-			return nil, nil, usageError{err}
-		}
+	var flags sharedFlags
+	flags.bind(inv)
+	path, err := resolveServerSocket(inv.Flags["server"], flags.userSettings)
+	if err != nil {
+		return nil, nil, err
 	}
 	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelDial()
@@ -250,7 +253,14 @@ func serverPS(ctx context.Context, inv clicontract.Invocation, stdout io.Writer)
 	table := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(table, "ID\tNAME\tWORKDIR\tATTACHED\tRUN\tJOBS\tFEEDS")
 	for _, row := range rows {
-		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%t\t%d\t%d\n", row.SessionID, row.Name, row.WorkingDir, row.Attachments, row.Running, row.ActiveJobs, row.ActiveFeeds)
+		fmt.Fprintf(table, "%s\t%s\t%s\t%d\t%t\t%d\t%d\n",
+			sanitize.Line(row.SessionID),
+			sanitize.Line(row.Name),
+			sanitize.Line(row.WorkingDir),
+			row.Attachments,
+			row.Running,
+			row.ActiveJobs,
+			row.ActiveFeeds)
 	}
 	return table.Flush()
 }
