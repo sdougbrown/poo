@@ -465,6 +465,19 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 		model = key
 	}
 	if profileName != "" {
+		knownProfile := false
+		for _, p := range opts.Profiles {
+			if p.Name == profileName {
+				knownProfile = true
+				break
+			}
+		}
+		if !knownProfile && opts.Settings.Profiles != nil {
+			_, knownProfile = opts.Settings.Profiles[profileName]
+		}
+		if !knownProfile {
+			return openingState{}, core.ErrUnknownProfile
+		}
 		opts.Overrides.Profile = profileName
 	}
 	var r *config.Runtime
@@ -473,11 +486,15 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 		tryOpts.Overrides.Model = model
 		tryOpts.Overrides.ModelSource = "wire"
 		r, err = config.Build(tryOpts)
-		if err != nil && restoring {
+		if err != nil {
 			var unresolved *catalog.UnresolvedError
 			var opErr *catalog.OpError
 			if errors.As(err, &unresolved) || errors.As(err, &opErr) {
-				r, err = config.Build(opts)
+				if restoring {
+					r, err = config.Build(opts)
+				} else {
+					return openingState{}, core.ErrUnknownModel
+				}
 			}
 		}
 	} else {
@@ -772,10 +789,13 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		return nil, nil, err
 	}
 	// The modes this process can serve are the ones the handshake
-	// announced. A mode outside them is refused, so a consumer that
-	// names an unsupported mode cannot get a session that pretends to
-	// run in it.
-	if !contains(f.Capabilities().Persistence, mode) {
+	// announced. In multi-repo mode each project runtime owns its own
+	// persistence mode alongside ephemeral, matching Load.
+	modeAllowed := contains(f.Capabilities().Persistence, mode)
+	if f.roots != nil {
+		modeAllowed = mode == string(session.ModeEphemeral) || mode == runtime.SessionMode
+	}
+	if !modeAllowed {
 		return nil, nil, &config.Error{
 			Code:    config.CodeUnsupported,
 			Field:   "session.mode",
@@ -991,7 +1011,7 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	if closeErr != nil {
 		return nil, nil, closeErr
 	}
-	if !contains(f.Capabilities().Persistence, string(meta.Mode)) {
+	if f.roots == nil && !contains(f.Capabilities().Persistence, string(meta.Mode)) {
 		return nil, nil, &config.Error{
 			Code:    config.CodeUnsupported,
 			Field:   "session.mode",
@@ -1033,7 +1053,7 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	return sess, info, nil
 }
 
-func (f *Server) existingStore(dir string) (session.Store, error) {
+func (f *Server) existingStores(dir string) ([]session.Store, error) {
 	// Opening a missing store would recreate a deleted root.
 	if _, err := os.Stat(dir); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1041,7 +1061,23 @@ func (f *Server) existingStore(dir string) (session.Store, error) {
 		}
 		return nil, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
 	}
-	return f.runtime.OpenStore(f.runtime.SessionMode, dir)
+	primary, err := f.runtime.OpenStore(f.runtime.SessionMode, dir)
+	if err != nil {
+		return nil, err
+	}
+	stores := []session.Store{primary}
+	if f.roots != nil && f.runtime.SessionMode == string(session.ModeDurable) &&
+		f.runtime.Settings.DurableSettings().Store != "file" {
+		// On a non-file durable server (for example sqlite), recorded project
+		// roots may still hold JSONL logged sessions servable via Load.
+		fileStore, err := session.NewStore(dir)
+		if err != nil {
+			_ = primary.Close()
+			return nil, err
+		}
+		stores = append(stores, fileStore)
+	}
+	return stores, nil
 }
 
 func (f *Server) sessionStore(ctx context.Context, id, explicit string) (session.Store, session.Metadata, string, error) {
@@ -1050,17 +1086,28 @@ func (f *Server) sessionStore(ctx context.Context, id, explicit string) (session
 		dirs = f.roots.dirs(f.runtime.SessionDir)
 	}
 	for _, dir := range dirs {
-		store, err := f.existingStore(dir)
-		if err == nil {
-			var meta session.Metadata
-			meta, err = store.Metadata(ctx, id)
+		stores, err := f.existingStores(dir)
+		if err != nil {
+			if !errors.Is(err, session.ErrSessionNotFound) {
+				return nil, session.Metadata{}, "", err
+			}
+			continue
+		}
+		for i, store := range stores {
+			meta, err := store.Metadata(ctx, id)
 			if err == nil {
+				for _, extra := range stores[i+1:] {
+					_ = extra.Close()
+				}
 				return store, meta, dir, nil
 			}
 			_ = store.Close()
-		}
-		if !errors.Is(err, session.ErrSessionNotFound) {
-			return nil, session.Metadata{}, "", err
+			if !errors.Is(err, session.ErrSessionNotFound) {
+				for _, extra := range stores[i+1:] {
+					_ = extra.Close()
+				}
+				return nil, session.Metadata{}, "", err
+			}
 		}
 	}
 	return nil, session.Metadata{}, "", session.ErrSessionNotFound
@@ -1357,22 +1404,27 @@ func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (
 	var listings []session.Listing
 	seen := map[string]bool{}
 	for _, dir := range f.roots.dirs(f.runtime.SessionDir) {
-		store, err := f.existingStore(dir)
+		stores, err := f.existingStores(dir)
 		if errors.Is(err, session.ErrSessionNotFound) {
 			continue
 		}
 		if err != nil {
 			return protocol.ListResult{}, err
 		}
-		rows, err := store.List(ctx)
-		_ = store.Close()
-		if err != nil {
-			return protocol.ListResult{}, err
-		}
-		for _, row := range rows {
-			if !seen[row.ID] {
-				seen[row.ID] = true
-				listings = append(listings, row)
+		for i, store := range stores {
+			rows, err := store.List(ctx)
+			_ = store.Close()
+			if err != nil {
+				for _, extra := range stores[i+1:] {
+					_ = extra.Close()
+				}
+				return protocol.ListResult{}, err
+			}
+			for _, row := range rows {
+				if !seen[row.ID] {
+					seen[row.ID] = true
+					listings = append(listings, row)
+				}
 			}
 		}
 	}

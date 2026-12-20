@@ -365,3 +365,31 @@ profiles:
 		t.Fatalf("skills_defaults: false offered project skills: %+v", info.Skills)
 	}
 }
+
+func TestMultiRepoUnknownProfileAndModelSentinels(t *testing.T) {
+	opts := sharedOptions(t)
+	s := startShared(t, opts)
+	b := repo(t, "beta")
+	if _, _, err := s.Create(t.Context(), protocol.CreateParams{WorkingDir: b, Profile: "no-such-profile"}, wire.FactoryEnv{}); !errors.Is(err, core.ErrUnknownProfile) {
+		t.Fatalf("unknown profile err = %v, want core.ErrUnknownProfile", err)
+	}
+	if _, _, err := s.Create(t.Context(), protocol.CreateParams{WorkingDir: b, Models: &protocol.ModelRoles{Chat: "no-such-model"}}, wire.FactoryEnv{}); !errors.Is(err, core.ErrUnknownModel) {
+		t.Fatalf("unknown model err = %v, want core.ErrUnknownModel", err)
+	}
+}
+
+func TestMultiRepoAllowsLoggedProjectOnDurableBase(t *testing.T) {
+	opts := sharedOptions(t)
+	durable := "durable"
+	opts.Settings.Session.Mode = &durable
+	s := startShared(t, opts)
+	b := repo(t, "beta") // project uses logged mode
+	sess, info, err := s.Create(t.Context(), protocol.CreateParams{WorkingDir: b}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("logged project on durable base failed: %v", err)
+	}
+	if info.Mode != string(session.ModeLogged) {
+		t.Fatalf("mode = %q, want logged", info.Mode)
+	}
+	releaseOpening(t, sess, info)
+}
