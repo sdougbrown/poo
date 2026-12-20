@@ -32,6 +32,7 @@ import (
 type Settings struct {
 	// Version is the settings format version. It is 1.
 	Version int             `json:"version"`
+	Server  ServerSettings  `json:"server,omitempty"`
 	Observe ObserveSettings `json:"observe,omitzero"`
 	// Endpoints are the endpoints the models are served by, by name.
 	Endpoints map[string]Endpoint `json:"endpoints,omitempty"`
@@ -367,6 +368,12 @@ type Decide struct {
 	Deny *float64 `json:"deny,omitempty"`
 	// TimeoutMS is the per-call latency budget, in milliseconds.
 	TimeoutMS *int `json:"timeout_ms,omitempty"`
+}
+
+// ServerSettings controls attachment to the local server.
+type ServerSettings struct {
+	AutoAttach *bool  `json:"auto_attach,omitempty"` // Off unless explicitly enabled.
+	Socket     string `json:"socket,omitempty"`
 }
 
 // ObserveSettings controls which sessions appear on the local observer socket.

@@ -401,6 +401,24 @@ func TestTheSettingsWarningsReachTheRuntime(t *testing.T) {
 	}
 }
 
+func TestServerSettings(t *testing.T) {
+	for _, parse := range []func([]byte, config.Format) (*config.Settings, error){config.Parse, config.ParseStrict} {
+		s, err := parse([]byte("version: 1\nserver:\n  auto_attach: true\n  socket: /run/server.sock\n"), config.FormatYAML)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Server.AutoAttach == nil || !*s.Server.AutoAttach || s.Server.Socket != "/run/server.sock" {
+			t.Fatalf("server: %+v", s.Server)
+		}
+		for _, path := range []string{"relative", "/run/../s", "/" + strings.Repeat("x", 103)} {
+			_, err := parse([]byte("version: 1\nserver:\n  socket: "+path+"\n"), config.FormatYAML)
+			if err == nil || !strings.Contains(err.Error(), "server.socket") {
+				t.Errorf("socket %q: %v", path, err)
+			}
+		}
+	}
+}
+
 // TestStrictParsingRefusesEveryUnknownKey covers ParseStrict: a key the
 // settings do not have is a failure whatever it reads as, and the
 // failure names the key.

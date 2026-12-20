@@ -119,6 +119,16 @@ func (s *Settings) checkAvailability() error {
 
 // checkValues runs the checks the generated check cannot run.
 func (s *Settings) checkValues() error {
+	if s.Server.Socket != "" {
+		// The server loads config without linking client.ValidateSocketPath.
+		path := strings.TrimPrefix(s.Server.Socket, "unix://")
+		if !strings.HasPrefix(path, "/") || strings.ContainsRune(path, 0) || strings.Contains(path+"/", "/../") {
+			return errors.New("server.socket must be an absolute path without NUL or .. components")
+		}
+		if len(path) > 103 {
+			return errors.New("server.socket exceeds 103 bytes")
+		}
+	}
 	if err := s.checkRoles(); err != nil {
 		return err
 	}

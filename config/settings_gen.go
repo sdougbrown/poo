@@ -80,6 +80,8 @@ type SettingsFields struct {
 	RolesDecider                    *string        "json:\"roles.decider,omitempty\""
 	RolesEmbed                      *string        "json:\"roles.embed,omitempty\""
 	RolesFile                       *string        "json:\"roles_file,omitempty\""
+	ServerAutoAttach                *bool          "json:\"server.auto_attach,omitempty\""
+	ServerSocket                    *string        "json:\"server.socket,omitempty\""
 	SessionDir                      *string        "json:\"session.dir,omitempty\""
 	SessionDurableAutoResume        *bool          "json:\"session.durable.auto_resume,omitempty\""
 	SessionDurableLeaseTtlS         *float64       "json:\"session.durable.lease_ttl_s,omitempty\""
@@ -215,6 +217,8 @@ type SettingsAvailability struct {
 	RolesDecider                    FieldStatus
 	RolesEmbed                      FieldStatus
 	RolesFile                       FieldStatus
+	ServerAutoAttach                FieldStatus
+	ServerSocket                    FieldStatus
 	SessionDir                      FieldStatus
 	SessionDurableAutoResume        FieldStatus
 	SessionDurableLeaseTtlS         FieldStatus
@@ -453,6 +457,10 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	RolesEmbedSatisfied := func() bool { v := f.RolesEmbed; return v != nil && *v != "" }()
 	RolesFileEnabled := true
 	RolesFileSatisfied := func() bool { v := f.RolesFile; return v != nil && *v != "" }()
+	ServerAutoAttachEnabled := true
+	ServerAutoAttachSatisfied := f.ServerAutoAttach != nil
+	ServerSocketEnabled := true
+	ServerSocketSatisfied := func() bool { v := f.ServerSocket; return v != nil && *v != "" }()
 	SessionDirEnabled := true
 	SessionDirSatisfied := func() bool { v := f.SessionDir; return v != nil && *v != "" }()
 	SessionDurableAutoResumeEnabled := true
@@ -2373,6 +2381,50 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		ServerAutoAttach: FieldStatus{
+			Required:  ServerAutoAttachEnabled && false,
+			Enabled:   ServerAutoAttachEnabled,
+			Satisfied: ServerAutoAttachSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		ServerSocket: FieldStatus{
+			Required:  ServerSocketEnabled && false,
+			Enabled:   ServerSocketEnabled,
+			Satisfied: ServerSocketSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		SessionDir: FieldStatus{
 			Required:  SessionDirEnabled && false,
 			Enabled:   SessionDirEnabled,
@@ -3809,6 +3861,11 @@ func depSatisfied(f SettingsFields, name string) bool {
 	case "RolesFile":
 		v := f.RolesFile
 		return v != nil && *v != ""
+	case "ServerAutoAttach":
+		return f.ServerAutoAttach != nil
+	case "ServerSocket":
+		v := f.ServerSocket
+		return v != nil && *v != ""
 	case "SessionDir":
 		v := f.SessionDir
 		return v != nil && *v != ""
@@ -4580,6 +4637,18 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "RolesFile", "roles_file":
 		found = true
 		status = avail.RolesFile
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ServerAutoAttach", "server.auto_attach":
+		found = true
+		status = avail.ServerAutoAttach
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ServerSocket", "server.socket":
+		found = true
+		status = avail.ServerSocket
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

@@ -14,6 +14,8 @@ func fieldsOf(s *Settings) SettingsFields {
 
 	f.Version = number(float64(s.Version))
 	f.ObserveEnabled = flag(s.Observe.Enabled)
+	f.ServerAutoAttach = flag(s.Server.AutoAttach)
+	f.ServerSocket = text(s.Server.Socket)
 	f.Ui = text(s.UI)
 	f.UiCopy = text(s.UICopy)
 	f.ModelsFile = text(s.ModelsFile)
