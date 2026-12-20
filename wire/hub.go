@@ -139,17 +139,11 @@ func (h *Hub) mergeLive(page *protocol.ListResult, params protocol.ListParams) {
 			meta := entry.sess.LiveActivity()
 			row.Name, row.Mode, row.WorkingDir = meta.Name, entry.info.Mode, meta.WorkingDir
 		}
-		if records := entry.records(); len(records) > 0 {
-			if header, ok := records[0].(*core.SessionCreatedRecord); ok && header.CreatedAt != "" {
-				row.CreatedAt = header.CreatedAt
+		if createdAt, lastActivity, ok := entry.timestamps(); ok {
+			if createdAt != "" {
+				row.CreatedAt = createdAt
 			}
-			row.LastActivity = ""
-			for i := len(records) - 1; i >= 0; i-- {
-				if ts := records[i].Meta().TS; ts != "" {
-					row.LastActivity = ts
-					break
-				}
-			}
+			row.LastActivity = lastActivity
 		}
 		if row.CreatedAt == "" {
 			row.CreatedAt = entry.openedAt

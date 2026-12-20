@@ -18,10 +18,12 @@ type Recording struct {
 	// nothing keeps its records in memory.
 	Store
 
-	// mu guards the records.
+	// mu guards the records and their cached timestamp summary.
 	mu sync.Mutex
 	// records are the records that were written, in order.
-	records []core.Record
+	records      []core.Record
+	createdAt    string
+	lastActivity string
 }
 
 // Append writes a record and keeps it.
@@ -35,8 +37,57 @@ func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 	}
 	r.mu.Lock()
 	r.records = append(r.records, rec)
+	if r.createdAt == "" {
+		if header, ok := rec.(*core.SessionCreatedRecord); ok && header.CreatedAt != "" {
+			r.createdAt = header.CreatedAt
+		}
+	}
+	if ts := rec.Meta().TS; ts != "" {
+		r.lastActivity = ts
+	}
 	r.mu.Unlock()
 	return nil
+}
+
+// RecordTimestamps returns the created_at header timestamp and the latest
+// non-empty record timestamp across records.
+func RecordTimestamps(records []core.Record) (createdAt, lastActivity string) {
+	if len(records) > 0 {
+		if header, ok := records[0].(*core.SessionCreatedRecord); ok {
+			createdAt = header.CreatedAt
+		}
+		for i := len(records) - 1; i >= 0; i-- {
+			if ts := records[i].Meta().TS; ts != "" {
+				lastActivity = ts
+				break
+			}
+		}
+	}
+	return createdAt, lastActivity
+}
+
+// Timestamps returns the recording's created_at and latest activity timestamps
+// without copying the record slice.
+func (r *Recording) Timestamps() (createdAt, lastActivity string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.createdAt, r.lastActivity
+}
+
+// TimestampsWith combines precomputed timestamps from loaded records with
+// records written during this opening, without copying any record slice.
+func (r *Recording) TimestampsWith(loadedCreatedAt, loadedLastActivity string) (createdAt, lastActivity string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	createdAt = loadedCreatedAt
+	if createdAt == "" {
+		createdAt = r.createdAt
+	}
+	lastActivity = r.lastActivity
+	if lastActivity == "" {
+		lastActivity = loadedLastActivity
+	}
+	return createdAt, lastActivity
 }
 
 // ReadRecords reads the session's records back, oldest first.

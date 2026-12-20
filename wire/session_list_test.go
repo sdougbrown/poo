@@ -21,15 +21,17 @@ func TestAListIsRefusedWhenTheBinaryCannotServeIt(t *testing.T) {
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
-	_, rerr := h.call(protocol.MethodSessionList, protocol.ListParams{})
-	if rerr == nil {
-		t.Fatal("session/list succeeded on a factory that does not list sessions")
-	}
-	if rerr.Code != protocol.CodeMethodNotFound {
-		t.Errorf("session/list failed with code %d, want %d", rerr.Code, protocol.CodeMethodNotFound)
-	}
-	if rerr.Data == nil || rerr.Data.Code != protocol.DataMethodNotFound {
-		t.Errorf("session/list data is %+v, want %q", rerr.Data, protocol.DataMethodNotFound)
+	for _, liveOnly := range []bool{false, true} {
+		_, rerr := h.call(protocol.MethodSessionList, protocol.ListParams{LiveOnly: liveOnly})
+		if rerr == nil {
+			t.Fatalf("session/list (live_only=%v) succeeded on a factory that does not list sessions", liveOnly)
+		}
+		if rerr.Code != protocol.CodeMethodNotFound {
+			t.Errorf("session/list (live_only=%v) failed with code %d, want %d", liveOnly, rerr.Code, protocol.CodeMethodNotFound)
+		}
+		if rerr.Data == nil || rerr.Data.Code != protocol.DataMethodNotFound {
+			t.Errorf("session/list (live_only=%v) data is %+v, want %q", liveOnly, rerr.Data, protocol.DataMethodNotFound)
+		}
 	}
 }
 
@@ -40,12 +42,17 @@ type listingFactory struct {
 	mu    sync.Mutex
 	asked []protocol.ListParams
 	rows  []protocol.SessionRow
+	err   error
 }
 
 func (f *listingFactory) ListSessions(ctx context.Context, params protocol.ListParams) (protocol.ListResult, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, params)
+	err := f.err
 	f.mu.Unlock()
+	if err != nil {
+		return protocol.ListResult{}, err
+	}
 	var page protocol.ListResult
 	for _, row := range f.rows {
 		if params.Before != "" && row.SessionID >= params.Before {
@@ -136,6 +143,27 @@ func TestHubListPagesStoredAndEphemeralSessions(t *testing.T) {
 	last := listPage(t, h, protocol.ListParams{Before: "sess-2", Limit: 2})
 	if len(last.Sessions) != 2 || last.HasMore || !last.Sessions[0].Open || last.Sessions[0].Live || last.Sessions[1].SessionID != "sess-0" {
 		t.Fatal(last)
+	}
+}
+
+func TestListUnsupportedModeFallbackOnHub(t *testing.T) {
+	f := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	l := &listingFactory{testFactory: f, err: core.ErrUnsupportedMode}
+
+	private := newHarnessServed(t, l, f, wire.Bounds{}, nil, nil, nil)
+	private.initialize()
+	_, rerr := private.call(protocol.MethodSessionList, protocol.ListParams{})
+	if rerr == nil || rerr.Data == nil || rerr.Data.Code != protocol.DataUnsupportedMode {
+		t.Fatalf("private unsupported_mode = %v, want %s", rerr, protocol.DataUnsupportedMode)
+	}
+
+	hub := liveTestHub(t)
+	h := newHarnessServed(t, l, f, wire.Bounds{}, hub, nil, nil)
+	h.initialize()
+	id := createSession(t, h)
+	page := listPage(t, h, protocol.ListParams{})
+	if len(page.Sessions) != 1 || page.Sessions[0].SessionID != id || !page.Sessions[0].Live {
+		t.Fatalf("hub fallback page = %+v, want live session %s", page, id)
 	}
 }
 

@@ -310,6 +310,10 @@ type Info struct {
 	// The server projects them into the session's history, so a
 	// factory that keeps its records anywhere can serve it.
 	Records func() []core.Record
+	// Timestamps returns the session's created_at and latest activity
+	// timestamps without copying the record slice. When nil, hub listing
+	// falls back to scanning Records.
+	Timestamps func() (createdAt, lastActivity string)
 	// Release releases what holds the session: the store that took
 	// its lock, and the lock itself.
 	//

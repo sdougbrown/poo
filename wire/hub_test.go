@@ -963,6 +963,61 @@ func TestAnAttachOfAClosingSessionIsRefused(t *testing.T) {
 	}
 }
 
+func TestSubmissionsDuringClosingWindowAreRefused(t *testing.T) {
+	releaseEntered := make(chan struct{})
+	releaseProceed := make(chan struct{})
+	var proceedOnce sync.Once
+	proceed := func() { proceedOnce.Do(func() { close(releaseProceed) }) }
+	defer proceed()
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
+	})
+	var releaseOnce sync.Once
+	factory.onRelease = func() {
+		releaseOnce.Do(func() {
+			close(releaseEntered)
+			<-releaseProceed
+		})
+	}
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	closeDone := make(chan error, 1)
+	go func() {
+		_, rerr := h1.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: sessionID})
+		var err error
+		if rerr != nil {
+			err = rerr
+		}
+		closeDone <- err
+	}()
+	<-releaseEntered
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		params any
+	}{
+		{"run/prompt", protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}},
+		{"run/message", protocol.MethodRunMessage, protocol.MessageParams{SessionID: sessionID, Text: "hi"}},
+		{"session/resume_run", protocol.MethodSessionResumeRun, protocol.ResumeRunParams{SessionID: sessionID}},
+	} {
+		_, rerr := h2.call(tc.method, tc.params)
+		if rerr == nil || rerr.Data == nil || rerr.Data.Code != protocol.DataSessionClosed {
+			t.Errorf("%s during closing window = %v, want %s", tc.name, rerr, protocol.DataSessionClosed)
+		}
+	}
+
+	proceed()
+	if err := <-closeDone; err != nil {
+		t.Fatalf("the close failed: %v", err)
+	}
+}
+
 // A forked session's asks reach every attachment: the fork is served
 // like a loaded session, and the fanout the create and the load build
 // is the one the fork builds too.

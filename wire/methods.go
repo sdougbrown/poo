@@ -470,18 +470,18 @@ func (s *server) sessionList(raw json.RawMessage) (any, *protocol.Error) {
 	if params.Limit > protocol.MaxSessionListLimit {
 		params.Limit = protocol.MaxSessionListLimit
 	}
+	lister, hasLister := s.factory.(SessionLister)
+	if !hasLister && s.hub == nil {
+		return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
+			"this binary does not list sessions")
+	}
 	var result protocol.ListResult
-	if !params.LiveOnly {
-		if lister, ok := s.factory.(SessionLister); ok {
-			page, err := lister.ListSessions(context.Background(), params)
-			if err == nil {
-				result = page
-			} else if s.hub == nil || codeOf(err) != protocol.DataUnsupportedMode {
-				return nil, failure(err)
-			}
-		} else if s.hub == nil {
-			return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
-				"this binary does not list sessions")
+	if !params.LiveOnly && hasLister {
+		page, err := lister.ListSessions(context.Background(), params)
+		if err == nil {
+			result = page
+		} else if s.hub == nil || codeOf(err) != protocol.DataUnsupportedMode {
+			return nil, failure(err)
 		}
 	}
 	if s.hub != nil {

@@ -287,6 +287,27 @@ func (s *session) records() []core.Record {
 	return nil
 }
 
+func (s *session) timestamps() (createdAt, lastActivity string, ok bool) {
+	if s.info != nil && s.info.Timestamps != nil {
+		createdAt, lastActivity = s.info.Timestamps()
+		return createdAt, lastActivity, true
+	}
+	records := s.records()
+	if len(records) == 0 {
+		return "", "", false
+	}
+	if header, ok := records[0].(*core.SessionCreatedRecord); ok {
+		createdAt = header.CreatedAt
+	}
+	for i := len(records) - 1; i >= 0; i-- {
+		if ts := records[i].Meta().TS; ts != "" {
+			lastActivity = ts
+			break
+		}
+	}
+	return createdAt, lastActivity, true
+}
+
 func (s *session) eventsAfter(after int64, budget int) ([]protocol.Event, int64, bool) {
 	s.mu.Lock()
 	events, tail := snapshotEventsAfter(s.events, after)

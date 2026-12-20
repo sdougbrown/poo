@@ -863,8 +863,9 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		Models:     rolesOf(sess, runtime),
 		// The records are the session's, and the store is what holds
 		// the session's lock.
-		Records: recorder.Records,
-		Release: store.Close,
+		Records:    recorder.Records,
+		Timestamps: recorder.Timestamps,
+		Release:    store.Close,
 	}
 	// The client reads the warning with the session it built: a client
 	// that cannot answer is told why every ask falls back.
@@ -952,6 +953,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 			lastSeq = seq
 		}
 	}
+	loadedCreatedAt, loadedLastActivity := session.RecordTimestamps(loaded.Records)
 	info := &wire.Info{
 		Observable:       runtime.Observable(runtime.Profile.Name),
 		Mode:             string(loaded.Metadata.Mode),
@@ -966,6 +968,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 		HistoryBeforeSeq: lastSeq + 1,
 		Lineage:          loaded.Metadata.Lineage,
 		Records:          func() []core.Record { return recorder.RecordsWith(loaded.Records) },
+		Timestamps:       func() (string, string) { return recorder.TimestampsWith(loadedCreatedAt, loadedLastActivity) },
 		Release:          store.Close,
 	}
 	// The client reads the warning with the session it opened: a client
