@@ -438,6 +438,12 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 		// leaving.
 		m.r.write("^C\n")
 		if res.line == "" {
+			if m.opts.Attached {
+				if m.confirmExit {
+					return m.exit(commands.Detach)
+				}
+				return m.exit(commands.Quit)
+			}
 			return 130, true
 		}
 		return 0, false
@@ -613,6 +619,11 @@ func (m *machine) start() error {
 	m.sessionID = session.SessionID
 	m.sessionName = session.Name
 	m.sessionMode = session.Mode
+	abortStartup := func() {
+		if m.opts.Attached && m.opts.ResumeID == "" && !m.opts.Continue {
+			_, _ = commands.Exit(m.conn, m.sessionID, commands.Kill)
+		}
+	}
 	// The shared footer renders the live state: the model row, the
 	// reasoning and the context's fill are the snapshot's to answer,
 	// where the repl's own status fields stood. A server that does not
@@ -620,9 +631,7 @@ func (m *machine) start() error {
 	// answer's model row instead, and pulls stop for it.
 	l, err := newLive(m.ctx, m.conn, m.sessionID, m.opts.WorkingDir, info.Capabilities.LiveState, session.Models.Chat)
 	if err != nil {
-		if m.opts.Attached && m.opts.ResumeID == "" && !m.opts.Continue {
-			_, _ = commands.Exit(m.conn, m.sessionID, commands.Kill)
-		}
+		abortStartup()
 		return err
 	}
 	// The decider role has no snapshot row of its own, so the session
@@ -644,6 +653,7 @@ func (m *machine) start() error {
 	// statusline bounds the fill by, and the reasoning levels /thinking
 	// cycles.
 	if err := m.readCatalog(); err != nil {
+		abortStartup()
 		return err
 	}
 

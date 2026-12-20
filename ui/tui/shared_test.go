@@ -11,7 +11,8 @@ func TestSharedExit(t *testing.T) {
 	for _, tt := range []struct{ command, choice, want string }{
 		{"standalone", "", "close"},
 		{"disconnect", "", ""},
-		{"interrupt", "", ""},
+		{"interrupt", "", "conditional"},
+		{"interrupt", "ctrl+c", "conditional detach"},
 		{"/detach", "", "detach"},
 		{"/kill", "", "close"},
 		{"/quit", "", "conditional"},
@@ -47,7 +48,11 @@ func TestSharedExit(t *testing.T) {
 						t.Fatalf("missing %s: %s", word, footer)
 					}
 				}
-				cmd = feed(m, tea.KeyPressMsg{Code: rune(tt.choice[0]), Text: tt.choice})
+				if tt.choice == "ctrl+c" {
+					cmd = feed(m, tea.KeyPressMsg{Code: 3})
+				} else {
+					cmd = feed(m, tea.KeyPressMsg{Code: rune(tt.choice[0]), Text: tt.choice})
+				}
 				if tt.choice == "c" {
 					if cmd != nil {
 						t.Fatal("cancel quit")

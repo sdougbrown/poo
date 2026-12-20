@@ -252,7 +252,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.busyPrompt != "" {
 			if k, ok := msg.(tea.KeyPressMsg); ok {
 				if interruptKey(k) {
-					return m, tea.Quit
+					return m, m.exit(commands.Detach)
 				}
 				switch keyName(k) {
 				case "d":
@@ -534,6 +534,9 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	// draft that is not empty is the editor's to clear, which Ctrl-C does.
 	if interruptKey(msg) {
 		if m.interruptQuits() {
+			if m.shared {
+				return m.exit(commands.Quit)
+			}
 			return tea.Quit
 		}
 		m.editor.reset()
