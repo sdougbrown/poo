@@ -72,7 +72,7 @@ func listPage(t *testing.T, h *harness, params protocol.ListParams) protocol.Lis
 
 func TestHubListPagesStoredAndEphemeralSessions(t *testing.T) {
 	f := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
-	l := &listingFactory{testFactory: f, rows: []protocol.SessionRow{{SessionID: "sess-3", Name: "stored", Mode: "logged", Open: true}, {SessionID: "sess-1", Open: true}, {SessionID: "sess-0"}}}
+	l := &listingFactory{testFactory: f, rows: []protocol.SessionRow{{SessionID: "sess-3", Name: "stored", Mode: "logged", LastActivity: "2000-01-01T00:00:00Z", Open: true}, {SessionID: "sess-1", Open: true}, {SessionID: "sess-0"}}}
 	private := newHarnessServed(t, l, f, wire.Bounds{}, nil, nil, nil)
 	private.initialize()
 	raw, err := private.call(protocol.MethodSessionList, protocol.ListParams{})
@@ -99,8 +99,12 @@ func TestHubListPagesStoredAndEphemeralSessions(t *testing.T) {
 	}
 	f.nextSessionID = "sess-3"
 	id := createSession(t, h)
+	if _, err := h.call(protocol.MethodSessionRename, protocol.RenameParams{SessionID: id, Name: "stored"}); err != nil {
+		t.Fatal(err)
+	}
 	other := newHubHarness(t, f, hub)
 	attach(t, other, id, 0)
+	var lastActivity string
 	for _, live := range []bool{true, false} {
 		params := protocol.ListParams{Limit: 1, LiveOnly: live}
 		first := listPage(t, h, params)
@@ -110,6 +114,14 @@ func TestHubListPagesStoredAndEphemeralSessions(t *testing.T) {
 		a := first.Sessions[0]
 		if a.SessionID != id || !a.Live || !a.Open || a.Attachments != 2 || (!live && a.Name != "stored") {
 			t.Fatal(a)
+		}
+		if a.LastActivity == "" || a.LastActivity == "2000-01-01T00:00:00Z" {
+			t.Fatalf("stale or empty last_activity for hosted row (live=%v): %+v", live, a)
+		}
+		if lastActivity == "" {
+			lastActivity = a.LastActivity
+		} else if a.LastActivity != lastActivity {
+			t.Fatalf("last_activity diverged between live_only=true (%q) and false (%q)", lastActivity, a.LastActivity)
 		}
 		params.Before = id
 		second := listPage(t, h, params)
