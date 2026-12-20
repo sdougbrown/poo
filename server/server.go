@@ -43,7 +43,16 @@ import (
 // links and the profiles it offers. The settings say what the operator
 // wants, and New puts the two together.
 type Options struct {
-	// DiscoverPerWorkingDir builds each opening from its project's settings.
+	// DiscoverPerWorkingDir enables opt-in per-opening project resolution for
+	// multi-repo shared server hosts and embedders (single-project `poo serve`
+	// leaves it false).
+	//
+	// Enabling it trusts each opened working directory: the server loads that
+	// directory's .poo/settings.* and .agents/skills, builds its CLI registry,
+	// and probes any command-backed endpoint CLIs it declares at session open.
+	// Handshake Profiles, DefaultProfile, and Capabilities continue to reflect
+	// the base runtime; project-defined profiles are accepted by name on
+	// Create, Load, and Fork.
 	DiscoverPerWorkingDir bool
 	// ExplicitSettingsPath overrides per-project settings discovery.
 	ExplicitSettingsPath string
@@ -370,11 +379,11 @@ func (f *Server) RegistryFor(id string) *cli.Catalog { return f.openingRuntime(i
 // ProbeEnvFor returns the opening's executor and child environment.
 func (f *Server) ProbeEnvFor(id string) hook.ProbeEnv { return f.openingRuntime(id).ProbeEnv() }
 
-func (f *Server) bind(sess *core.Session, info *wire.Info, o openingState) (*core.Session, *wire.Info, error) {
+func (f *Server) bind(sess *core.Session, info *wire.Info, o openingState, recordRoot bool) (*core.Session, *wire.Info, error) {
 	if f.roots == nil {
 		return sess, info, nil
 	}
-	if info.SessionDir != "" && info.SessionDir != f.runtime.SessionDir {
+	if recordRoot && info.SessionDir != "" && info.SessionDir != f.runtime.SessionDir {
 		if err := f.roots.record(info.SessionDir); err != nil {
 			_ = sess.Close()
 			_ = info.Release()
@@ -837,7 +846,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if mode == string(session.ModeLogged) || mode == string(session.ModeDurable) {
 		info.SessionDir = session.StoreDir(store)
 	}
-	return f.bind(sess, info, opening)
+	return f.bind(sess, info, opening, true)
 }
 
 // Load opens a recorded session.
@@ -933,7 +942,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	// warn about again. A session that never ran is still on the
 	// build's prompt, and opening it says what creating it did.
 	info.Warnings = append(info.Warnings, resumed.Session.StartWarnings()...)
-	return f.bind(resumed.Session, info, opening)
+	return f.bind(resumed.Session, info, opening, params.SessionDir == "")
 }
 
 // Fork copies a session up to a cut into a new session.

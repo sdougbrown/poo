@@ -34,8 +34,14 @@ func openRootIndex(path string) (*rootIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(data, &index.roots); err != nil {
+	var raw []string
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("reading session roots %s: %w", path, err)
+	}
+	for _, dir := range raw {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			index.roots = append(index.roots, dir)
+		}
 	}
 	return index, nil
 }
@@ -92,9 +98,15 @@ func (i *rootIndex) record(dir string) error {
 		return err
 	}
 	for _, entry := range i.dirs(root) {
-		if !slices.Contains(disk.roots, entry) {
-			disk.roots = append(disk.roots, entry)
+		if slices.Contains(disk.roots, entry) {
+			continue
 		}
+		if entry != root {
+			if info, err := os.Stat(entry); err != nil || !info.IsDir() {
+				continue
+			}
+		}
+		disk.roots = append(disk.roots, entry)
 	}
 	if err := saveRoots(i.path, disk.roots); err != nil {
 		return fmt.Errorf("saving session roots: %w", err)

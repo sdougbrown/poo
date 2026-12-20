@@ -93,7 +93,8 @@ func releaseOpening(t *testing.T, s *core.Session, i *wire.Info) {
 	}
 }
 func TestMultiRepoDuplicateLoad(t *testing.T) {
-	s := startShared(t, sharedOptions(t))
+	opts := sharedOptions(t)
+	s := startShared(t, opts)
 	ctx := t.Context()
 	sess, i, err := s.Create(ctx, protocol.CreateParams{WorkingDir: repo(t, "beta")}, wire.FactoryEnv{})
 	if err != nil {
@@ -121,6 +122,9 @@ func TestMultiRepoDuplicateLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	releaseOpening(t, sess, i)
+	if raw, err := os.ReadFile(opts.RootIndexPath); err != nil || strings.Contains(string(raw), copyDir) {
+		t.Fatalf("explicit LoadParams.SessionDir polluted root index: %v %s", err, raw)
+	}
 }
 
 func TestMultiRepoDurableLoad(t *testing.T) {
