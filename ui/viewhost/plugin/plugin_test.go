@@ -156,6 +156,7 @@ func TestTheUiCarriesEveryFieldItDeclares(t *testing.T) {
 		"r1": {OriginKind: "job", Origin: "b1", State: "delivered"},
 	}
 	state.Model = protocol.LiveModel{Chat: "glm-flash", ContextLimit: 200000}
+	state.Session.Name = "derby-poo-refactor"
 	state.Rev = 41
 	set := loadFiles(t, testLimits, map[string]string{
 		"10-fields.star": `
@@ -168,6 +169,7 @@ def left(self, ui):
         " results " + str(len(ui.results)) + ":" + ui.results[0].state +
         " model " + ui.model.chat + " lim " + str(ui.model.context_limit) +
         " pct " + str(ui.context.percent) +
+        " name " + ui.name +
         " rev " + str(ui.rev) +
         " adm " + ui.admission +
         " run " + str(ui.run.active) + ":" + ui.run.id +
@@ -189,6 +191,7 @@ slot("footer.left", left)
 		" results 1:delivered ",
 		" model glm-flash lim 200000 ",
 		" pct 0.0 ",
+		" name derby-poo-refactor ",
 		" rev 41 ",
 		" adm open ",
 		" run False:",

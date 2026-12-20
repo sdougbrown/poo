@@ -249,3 +249,68 @@ func TestTheDougproFooterRendersAFreshSessionOutsideARepository(t *testing.T) {
 		t.Errorf("unexpected activity: %q", got)
 	}
 }
+
+// TestTheRenameExampleNamesTheSessionFromItsBeforeHandler covers the rename
+// example's before-handler: the typed name lands both in the registered
+// call and in the session's renames, and nothing faults. It is the only
+// shipped test that runs a before-handler over the shipped example.
+func TestTheRenameExampleNamesTheSessionFromItsBeforeHandler(t *testing.T) {
+	set := loadDougpro(t)
+	s := set.Session()
+
+	var entry protocol.PaletteEntry
+	for _, candidate := range set.Commands() {
+		if candidate.Slash == "/rename" {
+			entry = candidate
+			break
+		}
+	}
+	if entry.Slash != "/rename" {
+		t.Fatalf("the example declares no /rename entry: %+v", set.Commands())
+	}
+
+	run, rerr := s.SlashIntent(entry.Intent, []byte(`{"name":"derby-poo-refactor"}`), plugin.View{})
+	if !run.Handled || rerr != nil {
+		t.Fatalf("SlashIntent: handled %v, error %v", run.Handled, rerr)
+	}
+	if run.Call.Command != "avenor_peers" || run.Call.Args["action"] != "rename" || run.Call.Args["name"] != "derby-poo-refactor" {
+		t.Errorf("the call is %+v, want avenor_peers renaming to the typed name", run.Call)
+	}
+	renames := s.TakeRenames()
+	if len(renames) != 1 || renames[0].Name != "derby-poo-refactor" || renames[0].Plugin != "rename" {
+		t.Errorf("the before-handler recorded %v, want one rename to derby-poo-refactor", renames)
+	}
+	if d := s.Diagnostics(); len(d) != 0 {
+		t.Errorf("the before-handler faulted: %+v", d)
+	}
+}
+
+// TestTheDougproFooterDrawsTheSessionNameWhenTheSessionHasOne covers the name
+// block: a named session draws ui.name beside the directory, an unnamed one
+// draws nothing, and the row sheds the name with the branch on a narrow
+// terminal.
+func TestTheDougproFooterDrawsTheSessionNameWhenTheSessionHasOne(t *testing.T) {
+	s := loadDougpro(t).Session()
+	state := dougproState()
+	state.Session.Name = "derby-poo-refactor"
+
+	for _, width := range []int{30, 200} {
+		slots, diagnostics := s.Render(plugin.View{State: state, Width: width})
+		if len(diagnostics) != 0 {
+			t.Fatalf("width %d: the render reported %+v", width, diagnostics)
+		}
+		got := text(slots["footer.left"])
+		if strings.Contains(got, "derby-poo-refactor") != (width >= 200) {
+			t.Errorf("width %d: the footer is %q, want the session name only when the row fits it", width, got)
+		}
+	}
+
+	state.Session.Name = ""
+	slots, diagnostics := s.Render(plugin.View{State: state, Width: 200})
+	if len(diagnostics) != 0 {
+		t.Fatalf("the render reported %+v", diagnostics)
+	}
+	if got := text(slots["footer.left"]); strings.Contains(got, "derby-poo-refactor") {
+		t.Errorf("an unnamed session drew a name: %q", got)
+	}
+}

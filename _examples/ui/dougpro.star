@@ -10,7 +10,8 @@
 # transitions, so the block can draw its own left-pointing ones, as pi does.
 #
 # pi shows a session name, an agent profile and the session cost; poo's ui
-# carries none of them, so this footer leaves them out.
+# carries only the session's name, so this footer draws ui.name and leaves
+# the rest out.
 #
 # Needs a Nerd Font. Reads the avenor-status view feed when one is installed.
 
@@ -29,6 +30,7 @@ plugin(name = "dougpro", state = {"phase": 0})
 theme(muted = 250, accent = 75, ok = 71, warn = 220, alert = 167,
       markdown_link = 75,
       dougpro_cwd = 71,
+      dougpro_name = 129,
       dougpro_branch = 220,
       dougpro_changes = 208,
       dougpro_provider = 33,
@@ -124,6 +126,9 @@ def location(self, ui, detail):
     parts = [part(" " + LOGO_GLYPH + " ", fg = logo, bg = "lifted", bold = True),
              part("  ../" + ui.cwd.base + " ", fg = "ink", bg = "dougpro_cwd")]
     last = "dougpro_cwd"
+    if ui.name and detail > 0:
+        parts.append(part(" " + ui.name + " ", fg = "ink", bg = "dougpro_name"))
+        last = "dougpro_name"
     if ui.git and ui.git.branch and detail > 0:
         parts.append(part("  " + trunc(ui.git.branch, 24) + " ", fg = "ink", bg = "dougpro_branch"))
         last = "dougpro_branch"

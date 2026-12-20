@@ -4036,6 +4036,7 @@ Every render, timer and intent call receives `self` — the plugin's own state, 
 - `ui.siblings`, a row per other session the connection serves, keyed by session id. Each row reads `id`, `dir`, `dir_base`, `focus` (a record like `ui.focus`, or `None`), `branch`, `run` (`active` and `phase`), `admission`, and `model`. The session's own row is not in it.
 - `ui.feeds`, the feed instances by name (a row appears for every feed, and the [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view) are the ones with values). Each row reads `value`, `status`, `last_error`, and `value_rev`; `value` is `None` until a feed publishes, and stays `None` for a feed that produces messages for the model.
 - `ui.model` and `ui.context` (including `percent`), `ui.usage`, `ui.rev`, `ui.admission`, `ui.width`, and `ui.height`.
+- `ui.name`, the session's name, empty while it has none. A rename the session took reaches the next render.
 - `ui.pub`, the values plugins have published.
 
 The `ui` is the contract's boundary: rows that could carry a tool's arguments — an ask's summary, a result's payload — never cross it.
@@ -4077,6 +4078,7 @@ The state, published values, and timer schedule are per session: two sessions se
 - **Theme tokens:** `theme(...)` overrides [base colors and roles](/configuration/settings-discovery#tui-theme-discovery) and adds plugin roles. Change `dougpro_cwd` without changing `dougpro_running`.
 - **A run spinner:** an `every("120ms", ..., when = "run_active")` timer steps the logo through a color list. An idle footer draws the logo in the `raised` token, so the timer needs no reset when the run ends.
 - **Repository markers:** `footer.left` shows the directory, the branch, and markers for untracked, staged, unstaged, ahead, and behind. It skips them outside a repository.
+- **The session's name:** `footer.left` draws `ui.name` between the directory and the branch, from the `dougpro_name` token. A session with no name draws nothing there.
 - **Narrow widths:** the top row drops markers, branch and directory in order. The client hides the cache segment below 55 columns.
 - **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and shows unread messages, nested runs and errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).
 
