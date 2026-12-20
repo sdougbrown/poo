@@ -10,6 +10,7 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/server/standard"
 	"github.com/sdougbrown/poo/session"
@@ -25,8 +26,7 @@ const (
 	doorTUI  door = "tui"
 )
 
-// replOptions are the flags of `poo repl`: the serve flags, plus the two
-// that reopen a logged session instead of starting one.
+// replOptions selects the transport and session for either door.
 type replOptions struct {
 	serveOptions
 	// door is the interface the line opens, which picks its profile key.
@@ -34,7 +34,10 @@ type replOptions struct {
 	// cont opens the newest session in the working directory.
 	cont bool
 	// resume names the session to open.
-	resume string
+	resume             string
+	attach, standalone bool
+	server             string
+	processFlag        string
 }
 
 // bind reads the repl's flags out of a parsed invocation.
@@ -42,19 +45,13 @@ func (o *replOptions) bind(inv clicontract.Invocation) {
 	o.serveOptions.bind(inv)
 	o.cont = inv.Bools["continue"]
 	o.resume = inv.Flags["resume"]
+	o.attach = inv.Bools["attach"] || inv.Supplied["server"]
+	o.server = inv.Flags["server"]
+	o.standalone = inv.Bools["standalone"]
+	o.processFlag = processOnlyFlag(inv)
 }
 
 // handleRepl executes `poo repl`.
-//
-// The flags are the serve flags, and they pass through to the server
-// the repl starts: the repl holds no configuration of its own, so one
-// flag set says what both sides run. The parse and the validation run
-// here too, so a bad flag is refused before the server starts.
-//
-// --continue and --resume open a session the store already holds. The
-// id is resolved here, before the server starts, so a session that
-// cannot be continued is a refusal rather than a repl that failed to
-// open one; the server loads the session the id names.
 func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	o := replOptions{door: doorRepl}
 	o.bind(inv)
@@ -64,6 +61,12 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	}
 	return exit{repl.Run(repl.Options{
 		ServerArgs:   session.serverArgs,
+		StartServer:  session.startServer,
+		Attached:     session.startServer != nil,
+		Continue:     session.cont,
+		Profile:      session.profile,
+		Model:        session.model,
+		Mode:         session.mode,
 		WorkingDir:   session.workingDir,
 		SettingsPath: session.settingsPath,
 		SessionDir:   session.sessionDir,
@@ -80,6 +83,9 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 // resolution is here once, and a line the repl refuses is the line the
 // fullscreen interface refuses, in the same words.
 type doorSession struct {
+	startServer          func([]string) (io.WriteCloser, io.ReadCloser, func() error, error)
+	profile, model, mode string
+	cont                 bool
 	// serverArgs is the argv the interface hands its server.
 	serverArgs []string
 	// workingDir is where the session's tools work.
@@ -104,6 +110,10 @@ type doorSession struct {
 // whether the line resolved. A store failure is operational rather than a
 // refusal: the line the person typed is not at fault.
 func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io.Writer) (doorSession, exit, bool) {
+	if err := o.transportConflict(); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return doorSession{}, exit{usageExitCode}, false
+	}
 	if !o.validate(name, stderr) {
 		return doorSession{}, exit{usageExitCode}, false
 	}
@@ -128,6 +138,21 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return doorSession{}, exit{usageExitCode}, false
+	}
+	if !o.standalone && (o.requiresServer() || autoAttach(settings)) {
+		session, err := o.connect(workingDir, settings)
+		switch {
+		case err == nil:
+			return session, exit{}, true
+		case !o.requiresServer() && errors.Is(err, client.ErrServerNotRunning):
+			fmt.Fprintln(stderr, "poo: server not running; starting standalone")
+		case errors.Is(err, errProcessFlag):
+			fmt.Fprintf(stderr, "%s: %v\n", name, err)
+			return doorSession{}, exit{usageExitCode}, false
+		default:
+			fmt.Fprintf(stderr, "%s: cannot attach: %v; start poo server or use --standalone\n", name, err)
+			return doorSession{}, exit{operationalExitCode}, false
+		}
 	}
 	overrides, err := o.overrides()
 	if err != nil {
@@ -160,6 +185,55 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 		settingsPath: settingsPath, sessionDir: sessionDir,
 		copyScreen: settings.UICopy == "screen",
 	}, exit{}, true
+}
+
+func autoAttach(settings *config.Settings) bool {
+	return settings.Server.AutoAttach != nil && *settings.Server.AutoAttach
+}
+
+func (o *replOptions) requiresServer() bool {
+	return o.attach || os.Getenv(client.EnvServer) != ""
+}
+
+var errProcessFlag = errors.New("cannot configure a running server; use --standalone or configure poo server")
+
+func (o *replOptions) transportConflict() error {
+	if o.standalone && o.attach {
+		return errors.New("--standalone conflicts with --attach or --server")
+	}
+	if !o.standalone && o.requiresServer() && o.processFlag != "" {
+		return fmt.Errorf("--%s %w", o.processFlag, errProcessFlag)
+	}
+	return nil
+}
+
+func (o *replOptions) connect(dir string, settings *config.Settings) (doorSession, error) {
+	var path string
+	var err error
+	if o.server != "" {
+		path, err = client.ValidateSocketPath(o.server)
+	} else {
+		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
+	}
+	if err != nil {
+		return doorSession{}, err
+	}
+	in, out, wait, err := client.Dial(context.Background(), path)
+	if err != nil {
+		return doorSession{}, err
+	}
+	if o.processFlag != "" {
+		_ = wait()
+		return doorSession{}, fmt.Errorf("--%s %w", o.processFlag, errProcessFlag)
+	}
+	// Hand off the verified connection rather than racing a second dial.
+	s := doorSession{workingDir: dir, profile: o.profile, model: o.model, cont: o.cont, resumeID: o.resume, copyScreen: settings.UICopy == "screen",
+		startServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, wait, nil },
+	}
+	if o.ephemeral {
+		s.mode = "ephemeral"
+	}
+	return s, nil
 }
 
 // errContinueResume is the refusal both doors share: each checks it

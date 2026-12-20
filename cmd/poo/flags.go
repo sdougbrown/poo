@@ -81,6 +81,20 @@ func sharedFlagSpecs() []clicontract.Flag {
 	}
 }
 
+// Only flags represented in session/create can configure a shared server.
+func processOnlyFlag(inv clicontract.Invocation) string {
+	for _, flag := range serverFlagSpecs() {
+		switch flag.Name {
+		case "working-dir", "ephemeral", "profile", "model":
+			continue
+		}
+		if inv.Supplied[flag.Name] {
+			return flag.Name
+		}
+	}
+	return ""
+}
+
 // bind reads the shared flags out of a parsed invocation.
 //
 // An empty repeated value adds no path, as an empty entry in the matching

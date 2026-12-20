@@ -27,6 +27,9 @@ const rootLong = `poo runs a session against an OpenAI-compatible endpoint.
 A bare poo launches the front door: the interface the binary links, the
 repl, or the one the settings' ui names.
 
+Use --attach or --server <path> to connect to a running poo server.
+Use --standalone to ignore POO_SERVER and server.auto_attach.
+
   poo -p "prompt" [flags]
 
 runs one session, like poo run, with the run's flags before or after the
@@ -84,8 +87,8 @@ the daemon ended: 0 after a clean shutdown, 1 when the lease was lost
 its arguments or its settings.`
 
 // replLong is the help body of `poo repl`.
-const replLong = `The repl takes the same flags as poo serve, and starts a poo serve with
-them. Its input reads with vi keys at a terminal, and the transcript
+const replLong = `The repl starts a private poo serve unless attached to a shared server.
+Its input reads with vi keys at a terminal, and the transcript
 renders as markdown. Type /help once it is up.`
 
 // modelsLong is the help body of `poo models`.
@@ -179,7 +182,7 @@ func replCommand(stdout io.Writer) *clicontract.Command {
 		Name:  "repl",
 		Short: "An interactive session in the terminal (vi keys, markdown rendering)",
 		Long:  replLong,
-		Flags: append(serveFlagSpecs(), reopenFlagSpecs()...),
+		Flags: doorFlagSpecs(),
 		Handle: func(_ context.Context, inv clicontract.Invocation, cmdStderr io.Writer) (any, error) {
 			return handleRepl(inv, stdout, cmdStderr), nil
 		},
@@ -500,16 +503,14 @@ func serveFlagSpecs() []clicontract.Flag {
 	return append(endpointFlagSpecs(), toolFlagSpecs()...)
 }
 
-// reopenFlagSpecs declares the flags that open a session the store
-// already holds instead of starting one.
-//
-// They are the repl's own: the server it starts opens the session the
-// repl names, so the child parses neither of them.
-func reopenFlagSpecs() []clicontract.Flag {
-	return []clicontract.Flag{
+func doorFlagSpecs() []clicontract.Flag {
+	return append(serveFlagSpecs(), []clicontract.Flag{
+		{Name: "attach", Kind: clicontract.Bool, Usage: "Attach to a running poo server"},
+		{Name: "server", Kind: clicontract.String, Usage: "Unix socket path of a running poo server (implies --attach)"},
+		{Name: "standalone", Kind: clicontract.Bool, Usage: "Start a private poo serve even with POO_SERVER or server.auto_attach"},
 		{Name: "continue", Short: "c", Kind: clicontract.Bool, Usage: "Continue the most recent session in the working directory"},
 		{Name: "resume", Kind: clicontract.String, Usage: "Resume the session this id names"},
-	}
+	}...)
 }
 
 // toolFlagSpecs declares the flags that place the tools: the directory they

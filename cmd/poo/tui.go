@@ -10,8 +10,8 @@ import (
 )
 
 // tuiLong is the help body of `poo tui`.
-const tuiLong = `The fullscreen interface takes the same flags as poo repl, and starts a poo
-serve with them. The transcript fills the terminal, the editor sits below it,
+const tuiLong = `The fullscreen interface takes the same flags as poo repl.
+The transcript fills the terminal, the editor sits below it,
 and the session's chrome — the model, its context, the jobs and feeds — is the
 server's view surface when the binary links one.
 
@@ -39,7 +39,7 @@ func tuiCommand(stdout io.Writer) *clicontract.Command {
 		Name:  "tui",
 		Short: "A fullscreen session in the terminal (jobs panel, host chrome)",
 		Long:  tuiLong,
-		Flags: append(append(serveFlagSpecs(), reopenFlagSpecs()...), tuiFlagSpecs()...),
+		Flags: append(doorFlagSpecs(), tuiFlagSpecs()...),
 		Handle: func(_ context.Context, inv clicontract.Invocation, cmdStderr io.Writer) (any, error) {
 			return handleTUI(inv, stdout, cmdStderr), nil
 		},
@@ -75,6 +75,12 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 	}
 	return exit{runTUI(tui.Options{
 		ServerArgs:   session.serverArgs,
+		StartServer:  session.startServer,
+		Attached:     session.startServer != nil,
+		Continue:     session.cont,
+		Profile:      session.profile,
+		Model:        session.model,
+		Mode:         session.mode,
 		WorkingDir:   session.workingDir,
 		SettingsPath: session.settingsPath,
 		SessionDir:   session.sessionDir,

@@ -1,0 +1,136 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	clicontract "github.com/sdougbrown/cli-contract"
+
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/ui/repl"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+func TestAttachmentFlags(t *testing.T) {
+	t.Setenv(client.EnvServer, "")
+	for _, door := range []string{"repl", "tui"} {
+		for _, flags := range [][]string{{"--attach", "--standalone"}, {"--server", "/x", "--standalone"}, {"--attach", "--executor", "local"}, {"--attach", "--settings", "absent"}, {"--attach", "--context-limit", "42"}} {
+			code, msg := runCLI(t, append([]string{door}, flags...)...)
+			if code != 2 || !strings.Contains(msg, "--standalone") {
+				t.Errorf("%s %v: %d %s", door, flags, code, msg)
+			}
+		}
+	}
+}
+
+func resolveDoor(t *testing.T, args ...string) (doorSession, int, string) {
+	t.Helper()
+	inv, err := clicontract.Parse(pooApp(io.Discard), append([]string{"repl"}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := replOptions{door: doorRepl}
+	o.bind(inv)
+	var stderr strings.Builder
+	s, code, _ := o.resolve(inv, "poo repl", &stderr)
+	return s, code.code, stderr.String()
+}
+
+func TestTransportPrecedence(t *testing.T) {
+	dir := socketDir(t)
+	t.Chdir(dir)
+	settings := filepath.Join(dir, "settings.yaml")
+	t.Setenv("POO_SETTINGS", settings)
+	path := filepath.Join(dir, "absent")
+	if err := os.WriteFile(settings, []byte(fmt.Sprintf("version: 1\nserver: {auto_attach: true, socket: %q}\n", path)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		env  string
+		args []string
+		code int
+		msg  string
+	}{
+		{path, []string{"--standalone"}, 0, ""},
+		{path, nil, 1, "--standalone"},
+		{"", []string{"--attach"}, 1, "--standalone"},
+		{"", []string{"--server", path}, 1, "--standalone"},
+		{"", nil, 0, "poo: server not running; starting standalone"},
+		{"relative", nil, 1, "--standalone"},
+	} {
+		t.Setenv(client.EnvServer, tt.env)
+		s, code, msg := resolveDoor(t, tt.args...)
+		if code != tt.code || s.startServer != nil || !strings.Contains(msg, tt.msg) || tt.msg == "" && msg != "" {
+			t.Errorf("%+v: %d %s", tt, code, msg)
+		}
+	}
+}
+
+func TestAttachedCreateUsesRepoProfile(t *testing.T) {
+	path, _ := startTestServer(t)
+	settings := filepath.Join(filepath.Dir(path), "settings.yaml")
+	body, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The daemon initialized with code. Only a fresh working-directory
+	// resolution will see base; passing the handshake default masks it.
+	if err := os.WriteFile(settings, append(body, []byte("profile: base\nrepl_profile: code\n")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("POO_SETTINGS", settings)
+	t.Setenv(client.EnvServer, "relative")
+	dir := t.TempDir()
+	s, code, msg := resolveDoor(t, "--server", path, "--working-dir", dir, "--model", "test")
+	if code != 0 || s.startServer == nil {
+		t.Fatal(code, msg)
+	}
+	var out strings.Builder
+	code = repl.Run(repl.Options{WorkingDir: s.workingDir, Attached: true, Profile: s.profile, Model: s.model, StartServer: s.startServer, In: strings.NewReader("/detach\n"), Out: &out})
+	if code != 0 {
+		t.Fatal(out.String())
+	}
+	t.Setenv(client.EnvServer, "")
+	rows := serverRows(t, path)
+	if len(rows) != 1 || rows[0].WorkingDir != dir {
+		t.Fatalf("sessions %+v", rows)
+	}
+	meta, err := session.MetadataOf(filepath.Join(filepath.Dir(path), "sessions"), rows[0].SessionID)
+	if err != nil || meta.Profile != "base" {
+		t.Fatalf("profile %s: %v", meta.Profile, err)
+	}
+}
+
+func TestAttachedReopen(t *testing.T) {
+	path, _ := startTestServer(t)
+	dir := filepath.Dir(path)
+	t.Setenv(client.EnvServer, path)
+	t.Setenv("POO_SETTINGS", filepath.Join(dir, "settings.yaml"))
+	owner, _ := dialTestServer(t, path)
+	for _, mode := range []string{"logged", "ephemeral"} {
+		var info protocol.SessionInfo
+		serverCall(t, owner, protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: dir, Mode: mode}, &info)
+		for _, flags := range [][]string{{"--continue"}, {"--resume", info.SessionID}} {
+			s, code, msg := resolveDoor(t, append([]string{"--working-dir", dir, "--ephemeral"}, flags...)...)
+			if code != 0 || s.startServer == nil {
+				t.Fatalf("%v: %d %s", flags, code, msg)
+			}
+			var out strings.Builder
+			code = repl.Run(repl.Options{WorkingDir: dir, Attached: true, Continue: s.cont, ResumeID: s.resumeID, StartServer: s.startServer, In: strings.NewReader("/quit\nd\n"), Out: &out})
+			if code != 0 || !strings.Contains(out.String(), "poo --attach --resume "+info.SessionID) {
+				t.Fatalf("%v %s: %d %s", flags, mode, code, out.String())
+			}
+		}
+		var page protocol.ListResult
+		serverCall(t, owner, protocol.MethodSessionList, protocol.ListParams{LiveOnly: true}, &page)
+		if len(page.Sessions) != 1 || page.Sessions[0].SessionID != info.SessionID || page.Sessions[0].Attachments != 1 {
+			t.Fatalf("after detach: %+v", page)
+		}
+		serverCall(t, owner, protocol.MethodSessionClose, protocol.CloseParams{SessionID: info.SessionID}, nil)
+	}
+}
