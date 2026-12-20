@@ -79,7 +79,7 @@ func runUIWith(extra []string) int {
 	}
 	// Let the interface discover settings on its own when it may attach:
 	// an explicit --settings would ask it to configure a running server.
-	if !o.standalone && (o.requiresServer() || autoAttach(settings)) {
+	if o.mayAttach(settings) {
 		path = ""
 	} else if len(extra) == 0 && path == "" {
 		// Nothing is configured, so the welcome flow asks for what a

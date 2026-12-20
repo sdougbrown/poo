@@ -144,7 +144,7 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return doorSession{}, exit{usageExitCode}, false
 	}
-	if !o.standalone && (o.requiresServer() || autoAttach(settings)) {
+	if o.mayAttach(settings) {
 		session, err := o.connect(workingDir, settings)
 		switch {
 		case err == nil:
@@ -198,6 +198,10 @@ func autoAttach(settings *config.Settings) bool {
 
 func (o *replOptions) requiresServer() bool {
 	return o.attach || os.Getenv(client.EnvServer) != ""
+}
+
+func (o *replOptions) mayAttach(settings *config.Settings) bool {
+	return !o.standalone && (o.requiresServer() || autoAttach(settings))
 }
 
 var errProcessFlag = errors.New("cannot configure a running server; use --standalone or configure poo server")
