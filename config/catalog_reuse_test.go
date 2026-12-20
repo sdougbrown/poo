@@ -42,7 +42,9 @@ func TestSameCatalogInputsCoversOptionsFields(t *testing.T) {
 		{"probe cli nil", func(o *catalog.Options, _ *string) { o.ProbeCLI = nil }},
 		{"probe cli different", func(o *catalog.Options, _ *string) { o.ProbeCLI = otherProbe }},
 		{"endpoint key nil", func(o *catalog.Options, _ *string) { o.EndpointKey = nil }},
-		{"settings", func(o *catalog.Options, _ *string) { o.Settings = catalog.Settings{Roles: map[string]string{"chat": "b"}} }},
+		{"settings", func(o *catalog.Options, _ *string) {
+			o.Settings = catalog.Settings{Roles: map[string]string{"chat": "b"}}
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
