@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -120,13 +121,18 @@ func (s *Settings) checkAvailability() error {
 // checkValues runs the checks the generated check cannot run.
 func (s *Settings) checkValues() error {
 	if s.Server.Socket != "" {
-		// The server loads config without linking client.ValidateSocketPath.
+		// depcheck keeps server->config disjoint from client, so this check
+		// mirrors client.ValidateSocketPath; cmd/poo TestSocketPathValidationParity
+		// pins both to the same rules.
 		path := strings.TrimPrefix(s.Server.Socket, "unix://")
-		if !strings.HasPrefix(path, "/") || strings.ContainsRune(path, 0) || strings.Contains(path+"/", "/../") {
-			return errors.New("server.socket must be an absolute path without NUL or .. components")
+		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(path+"/", "/../") {
+			return &Error{Code: CodeInvalid, Field: "server.socket", Message: "must be an absolute path without NUL or .. components"}
+		}
+		if filepath.Clean(path) == "/" {
+			return &Error{Code: CodeInvalid, Field: "server.socket", Message: "must name a file path, not /"}
 		}
 		if len(path) > 103 {
-			return errors.New("server.socket exceeds 103 bytes")
+			return &Error{Code: CodeInvalid, Field: "server.socket", Message: "exceeds 103 bytes"}
 		}
 	}
 	if err := s.checkRoles(); err != nil {

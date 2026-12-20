@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -128,8 +129,9 @@ func startTestServer(t *testing.T, bodies ...string) (string, func()) {
 	path := filepath.Join(dir, "s")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	endpoint := newFakeEndpointSequence(t, bodies)
-	var o serveOptions
+	var o serverOptions
 	o.workingDir = dir
+	o.listen = path
 	o.settingsFile = filepath.Join(dir, "settings.yaml")
 	settings := fmt.Sprintf(`version: 1
 session: {mode: logged, dir: %q}
@@ -147,7 +149,7 @@ roles: {chat: test}
 	done := make(chan error, 1)
 	r, w := io.Pipe()
 	defer r.Close()
-	go func() { done <- runServer(ctx, o, path, w); w.Close() }()
+	go func() { done <- runServer(ctx, o, w); w.Close() }()
 	stop := sync.OnceFunc(func() {
 		cancel()
 		select {
@@ -354,5 +356,38 @@ func TestServerFanoutAndKill(t *testing.T) {
 	pootest.WaitGone(t, "background job", pid)
 	if rows := serverRows(t, path); len(rows) != 0 {
 		t.Fatalf("sessions after kill: %+v", rows)
+	}
+}
+
+func TestSocketPathValidationParity(t *testing.T) {
+	cases := []struct {
+		raw   string
+		valid bool
+	}{
+		{"/tmp/poo.sock", true},
+		{"unix:///tmp/poo.sock", true},
+		{"/" + strings.Repeat("a", client.MaxUnixSocketPathLen-1), true},
+		{"relative/poo.sock", false},
+		{"unix://relative.sock", false},
+		{"/", false},
+		{"unix:///", false},
+		{"/tmp/../poo.sock", false},
+		{"/tmp/foo/..", false},
+		{"/tmp/a\x00b.sock", false},
+		{"/" + strings.Repeat("a", client.MaxUnixSocketPathLen), false},
+	}
+	for _, tc := range cases {
+		_, clientErr := client.ValidateSocketPath(tc.raw)
+		rawJSON, err := json.Marshal(map[string]any{"version": 1, "server": map[string]any{"socket": tc.raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, configErr := config.Parse(rawJSON, config.FormatJSON)
+		if (clientErr == nil) != tc.valid {
+			t.Errorf("client.ValidateSocketPath(%q) err = %v, want valid=%t", tc.raw, clientErr, tc.valid)
+		}
+		if (configErr == nil) != tc.valid {
+			t.Errorf("config.Parse(%q) err = %v, want valid=%t", tc.raw, configErr, tc.valid)
+		}
 	}
 }

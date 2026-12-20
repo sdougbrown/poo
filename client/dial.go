@@ -25,10 +25,14 @@ func ValidateSocketPath(raw string) (string, error) {
 	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(path+"/", "/../") {
 		return "", errors.New("server socket must be an absolute path without NUL or .. components")
 	}
+	clean := filepath.Clean(path)
+	if clean == "/" {
+		return "", errors.New("server socket must name a file path, not /")
+	}
 	if len(path) > MaxUnixSocketPathLen {
 		return "", fmt.Errorf("server socket path exceeds %d bytes", MaxUnixSocketPathLen)
 	}
-	return filepath.Clean(path), nil
+	return clean, nil
 }
 
 // DefaultServerSocket resolves the environment override, setting or OS default.

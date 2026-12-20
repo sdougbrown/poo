@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
+	"syscall"
 
 	clicontract "github.com/sdougbrown/cli-contract"
 )
@@ -366,7 +369,10 @@ func authImportCommand(stdout io.Writer) *clicontract.Command {
 // cli-contract only dispatches leaves. Stop parsing at the first word and
 // let the control commands parse their own flags and positional arguments.
 func serverCommand(stdout io.Writer) *clicontract.Command {
-	flags := append(serveFlagSpecs(), clicontract.Flag{Name: "listen", Kind: clicontract.String, Usage: "Listen on this Unix socket path"})
+	flags := []clicontract.Flag{
+		{Name: "working-dir", Kind: clicontract.String, Usage: "Default directory when an opening names none (default: the current one)"},
+		{Name: "listen", Kind: clicontract.String, Usage: "Listen on this Unix socket path"},
+	}
 	controls := &clicontract.Command{
 		Name:        "server",
 		Short:       "Manage live sessions",
@@ -403,7 +409,7 @@ func serverPSCommand(stdout io.Writer) *clicontract.Command {
 		Name:   "ps",
 		Short:  "List live sessions",
 		Flags:  []clicontract.Flag{serverSocketFlag(), {Name: "json", Kind: clicontract.Bool, Usage: "Print the sessions as JSON"}},
-		Handle: serverControlHandler(stdout),
+		Handle: serverControlHandler(serverPS, stdout),
 	}
 }
 
@@ -413,7 +419,7 @@ func serverKillCommand(stdout io.Writer) *clicontract.Command {
 		Short:       "Close a live session and stop its work",
 		Positionals: []clicontract.Positional{{Name: "session-id", Required: true}},
 		Flags:       []clicontract.Flag{serverSocketFlag()},
-		Handle:      serverControlHandler(stdout),
+		Handle:      serverControlHandler(serverKill, stdout),
 	}
 }
 
@@ -421,9 +427,11 @@ func serverSocketFlag() clicontract.Flag {
 	return clicontract.Flag{Name: "server", Kind: clicontract.String, Usage: "Connect to this Unix socket path"}
 }
 
-func serverControlHandler(stdout io.Writer) clicontract.HandleFunc {
+func serverControlHandler(fn func(context.Context, clicontract.Invocation, io.Writer) error, stdout io.Writer) clicontract.HandleFunc {
 	return func(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
-		if err := serverControl(ctx, inv, stdout); err != nil {
+		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := fn(ctx, inv, stdout); err != nil {
 			fmt.Fprintf(stderr, "poo server %s: %v\n", inv.Sub, err)
 			return exit{operationalExitCode}, nil
 		}

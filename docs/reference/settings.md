@@ -28,6 +28,13 @@ Every key in a poo settings file is optional except `version`. A key poo does no
 | --- | --- | --- | --- |
 | `observe.enabled` | `bool` | `false` | Include sessions in the [observer stream](/extending/wire-protocol#observer-stream) by default. |
 
+## Shared Server
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `server.auto_attach` | `bool` | `false` | Try the shared server for interactive sessions. Fall back to standalone if no server is running and attachment is optional. |
+| `server.socket` | `string` | unset | Absolute Unix socket path, at most 103 bytes. Exclude NUL, `/`, and `..` components. |
+
 ## Profiles
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for profile inheritance and layering details.

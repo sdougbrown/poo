@@ -23,15 +23,28 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+type serverOptions struct {
+	sharedFlags
+	workingDir string
+	listen     string
+}
+
+func (o *serverOptions) bind(inv clicontract.Invocation) {
+	o.sharedFlags.bind(inv)
+	o.workingDir = inv.Flags["working-dir"]
+	o.listen = inv.Flags["listen"]
+}
+
 func handleServer(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) exit {
-	var o serveOptions
+	var o serverOptions
 	o.bind(inv)
-	if !o.validate("poo server", stderr) {
+	if err := o.checkUnmatched(); err != nil {
+		fmt.Fprintf(stderr, "poo server: %v\n", err)
 		return exit{usageExitCode}
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := runServer(ctx, o, inv.Flags["listen"], stderr); err != nil {
+	if err := runServer(ctx, o, stderr); err != nil {
 		fmt.Fprintf(stderr, "poo server: %v\n", err)
 		return exit{operationalExitCode}
 	}
@@ -50,11 +63,12 @@ func serverRootIndexPath() (string, error) {
 	return filepath.Join(state, "poo", "session-roots.json"), nil
 }
 
-func runServer(ctx context.Context, o serveOptions, path string, stderr io.Writer) error {
+func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	settings, err := o.userSettings()
 	if err != nil {
 		return err
 	}
+	path := o.listen
 	if path == "" {
 		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
 		if err != nil {
@@ -68,11 +82,6 @@ func runServer(ctx context.Context, o serveOptions, path string, stderr io.Write
 	overrides, err := o.overrides()
 	if err != nil {
 		return err
-	}
-	o.endpointFlags.apply(settings)
-	o.endpointFlags.applyChatOverride(&overrides)
-	if o.executor != "" {
-		settings.Tools.Bash.Executor = &o.executor
 	}
 	rootIndexPath, err := serverRootIndexPath()
 	if err != nil {
@@ -147,40 +156,62 @@ func runServer(ctx context.Context, o serveOptions, path string, stderr io.Write
 	}
 }
 
-func serverControl(ctx context.Context, inv clicontract.Invocation, stdout io.Writer) error {
+func dialServerControl(ctx context.Context, inv clicontract.Invocation) (*client.Conn, func(), error) {
 	path := inv.Flags["server"]
 	if path == "" {
 		var flags sharedFlags
 		flags.bind(inv)
 		settings, err := flags.userSettings()
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		path, err = client.DefaultServerSocket(os.LookupEnv, settings.Server.Socket)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
-	in, out, closeSocket, err := client.Dial(ctx, path)
+	dialCtx, cancelDial := context.WithTimeout(ctx, 5*time.Second)
+	defer cancelDial()
+	in, out, closeSocket, err := client.Dial(dialCtx, path)
+	if err != nil {
+		return nil, nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = closeSocket() })
+	c := client.Start(out, in)
+	cleanup := func() {
+		stop()
+		_ = in.Close()
+		_ = closeSocket()
+		<-c.Done()
+	}
+	params := protocol.InitializeParams{ProtocolVersions: []int{protocol.Version}, Client: protocol.Client{Name: "poo", Version: buildVersion().String()}}
+	if err = c.Call(protocol.MethodInitialize, params, nil); err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return c, cleanup, nil
+}
+
+func serverKill(ctx context.Context, inv clicontract.Invocation, stdout io.Writer) error {
+	c, cleanup, err := dialServerControl(ctx, inv)
 	if err != nil {
 		return err
 	}
-	defer closeSocket()
-	stop := context.AfterFunc(ctx, func() { closeSocket() })
-	defer stop()
-	c := client.Start(out, in)
-	params := protocol.InitializeParams{ProtocolVersions: []int{protocol.Version}, Client: protocol.Client{Name: "poo", Version: buildVersion().String()}}
-	if err = c.Call(protocol.MethodInitialize, params, nil); err != nil {
+	defer cleanup()
+	id := inv.Args[0]
+	if err = c.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id, IfIdle: false}, nil); err != nil {
 		return err
 	}
-	if len(inv.Args) > 0 {
-		id := inv.Args[0]
-		if err = c.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id, IfIdle: false}, nil); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(stdout, "Closed session %s.\n", id)
+	_, err = fmt.Fprintf(stdout, "Closed session %s.\n", id)
+	return err
+}
+
+func serverPS(ctx context.Context, inv clicontract.Invocation, stdout io.Writer) error {
+	c, cleanup, err := dialServerControl(ctx, inv)
+	if err != nil {
 		return err
 	}
+	defer cleanup()
 	rows := []protocol.SessionRow{}
 	query := protocol.ListParams{LiveOnly: true, Limit: protocol.DefaultSessionListLimit}
 	for {
