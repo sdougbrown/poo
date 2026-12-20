@@ -18,6 +18,7 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/configdir"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -69,15 +70,11 @@ func handleServer(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 }
 
 func serverRootIndexPath() (string, error) {
-	state := os.Getenv("XDG_STATE_HOME")
-	if !filepath.IsAbs(state) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		state = filepath.Join(home, ".local", "state")
+	dir, err := configdir.State()
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(state, "poo", "session-roots.json"), nil
+	return filepath.Join(dir, "session-roots.json"), nil
 }
 
 func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
