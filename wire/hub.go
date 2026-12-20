@@ -103,6 +103,7 @@ func (h *Hub) sessionByID(id string) (*session, bool) {
 // mergeLive merges before truncating: a live-only row can displace a store
 // row, but no store row past the requested page can enter it.
 func (h *Hub) mergeLive(page *protocol.ListResult, params protocol.ListParams) {
+	page.Sessions = slices.Clone(page.Sessions)
 	h.mu.Lock()
 	entries := maps.Clone(h.sessions)
 	h.mu.Unlock()
