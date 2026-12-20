@@ -56,7 +56,7 @@ func TestOpenRootIndexPrunesMissingDirs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "roots.json")
 	keep := t.TempDir()
 	gone := t.TempDir()
-	index, err := openRootIndex(path)
+	index, err := openRootIndex(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,11 +69,25 @@ func TestOpenRootIndexPrunesMissingDirs(t *testing.T) {
 	if err := os.RemoveAll(gone); err != nil {
 		t.Fatal(err)
 	}
-	reloaded, err := openRootIndex(path)
+	reloaded, err := openRootIndex(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := reloaded.dirs("base"); !slices.Equal(got, []string{keep, "base"}) {
 		t.Fatalf("pruned dirs = %v, want [%s base]", got, keep)
+	}
+}
+
+func TestOpenRootIndexToleratesCorruptFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "roots.json")
+	if err := os.WriteFile(path, []byte("{not-json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	index, err := openRootIndex(path, nil)
+	if err != nil {
+		t.Fatalf("corrupt roots file failed startup: %v", err)
+	}
+	if got := index.dirs("base"); !slices.Equal(got, []string{"base"}) {
+		t.Fatalf("dirs = %v, want [base]", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,13 +18,14 @@ var rootLockTimeout = 5 * time.Second
 // A root, not a session, is the unit of discovery: other processes can
 // create sessions in the same store without updating this index.
 type rootIndex struct {
-	mu    sync.Mutex
-	path  string
-	roots []string
+	mu     sync.Mutex
+	path   string
+	logger *slog.Logger
+	roots  []string
 }
 
-func openRootIndex(path string) (*rootIndex, error) {
-	index := &rootIndex{path: path}
+func openRootIndex(path string, logger *slog.Logger) (*rootIndex, error) {
+	index := &rootIndex{path: path, logger: logger}
 	if path == "" {
 		return index, nil
 	}
@@ -32,11 +34,17 @@ func openRootIndex(path string) (*rootIndex, error) {
 		return index, nil
 	}
 	if err != nil {
-		return nil, err
+		if logger != nil {
+			logger.Warn("session roots index could not be read", slog.String("path", path), slog.Any("error", err))
+		}
+		return index, nil
 	}
 	var raw []string
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("reading session roots %s: %w", path, err)
+		if logger != nil {
+			logger.Warn("session roots index is invalid; continuing with empty index", slog.String("path", path), slog.Any("error", err))
+		}
+		return index, nil
 	}
 	for _, dir := range raw {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
@@ -93,7 +101,7 @@ func (i *rootIndex) record(dir string) error {
 			return fmt.Errorf("timed out acquiring session roots lock %s", lock.Name())
 		}
 	}
-	disk, err := openRootIndex(i.path)
+	disk, err := openRootIndex(i.path, i.logger)
 	if err != nil {
 		return err
 	}

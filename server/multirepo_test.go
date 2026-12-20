@@ -157,9 +157,14 @@ func TestMultiRepoDurableLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer releaseOpening(t, sess, i)
 	if held, err := session.LeaseLocked(session.LeasePath(i.SessionDir, id), time.Now().Add(9*time.Minute)); err != nil || !held {
+		releaseOpening(t, sess, i)
 		t.Fatalf("expected project lease: %v", err)
+	}
+	releaseOpening(t, sess, i)
+	projectFile(t, path, strings.Replace(settings, "store: file", "store: sqlite", 1))
+	if _, _, err := s.Load(ctx, protocol.LoadParams{SessionID: id}, wire.FactoryEnv{}); !errors.As(err, &unsupported) || unsupported.Field != "session.durable.store" {
+		t.Errorf("load backend mismatch: %v", err)
 	}
 }
 

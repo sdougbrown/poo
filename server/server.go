@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/ext/skill"
+	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/hook"
 	"github.com/sdougbrown/poo/safety/perm"
@@ -158,7 +160,7 @@ func New(opts Options) (*Server, error) {
 	}
 	s.qualified = qualified
 	if opts.DiscoverPerWorkingDir {
-		s.roots, err = openRootIndex(opts.RootIndexPath)
+		s.roots, err = openRootIndex(opts.RootIndexPath, slog.Default())
 		if err != nil {
 			return nil, err
 		}
@@ -466,25 +468,23 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 		opts.Overrides.Profile = profileName
 	}
 	var r *config.Runtime
-	if _, known := opts.Settings.Models[model]; restoring && model != "" && !known {
-		base, err := config.Build(opts)
-		if err != nil {
-			return openingState{}, err
+	if model != "" {
+		tryOpts := opts
+		tryOpts.Overrides.Model = model
+		tryOpts.Overrides.ModelSource = "wire"
+		r, err = config.Build(tryOpts)
+		if err != nil && restoring {
+			var unresolved *catalog.UnresolvedError
+			var opErr *catalog.OpError
+			if errors.As(err, &unresolved) || errors.As(err, &opErr) {
+				r, err = config.Build(opts)
+			}
 		}
-		if _, ok := f.openingModel(openingState{runtime: base, qualified: aliases}, model); !ok {
-			model = ""
-			r = base
-		}
-	}
-	if r == nil {
-		if model != "" {
-			opts.Overrides.Model = model
-			opts.Overrides.ModelSource = "wire"
-		}
+	} else {
 		r, err = config.Build(opts)
-		if err != nil {
-			return openingState{}, err
-		}
+	}
+	if err != nil {
+		return openingState{}, err
 	}
 	qualified, err := qualifiedModelNames(r.Settings, r.Models)
 	if err != nil {
@@ -494,6 +494,20 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 		return openingState{}, err
 	}
 	return openingState{runtime: r, qualified: qualified}, nil
+}
+
+func (f *Server) checkDurableStore(runtime *config.Runtime, mode string) error {
+	if f.roots == nil || mode != string(session.ModeDurable) {
+		return nil
+	}
+	if got, want := runtime.Settings.DurableSettings().Store, f.runtime.Settings.DurableSettings().Store; got != want {
+		return &config.Error{
+			Code:    config.CodeUnsupported,
+			Field:   "session.durable.store",
+			Message: fmt.Sprintf("project store %q differs from server store %q", got, want),
+		}
+	}
+	return nil
 }
 
 // runtimeFor returns the runtime a session runs under.
@@ -754,10 +768,8 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if mode == "" {
 		mode = runtime.SessionMode
 	}
-	if f.roots != nil && mode == string(session.ModeDurable) {
-		if got, want := runtime.Settings.DurableSettings().Store, f.runtime.Settings.DurableSettings().Store; got != want {
-			return nil, nil, &config.Error{Code: config.CodeUnsupported, Field: "session.durable.store", Message: fmt.Sprintf("project store %q differs from server store %q", got, want)}
-		}
+	if err := f.checkDurableStore(runtime, mode); err != nil {
+		return nil, nil, err
 	}
 	// The modes this process can serve are the ones the handshake
 	// announced. A mode outside them is refused, so a consumer that
@@ -867,6 +879,10 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 		return nil, nil, err
 	}
 	runtime := opening.runtime
+	if err := f.checkDurableStore(runtime, string(meta.Mode)); err != nil {
+		_ = store.Close()
+		return nil, nil, err
+	}
 	// The header's mode is the session's own. The open by that mode is the
 	// refusal's one owner, so a process that does not serve the session's
 	// mode answers CodeUnsupported. Shared servers reopen even for the same
