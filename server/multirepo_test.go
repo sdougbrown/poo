@@ -1,10 +1,13 @@
 package server_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
@@ -87,6 +90,73 @@ func releaseOpening(t *testing.T, s *core.Session, i *wire.Info) {
 		t.Error(err)
 	}
 }
+func TestMultiRepoDuplicateLoad(t *testing.T) {
+	s := startShared(t, sharedOptions(t))
+	ctx := t.Context()
+	sess, i, err := s.Create(ctx, protocol.CreateParams{WorkingDir: repo(t, "beta")}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := protocol.LoadParams{SessionID: sess.ID(), SessionDir: i.SessionDir}
+	releaseOpening(t, sess, i)
+	copyDir := t.TempDir()
+	if err := os.CopyFS(copyDir, os.DirFS(p.SessionDir)); err != nil {
+		t.Fatal(err)
+	}
+	sess, i, err = s.Load(ctx, p, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := s.RegistryFor(sess.ID())
+	p.SessionDir = copyDir
+	_, _, err = s.Load(ctx, p, wire.FactoryEnv{})
+	if !errors.Is(err, session.ErrSessionLocked) || s.RegistryFor(sess.ID()) != reg {
+		t.Errorf("duplicate disturbed binding: %v", err)
+	}
+	releaseOpening(t, sess, i)
+	sess, i, err = s.Load(ctx, p, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseOpening(t, sess, i)
+}
+
+func TestMultiRepoDurableLoad(t *testing.T) {
+	opts := sharedOptions(t)
+	mode := "durable"
+	opts.Settings.Session.Mode = &mode
+	s := startShared(t, opts)
+	dir := repo(t, "beta")
+	ctx := t.Context()
+	path := filepath.Join(dir, ".poo", "settings.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := strings.Replace(string(data), "mode: logged", "mode: durable, durable: {lease_ttl_s: 600, store: file}", 1)
+	projectFile(t, path, strings.Replace(settings, "store: file", "store: sqlite", 1))
+	p := protocol.CreateParams{WorkingDir: dir}
+	var unsupported *config.Error
+	if _, _, err := s.Create(ctx, p, wire.FactoryEnv{}); !errors.As(err, &unsupported) || unsupported.Field != "session.durable.store" {
+		t.Errorf("backend mismatch: %v", err)
+	}
+	projectFile(t, path, settings)
+	sess, i, err := s.Create(ctx, p, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := sess.ID()
+	releaseOpening(t, sess, i)
+	sess, i, err = s.Load(ctx, protocol.LoadParams{SessionID: id}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseOpening(t, sess, i)
+	if held, err := session.LeaseLocked(session.LeasePath(i.SessionDir, id), time.Now().Add(9*time.Minute)); err != nil || !held {
+		t.Fatalf("expected project lease: %v", err)
+	}
+}
+
 func TestMultiRepoCatalogLayers(t *testing.T) {
 	opts := sharedOptions(t)
 	var base *config.Runtime

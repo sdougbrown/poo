@@ -363,6 +363,12 @@ func (f *Server) bind(sess *core.Session, info *wire.Info, r *config.Runtime) (*
 	}
 	id := sess.ID()
 	f.mu.Lock()
+	if _, exists := f.openings[id]; exists {
+		f.mu.Unlock()
+		_ = sess.Close()
+		_ = info.Release()
+		return nil, nil, session.ErrSessionLocked
+	}
 	f.openings[id] = r
 	f.mu.Unlock()
 	release := info.Release
@@ -385,15 +391,16 @@ func (f *Server) openingModel(r *config.Runtime, name string) (core.ModelInfo, b
 		return model, true
 	}
 	for key, m := range r.Settings.Models {
-		if m.Endpoint+"/"+m.ModelID == name {
-			return r.Models[key], true
+		if m.Endpoint != "" && m.ModelID != "" && m.Endpoint+"/"+m.ModelID == name {
+			model, ok := r.Models[key]
+			return model, ok
 		}
 	}
 	model, err := r.Catalog.Resolve(name)
 	return model, err == nil
 }
 
-func (f *Server) projectRuntime(dir, profileName, model string) (*config.Runtime, error) {
+func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (*config.Runtime, error) {
 	path, err := config.FindSettings(f.explicitSettings, dir)
 	if err != nil {
 		return nil, err
@@ -428,6 +435,15 @@ func (f *Server) projectRuntime(dir, profileName, model string) (*config.Runtime
 	}
 	if profileName != "" {
 		opts.Overrides.Profile = profileName
+	}
+	if _, known := opts.Settings.Models[model]; restoring && model != "" && !known {
+		base, err := config.Build(opts)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := f.openingModel(base, model); !ok {
+			model = ""
+		}
 	}
 	if model != "" {
 		opts.Overrides.Model = model
@@ -671,7 +687,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if f.roots != nil {
 		workDir, err = filepath.Abs(workDir)
 		if err == nil {
-			runtime, err = f.projectRuntime(workDir, params.Profile, model)
+			runtime, err = f.projectRuntime(workDir, params.Profile, model, false)
 		}
 	} else {
 		runtime, err = f.runtimeFor(params.Profile, model)
@@ -700,6 +716,11 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	mode := params.Mode
 	if mode == "" {
 		mode = runtime.SessionMode
+	}
+	if f.roots != nil && mode == string(session.ModeDurable) {
+		if got, want := runtime.Settings.DurableSettings().Store, f.runtime.Settings.DurableSettings().Store; got != want {
+			return nil, nil, &config.Error{Code: config.CodeUnsupported, Field: "session.durable.store", Message: fmt.Sprintf("project store %q differs from server store %q", got, want)}
+		}
 	}
 	// The modes this process can serve are the ones the handshake
 	// announced. A mode outside them is refused, so a consumer that
@@ -810,9 +831,9 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	}
 	// The header's mode is the session's own. The open by that mode is the
 	// refusal's one owner, so a process that does not serve the session's
-	// mode answers CodeUnsupported. A session of the process's own mode
-	// keeps the store already opened.
-	if string(meta.Mode) != f.runtime.SessionMode {
+	// mode answers CodeUnsupported. Shared servers reopen even for the same
+	// mode so the project controls lease and recovery settings.
+	if f.roots != nil || string(meta.Mode) != f.runtime.SessionMode {
 		_ = store.Close()
 		// The store is the session's own mode: a durable session's records
 		// go to the store the settings open, and its unsettled run is
@@ -1015,11 +1036,15 @@ func (f *Server) runtimeForLoad(meta session.Metadata) (*config.Runtime, error) 
 		model = meta.Roles.Chat.Name
 	}
 	if f.roots != nil {
-		dir, err := filepath.Abs(meta.WorkingDir)
+		dir := meta.WorkingDir
+		if dir == "" {
+			dir = f.workDir
+		}
+		dir, err := filepath.Abs(dir)
 		if err != nil {
 			return nil, err
 		}
-		return f.projectRuntime(dir, meta.Profile, model)
+		return f.projectRuntime(dir, meta.Profile, model, true)
 	}
 	if model != "" && !f.servesModel(model) {
 		model = ""

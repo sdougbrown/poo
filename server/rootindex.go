@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 )
 
 // A root, not a session, is the unit of discovery: other processes can
@@ -55,21 +56,39 @@ func (i *rootIndex) record(dir string) error {
 	if slices.Contains(i.roots, root) {
 		return nil
 	}
-	roots := append(i.roots, root)
-	if i.path != "" {
-		if err := saveRoots(i.path, roots); err != nil {
-			return fmt.Errorf("saving session roots: %w", err)
+	if i.path == "" {
+		i.roots = append(i.roots, root)
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(i.path), 0700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(i.path+".lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	disk, err := openRootIndex(i.path)
+	if err != nil {
+		return err
+	}
+	for _, entry := range append(i.roots, root) {
+		if !slices.Contains(disk.roots, entry) {
+			disk.roots = append(disk.roots, entry)
 		}
 	}
-	i.roots = roots
+	if err := saveRoots(i.path, disk.roots); err != nil {
+		return fmt.Errorf("saving session roots: %w", err)
+	}
+	i.roots = disk.roots
 	return nil
 }
 
 func saveRoots(path string, roots []string) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	file, err := os.CreateTemp(dir, ".roots-*")
 	if err != nil {
 		return err

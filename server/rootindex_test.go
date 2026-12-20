@@ -7,9 +7,26 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+func TestRootIndexIndependentWriters(t *testing.T) {
+	opts := sharedOptions(t)
+	b, c := startShared(t, opts), startShared(t, opts)
+	for name, s := range map[string]*server.Server{"beta": b, "gamma": c} {
+		sess, info, err := s.Create(t.Context(), protocol.CreateParams{WorkingDir: repo(t, name)}, wire.FactoryEnv{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		releaseOpening(t, sess, info)
+	}
+	page, err := startShared(t, opts).ListSessions(t.Context(), protocol.ListParams{Limit: 10})
+	if err != nil || len(page.Sessions) != 2 {
+		t.Fatalf("want both roots: %v %v", page, err)
+	}
+}
 
 func TestRootIndexConcurrentRestartAndPagination(t *testing.T) {
 	opts := sharedOptions(t)
