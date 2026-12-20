@@ -685,6 +685,7 @@ func pendingJobResults(records []Record) []jobResult {
 				outcome:     r.Outcome,
 				text:        r.Text,
 				attachments: r.Attachments,
+				scriptDeps:  cloneScriptRefs(r.ScriptDeps),
 				fatal:       r.Fatal,
 			})
 		case *InputQueuedRecord:

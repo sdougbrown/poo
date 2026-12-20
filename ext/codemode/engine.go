@@ -41,6 +41,8 @@ type RunOptions struct {
 	// script makes, in batches, and every call it makes is judged and
 	// recorded by the session.
 	Nested core.NestedCaller
+	// Scripts resolves saved codemode scripts for this run, if available.
+	Scripts core.ScriptResolver
 	// Tools are the session's tools, in offer order. An engine that
 	// surfaces the tools to the script by name uses the list; one that
 	// takes names as strings ignores it.
@@ -56,6 +58,10 @@ type Limits struct {
 	TimeoutS int
 	// ScriptMaxBytes is the longest script the engine accepts.
 	ScriptMaxBytes int
+	// MaxScriptDepth bounds nesting below the top-level script (depth zero).
+	MaxScriptDepth int
+	// MaxScriptCalls bounds total saved script calls across all branches.
+	MaxScriptCalls int
 	// OutputCapChars is the most printed text a run keeps.
 	OutputCapChars int
 	// ExecSteps is the engine's own execution budget, in whatever unit
@@ -79,4 +85,6 @@ type RunResult struct {
 	FailedCalls int
 	// FailureSamples lists the first failures without their tool output.
 	FailureSamples []string
+	// ScriptDeps lists distinct nested script revisions in first-use order.
+	ScriptDeps []core.ScriptRef
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 	defer cancel()
 	var output script.Output
 	var feedback script.Feedback
+	scripts := script.Scripts{Resolver: opts.Scripts, Limits: limits}
 	// qjs panics when a WASM call traps, including after wazero closes a
 	// cancelled guest. The trap itself stays out of the reported error: a
 	// qjs panic embeds the host's Go stack, which the model must not see.
@@ -49,6 +51,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 		trap := recover()
 		cause := runCtx.Err()
 		result.Output, result.Truncated = output.Lines, output.Truncated
+		result.ScriptDeps = scripts.Deps
 		result.FailedCalls, result.FailureSamples = feedback.Count, feedback.Samples
 		switch {
 		case err != nil:
@@ -70,6 +73,17 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 	}
 	defer vm.Close()
 	js := vm.Context()
+	js.SetFunc("__pooResolveScript", func(this *qjs.This) (*qjs.Value, error) {
+		name, err := stringArg(this)
+		if err != nil {
+			return nil, err
+		}
+		source, err := scripts.Resolve(runCtx, name)
+		if err != nil {
+			return nil, err
+		}
+		return js.NewString(source), nil
+	})
 	js.SetFunc("__pooTools", func(this *qjs.This) (*qjs.Value, error) {
 		if err := runCtx.Err(); err != nil {
 			return nil, err
@@ -134,7 +148,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 		encoded, _ := json.Marshal(string(opts.Input))
 		inputJSON = string(encoded)
 	}
-	value, err := js.Eval("codemode.js", qjs.Code(wrapper+"("+string(names)+")("+string(source)+", "+argsJSON+", "+inputJSON+")"), qjs.FlagAsync())
+	value, err := js.Eval("codemode.js", qjs.Code(wrapper+"("+string(names)+", "+strconv.Itoa(limits.MaxScriptDepth)+")("+string(source)+", "+argsJSON+", "+inputJSON+")"), qjs.FlagAsync())
 	if err != nil {
 		return result, fmt.Errorf("the script failed: %w", err)
 	}
@@ -215,17 +229,18 @@ func nestedCall(ctx context.Context, nested core.NestedCaller, calls []core.Nest
 // session's tool names are injected as the NAMES argument, so the model
 // calls `await tools.<name>(args)` instead of guessing names into a
 // string dispatch.
-const wrapper = `((NAMES) => async (source, argsJSON, inputJSON) => {
+const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
   const batchCall = globalThis.__pooTools, log = globalThis.__pooPrint;
-  for (const name of ["__pooTools", "__pooPrint", "std", "os", "bjson",
+  const resolveScript = globalThis.__pooResolveScript;
+  for (const name of ["__pooTools", "__pooPrint", "__pooResolveScript", "std", "os", "bjson",
     "print", "console", "scriptArgs", "setTimeout", "setInterval", "clearTimeout",
     "clearInterval", "QJS_PROXY_VALUE", "performance", "Date", "navigator",
     "gc", "eval"]) {
     if (!delete globalThis[name]) throw new Error("could not remove " + name);
   }
   const encode = JSON.stringify, decode = JSON.parse, stringify = String, ToolPromise = Promise;
-  globalThis.args = argsJSON === null ? null : decode(argsJSON);
-  globalThis.input = inputJSON === null ? null : decode(inputJSON);
+  const topArgs = argsJSON === null ? null : decode(argsJSON);
+  const topInput = inputJSON === null ? null : decode(inputJSON);
   const all = ToolPromise.all.bind(ToolPromise), rejected = ToolPromise.reject.bind(ToolPromise);
   const observe = Function.prototype.call.bind(ToolPromise.prototype.then);
   const isArray = Array.isArray, prototypeOf = Object.getPrototypeOf;
@@ -381,21 +396,52 @@ const wrapper = `((NAMES) => async (source, argsJSON, inputJSON) => {
     if (lines.length) show(lines.join("\n"));
   };
   const compile = asyncPrototype.constructor;
-  const program = compile("call", "parallel", "print", "text", "tools", '"use strict";\n' + source);
-  active = true;
-  try {
-    const value = await program(call, parallel, print, text, named);
-    active = false;
-    // A script that returns nothing is a clean no-value result, like a
-    // Starlark script that never exits: undefined passes to the host.
-    const encoded = value === undefined ? undefined : encode(value);
+  const {freeze, assign, create} = Object;
+  const jsonOnly = (_, value) => {
+    if (typeof value === "function" || typeof value === "symbol" || typeof value === "undefined") {
+      throw new TypeError("saved scripts require JSON values");
+    }
+    return value;
+  };
+  const clone = (value) => value === undefined ? null : decode(encode(value, jsonOnly));
+  const makeScripts = (depth, childActive) => {
+    const invoke = async (name, args, input) => {
+      requireActive();
+      if (!childActive()) throw new Error("a saved script cannot call scripts after returning");
+      if (typeof name !== "string" || !name.length) throw new TypeError("a saved script needs a non-empty string name");
+      if (depth >= maxDepth) throw new Error("saved script depth exceeds tools.codemode.max_script_depth (" + maxDepth + ")");
+      const a = clone(args), i = clone(input), body = resolveScript(name);
+      // Unwind the JS stack and let a synchronous return settle before entering the next frame.
+      await 0;
+      await 0;
+      requireActive();
+      if (!childActive()) throw new Error("a saved script cannot call scripts after returning");
+      const raw = await run(body, a, i, depth + 1);
+      return raw === undefined ? null : decode(raw);
+    };
+    return freeze(assign(create(null), {call: (...args) => {
+      if (collecting) throw new Error("scripts.call cannot run inside a parallel callback");
+      return invoke(...args);
+    }}));
+  };
+  const run = async (body, args, input, depth) => {
+    // A block lets scripts declare their own const args or input.
+    const program = compile("args", "input", "call", "parallel", "print", "text", "tools", "scripts", '"use strict";\n{\n' + body + '\n}');
+    let childActive = true, value;
+    try {
+      value = await program(args, input, call, parallel, print, text, named, makeScripts(depth, () => childActive));
+    } finally {
+      childActive = false;
+      if (depth === 0) active = false;
+    }
+    const encoded = value === undefined ? undefined : encode(value, depth ? jsonOnly : undefined);
     // The guest measures its own return value, so an oversized one never
     // crosses into host memory: the host would copy it several times.
     if (typeof encoded === "string" && encoded.length > 1048576) throw new Error("codemode: the return value is over 1048576 characters; print a summary instead");
     return encoded;
-  } finally {
-    active = false;
-  }
+  };
+  active = true;
+  return run(source, topArgs, topInput, 0);
 })`
 
 func stringArg(this *qjs.This) (string, error) {

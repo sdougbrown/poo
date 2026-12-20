@@ -374,6 +374,61 @@ exit()
 	}
 }
 
+type childScript string
+
+func (s childScript) ResolveScript(engine, name string) (core.Script, error) {
+	return core.Script{Name: name, Engine: engine, Source: string(s)}, nil
+}
+
+func TestChildScriptSharesThreadLimits(t *testing.T) {
+	const finiteWork = `total = 0
+for i in range(60):
+    total += i
+exit(total)`
+	// Verify the child fits well within the 1000-step budget on its own.
+	alone, err := starlark.New().Run(t.Context(), codemode.RunOptions{
+		Script: finiteWork, Nested: &fakeNested{}, Limits: codemode.Limits{ExecSteps: 1000},
+	})
+	if err != nil || string(alone.Value) != "1770" {
+		t.Fatalf("child alone should fit in 1000 steps: value=%s err=%v", alone.Value, err)
+	}
+	for _, tc := range []struct {
+		name    string
+		parent  string
+		limits  codemode.Limits
+		child   childScript
+		failure string
+	}{
+		{
+			name:   "shared steps",
+			limits: codemode.Limits{ExecSteps: 1000},
+			parent: `total = 0
+for i in range(60):
+    total += i
+call_script("child")
+exit("unreachable")`,
+			child:   finiteWork,
+			failure: "too many steps",
+		},
+		{
+			name:    "timeout",
+			limits:  codemode.Limits{TimeoutS: 1},
+			parent:  "call_script(\"child\")\nexit(\"unreachable\")",
+			child:   `call("slow", {})`,
+			failure: "deadline exceeded",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := starlark.New().Run(t.Context(), codemode.RunOptions{
+				Script: tc.parent, Scripts: tc.child, Nested: &fakeNested{block: 5 * time.Second}, Limits: tc.limits,
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.failure) || res.Value != nil || len(res.ScriptDeps) != 1 || res.ScriptDeps[0].Name != "child" {
+				t.Fatalf("run = %+v, %v", res, err)
+			}
+		})
+	}
+}
+
 // TestTheStepBudgetStopsALoop covers the exec-steps cap: a script that
 // loops past its budget is stopped, and the run fails.
 func TestTheStepBudgetStopsALoop(t *testing.T) {

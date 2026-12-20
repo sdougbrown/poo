@@ -3,6 +3,7 @@ package codemode_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -91,4 +92,165 @@ type cannedNested struct {
 
 func (c cannedNested) Call(context.Context, []core.NestedCall) ([]core.NestedResult, error) {
 	return []core.NestedResult{c.result}, nil
+}
+
+type savedSources map[string]string
+
+func (s savedSources) ResolveScript(engine, name string) (core.Script, error) {
+	if engine != core.ScriptEngineCodemode {
+		return core.Script{}, fmt.Errorf("unexpected engine %s", engine)
+	}
+	source, ok := s[name]
+	if !ok {
+		return core.Script{}, fmt.Errorf("unknown saved script %q", name)
+	}
+	return core.Script{Name: name, Engine: engine, Source: source, Revision: 2, Sha256: name + "-hash"}, nil
+}
+
+type revisions struct{ calls int }
+
+func (r *revisions) ResolveScript(engine, name string) (core.Script, error) {
+	r.calls++
+	rev := 1 + r.calls/2
+	return core.Script{Name: name, Engine: engine, Source: fmt.Sprintf(`print("revision %d")`, rev), Revision: rev, Sha256: fmt.Sprintf("hash%d", rev)}, nil
+}
+
+func TestNestedScriptParity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		engine codemode.Engine
+	}{{"quickjs", quickjs.New()}, {"starlark", starlark.New()}} {
+		t.Run(tc.name, func(t *testing.T) {
+			code := func(js, star string) string {
+				if tc.name == "quickjs" {
+					return js
+				}
+				return star
+			}
+			sources := savedSources{
+				"outer":  code(`return scripts.call("middle", args, input);`, `exit(call_script("middle", args, input))`),
+				"middle": code(`return scripts.call("change", args, input);`, `exit(call_script("change", args, input))`),
+				"change": code(`args.x++; input.push(4); return [args.x, input];`, `args["x"] += 1
+input.append(4)
+exit([args["x"], input])`),
+				"empty": code(`if (args !== null || input !== null) throw Error("not null");`, `if args != None or input != None: fail("not None")`),
+				"deny": code(`text("child"); return (await tools.read({})).outcome;`, `print("child")
+exit(call("read", {})["outcome"])`),
+				"factorial": code(`return args === 1 ? 1 : args * await scripts.call("factorial", args-1);`, `exit(1 if args == 1 else args * call_script("factorial", args-1))`),
+				"big":       strings.Repeat(" ", 200),
+				"huge":      code(`return "x".repeat(1048576);`, `exit("x" * 1048576)`),
+			}
+			base := codemode.RunOptions{
+				Scripts: sources, Tools: []core.ToolInfo{{Name: "read"}},
+				Nested: cannedNested{core.NestedResult{Tool: "read", Outcome: core.OutcomeDenied, IsError: true}},
+			}
+			t.Run("fresh revisions", func(t *testing.T) {
+				opts := base
+				opts.Scripts = &revisions{}
+				opts.Script = code(`for (let i=0; i<3; i++) await scripts.call("version");`, `for i in range(3): call_script("version")`)
+				res, err := tc.engine.Run(t.Context(), opts)
+				want := []core.ScriptRef{
+					{Name: "version", Engine: core.ScriptEngineCodemode, Revision: 1, Sha256: "hash1"},
+					{Name: "version", Engine: core.ScriptEngineCodemode, Revision: 2, Sha256: "hash2"},
+				}
+				if err != nil || !reflect.DeepEqual(res.ScriptDeps, want) || strings.Join(res.Output, ",") != "revision 1,revision 2,revision 2" {
+					t.Fatalf("revisions = %+v, %v", res, err)
+				}
+			})
+			t.Run("isolation and return", func(t *testing.T) {
+				opts := base
+				opts.Script = code(`const a = {x:1}, i = [3];
+return [await scripts.call("outer", a, i), a.x, i, await scripts.call("empty")];`, `a = {"x":1}
+i = [3]
+exit([call_script("outer", args=a, input=i), a["x"], i, call_script("empty")])`)
+				res, err := tc.engine.Run(t.Context(), opts)
+				if err != nil || string(res.Value) != `[[2,[3,4]],1,[3],null]` {
+					t.Fatalf("value = %s, %v", res.Value, err)
+				}
+				var names []string
+				for _, dep := range res.ScriptDeps {
+					names = append(names, dep.Name)
+				}
+				if strings.Join(names, ",") != "outer,middle,change,empty" {
+					t.Fatalf("dependency order = %v", names)
+				}
+			})
+			t.Run("shared output and tool calls", func(t *testing.T) {
+				opts := base
+				opts.Script = code(`print("a"); return scripts.call("deny");`, `print("a")
+exit(call_script("deny"))`)
+				opts.Limits.OutputCapChars = 5
+				res, err := tc.engine.Run(t.Context(), opts)
+				if err != nil || string(res.Value) != `"denied"` || res.Calls != 1 || res.FailedCalls != 1 || !res.Truncated || strings.Join(res.Output, ",") != "a,chi …" {
+					t.Fatalf("nested denial = %+v, %s, %v", res, res.Value, err)
+				}
+			})
+			factorial := code(`return scripts.call("factorial", 9);`, `exit(call_script("factorial", 9))`)
+			many := code(`for (let i=0; i<65; i++) await scripts.call("empty"); return 65;`, `for i in range(65): call_script("empty")
+exit(65)`)
+			for _, c := range []struct {
+				name, source   string
+				limits         codemode.Limits
+				failure, value string
+			}{
+				{"default depth", factorial, codemode.Limits{}, "tools.codemode.max_script_depth (8)", ""},
+				{"raised depth", factorial, codemode.Limits{MaxScriptDepth: 9}, "", "362880"},
+				{"default calls", many, codemode.Limits{}, "tools.codemode.max_script_calls (64)", ""},
+				{"raised calls", many, codemode.Limits{MaxScriptCalls: 65}, "", "65"},
+			} {
+				t.Run(c.name, func(t *testing.T) {
+					opts := base
+					opts.Script, opts.Limits = c.source, c.limits
+					res, err := tc.engine.Run(t.Context(), opts)
+					if (err != nil) != (c.failure != "") || !strings.Contains(fmt.Sprint(err), c.failure) || string(res.Value) != c.value || len(res.ScriptDeps) != 1 {
+						t.Fatalf("value = %s, deps = %v, error = %v", res.Value, res.ScriptDeps, err)
+					}
+				})
+			}
+			for _, c := range []struct{ name, arg, failure string }{
+				{"unknown", `"missing"`, "unknown saved script"},
+				{"unavailable", `"empty"`, "saved scripts are not available in this run"},
+				{"empty name", `""`, "non-empty string"},
+				{"not a string", `1`, "string"},
+				{"source cap", `"big"`, "script_max_bytes"},
+				{"return cap", `"huge"`, "1048576"},
+				{"non-JSON args", `"empty", {"f": print}`, ""},
+				{"non-JSON input", `"empty", null, {"f": print}`, ""},
+			} {
+				t.Run(c.name, func(t *testing.T) {
+					opts := base
+					if c.name == "unavailable" {
+						opts.Scripts = nil
+					}
+					opts.Limits.ScriptMaxBytes = 150
+					arg := c.arg
+					if tc.name == "starlark" && c.name == "non-JSON input" {
+						arg = `"empty", None, {"f": print}`
+					}
+					opts.Script = code(`return scripts.call(`+arg+`);`, `call_script(`+arg+`)`)
+					res, err := tc.engine.Run(t.Context(), opts)
+					if err == nil || !strings.Contains(err.Error(), c.failure) || (len(res.ScriptDeps) > 0) != (c.name == "return cap") {
+						t.Fatalf("unexpected error %v or dependencies %v", err, res.ScriptDeps)
+					}
+				})
+			}
+			for _, neg := range []struct {
+				name   string
+				limits codemode.Limits
+				want   string
+			}{
+				{"negative depth", codemode.Limits{MaxScriptDepth: -1}, "max_script_depth"},
+				{"negative calls", codemode.Limits{MaxScriptCalls: -1}, "max_script_calls"},
+			} {
+				t.Run(neg.name, func(t *testing.T) {
+					opts := base
+					opts.Script = code(`return 1;`, `exit(1)`)
+					opts.Limits = neg.limits
+					if _, err := tc.engine.Run(t.Context(), opts); err == nil || !strings.Contains(err.Error(), neg.want) {
+						t.Fatalf("%s: got %v", neg.name, err)
+					}
+				})
+			}
+		})
+	}
 }

@@ -365,6 +365,8 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.codemode.engine` | `string` | `quickjs` | Script runtime for `codemode`: `quickjs` or `starlark`. |
 | `tools.codemode.timeout_s` | `int` | Engine default | Wall-clock timeout for one script run, in seconds. |
 | `tools.codemode.script_max_bytes` | `int` | Engine default | Maximum accepted script size, in bytes. |
+| `tools.codemode.max_script_depth` | `int` | `8` | Maximum saved script depth, starting at zero for the top-level script. Nonnegative; zero selects the default. |
+| `tools.codemode.max_script_calls` | `int` | `64` | Maximum saved script calls across all branches of one run. Nonnegative; zero selects the default. |
 | `tools.codemode.output_cap_chars` | `int` | Engine default | Maximum printed output characters retained per run. |
 | `tools.codemode.exec_steps` | `int` | Engine default | Starlark execution step budget. Rejected if non-zero when `engine` is `quickjs`. |
 | `tools.codegraph.frozen` | `bool` | `false` | Reuse local parses across queries. Enable only for an immutable working directory. See [Frozen mode](/capabilities/tools-and-jobs#frozen-mode). |

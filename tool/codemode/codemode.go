@@ -66,9 +66,9 @@ func (t *Tool) language() string {
 
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
-	script := `"A Starlark script. It can call(name, args), gather([(name, args), ...]), print(x) and exit(value)."`
+	script := `"A Starlark script. It can call(name, args), gather([(name, args), ...]), call_script(name, args, input), print(x) and exit(value)."`
 	if t.language() == "quickjs" {
-		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args). Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
+		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args) and saved codemode scripts with await scripts.call(name, args, input). Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
 	}
 	return core.ToolSpec{
 		Name: "codemode",
@@ -171,7 +171,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 // mode "nested" and this call's handle as its parent.
 func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if env.Nested == nil {
-		return core.ToolResult{Text: noSeamText, IsError: true}, nil
+		return core.ToolResult{Text: t.noSeamText(), IsError: true}, nil
 	}
 	p := in.(*prepared)
 	limits := t.Limits
@@ -181,6 +181,12 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if limits.ScriptMaxBytes == 0 {
 		limits.ScriptMaxBytes = env.Settings.CodemodeScriptMaxBytes
 	}
+	if limits.MaxScriptDepth == 0 {
+		limits.MaxScriptDepth = env.Settings.CodemodeMaxScriptDepth
+	}
+	if limits.MaxScriptCalls == 0 {
+		limits.MaxScriptCalls = env.Settings.CodemodeMaxScriptCalls
+	}
 	if limits.OutputCapChars == 0 {
 		limits.OutputCapChars = env.Settings.CodemodeOutputCapChars
 	}
@@ -189,12 +195,13 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 
 	result, err := t.Engine.Run(ctx, codemode.RunOptions{
-		Script: p.script,
-		Args:   p.argVal,
-		Input:  p.input,
-		Nested: env.Nested,
-		Tools:  env.Tools,
-		Limits: limits,
+		Script:  p.script,
+		Args:    p.argVal,
+		Input:   p.input,
+		Nested:  env.Nested,
+		Scripts: env.Scripts,
+		Tools:   env.Tools,
+		Limits:  limits,
 	})
 	text := resultText(result, err)
 	cap := env.Settings.ObservationCapChars
@@ -204,7 +211,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if utf8.RuneCountInString(text) > cap {
 		text = caps.RunePrefix(text, cap) + "\n… the script's output was cut at the context budget"
 	}
-	return core.ToolResult{Text: text, IsError: err != nil}, nil
+	return core.ToolResult{Text: text, IsError: err != nil, ScriptDeps: result.ScriptDeps}, nil
 }
 
 // noSeamText is what the model is told when the tool runs without a
@@ -213,7 +220,13 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 // A call the model makes has one, and so does a background job's call:
 // the job owns its script's calls. The seam is missing only for a script
 // that calls codemode itself, because the nesting is one call deep.
-const noSeamText = "codemode runs only as a call the model makes: a script cannot run codemode itself"
+func (t *Tool) noSeamText() string {
+	const prefix = "codemode runs only as a call the model makes: a script cannot run codemode itself"
+	if t.language() == "quickjs" {
+		return prefix + "; use await scripts.call(name, args, input) to run a saved codemode script"
+	}
+	return prefix + "; use call_script(name, args, input) to run a saved codemode script"
+}
 
 // resultText renders what the model sees of a script run: what the
 // script did, then why it stopped, if it failed.

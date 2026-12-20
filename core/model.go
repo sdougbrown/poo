@@ -657,6 +657,8 @@ type ToolResult struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Structured is an optional side channel for consumers.
 	Structured json.RawMessage `json:"structured,omitempty"`
+	// ScriptDeps lists nested saved script revisions in first-use order.
+	ScriptDeps []ScriptRef `json:"script_deps,omitempty"`
 	// IsError marks a recoverable failure. The model sees the text and
 	// may correct itself; the run continues.
 	IsError bool `json:"is_error,omitempty"`
