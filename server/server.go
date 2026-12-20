@@ -14,7 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"sync"
@@ -41,6 +43,13 @@ import (
 // links and the profiles it offers. The settings say what the operator
 // wants, and New puts the two together.
 type Options struct {
+	// DiscoverPerWorkingDir builds each opening from its project's settings.
+	DiscoverPerWorkingDir bool
+	// ExplicitSettingsPath overrides per-project settings discovery.
+	ExplicitSettingsPath string
+	// RootIndexPath persists non-default session roots across restarts.
+	// An empty path keeps them in memory for this server only.
+	RootIndexPath string
 	// Settings are the loaded settings.
 	Settings *config.Settings
 	// Overrides are the settings the command line changed.
@@ -110,6 +119,9 @@ func (opts Options) BuildOptions() config.BuildOptions {
 // options every session's runtime is built from.
 func New(opts Options) (*Server, error) {
 	build := opts.BuildOptions()
+	if opts.DiscoverPerWorkingDir {
+		build.HTTPClient = &http.Client{}
+	}
 	build.Overrides = config.EnvOverrides(build.Overrides)
 	// The server has a wire, so the chain asks the client. The
 	// decide asker is there only when the settings name a decider
@@ -136,6 +148,14 @@ func New(opts Options) (*Server, error) {
 		return nil, err
 	}
 	s.qualified = qualified
+	if opts.DiscoverPerWorkingDir {
+		s.roots, err = openRootIndex(opts.RootIndexPath)
+		if err != nil {
+			return nil, err
+		}
+		s.explicitSettings = opts.ExplicitSettingsPath
+		s.openings = make(map[string]*config.Runtime)
+	}
 	if err := s.decorateRuntime(runtime); err != nil {
 		return nil, err
 	}
@@ -202,6 +222,9 @@ func (s *Server) decorateRuntime(runtime *config.Runtime) error {
 // server turns a session's parameters into a session, and it is the only
 // place the wire's parameters meet the settings.
 type Server struct {
+	roots            *rootIndex
+	explicitSettings string
+	openings         map[string]*config.Runtime // guarded by mu
 	// runtime is what the settings built. It is the runtime the
 	// handshake reports and the runtime a session runs under when it
 	// names no profile and no model.
@@ -306,6 +329,122 @@ func (f *Server) adoptCatalog(runtime *config.Runtime) error {
 }
 
 type runtimeKey struct{ profile, model string }
+
+func (f *Server) openingRuntime(id string) *config.Runtime {
+	if f.roots != nil {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r := f.openings[id]; r != nil {
+			return r
+		}
+	}
+	return f.runtime
+}
+
+// DiscoversPerWorkingDir reports whether a session can supply its own registry.
+func (f *Server) DiscoversPerWorkingDir() bool { return f.roots != nil }
+
+// RegistryFor returns the opening's CLI registry, or the base registry.
+func (f *Server) RegistryFor(id string) *cli.Catalog { return f.openingRuntime(id).Registry }
+
+// ProbeEnvFor returns the opening's executor and child environment.
+func (f *Server) ProbeEnvFor(id string) hook.ProbeEnv { return f.openingRuntime(id).ProbeEnv() }
+
+func (f *Server) bind(sess *core.Session, info *wire.Info, r *config.Runtime) (*core.Session, *wire.Info, error) {
+	if f.roots == nil {
+		return sess, info, nil
+	}
+	if info.SessionDir != "" && info.SessionDir != f.runtime.SessionDir {
+		if err := f.roots.record(info.SessionDir); err != nil {
+			_ = sess.Close()
+			_ = info.Release()
+			return nil, nil, err
+		}
+	}
+	id := sess.ID()
+	f.mu.Lock()
+	f.openings[id] = r
+	f.mu.Unlock()
+	release := info.Release
+	info.Release = func() error {
+		f.mu.Lock()
+		if f.openings[id] == r {
+			delete(f.openings, id)
+		}
+		f.mu.Unlock()
+		return release()
+	}
+	return sess, info, nil
+}
+
+func (f *Server) openingModel(r *config.Runtime, name string) (core.ModelInfo, bool) {
+	if f.roots == nil || r == f.runtime {
+		return f.modelFor(name)
+	}
+	if model, ok := r.Models[name]; ok {
+		return model, true
+	}
+	for key, m := range r.Settings.Models {
+		if m.Endpoint+"/"+m.ModelID == name {
+			return r.Models[key], true
+		}
+	}
+	model, err := r.Catalog.Resolve(name)
+	return model, err == nil
+}
+
+func (f *Server) projectRuntime(dir, profileName, model string) (*config.Runtime, error) {
+	path, err := config.FindSettings(f.explicitSettings, dir)
+	if err != nil {
+		return nil, err
+	}
+	opts := f.build
+	opts.WorkingDir = dir
+	opts.BaseRuntime = f.runtime
+	opts.ProjectSkills = true
+	if path == "" {
+		opts.Settings, err = config.LoadDefaults()
+	} else {
+		opts.Settings, err = config.Load(path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if opts.Overrides.SessionDir == "" && opts.Settings.Session.Dir != nil {
+		root, err := config.SessionDirectory(opts.Settings, opts.Overrides)
+		if err != nil {
+			return nil, err
+		}
+		if !filepath.IsAbs(root) {
+			opts.Overrides.SessionDir = filepath.Join(dir, root)
+		}
+	}
+	aliases, err := qualifiedModelNames(opts.Settings, nil)
+	if err != nil {
+		return nil, err
+	}
+	if key, ok := aliases[model]; ok {
+		model = key
+	}
+	if profileName != "" {
+		opts.Overrides.Profile = profileName
+	}
+	if model != "" {
+		opts.Overrides.Model = model
+		opts.Overrides.ModelSource = "wire"
+	}
+	r, err := config.Build(opts)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := qualifiedModelNames(r.Settings, r.Models); err != nil {
+		return nil, err
+	}
+	if err := f.decorateRuntime(r); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
 
 // runtimeFor returns the runtime a session runs under.
 //
@@ -524,7 +663,19 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		model = params.Models.Chat
 		deciderName = params.Models.Decider
 	}
-	runtime, err := f.runtimeFor(params.Profile, model)
+	workDir := params.WorkingDir
+	if workDir == "" {
+		workDir = f.workDir
+	}
+	var runtime *config.Runtime
+	if f.roots != nil {
+		workDir, err = filepath.Abs(workDir)
+		if err == nil {
+			runtime, err = f.projectRuntime(workDir, params.Profile, model)
+		}
+	} else {
+		runtime, err = f.runtimeFor(params.Profile, model)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -536,7 +687,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	var deciderModel core.ModelInfo
 	var decider decide.Decider
 	if deciderName != "" {
-		resolved, ok := f.modelFor(deciderName)
+		resolved, ok := f.openingModel(runtime, deciderName)
 		if !ok {
 			return nil, nil, core.ErrUnknownModel
 		}
@@ -587,10 +738,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	// The recorder keeps the records the session writes, so the server
 	// can project them into the session's history.
 	recorder := &session.Recording{Store: store}
-	workDir := params.WorkingDir
-	if workDir == "" {
-		workDir = f.workDir
-	}
+
 	// The header is the runtime's, and the request's decider is the one
 	// fact the runtime does not hold: the session runs with it, so the
 	// header names it.
@@ -640,7 +788,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if mode == string(session.ModeLogged) || mode == string(session.ModeDurable) {
 		info.SessionDir = session.StoreDir(store)
 	}
-	return sess, info, nil
+	return f.bind(sess, info, runtime)
 }
 
 // Load opens a recorded session.
@@ -651,30 +799,8 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	if err := session.ValidateID(params.SessionID); err != nil {
 		return nil, nil, err
 	}
-	dir := params.SessionDir
-	if dir == "" {
-		dir = f.runtime.SessionDir
-	}
-	// A load names an existing session's directory. One that is not there
-	// holds no session, and opening a store would create it.
-	if _, err := os.Stat(dir); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, session.ErrSessionNotFound
-		}
-		return nil, nil, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
-	}
-	// The session's own profile decides the tools it runs with, and its
-	// own model decides the endpoint it talks to. The header says both,
-	// and the store that holds the session is what reads it: the process's
-	// own store is opened first, and a session of another mode is reopened
-	// by the store that mode names.
-	store, err := f.runtime.OpenStore(f.runtime.SessionMode, dir)
+	store, meta, dir, err := f.sessionStore(ctx, params.SessionID, params.SessionDir)
 	if err != nil {
-		return nil, nil, err
-	}
-	meta, err := store.Metadata(ctx, params.SessionID)
-	if err != nil {
-		_ = store.Close()
 		return nil, nil, err
 	}
 	runtime, err := f.runtimeForLoad(meta)
@@ -757,7 +883,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	// warn about again. A session that never ran is still on the
 	// build's prompt, and opening it says what creating it did.
 	info.Warnings = append(info.Warnings, resumed.Session.StartWarnings()...)
-	return resumed.Session, info, nil
+	return f.bind(resumed.Session, info, runtime)
 }
 
 // Fork copies a session up to a cut into a new session.
@@ -772,24 +898,10 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	if err := session.ValidateID(params.SessionID); err != nil {
 		return nil, nil, err
 	}
-	dir := params.SessionDir
-	if dir == "" {
-		dir = f.runtime.SessionDir
-	}
-	// A fork names an existing session's directory. One that is not there
-	// holds no session, and opening a store would create it.
-	if _, err := os.Stat(dir); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, session.ErrSessionNotFound
-		}
-		return nil, nil, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
-	}
-	// Read the header without taking authority on the source.
-	store, err := f.runtime.OpenStore(f.runtime.SessionMode, dir)
+	store, meta, dir, err := f.sessionStore(ctx, params.SessionID, params.SessionDir)
 	if err != nil {
 		return nil, nil, err
 	}
-	meta, metaErr := store.Metadata(ctx, params.SessionID)
 	backend, native := store.(interface {
 		Fork(context.Context, string, int64, core.BuildInfo) (session.Metadata, error)
 		Discard(context.Context, string) error
@@ -800,9 +912,7 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	} else {
 		closeErr = store.Close()
 	}
-	if metaErr != nil {
-		return nil, nil, metaErr
-	}
+
 	if closeErr != nil {
 		return nil, nil, closeErr
 	}
@@ -848,9 +958,39 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	return sess, info, nil
 }
 
-// refuseEphemeral returns the failure a process in the ephemeral mode
-// answers with for a recorded session. Its store is the memory, which holds
-// nothing to read back.
+func (f *Server) existingStore(dir string) (session.Store, error) {
+	// Opening a missing store would recreate a deleted root.
+	if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, session.ErrSessionNotFound
+		}
+		return nil, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
+	}
+	return f.runtime.OpenStore(f.runtime.SessionMode, dir)
+}
+
+func (f *Server) sessionStore(ctx context.Context, id, explicit string) (session.Store, session.Metadata, string, error) {
+	dirs := []string{explicit}
+	if explicit == "" {
+		dirs = f.roots.dirs(f.runtime.SessionDir)
+	}
+	for _, dir := range dirs {
+		store, err := f.existingStore(dir)
+		if err == nil {
+			var meta session.Metadata
+			meta, err = store.Metadata(ctx, id)
+			if err == nil {
+				return store, meta, dir, nil
+			}
+			_ = store.Close()
+		}
+		if !errors.Is(err, session.ErrSessionNotFound) {
+			return nil, session.Metadata{}, "", err
+		}
+	}
+	return nil, session.Metadata{}, "", session.ErrSessionNotFound
+}
+
 func (f *Server) refuseEphemeral() error {
 	if f.runtime.SessionMode != string(session.ModeEphemeral) {
 		return nil
@@ -873,6 +1013,13 @@ func (f *Server) runtimeForLoad(meta session.Metadata) (*config.Runtime, error) 
 	model := ""
 	if meta.Roles.Chat != nil {
 		model = meta.Roles.Chat.Name
+	}
+	if f.roots != nil {
+		dir, err := filepath.Abs(meta.WorkingDir)
+		if err != nil {
+			return nil, err
+		}
+		return f.projectRuntime(dir, meta.Profile, model)
 	}
 	if model != "" && !f.servesModel(model) {
 		model = ""
@@ -898,10 +1045,7 @@ func sameChatModel(a, b core.ModelInfo) bool {
 }
 
 func (f *Server) Configure(ctx context.Context, sess *core.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
-	runtime, err := f.runtimeFor("", "")
-	if err != nil {
-		return protocol.ConfigureResult{}, err
-	}
+	runtime := f.openingRuntime(sess.ID())
 	roles := rolesOf(sess, runtime)
 	var (
 		cfg     core.Configuration
@@ -919,7 +1063,7 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 		}
 	}
 	if params.Models != nil && params.Models.Chat != "" {
-		model, ok := f.modelFor(params.Models.Chat)
+		model, ok := f.openingModel(runtime, params.Models.Chat)
 		if !ok {
 			prepErr = core.ErrUnknownModel
 		} else {
@@ -939,7 +1083,7 @@ func (f *Server) Configure(ctx context.Context, sess *core.Session, params proto
 		}
 	}
 	if prepErr == nil && params.Models != nil && params.Models.Decider != "" {
-		resolved, ok := f.modelFor(params.Models.Decider)
+		resolved, ok := f.openingModel(runtime, params.Models.Decider)
 		if !ok {
 			prepErr = core.ErrUnknownModel
 		} else if model, decider, err := runtime.DeciderFor(resolved.Name); err != nil {
@@ -1114,9 +1258,8 @@ func (f *Server) Settings(ctx context.Context) (map[string]any, error) {
 // read, so paging walks older sessions. Open is whether a process holds
 // the session now.
 //
-// The store is the process's own mode and directory, the one a create
-// with no session_dir writes. A directory that does not exist holds no
-// session: the list is empty, and nothing creates it. The ephemeral mode
+// The process's store and indexed project roots form one page. Missing
+// directories are skipped without recreating them. The ephemeral mode
 // serves no recorded session, and the list refuses it as the load does.
 //
 // The page's bounds are the wire's, which normalizes them before it calls a
@@ -1130,21 +1273,27 @@ func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (
 		}
 	}
 	limit := params.Limit
-	dir := f.runtime.SessionDir
-	if _, err := os.Stat(dir); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return protocol.ListResult{Sessions: []protocol.SessionRow{}}, nil
+	var listings []session.Listing
+	seen := map[string]bool{}
+	for _, dir := range f.roots.dirs(f.runtime.SessionDir) {
+		store, err := f.existingStore(dir)
+		if errors.Is(err, session.ErrSessionNotFound) {
+			continue
 		}
-		return protocol.ListResult{}, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
-	}
-	store, err := f.runtime.OpenStore(f.runtime.SessionMode, dir)
-	if err != nil {
-		return protocol.ListResult{}, err
-	}
-	defer store.Close()
-	listings, err := store.List(ctx)
-	if err != nil {
-		return protocol.ListResult{}, err
+		if err != nil {
+			return protocol.ListResult{}, err
+		}
+		rows, err := store.List(ctx)
+		_ = store.Close()
+		if err != nil {
+			return protocol.ListResult{}, err
+		}
+		for _, row := range rows {
+			if !seen[row.ID] {
+				seen[row.ID] = true
+				listings = append(listings, row)
+			}
+		}
 	}
 	sort.Slice(listings, func(i, j int) bool { return listings[i].ID > listings[j].ID })
 	result := protocol.ListResult{Sessions: []protocol.SessionRow{}}
