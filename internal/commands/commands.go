@@ -194,6 +194,22 @@ const (
 	Choices     = "detach (d) / kill (k) / cancel (c)"
 )
 
+// ParseExitChoice interprets a reply or key name at the busy-exit prompt
+// (Choices). It returns (Detach, true) or (Kill, true) for those actions,
+// ("", true) for cancel, and ("", false) when input is unrecognized.
+func ParseExitChoice(input string) (Name, bool) {
+	switch strings.ToLower(strings.TrimSpace(input)) {
+	case "d", "detach":
+		return Detach, true
+	case "k", "kill":
+		return Kill, true
+	case "c", "cancel", "esc", "":
+		return "", true
+	default:
+		return "", false
+	}
+}
+
 type Session struct {
 	WorkingDir, Profile, Model, Mode string
 	ResumeID                         string

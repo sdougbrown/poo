@@ -487,19 +487,20 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 	command, arg := commands.Resolve(text)
 	switch {
 	case m.confirmExit:
-		m.confirmExit = false
-		switch strings.ToLower(text) {
-		case "d", "detach":
-			return m.exit(commands.Detach)
-		case "k", "kill":
-			return m.exit(commands.Kill)
-		case "c", "cancel", "":
-			return 0, false
-		default:
-			m.confirmExit = true
-			m.r.notice(commands.Choices)
+		if action, ok := commands.ParseExitChoice(text); ok {
+			m.confirmExit = false
+			if action == "" {
+				return 0, false
+			}
+			return m.exit(action)
+		}
+		if m.ask != nil {
+			m.confirmExit = false
+			m.answer(text, input)
 			return 0, false
 		}
+		m.r.notice(commands.Choices)
+		return 0, false
 	case m.opts.Attached && (command.Name == commands.Quit || command.Name == commands.Kill || command.Name == commands.Detach):
 		return m.exit(command.Name)
 	case m.ask != nil:

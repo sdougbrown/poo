@@ -254,13 +254,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if interruptKey(k) {
 					return m, m.exit(commands.Detach)
 				}
-				switch keyName(k) {
-				case "d":
-					return m, m.exit(commands.Detach)
-				case "k":
-					return m, m.exit(commands.Kill)
-				case "esc", "c":
-					m.busyPrompt = ""
+				if name := keyName(k); name != "" {
+					if action, ok := commands.ParseExitChoice(name); ok {
+						if action == "" {
+							m.busyPrompt = ""
+							return m, nil
+						}
+						return m, m.exit(action)
+					}
 				}
 			}
 			return m, nil

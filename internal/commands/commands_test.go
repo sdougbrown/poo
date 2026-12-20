@@ -87,3 +87,26 @@ func TestReservedNamesCoverTheTable(t *testing.T) {
 		}
 	}
 }
+
+func TestParseExitChoice(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Name
+		ok   bool
+	}{
+		{"d", Detach, true},
+		{"DETACH", Detach, true},
+		{"k", Kill, true},
+		{"kill", Kill, true},
+		{"c", "", true},
+		{"cancel", "", true},
+		{"esc", "", true},
+		{"", "", true},
+		{"y", "", false},
+	} {
+		got, ok := ParseExitChoice(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("ParseExitChoice(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
