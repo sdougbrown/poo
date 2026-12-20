@@ -112,9 +112,10 @@ func TestAttachedCreateUsesRepoProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The daemon initialized with code. Only a fresh working-directory
-	// resolution will see base; passing the handshake default masks it.
-	if err := os.WriteFile(settings, append(body, []byte("profile: base\nrepl_profile: code\n")...), 0600); err != nil {
+	// The daemon initialized with code. Without an interactive profile key,
+	// CreateParams.Profile stays empty so the server resolves the repo's
+	// profile: base rather than masking it with the handshake default.
+	if err := os.WriteFile(settings, append(body, []byte("profile: base\n")...), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("POO_SETTINGS", settings)
@@ -137,6 +138,19 @@ func TestAttachedCreateUsesRepoProfile(t *testing.T) {
 	meta, err := session.MetadataOf(filepath.Join(filepath.Dir(path), "sessions"), rows[0].SessionID)
 	if err != nil || meta.Profile != "base" {
 		t.Fatalf("profile %s: %v", meta.Profile, err)
+	}
+	// When repl_profile is configured, attached mode honors it just like standalone.
+	if err := os.WriteFile(settings, append(body, []byte("profile: base\nrepl_profile: search\n")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s2, code, msg := resolveDoor(t, "--server", path, "--working-dir", dir, "--model", "test")
+	if code != 0 || s2.startServer == nil || s2.profile != "search" {
+		t.Fatalf("repl_profile on attach: profile=%q code=%d msg=%s", s2.profile, code, msg)
+	}
+	var out2 strings.Builder
+	code = repl.Run(repl.Options{WorkingDir: s2.workingDir, Attached: true, ReconnectServer: s2.reconnectServer, Profile: s2.profile, Model: s2.model, StartServer: s2.startServer, In: strings.NewReader("/kill\n"), Out: &out2})
+	if code != 0 {
+		t.Fatalf("repl_profile run: code=%d out=%s", code, out2.String())
 	}
 }
 

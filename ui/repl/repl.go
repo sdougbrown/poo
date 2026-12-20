@@ -266,7 +266,6 @@ func (m *machine) run() int {
 		return 1
 	}
 
-	m.closeOnShutdown = !m.opts.Attached
 	quit := make(chan struct{})
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
@@ -397,6 +396,10 @@ func (m *machine) run() int {
 				return code
 			}
 		case <-quit:
+			if m.opts.Attached {
+				_, _ = commands.Exit(m.conn, m.sessionID, commands.Detach)
+				m.detached = true
+			}
 			return 130
 		}
 	}
@@ -606,7 +609,7 @@ func (m *machine) start() error {
 	if err != nil {
 		return err
 	}
-	m.closeOnShutdown = m.opts.ResumeID == "" && !m.opts.Continue
+	m.closeOnShutdown = !m.opts.Attached
 	m.sessionID = session.SessionID
 	m.sessionName = session.Name
 	m.sessionMode = session.Mode
@@ -617,6 +620,9 @@ func (m *machine) start() error {
 	// answer's model row instead, and pulls stop for it.
 	l, err := newLive(m.ctx, m.conn, m.sessionID, m.opts.WorkingDir, info.Capabilities.LiveState, session.Models.Chat)
 	if err != nil {
+		if m.opts.Attached && m.opts.ResumeID == "" && !m.opts.Continue {
+			_, _ = commands.Exit(m.conn, m.sessionID, commands.Kill)
+		}
 		return err
 	}
 	// The decider role has no snapshot row of its own, so the session
@@ -1581,8 +1587,8 @@ func (m *machine) exit(action commands.Name) (int, bool) {
 	return 0, true
 }
 
-// Shared sessions outlive the stream. Only startup of a new session
-// can leave cleanup to shutdown; the loop owns explicit exit requests.
+// Shared sessions outlive the stream; only standalone sessions close on
+// shutdown. Attached startup failures clean up newly created sessions in start().
 func (m *machine) shutdown() {
 	if m.closeOnShutdown && m.sessionID != "" {
 		_, _ = commands.Exit(m.conn, m.sessionID, commands.Kill)

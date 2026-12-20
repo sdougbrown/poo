@@ -234,8 +234,12 @@ func (o *replOptions) connect(dir string, settings *config.Settings) (doorSessio
 		_ = wait()
 		return doorSession{}, fmt.Errorf("--%s %w", o.processFlag, errProcessFlag)
 	}
+	profile := o.profile
+	if profile == "" && !o.cont && o.resume == "" {
+		profile = interactiveProfileKey(settings, o.door)
+	}
 	// Hand off the verified connection rather than racing a second dial.
-	s := doorSession{workingDir: dir, profile: o.profile, model: o.model, cont: o.cont, resumeID: o.resume, copyScreen: settings.UICopy == "screen",
+	s := doorSession{workingDir: dir, profile: profile, model: o.model, cont: o.cont, resumeID: o.resume, copyScreen: settings.UICopy == "screen",
 		startServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, wait, nil },
 	}
 	if o.server != "" || os.Getenv(client.EnvServer) != "" || settings.Server.Socket != "" {

@@ -260,15 +260,21 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 	// The decider and compaction roles have no snapshot row of their own,
 	// so the session answer is where they read from, and the state keeps
 	// them beside the facts only this machine knows.
-	sess.closeOnShutdown = !sess.resumed
+	sess.closeOnShutdown = !sess.shared
 	sess.roles = sess.info.Models
+	abortStartup := func() {
+		if sess.shared && !sess.resumed {
+			_, _ = commands.Exit(conn, sess.info.SessionID, commands.Kill)
+		}
+		sess.close()
+	}
 
 	// The read spends any catalog change the server sent before it: the server
 	// answers with the catalog it holds now, so a notification that arrived
 	// while the session was opening does not cost a second read.
 	catalog, err := conn.ReadModels(ctx)
 	if err != nil {
-		sess.close()
+		abortStartup()
 		return nil, err
 	}
 	sess.catalog = catalog
@@ -279,13 +285,12 @@ func open(ctx context.Context, opts Options, diags *diagnostics) (*session, erro
 	if !sess.host {
 		state, err := conn.LiveState(ctx, sess.info.SessionID)
 		if err != nil && !errors.Is(err, client.ErrNoNewState) {
-			sess.close()
+			abortStartup()
 			return nil, err
 		}
 		sess.assemble(state)
 	}
 	sess.resume()
-	sess.closeOnShutdown = !sess.shared
 	return sess, nil
 }
 
@@ -322,8 +327,8 @@ func printDiagnostics(out io.Writer, lines []string) {
 	}
 }
 
-// Shared sessions outlive the connection except for a failed startup
-// after create. Explicit exits send their own request from the model.
+// Shared sessions outlive the connection; only standalone sessions close on
+// teardown. Attached startup failures clean up newly created sessions in openSession.
 func (s *session) close() {
 	s.closed.Do(func() {
 		if s.closeOnShutdown && s.info.SessionID != "" {
