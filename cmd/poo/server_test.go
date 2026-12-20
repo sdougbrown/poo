@@ -35,6 +35,24 @@ func socketDir(t *testing.T) string {
 	return real
 }
 
+func TestServerMissingSocketParents(t *testing.T) {
+	dir := socketDir(t)
+	s, err := listenServer(filepath.Join(dir, ".local/state/poo/s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.release()
+	for _, part := range []string{".local", ".local/state", ".local/state/poo"} {
+		info, err := os.Stat(filepath.Join(dir, part))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0700 {
+			t.Errorf("%s mode = %o, want 0700", part, info.Mode().Perm())
+		}
+	}
+}
+
 func TestServerSocketOwnership(t *testing.T) {
 	dir := socketDir(t)
 	path := filepath.Join(dir, "s")
@@ -108,6 +126,7 @@ func startTestServer(t *testing.T, bodies ...string) (string, func()) {
 	t.Helper()
 	dir := socketDir(t)
 	path := filepath.Join(dir, "s")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	endpoint := newFakeEndpointSequence(t, bodies)
 	var o serveOptions
 	o.workingDir = dir
@@ -229,6 +248,27 @@ func TestServerPaginatedPS(t *testing.T) {
 		t.Errorf("missing %v", ids)
 	}
 }
+func TestServerRootIndex(t *testing.T) {
+	path, _ := startTestServer(t)
+	c, _ := dialTestServer(t, path)
+	// Only non-default session roots are indexed.
+	settings := filepath.Join(filepath.Dir(path), "settings.yaml")
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(strings.Replace(string(data), "/sessions", "/other", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	serverCall(t, c, protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: t.TempDir()}, &protocol.SessionInfo{})
+	if _, err := os.Stat(filepath.Join(os.Getenv("XDG_STATE_HOME"), "poo", "session-roots.json")); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "session-roots.json")); !os.IsNotExist(err) {
+		t.Errorf("expected no session index beside socket, stat returned %v", err)
+	}
+}
+
 func TestServerShutdown(t *testing.T) {
 	path, stop := startTestServer(t)
 	c, _ := dialTestServer(t, path)

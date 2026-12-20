@@ -27,9 +27,11 @@ func listenServer(raw string) (*serverSocket, error) {
 		return nil, err
 	}
 	dir := filepath.Dir(path)
-	for part := dir; part != "/"; part = filepath.Dir(part) {
+	var missing []string
+	for part := dir; ; part = filepath.Dir(part) {
 		info, err := os.Lstat(part)
-		if part == dir && errors.Is(err, os.ErrNotExist) {
+		if part != "/" && errors.Is(err, os.ErrNotExist) {
+			missing = append(missing, part)
 			continue
 		}
 		if err != nil {
@@ -38,9 +40,17 @@ func listenServer(raw string) (*serverSocket, error) {
 		if !info.IsDir() {
 			return nil, fmt.Errorf("socket directory %s must be a directory, not a symlink or file", part)
 		}
+		if len(missing) > 0 && filepath.Dir(missing[len(missing)-1]) == part && !serverOwned(info) {
+			return nil, fmt.Errorf("socket parent %s must be owned by the current user", part)
+		}
+		if part == "/" {
+			break
+		}
 	}
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
+	for i := len(missing) - 1; i >= 0; i-- {
+		if err := os.Mkdir(missing[i], 0700); err != nil {
+			return nil, err
+		}
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {

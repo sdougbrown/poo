@@ -38,6 +38,18 @@ func handleServer(ctx context.Context, inv clicontract.Invocation, stderr io.Wri
 	return exit{}
 }
 
+func serverRootIndexPath() (string, error) {
+	state := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(state) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		state = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(state, "poo", "session-roots.json"), nil
+}
+
 func runServer(ctx context.Context, o serveOptions, path string, stderr io.Writer) error {
 	settings, err := o.userSettings()
 	if err != nil {
@@ -62,6 +74,10 @@ func runServer(ctx context.Context, o serveOptions, path string, stderr io.Write
 	if o.executor != "" {
 		settings.Tools.Bash.Executor = &o.executor
 	}
+	rootIndexPath, err := serverRootIndexPath()
+	if err != nil {
+		return err
+	}
 	socket, err := listenServer(path)
 	if err != nil {
 		return err
@@ -72,7 +88,7 @@ func runServer(ctx context.Context, o serveOptions, path string, stderr io.Write
 	options := pooOptions(settings, overrides, dir)
 	options.DiscoverPerWorkingDir = true
 	options.ExplicitSettingsPath = o.settingsFile
-	options.RootIndexPath = filepath.Join(filepath.Dir(path), "session-roots.json")
+	options.RootIndexPath = rootIndexPath
 	options.ObserveSocket = observe.Open
 	srv, err := server.New(options)
 	if err == nil && srv.ObservationEnabled() {
