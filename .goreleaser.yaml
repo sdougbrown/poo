@@ -45,3 +45,33 @@ changelog:
 release:
   draft: false
   prerelease: false
+
+homebrew_casks:
+  - name: poo
+    directory: Casks
+    homepage: https://gopoo.dev
+    description: "Modular Go agent harness — headless CLI and embeddable library"
+    repository:
+      owner: sdougbrown
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    skip_upload: auto
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/poo"]
+          end
+
+nfpms:
+  - id: poo
+    package_name: poo
+    vendor: sdougbrown
+    homepage: https://gopoo.dev
+    maintainer: Doug Brown <doug@github.douggo.com>
+    description: Modular Go agent harness — headless CLI and embeddable library
+    license: Apache-2.0
+    formats:
+      - deb
+      - rpm

@@ -7,7 +7,7 @@ Full concatenated documentation: https://gopoo.dev/llms-full.txt
 ## Getting Started
 
 - [Why poo?](https://gopoo.dev/getting-started/why-poo): The design philosophy behind poo — engineered agents, the extensibility ladder, stdlib-only core, explicit FSM, non-silent history, and Harbor eval results.
-- [Install](https://gopoo.dev/getting-started/install): Install poo via the release script, go install, or build from source with mise, and verify with poo version.
+- [Install](https://gopoo.dev/getting-started/install): Install poo via Homebrew, mise, the release script, Linux packages, go install, or from source, and verify with poo version.
 - [Quickstart](https://gopoo.dev/getting-started/quickstart): Run your first poo session in 60 seconds against a local OpenAI-compatible endpoint or a built-in provider, verify roles, and launch the REPL.
 - [Interactive REPL](https://gopoo.dev/getting-started/repl): Using poo repl — vi input mode, Bash Ctrl chords, slash commands, permission prompts, statusline, and continuing or resuming sessions.
 - [Fullscreen TUI](https://gopoo.dev/getting-started/tui): Using poo tui — the fullscreen transcript, editor, jobs panel, overlays, and host chrome.

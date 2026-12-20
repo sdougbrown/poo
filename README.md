@@ -20,13 +20,15 @@
 
 ## 60-Second Quickstart
 
-Install a release binary into `~/.local/bin` (set `BINDIR` to override):
+Install via Homebrew (macOS), `mise` (macOS and Linux), or the release script:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sdougbrown/poo/main/install.sh | sh
+brew install sdougbrown/tap/poo
+# or: mise use -g github:sdougbrown/poo
+# or: curl -fsSL https://gopoo.dev/install.sh | sh
 ```
 
-Or install from source (Go 1.26+):
+Or install from source (Go 1.26+), or grab a `.deb`/`.rpm` package from [GitHub Releases](https://github.com/sdougbrown/poo/releases/latest):
 
 ```sh
 go install github.com/sdougbrown/poo/cmd/poo@latest
