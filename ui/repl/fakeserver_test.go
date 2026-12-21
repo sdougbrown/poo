@@ -18,8 +18,8 @@ import (
 // pipes and runs one scripted run. The decisions it received, and the
 // requests it answered, are fields the test reads back.
 type fakeServer struct {
-	shared, busy, gone bool
-	exits              []string
+	shared, busy, gone, failClose bool
+	exits                         []string
 	// t is the test the server runs in.
 	t *testing.T
 
@@ -548,6 +548,10 @@ func (s *fakeServer) line(line []byte) {
 		s.mu.Lock()
 		s.exits = append(s.exits, "detach")
 		s.mu.Unlock()
+		if s.failClose {
+			s.fail(req.ID, "detach_failed", "detach refused")
+			return
+		}
 		s.reply(req.ID, map[string]any{})
 	case protocol.MethodSessionClose:
 		var closeParams protocol.CloseParams
@@ -563,6 +567,10 @@ func (s *fakeServer) line(line []byte) {
 		s.mu.Unlock()
 		if s.gone {
 			s.write(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "session not found", "data": map[string]any{"code": protocol.DataSessionNotFound}}})
+			return
+		}
+		if s.failClose {
+			s.fail(req.ID, "close_failed", "close refused")
 			return
 		}
 		if closeParams.IfIdle && s.busy {

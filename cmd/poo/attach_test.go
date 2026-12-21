@@ -24,6 +24,9 @@ func TestAttachEmptyServer(t *testing.T) {
 		if code, msg := runCLI(t, door, "--server="); code != 2 || !strings.Contains(msg, "--server") {
 			t.Errorf("%s: %d %s", door, code, msg)
 		}
+		if code, msg := runCLI(t, door, "--server", "relative"); code != 2 || strings.Contains(msg, "--standalone") {
+			t.Errorf("%s invalid --server: %d %s", door, code, msg)
+		}
 	}
 }
 

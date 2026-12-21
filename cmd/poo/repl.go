@@ -148,12 +148,13 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 	}
 	if o.mayAttach(settings) {
 		session, err := o.connect(workingDir, settings)
+		var u usageError
 		switch {
 		case err == nil:
 			return session, exit{}, true
 		case !o.requiresServer() && errors.Is(err, client.ErrServerNotRunning):
 			fmt.Fprintln(stderr, "poo: server not running; starting standalone")
-		case errors.Is(err, errProcessFlag):
+		case errors.Is(err, errProcessFlag), o.server != "" && errors.As(err, &u):
 			fmt.Fprintf(stderr, "%s: %v\n", name, err)
 			return doorSession{}, exit{usageExitCode}, false
 		default:

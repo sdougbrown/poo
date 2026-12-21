@@ -77,6 +77,9 @@ func TestSharedExit(t *testing.T) {
 				}
 			}
 			sess.close()
+			if tt.command == "disconnect" && !m.detached {
+				t.Fatal("disconnect did not set m.detached for reconnect hint")
+			}
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if strings.Join(s.exits, " ") != tt.want {

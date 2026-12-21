@@ -48,3 +48,41 @@ func TestSharedExitAlreadyEnded(t *testing.T) {
 		t.Fatalf("exit %d; transcript %s", code, buf.String())
 	}
 }
+
+func TestSharedExitFailure(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"/quit\n", "close refused"},
+		{"/detach\n", "detach refused"},
+	} {
+		t.Run(strings.TrimSpace(tc.input), func(t *testing.T) {
+			s := &fakeServer{t: t, shared: true, failClose: true}
+			in, out := pipeUp(t, s)
+			var buf bytes.Buffer
+			code := Run(Options{WorkingDir: t.TempDir(), Attached: true, In: strings.NewReader(tc.input), Out: &buf, StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, nil, nil }})
+			if code != 1 || !strings.Contains(buf.String(), tc.want) {
+				t.Fatalf("exit %d; transcript %s", code, buf.String())
+			}
+		})
+	}
+}
+
+func TestSharedDisconnectPrintsReconnectHint(t *testing.T) {
+	s := &fakeServer{t: t, shared: true}
+	s.script = func(s *fakeServer) {
+		s.event("message.delta", map[string]any{"run_id": "r1", "message_id": "m1", "kind": "text", "text": "partial"})
+		s.hangUp()
+	}
+	in, out := pipeUp(t, s)
+	inR, inW := io.Pipe()
+	defer inW.Close()
+	go func() {
+		_, _ = io.WriteString(inW, "hi\n")
+	}()
+	var buf bytes.Buffer
+	code := Run(Options{WorkingDir: t.TempDir(), Attached: true, In: inR, Out: &buf, StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, nil, nil }})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if code != 1 || len(s.exits) != 0 || !strings.Contains(buf.String(), "poo --attach --resume") {
+		t.Fatalf("exit %d; exits %v; transcript %s", code, s.exits, buf.String())
+	}
+}
