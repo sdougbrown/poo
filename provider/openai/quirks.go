@@ -50,6 +50,13 @@ const (
 	// into its prose when its serializer reaches the endpoint as
 	// content, and notes the lost call so the model can send it again.
 	QuirkLeakedToolMarkup = "leaked_tool_markup"
+	// QuirkImpossibleUsage drops a usage report that names more prompt
+	// tokens than the request carries bytes. The opencode-go gateway
+	// reported such a count for one session: 440,680 prompt tokens for a
+	// request of about 74 kilobytes, twenty-six times the run's own
+	// estimate, which drove the run to compact against a window it had
+	// never filled.
+	QuirkImpossibleUsage = "impossible_usage"
 )
 
 // quirkProfile is one named quirk.
@@ -151,6 +158,9 @@ type responseRepair struct {
 	// dropReasoning reports that the server's reasoning is an opaque blob
 	// and is left out of the answer.
 	dropReasoning bool
+	// boundUsage reports that a usage report is held to the request's own
+	// size.
+	boundUsage bool
 }
 
 // addFilter adds a filter over the model's text.
@@ -202,6 +212,12 @@ func init() {
 		name: QuirkLeakedToolMarkup,
 		repairResponse: func(r *responseRepair) {
 			r.addFilter(chat.NewLeakedMarkupFilter())
+		},
+	})
+	registerQuirk(quirkProfile{
+		name: QuirkImpossibleUsage,
+		repairResponse: func(r *responseRepair) {
+			r.boundUsage = true
 		},
 	})
 	registerQuirk(quirkProfile{
@@ -264,11 +280,12 @@ func simplifySchema(raw json.RawMessage) json.RawMessage {
 
 // readerOptions returns how the answer is read: the filters the text goes
 // through, whether the calls the model writes as text wait for a native
-// call, and whether the server's reasoning is dropped.
+// call, whether the server's reasoning is dropped, and the largest prompt
+// count a report may name.
 //
 // The quirks add their filters in the order the model info named them, and
 // the parser is last: it reads the text the others passed on.
-func (t *Transport) readerOptions(settings requestSettings) chat.ReaderOptions {
+func (t *Transport) readerOptions(settings requestSettings, requestBytes int) chat.ReaderOptions {
 	repair := &responseRepair{logger: t.logger, model: settings.info.Name}
 	for _, quirk := range settings.quirks {
 		if quirk.repairResponse != nil {
@@ -285,11 +302,17 @@ func (t *Transport) readerOptions(settings requestSettings) chat.ReaderOptions {
 	if mode == core.ToolsText || mode == core.ToolsAuto {
 		filters = append(filters, chat.NewParser(string(mode), settings.info.Tools.TextFormat))
 	}
-	return chat.ReaderOptions{
+	opts := chat.ReaderOptions{
 		Filters:       filters,
 		DeferParsed:   t.sendsTools(settings),
 		DropReasoning: repair.dropReasoning,
 	}
+	if repair.boundUsage {
+		// No prompt count can exceed the bytes the request carries, so a
+		// report above them is not a count of this request.
+		opts.InputCeiling = requestBytes
+	}
+	return opts
 }
 
 // sendsTools reports whether the request carries the tools.

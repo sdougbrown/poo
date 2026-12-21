@@ -1,0 +1,14 @@
+data: {"id":"5f16f0bb-f048-460f-a943-2e85e4b17ec1","object":"chat.completion.chunk","created":1797840457,"model":"deepseek-v4.1-flash","choices":[{"index":0,"logprobs":null,"delta":{"role":"assistant"}}]}
+
+data: {"id":"5f16f0bb-f048-460f-a943-2e85e4b17ec1","object":"chat.completion.chunk","created":1797840457,"model":"deepseek-v4.1-flash","choices":[{"index":0,"logprobs":null,"delta":{"reasoning_content":"The"}}]}
+
+data: {"id":"5f16f0bb-f048-460f-a943-2e85e4b17ec1","object":"chat.completion.chunk","created":1797840457,"model":"deepseek-v4.1-flash","choices":[{"index":0,"logprobs":null,"delta":{"reasoning_content":" user wants a single word: pong. No tools."}}]}
+
+data: {"id":"5f16f0bb-f048-460f-a943-2e85e4b17ec1","object":"chat.completion.chunk","created":1797840457,"model":"deepseek-v4.1-flash","choices":[{"index":0,"logprobs":null,"delta":{"content":"pong"}}]}
+
+data: {"id":"5f16f0bb-f048-460f-a943-2e85e4b17ec1","object":"chat.completion.chunk","created":1797840457,"model":"deepseek-v4.1-flash","choices":[{"index":0,"finish_reason":"stop","logprobs":null,"delta":{}}]}
+
+data: {"id":"5f16f0bb-f048-460f-a943-2e85e4b17ec1","object":"chat.completion.chunk","created":1797840457,"model":"deepseek-v4.1-flash","choices":[],"usage":{"prompt_tokens":17161,"completion_tokens":17,"total_tokens":17178,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":14},"cost":0,"opencode":{"billing_source":"go","list_cost":0.0051687,"allowance":0.00310122,"tokens":{"input":17161,"output":17,"reasoning":14,"cache_read":0,"cache_write_5m":0,"cache_write_1h":0}}}}
+
+data: [DONE]
+
