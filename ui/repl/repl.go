@@ -464,9 +464,9 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 		}
 		if m.opts.Attached {
 			// Ctrl-D at a terminal can be followed by a confirmation. A
-			// closed pipe cannot answer: disconnect without killing.
+			// closed pipe cannot answer: detach cleanly and print the reconnect hint.
 			if m.confirmExit {
-				return 0, true
+				return m.exit(commands.Detach)
 			}
 			return m.exit(commands.Quit)
 		}

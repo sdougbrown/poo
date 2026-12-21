@@ -22,7 +22,7 @@ func TestSharedExit(t *testing.T) {
 		{"/exit\nd\n", true, true, true, "conditional detach", "attachments=2", 0},
 		{"/quit\nk\n", true, true, true, "conditional close", "jobs=3", 0},
 		{"/quit\n\n/quit\ncancel\n/detach\n", true, true, true, "conditional conditional detach", "feeds=4", 0},
-		{"/quit\n", true, true, true, "conditional", "running=true", 0},
+		{"/quit\n", true, true, true, "conditional detach", "poo --attach --resume", 0},
 		{"", true, false, false, "", "server does not support shared attachments", 1},
 	} {
 		t.Run(tt.input, func(t *testing.T) {

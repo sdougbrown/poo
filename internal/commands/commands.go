@@ -239,7 +239,7 @@ func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
 		opts.ResumeID = id
 	}
 	if opts.ResumeID != "" {
-		if opts.VerifyResumeDir && opts.WorkingDir != "" {
+		if !opts.Continue && opts.VerifyResumeDir && opts.WorkingDir != "" {
 			if err := verifyResumeDir(conn, opts.ResumeID, opts.WorkingDir); err != nil {
 				return info, err
 			}
