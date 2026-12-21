@@ -333,7 +333,7 @@ func printDiagnostics(out io.Writer, lines []string) {
 }
 
 // Shared sessions outlive the connection; only standalone sessions close on
-// teardown. Attached startup failures clean up newly created sessions in openSession.
+// teardown. Attached startup failures clean up newly created sessions in open.
 func (s *session) close() {
 	s.closed.Do(func() {
 		if s.closeOnShutdown && s.info.SessionID != "" {
