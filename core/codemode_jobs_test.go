@@ -10,15 +10,44 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/codemode"
 	"github.com/sdougbrown/poo/ext/codemode/quickjs"
 	"github.com/sdougbrown/poo/safety/perm"
 	toolcodemode "github.com/sdougbrown/poo/tool/codemode"
 )
 
+var (
+	quickJSWarmOnce sync.Once
+	quickJSWarmErr  error
+)
+
+type noopNestedCaller struct{}
+
+func (noopNestedCaller) Call(context.Context, []core.NestedCall) ([]core.NestedResult, error) {
+	return nil, nil
+}
+
+// warmQuickJS compiles the embedded QuickJS WASM module once per test binary
+// before any test starts its session or short assertions, keeping cold-compile
+// latency under parallel -race CI load out of per-test deadlines.
+func warmQuickJS(t *testing.T) {
+	t.Helper()
+	quickJSWarmOnce.Do(func() {
+		_, quickJSWarmErr = quickjs.New().Run(context.Background(), codemode.RunOptions{
+			Script: "return 1",
+			Nested: noopNestedCaller{},
+		})
+	})
+	if quickJSWarmErr != nil {
+		t.Fatalf("warming QuickJS runtime: %v", quickJSWarmErr)
+	}
+}
+
 // codemodeJobSession builds a session whose codemode tool runs its
 // scripts on QuickJS, beside the tools the script names.
 func codemodeJobSession(t *testing.T, script string, extra map[string]core.Tool, sink *recordingSink, fns ...core.Option) *core.Session {
 	t.Helper()
+	warmQuickJS(t)
 	arguments, err := json.Marshal(map[string]any{"script": script, "background": true})
 	if err != nil {
 		t.Fatalf("marshalling the script: %v", err)
@@ -45,30 +74,10 @@ func codemodeJobSession(t *testing.T, script string, extra map[string]core.Tool,
 	}, fns...)
 }
 
-// waitUntil waits for a condition with a budget of its own.
-//
-// The shared waitFor's five seconds is enough for a call the session makes
-// itself. A job's script first pays for the QuickJS runtime, and a cold
-// CI runner under -race takes longer than that, so a step that waits on a
-// script gets its own budget and reports what the job was doing.
-func waitUntil(t *testing.T, budget time.Duration, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(budget)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("timed out after %s waiting for %s", budget, what)
-}
-
-// waitJobEnd waits for the job's end record on the sink's signal, with
-// the codemode budget: a cold CI runner under -race pays for the
-// QuickJS runtime, and the shared five seconds is not enough.
+// waitJobEnd waits for the job's end record on the sink's signal.
 func waitJobEnd(t *testing.T, sink *recordingSink) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	if err := sink.WaitRecords(ctx, "job.ended", 1); err != nil {
 		t.Fatalf("timed out waiting for the job to end (the sink holds %d)", sink.count("job.ended"))
@@ -104,14 +113,29 @@ return [r.tool, r.is_error, r.text.includes("the reader's text")];
 	if _, err := s.Prompt(context.Background(), "start"); err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
-	waitUntil(t, 30*time.Second, "the script to make its nested call", func() bool {
-		select {
-		case <-started:
-			return true
-		default:
-			return false
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 30*time.Second)
+	jobEndedEarly := make(chan struct{})
+	waitDone := make(chan struct{})
+	go func() {
+		defer close(waitDone)
+		if sink.WaitRecords(waitCtx, "job.ended", 1) == nil {
+			close(jobEndedEarly)
 		}
-	})
+	}()
+	defer func() {
+		cancelWait()
+		<-waitDone
+	}()
+	select {
+	case <-started:
+		cancelWait()
+		<-waitDone
+	case <-jobEndedEarly:
+		ended := jobEndedRecord(t, sink)
+		t.Fatalf("background script ended before reaching nested call: outcome %q: %s", ended.Outcome, ended.Text)
+	case <-waitCtx.Done():
+		t.Fatalf("timed out waiting for the script to make its nested call (job.ended=%d)", sink.count("job.ended"))
+	}
 	// The run is cancelled while the script's call is in flight: the job
 	// outlives it, and so does the call the script made.
 	s.Cancel("cancel:test")

@@ -631,6 +631,10 @@ type feedState struct {
 	// letGo reports that this incarnation's unsubscribe is on the log, so
 	// stops that race each other write it once and still cancel.
 	letGo bool
+	// cancelled reports that cancelFeed has already cancelled this
+	// incarnation's context, so subsequent cancels see it as stopped even
+	// while the supervisor goroutine is still unwinding.
+	cancelled bool
 	// ending reports that the end condition has been reached and the
 	// stop is under way, so the one stop is decided once however many
 	// inputs race it.
@@ -1545,7 +1549,7 @@ func (s *Session) cancelFeed(instanceID string) error {
 			<-starting
 			continue
 		}
-		if !ok || !f.spec.targetsModel() || f.status == feedStopped {
+		if !ok || !f.spec.targetsModel() || f.status == feedStopped || f.cancelled {
 			s.mu.Unlock()
 			return ErrUnknownJob
 		}
@@ -1558,6 +1562,11 @@ func (s *Session) cancelFeed(instanceID string) error {
 	}
 	if writeIt {
 		if err := s.writeFeedUnsubscribed(f); err != nil {
+			s.mu.Lock()
+			if !f.cancelled && f.status != feedStopped {
+				f.letGo = false
+			}
+			s.mu.Unlock()
 			// The log cannot say the instance let go, so the session does not
 			// stop it behind the record's back: a durable session would take
 			// it on again as if the unsubscribe never happened.
@@ -1566,7 +1575,7 @@ func (s *Session) cancelFeed(instanceID string) error {
 	}
 	s.mu.Lock()
 	f, ok = s.feeds[instanceID]
-	if !ok || f.status == feedStopped {
+	if !ok || f.status == feedStopped || f.cancelled {
 		// The instance stopped while its unsubscribe was being written:
 		// there is nothing left to cancel.
 		s.mu.Unlock()
@@ -1582,6 +1591,7 @@ func (s *Session) cancelFeed(instanceID string) error {
 	// captured here and invoked after the unlock could stop nothing while
 	// this call reported success. Cancelling only closes a channel: it
 	// waits for nothing, so a goroutine it wakes settles after the unlock.
+	f.cancelled = true
 	f.cancel(ErrJobCancelled)
 	s.mu.Unlock()
 	return nil
@@ -1906,6 +1916,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 				f.done = make(chan struct{})
 				f.letGo = false
+				f.cancelled = false
 				// The end condition is the instance's, but reaching it is not:
 				// the instance that stops again has not stopped yet.
 				f.ending = false
@@ -1918,6 +1929,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				stillbornErr = InvalidArgsf("%s: the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", FeedsToolName, f.end.untilJob)
 				writeUnsub = !f.letGo
 				f.letGo = true
+				f.cancelled = true
 				f.ending = true
 				f.status = feedStopped
 				f.started = false
