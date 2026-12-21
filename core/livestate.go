@@ -858,6 +858,26 @@ func liveList[V any](rows []V) []V {
 	return rows
 }
 
+// ActiveWork counts current work, excluding held results and inactive feeds.
+type ActiveWork struct {
+	Running     bool
+	ActiveJobs  int
+	ActiveFeeds int
+}
+
+// ActiveWork samples run, job and feed activity under the same lock.
+func (s *Session) ActiveWork() ActiveWork {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := ActiveWork{Running: s.run != nil, ActiveJobs: s.runningJobCountLocked()}
+	for _, f := range s.feedOrder {
+		if f.status == feedRunning || f.status == feedRestarting {
+			a.ActiveFeeds++
+		}
+	}
+	return a
+}
+
 // admissionLocked reports the same admission decision as Prompt.
 func (s *Session) admissionLocked() string {
 	switch {

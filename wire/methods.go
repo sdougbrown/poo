@@ -379,6 +379,10 @@ func (s *server) sessionResumeRun(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
+	if rerr := entry.beginAdmission(); rerr != nil {
+		return nil, rerr
+	}
+	defer entry.admission.RUnlock()
 	runID, err := entry.sess.ResumeRun(context.Background())
 	if err != nil {
 		switch {
@@ -446,16 +450,12 @@ func (s *server) sessionRename(raw json.RawMessage) (any, *protocol.Error) {
 	return map[string]any{}, nil
 }
 
-// sessionList pages the sessions a store holds.
+// sessionList pages stored sessions and this hub's live openings.
 //
 // The page contract is the wire's: a negative limit is refused, zero takes
 // the default, and a limit above the maximum is clamped. The lister is then
 // asked for exactly that page, so every SessionLister implementation serves
 // the same bounds.
-//
-// Listing is a factory's to serve: a binary whose factory implements
-// SessionLister answers, and one whose factory does not answers
-// method_not_found, as a binary without the method would.
 func (s *server) sessionList(raw json.RawMessage) (any, *protocol.Error) {
 	var params protocol.ListParams
 	if err := protocol.DecodeParams(raw, &params); err != nil {
@@ -470,14 +470,22 @@ func (s *server) sessionList(raw json.RawMessage) (any, *protocol.Error) {
 	if params.Limit > protocol.MaxSessionListLimit {
 		params.Limit = protocol.MaxSessionListLimit
 	}
-	lister, ok := s.factory.(SessionLister)
-	if !ok {
+	lister, hasLister := s.factory.(SessionLister)
+	if !hasLister && s.hub == nil {
 		return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
 			"this binary does not list sessions")
 	}
-	result, err := lister.ListSessions(context.Background(), params)
-	if err != nil {
-		return nil, failure(err)
+	var result protocol.ListResult
+	if !params.LiveOnly && hasLister {
+		page, err := lister.ListSessions(context.Background(), params)
+		if err == nil {
+			result = page
+		} else if s.hub == nil || codeOf(err) != protocol.DataUnsupportedMode {
+			return nil, failure(err)
+		}
+	}
+	if s.hub != nil {
+		s.hub.mergeLive(&result, params)
 	}
 	if result.Sessions == nil {
 		result.Sessions = []protocol.SessionRow{}
@@ -554,6 +562,11 @@ func (s *server) sessionClose(raw json.RawMessage) (any, *protocol.Error) {
 	entry, rerr := s.lookup(params.SessionID)
 	if rerr != nil {
 		return nil, rerr
+	}
+	if params.IfIdle {
+		if rerr := entry.markClosingIfIdle(s); rerr != nil {
+			return nil, rerr
+		}
 	}
 	if err := s.closeSession(entry, sourceCancelClose); err != nil {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataStoreError,
@@ -821,6 +834,10 @@ func (s *server) agentPrompt(raw json.RawMessage) (any, *protocol.Error) {
 		if params.SubmissionID != "" {
 			opts = append(opts, core.WithSubmissionID(params.SubmissionID))
 		}
+		if rerr := entry.beginAdmission(); rerr != nil {
+			return submissionOutcome{err: rerr}
+		}
+		defer entry.admission.RUnlock()
 		runID, err := entry.sess.Prompt(context.Background(), params.Text, opts...)
 		if err != nil {
 			return submissionOutcome{err: failure(err)}
@@ -860,6 +877,10 @@ func (s *server) agentMessage(raw json.RawMessage) (any, *protocol.Error) {
 		if params.SubmissionID != "" {
 			opts = append(opts, core.WithSubmissionID(params.SubmissionID))
 		}
+		if rerr := entry.beginAdmission(); rerr != nil {
+			return submissionOutcome{err: rerr}
+		}
+		defer entry.admission.RUnlock()
 		inputID, err := entry.sess.Send(params.Text, mode, opts...)
 		if err != nil {
 			return submissionOutcome{err: failure(err)}

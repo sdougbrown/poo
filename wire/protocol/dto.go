@@ -298,6 +298,8 @@ type ListParams struct {
 	// it, so a client passes the last id of the page it read. An empty
 	// value starts at the newest session.
 	Before string `json:"before,omitempty"`
+	// LiveOnly selects sessions hosted in this hub, including ephemeral ones.
+	LiveOnly bool `json:"live_only,omitempty"`
 }
 
 // SessionRow is one session in a session/list page.
@@ -316,16 +318,22 @@ type SessionRow struct {
 	// RFC 3339 in UTC. It is empty when the session has no timestamped
 	// record.
 	LastActivity string `json:"last_activity,omitempty"`
-	// Open reports that a process holds the session now: its lock or
-	// its lease.
+	// Open reports a store lock or lease held by any process, or a live
+	// ephemeral session (which has no store lease).
 	Open bool `json:"open"`
+	// Live reports that this hub hosts the session. Counts are local to it.
+	Live        bool `json:"live,omitempty"`
+	Attachments int  `json:"attachments,omitempty"`
+	Running     bool `json:"running,omitempty"`
+	ActiveJobs  int  `json:"active_jobs,omitempty"`
+	ActiveFeeds int  `json:"active_feeds,omitempty"`
 }
 
 // ListResult is the result of session/list.
 type ListResult struct {
 	// Sessions are the page's rows, newest id first.
 	Sessions []SessionRow `json:"sessions"`
-	// HasMore reports that the store holds rows after this page, so a
+	// HasMore reports that more rows follow this page, so a
 	// client asks again with the last id.
 	HasMore bool `json:"has_more"`
 }
@@ -595,6 +603,9 @@ type ModelsResult struct {
 type CloseParams struct {
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
+	// IfIdle refuses to close with session_busy if another connection is
+	// attached or a run, job or feed is active.
+	IfIdle bool `json:"if_idle,omitempty"`
 }
 
 // AttachParams are the params of session/attach.

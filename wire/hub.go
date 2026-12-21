@@ -3,6 +3,9 @@ package wire
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/sdougbrown/poo/core"
@@ -95,6 +98,57 @@ func (h *Hub) sessionByID(id string) (*session, bool) {
 	defer h.mu.Unlock()
 	entry, ok := h.sessions[id]
 	return entry, ok
+}
+
+// mergeLive merges before truncating: a live-only row can displace a store
+// row, but no store row past the requested page can enter it.
+func (h *Hub) mergeLive(page *protocol.ListResult, params protocol.ListParams) {
+	page.Sessions = slices.Clone(page.Sessions)
+	h.mu.Lock()
+	entries := maps.Clone(h.sessions)
+	h.mu.Unlock()
+	seen := make(map[string]bool, len(page.Sessions))
+	for _, row := range page.Sessions {
+		seen[row.SessionID] = true
+	}
+	for id, entry := range entries {
+		if (params.Before != "" && id >= params.Before) || entry.isClosed() {
+			delete(entries, id)
+			continue
+		}
+		if !seen[id] {
+			page.Sessions = append(page.Sessions, protocol.SessionRow{SessionID: id})
+		}
+	}
+	slices.SortFunc(page.Sessions, func(a, b protocol.SessionRow) int { return strings.Compare(b.SessionID, a.SessionID) })
+	if len(page.Sessions) > params.Limit {
+		page.HasMore = true
+		page.Sessions = page.Sessions[:params.Limit]
+	}
+	for i := range page.Sessions {
+		row := &page.Sessions[i]
+		entry := entries[row.SessionID]
+		if entry == nil {
+			continue
+		}
+		a := entry.sess.ActiveWork()
+		row.Open, row.Live = true, true
+		row.Attachments = len(h.attachmentsFor(entry))
+		row.Running, row.ActiveJobs, row.ActiveFeeds = a.Running, a.ActiveJobs, a.ActiveFeeds
+		if !seen[row.SessionID] {
+			meta := entry.sess.LiveActivity()
+			row.Name, row.Mode, row.WorkingDir = meta.Name, entry.info.Mode, meta.WorkingDir
+		}
+		if createdAt, lastActivity, ok := entry.timestamps(); ok {
+			if createdAt != "" {
+				row.CreatedAt = createdAt
+			}
+			row.LastActivity = lastActivity
+		}
+		if row.CreatedAt == "" {
+			row.CreatedAt = entry.openedAt
+		}
+	}
 }
 
 // removeSession takes a closed session out of the hub.

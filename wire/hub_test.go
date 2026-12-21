@@ -27,6 +27,169 @@ func newHubHarness(t *testing.T, factory *testFactory, hub *wire.Hub) *harness {
 	return h
 }
 
+func liveTestHub(t *testing.T) *wire.Hub {
+	hub := wire.NewHub()
+	t.Cleanup(func() {
+		_ = hub.Close()
+		if err := hub.Wait(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	return hub
+}
+
+func expectBusy(t *testing.T, h *harness, id string, attachments int, work core.ActiveWork) {
+	t.Helper()
+	_, err := h.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id, IfIdle: true})
+	if dataCode(err) != protocol.DataSessionBusy {
+		t.Fatalf("want session_busy, got %v", err)
+	}
+	d := err.Data
+	if d.Attachments == nil || *d.Attachments != attachments || d.Running == nil || *d.Running != work.Running || d.ActiveJobs == nil || *d.ActiveJobs != work.ActiveJobs || d.ActiveFeeds == nil || *d.ActiveFeeds != work.ActiveFeeds {
+		t.Fatalf("wrong busy counts: %+v", d)
+	}
+	page := listPage(t, h, protocol.ListParams{LiveOnly: true})
+	if len(page.Sessions) != 1 {
+		t.Fatal(page)
+	}
+	r := page.Sessions[0]
+	if r.SessionID != id || !r.Live || !r.Open || r.Attachments != attachments || r.Running != work.Running || r.ActiveJobs != work.ActiveJobs || r.ActiveFeeds != work.ActiveFeeds {
+		t.Fatalf("after refusal: %+v", r)
+	}
+}
+
+func TestHubIdleCloseProtectsClientsAndRuns(t *testing.T) {
+	tr := newHeldRequestTransport(pootest.Turn{Text: "done"})
+	f := newTestFactory(t, func() core.ChatTransport { return tr })
+	hub := liveTestHub(t)
+	a, b := newHubHarness(t, f, hub), newHubHarness(t, f, hub)
+	id := createSession(t, a)
+	expectBusy(t, b, id, 1, core.ActiveWork{})
+	attach(t, b, id, 0)
+	expectBusy(t, a, id, 2, core.ActiveWork{})
+	if _, err := b.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: id}); err != nil {
+		t.Fatal(err)
+	}
+	run := promptRun(t, a, id, "start")
+	awaitSignal(t, tr.started, "run start")
+	expectBusy(t, a, id, 1, core.ActiveWork{Running: true})
+	close(tr.gate)
+	a.awaitSettled(run.RunID)
+	if _, err := a.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id, IfIdle: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHubIdleCloseRacesAttach(t *testing.T) {
+	f := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	hub := liveTestHub(t)
+	a, b := newHubHarness(t, f, hub), newHubHarness(t, f, hub)
+	for range 50 {
+		id := createSession(t, a)
+		start := make(chan struct{})
+		var closed, joined *protocol.Error
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			_, closed = a.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id, IfIdle: true})
+		})
+		wg.Go(func() {
+			<-start
+			_, joined = b.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: id})
+		})
+		close(start)
+		wg.Wait()
+		if joined == nil {
+			if dataCode(closed) != protocol.DataSessionBusy {
+				t.Fatalf("attach succeeded, close: %v", closed)
+			}
+			expectBusy(t, b, id, 2, core.ActiveWork{})
+			if _, err := a.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id}); err != nil {
+				t.Fatal(err)
+			}
+		} else if closed != nil || (dataCode(joined) != protocol.DataSessionClosed && dataCode(joined) != protocol.DataSessionNotFound) {
+			t.Fatalf("attach: %v, close: %v", joined, closed)
+		}
+	}
+}
+
+// A service job outlives the run that started it.
+type serviceJob struct{ *pootest.JobTool }
+
+func (serviceJob) ClassifyBackground(raw json.RawMessage) (core.BackgroundIntent, error) {
+	return core.BackgroundIntent{Effective: raw, Service: true}, nil
+}
+
+type workFactory struct {
+	*testFactory
+	opts    core.Options
+	session chan *core.Session
+}
+
+func (f *workFactory) Create(ctx context.Context, p protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
+	s, err := core.New(f.opts, core.WithObserver(env.Observer))
+	if err != nil {
+		return nil, nil, err
+	}
+	f.session <- s
+	return s, &wire.Info{Mode: "ephemeral"}, nil
+}
+
+func TestHubDetachedWorkRequiresUnconditionalClose(t *testing.T) {
+	for _, kind := range []string{"feed", "job"} {
+		t.Run(kind, func(t *testing.T) {
+			tr := pootest.NewTransport(pootest.Turn{Calls: []pootest.Call{{Name: "job", Arguments: json.RawMessage(`{"text":"hold","background":true}`)}}}, pootest.Turn{Text: "done"})
+			f := newTestFactory(t, func() core.ChatTransport { return tr })
+			wf := &workFactory{testFactory: f, session: make(chan *core.Session, 1), opts: core.Options{SessionID: "work", Model: f.model(), Transport: tr, WorkingDir: f.dir}}
+			tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+			started, stopped := make(chan struct{}), make(chan struct{})
+			if kind == "job" {
+				wf.opts.Tools = map[string]core.Tool{"job": serviceJob{tool}}
+				wf.opts.ToolOrder = []string{"job"}
+			} else {
+				wf.opts.Feeds = []core.FeedSpec{{Name: "source", Run: func(ctx context.Context, _ core.FeedIO) error {
+					close(started)
+					<-ctx.Done()
+					close(stopped)
+					return ctx.Err()
+				}}}
+			}
+			hub := liveTestHub(t)
+			a := newHarnessServed(t, wf, f, wire.Bounds{}, hub, nil, nil)
+			a.initialize()
+			control := newHubHarness(t, f, hub)
+			id := createSession(t, a)
+			s := awaitSignal(t, wf.session, "opening")
+			var want core.ActiveWork
+			if kind == "job" {
+				run := promptRun(t, a, id, "start")
+				awaitSignal(t, tool.Started(), "job")
+				a.awaitSettled(run.RunID)
+				want.ActiveJobs = 1
+			} else {
+				awaitSignal(t, started, "feed")
+				want.ActiveFeeds = 1
+			}
+			if _, err := a.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: id}); err != nil {
+				t.Fatal(err)
+			}
+			expectBusy(t, control, id, 0, want)
+			if _, err := control.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: id}); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "feed" {
+				awaitSignal(t, stopped, "feed cancellation")
+			}
+			if got := s.ActiveWork(); got != (core.ActiveWork{}) {
+				t.Fatal(got)
+			}
+			if page := listPage(t, control, protocol.ListParams{LiveOnly: true}); len(page.Sessions) != 0 {
+				t.Fatal(page)
+			}
+		})
+	}
+}
+
 // handshake returns the handshake result the harness read.
 func handshakeOf(t *testing.T, h *harness) protocol.InitializeResult {
 	t.Helper()
@@ -794,6 +957,61 @@ func TestAnAttachOfAClosingSessionIsRefused(t *testing.T) {
 	if rerr.Data == nil || rerr.Data.Code != protocol.DataSessionClosed {
 		t.Fatalf("the attach failed with %v, want %s", rerr, protocol.DataSessionClosed)
 	}
+	proceed()
+	if err := <-closeDone; err != nil {
+		t.Fatalf("the close failed: %v", err)
+	}
+}
+
+func TestSubmissionsDuringClosingWindowAreRefused(t *testing.T) {
+	releaseEntered := make(chan struct{})
+	releaseProceed := make(chan struct{})
+	var proceedOnce sync.Once
+	proceed := func() { proceedOnce.Do(func() { close(releaseProceed) }) }
+	defer proceed()
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
+	})
+	var releaseOnce sync.Once
+	factory.onRelease = func() {
+		releaseOnce.Do(func() {
+			close(releaseEntered)
+			<-releaseProceed
+		})
+	}
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	closeDone := make(chan error, 1)
+	go func() {
+		_, rerr := h1.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: sessionID})
+		var err error
+		if rerr != nil {
+			err = rerr
+		}
+		closeDone <- err
+	}()
+	<-releaseEntered
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		params any
+	}{
+		{"run/prompt", protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}},
+		{"run/message", protocol.MethodRunMessage, protocol.MessageParams{SessionID: sessionID, Text: "hi"}},
+		{"session/resume_run", protocol.MethodSessionResumeRun, protocol.ResumeRunParams{SessionID: sessionID}},
+	} {
+		_, rerr := h2.call(tc.method, tc.params)
+		if rerr == nil || rerr.Data == nil || rerr.Data.Code != protocol.DataSessionClosed {
+			t.Errorf("%s during closing window = %v, want %s", tc.name, rerr, protocol.DataSessionClosed)
+		}
+	}
+
 	proceed()
 	if err := <-closeDone; err != nil {
 		t.Fatalf("the close failed: %v", err)
