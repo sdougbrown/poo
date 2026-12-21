@@ -9,10 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"mvdan.cc/sh/v3/syntax"
-
 	"github.com/sdougbrown/poo/client"
-	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -378,18 +375,6 @@ func latest(conn *client.Conn, dir string) (string, error) {
 		return "", fmt.Errorf("%w in %s", ErrNoSessionToContinue, dir)
 	}
 	return id, nil
-}
-
-func Reconnect(id, server string) string {
-	transport := "--attach"
-	if server != "" {
-		path, err := syntax.Quote(server, syntax.LangBash)
-		if err != nil {
-			return fmt.Sprintf("Session %s detached", sanitize.Line(id))
-		}
-		transport = "--server " + path
-	}
-	return fmt.Sprintf("Session %[1]s detached; reconnect with: poo %[2]s --resume %[1]s", sanitize.Line(id), transport)
 }
 
 // Exit returns a nonempty prompt only when the server refused the

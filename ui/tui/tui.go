@@ -130,7 +130,9 @@ func Run(opts Options) int {
 	// a view set.
 	_, _ = io.WriteString(out, term.title(""))
 	if m.detached {
-		fmt.Fprintln(out, commands.Reconnect(m.sessionID, opts.ReconnectServer))
+		if line := sessionhint.Reconnect(m.sessionID, opts.ReconnectServer); line != "" {
+			fmt.Fprintln(out, line)
+		}
 	} else if line := sessionhint.Exit("poo tui", tuiIdentity(sess, m, opts)); !opts.Attached && line != "" {
 		fmt.Fprintln(out, line)
 	}

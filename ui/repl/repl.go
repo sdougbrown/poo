@@ -127,7 +127,9 @@ func Run(opts Options) int {
 	code := m.run()
 	if opts.Attached {
 		if m.detached {
-			fmt.Fprintln(out, commands.Reconnect(m.sessionID, opts.ReconnectServer))
+			if line := sessionhint.Reconnect(m.sessionID, opts.ReconnectServer); line != "" {
+				fmt.Fprintln(out, line)
+			}
 		}
 		return code
 	}
@@ -400,8 +402,13 @@ func (m *machine) run() int {
 			}
 		case <-quit:
 			if m.opts.Attached {
-				_, _ = commands.Exit(m.conn, m.sessionID, commands.Detach)
-				m.detached = true
+				if _, err := commands.Exit(m.conn, m.sessionID, commands.Detach); err != nil {
+					if !commands.ExitAlreadyEnded(err) {
+						m.r.failure(err.Error())
+					}
+				} else {
+					m.detached = true
+				}
 			}
 			return 130
 		}
@@ -574,6 +581,9 @@ func askPrompt(ask protocol.AskParams) string {
 
 // gone is the exit code a lost server carries.
 func (m *machine) gone() int {
+	if m.opts.Attached && m.sessionID != "" {
+		m.detached = true
+	}
 	if m.conn != nil && m.conn.Err() != nil {
 		m.r.failure(m.conn.Err().Error())
 	} else {

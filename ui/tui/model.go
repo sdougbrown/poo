@@ -450,6 +450,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.formSubmitted(msg.form, msg.err)
 		return m, nil
 	case closedMsg:
+		if m.shared && m.sessionID != "" {
+			m.detached = true
+		}
 		return m, tea.Quit
 	}
 	return m, nil
