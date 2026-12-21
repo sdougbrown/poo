@@ -15,6 +15,20 @@ func User() (string, error) {
 	return filepath.Join(dir, "poo"), nil
 }
 
+// State returns poo's per-user state directory ($XDG_STATE_HOME/poo when
+// XDG_STATE_HOME is absolute, otherwise ~/.local/state/poo).
+func State() (string, error) {
+	state := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(state) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		state = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(state, "poo"), nil
+}
+
 func DarwinFallback() (string, bool) {
 	if runtime.GOOS != "darwin" {
 		return "", false

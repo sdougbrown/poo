@@ -153,6 +153,19 @@ func resolveSettings(explicit, workingDir string, strict bool) (string, *config.
 	if err != nil {
 		return "", nil, err
 	}
+	return loadSettings(path, strict)
+}
+
+func (f *sharedFlags) userSettings() (*config.Settings, error) {
+	path, err := config.FindUserSettings(f.settingsFile)
+	if err != nil {
+		return nil, err
+	}
+	_, settings, err := loadSettings(path, f.strictSettings)
+	return settings, err
+}
+
+func loadSettings(path string, strict bool) (string, *config.Settings, error) {
 	if path == "" {
 		// The defaults are what a written settings file in poo's own
 		// directory would load with. A command with no file reports on

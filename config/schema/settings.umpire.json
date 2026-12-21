@@ -8,6 +8,9 @@
     "observe.enabled": {
       "isEmpty": "boolean"
     },
+    "server.socket": {
+      "isEmpty": "string"
+    },
     "ui": {
       "isEmpty": "string"
     },

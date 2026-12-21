@@ -153,6 +153,22 @@ See [tmux and remote terminals](/getting-started/tui#tmux-and-remote-terminals) 
 
 ---
 
+### `poo server`
+
+Host sessions on a Unix socket. Startup accepts [Shared Flags](#shared-flags), `--working-dir`, and `--listen <path>`.
+
+The server discovers user settings only for its base configuration. Each session discovers repository settings and manifests from its working directory. The server indexes session roots in `$XDG_STATE_HOME/poo/session-roots.json` to locate sessions across repositories. If `XDG_STATE_HOME` is unset or relative, the index lives under `~/.local/state/poo/`.
+
+Explicit socket flags take precedence over `POO_SERVER`, then `server.socket`. On Linux, an absolute `XDG_RUNTIME_DIR` gives the default `$XDG_RUNTIME_DIR/poo/server.sock`. Otherwise the default is `~/.local/state/poo/server.sock`.
+
+### `poo server ps`
+
+List live sessions, including ephemeral sessions. The table shows IDs, names, working directories, attachment counts, run status, and job and feed counts. Use `--json` for a JSON array and `--server <path>` to select the socket.
+
+### `poo server kill <session-id>`
+
+Close the session for all clients, even during active work. Use `--server <path>` to select the socket. The server keeps hosting other sessions.
+
 ### `poo serve`
 
 Serve the JSON-RPC 2.0 wire protocol over stdin and stdout (one JSON object per line). See [Wire Protocol](/extending/wire-protocol).

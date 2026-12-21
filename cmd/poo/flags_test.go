@@ -806,6 +806,7 @@ func TestEveryCommandWithItsOwnFlagsHasABindingTest(t *testing.T) {
 	covered := map[string]string{
 		"run":            "TestTheRunFlagsReachTheOptions",
 		"serve":          "TestEveryOtherCommandBindsItsFlags/serve",
+		"server":         "TestServerCommands",
 		"daemon":         "TestEveryOtherCommandBindsItsFlags/daemon",
 		"prompt":         "TestEveryOtherCommandBindsItsFlags/prompt",
 		"models":         "TestEveryOtherCommandBindsItsFlags/models",
