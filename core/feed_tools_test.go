@@ -5,12 +5,32 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/safety/perm"
 )
+
+type turnGatedTransport struct {
+	core.ChatTransport
+	turn  int
+	gate  int
+	ready <-chan struct{}
+}
+
+func (g *turnGatedTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	g.turn++
+	if g.turn == g.gate {
+		select {
+		case <-g.ready:
+		case <-ctx.Done():
+			return nil, core.Rendered{}, ctx.Err()
+		}
+	}
+	return g.ChatTransport.Stream(ctx, req)
+}
 
 func feedTurn(id, args string) fakeResponse {
 	return fakeResponse{calls: []core.ToolCall{{CallID: id, Name: core.FeedsToolName, Arguments: []byte(args)}}}
@@ -83,9 +103,15 @@ func TestFeedsListsAndManagesSubscriptions(t *testing.T) {
 	spec := theOptionalFeedSpec(waitingFeed, "")
 	spec.Scope[0].Description = "Repository URL"
 	viewSpec := core.FeedSpec{Name: "hud", Kind: core.FeedKindState, Target: []string{core.FeedTargetView}, Run: waitingFeed}
-	opts := testOptions(t, tr, &echoTool{}, sink)
+	auditStarted := make(chan struct{})
+	var auditStartOnce sync.Once
+	auditFeed := func(ctx context.Context, io core.FeedIO) error {
+		auditStartOnce.Do(func() { close(auditStarted) })
+		return waitingFeed(ctx, io)
+	}
+	opts := testOptions(t, &turnGatedTransport{ChatTransport: tr, gate: 5, ready: auditStarted}, &echoTool{}, sink)
 	opts.SystemPrompt = ""
-	s := newTestSession(t, opts, core.WithFeeds(spec, viewSpec, core.FeedSpec{Name: "audit", Optional: true, Run: waitingFeed}))
+	s := newTestSession(t, opts, core.WithFeeds(spec, viewSpec, core.FeedSpec{Name: "audit", Optional: true, Run: auditFeed}))
 	runSession(t, s, "start")
 	results := toolResults(sink, core.FeedsToolName)
 	if len(results) != 7 {
@@ -134,6 +160,40 @@ func TestFeedsListsAndManagesSubscriptions(t *testing.T) {
 		}
 		return false
 	})
+}
+
+func TestCancelFeedImmediatelyRejectsSecondCancel(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	var startOnce sync.Once
+	slowStopFeed := func(ctx context.Context, _ core.FeedIO) error {
+		startOnce.Do(func() { close(started) })
+		<-ctx.Done()
+		<-release
+		return ctx.Err()
+	}
+	tr := scripted([]fakeResponse{
+		feedTurn("start", `{"action":"subscribe","feed":"audit","once":true}`),
+		feedTurn("stop", `{"action":"cancel","id":"feed:audit[once]"}`),
+		feedTurn("stopAgain", `{"action":"cancel","id":"feed:audit[once]"}`),
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, &turnGatedTransport{ChatTransport: tr, gate: 2, ready: started}, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	s := newTestSession(t, opts, core.WithFeeds(core.FeedSpec{Name: "audit", Optional: true, Run: slowStopFeed}))
+	runSession(t, s, "start")
+	results := toolResults(sink, core.FeedsToolName)
+	if len(results) != 3 {
+		t.Fatalf("results: %v", results)
+	}
+	if results[1].IsError || !strings.Contains(results[1].Text, "was cancelled") {
+		t.Fatalf("first cancel: %+v", results[1])
+	}
+	if !results[2].IsError || !strings.Contains(results[2].Text, "unknown or stopped feed") {
+		t.Fatalf("second cancel while feed unwinding: %+v", results[2])
+	}
 }
 
 func TestFeedsPermissionRulesMatchPreparedActions(t *testing.T) {
