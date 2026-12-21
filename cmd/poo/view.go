@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/hook"
@@ -25,11 +26,17 @@ func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
 		return nil
 	}
 	probes := srv.ProbeEnv()
+	registry := registryRunner(srv.Registry(), probes)
+	if srv.DiscoversPerWorkingDir() {
+		registry = sessionRegistry(func(id string) (*cli.Catalog, hook.ProbeEnv) {
+			return srv.RegistryFor(id), srv.ProbeEnvFor(id)
+		})
+	}
 	return viewhost.New(viewhost.Options{
 		Git:             gitRunner(probes),
 		Plugins:         plugin.Load(pluginDir(), plugin.WithReserved(commands.Reserved()...)),
 		DisplaySettings: config.DisplaySettings,
-		Registry:        registryRunner(srv.Registry(), probes),
+		Registry:        registry,
 	})
 }
 

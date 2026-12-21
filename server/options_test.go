@@ -32,7 +32,11 @@ func TestBuildOptionsCarryAllRuntimeFields(t *testing.T) {
 	in, out := reflect.ValueOf(opts), reflect.ValueOf(opts.BuildOptions())
 	for i := range in.NumField() {
 		name := in.Type().Field(i).Name
-		if name == "SessionTools" {
+		switch name {
+		case "DiscoverPerWorkingDir", "ExplicitSettingsPath", "RootIndexPath":
+			// The server locates the store and settings before building an opening.
+			continue
+		case "SessionTools":
 			// SessionTools decorates the runtime after the build.
 			continue
 		}

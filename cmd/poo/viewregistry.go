@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/ext/cli"
@@ -10,6 +11,16 @@ import (
 	"github.com/sdougbrown/poo/tool/cliregistry"
 	"github.com/sdougbrown/poo/ui/viewhost"
 )
+
+type sessionRegistry func(string) (*cli.Catalog, hook.ProbeEnv)
+
+func (lookup sessionRegistry) Run(ctx context.Context, call viewhost.RegistryCall) (string, error) {
+	runner := registryRunner(lookup(call.SessionID))
+	if runner == nil {
+		return "", &viewhost.RegistryRefusal{Err: errors.New("this session runs no CLI registry")}
+	}
+	return runner.Run(ctx, call)
+}
 
 // registryRunner runs a plugin slash command's registered CLI command where
 // the session's own tools run: the settings' executor, with the environment a

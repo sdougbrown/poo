@@ -46,6 +46,16 @@ var settingsFileNames = []string{
 // empty path means no file was found, and the caller runs on the
 // defaults.
 func FindSettings(explicit, workingDir string) (string, error) {
+	return findSettings(explicit, workingDir, true)
+}
+
+// FindUserSettings resolves explicit, POO_SETTINGS and user settings without
+// consulting the project a long-lived process happened to start in.
+func FindUserSettings(explicit string) (string, error) {
+	return findSettings(explicit, "", false)
+}
+
+func findSettings(explicit, workingDir string, project bool) (string, error) {
 	if explicit != "" {
 		if _, err := os.Stat(explicit); err != nil {
 			return "", fmt.Errorf("config: reading %s: %w", explicit, err)
@@ -58,8 +68,10 @@ func FindSettings(explicit, workingDir string) (string, error) {
 		}
 		return env, nil
 	}
-	if path, ok := findProjectSettings(workingDir); ok {
-		return path, nil
+	if project {
+		if path, ok := findProjectSettings(workingDir); ok {
+			return path, nil
+		}
 	}
 	if path, ok := userSettings(); ok {
 		return path, nil

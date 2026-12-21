@@ -42,6 +42,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -251,6 +252,11 @@ type BuildOptions struct {
 	Logger *slog.Logger
 	// HTTPClient is the client the transports use.
 	HTTPClient *http.Client
+	// BaseRuntime supplies a shared HTTP client and, only for identical
+	// effective model inputs, its live catalog.
+	BaseRuntime *Runtime
+	// ProjectSkills includes the working directory's .agents/skills if present.
+	ProjectSkills bool
 	// Build names the binary that owns the sessions.
 	Build poo.BuildInfo
 	// NoChatModel lets the build succeed without a chat model.
@@ -571,6 +577,11 @@ type Runtime struct {
 	toolNames []string
 	// httpClient is the client the transports and the probes use.
 	httpClient *http.Client
+	// catalogOptions and catalogCredFile record the catalog inputs used to build
+	// Catalog so a child runtime can reuse it only for identical catalog options.
+	catalogOptions           catalog.Options
+	catalogCredFile          string
+	deferredCommandDiscovery bool
 	// projectPromptField names what asked for the working directory's
 	// project instructions, and is empty when nothing did.
 	projectPromptField string
@@ -711,6 +722,9 @@ type ToolOptions struct {
 // It builds options and nothing else: every piece it returns is a
 // thing a Go consumer could build by hand.
 func Build(opts BuildOptions) (*Runtime, error) {
+	if opts.BaseRuntime != nil && opts.HTTPClient == nil {
+		opts.HTTPClient = opts.BaseRuntime.httpClient
+	}
 	settings := opts.Settings
 	if settings == nil {
 		return nil, &Error{Code: CodeInvalid, Message: "the build has no settings"}
@@ -1141,10 +1155,12 @@ func (r *Runtime) hasViewCommandFeeds() bool {
 func (r *Runtime) resolveSkills(opts BuildOptions, workingDir string) error {
 	settings := r.Settings.Skills
 	// The profile's word turns the settings' own catalog off: the
-	// default directory and the person's user_path are both settings'
-	// words, and skills.paths load whatever the word says.
+	// default directory, the person's user_path, and project-local
+	// .agents/skills all stay off while explicit skills.paths still load.
+	skillsDefaults := true
 	if chosen := r.chosenProfile(opts); chosen.skillsDefaults != nil && !*chosen.skillsDefaults {
 		settings.Default, settings.UserPath = nil, nil
+		skillsDefaults = false
 	}
 	dirs := make([]string, 0, len(settings.Paths)+1)
 	switch {
@@ -1175,6 +1191,12 @@ func (r *Runtime) resolveSkills(opts BuildOptions, workingDir string) error {
 			Field:   "skills.paths",
 			Message: "the skills paths cannot be resolved",
 			Err:     err,
+		}
+	}
+	if opts.ProjectSkills && skillsDefaults {
+		project := filepath.Join(workingDir, ".agents", "skills")
+		if info, err := os.Stat(project); err == nil && info.IsDir() && !slices.Contains(resolved, project) {
+			resolved = append(resolved, project)
 		}
 	}
 	for _, path := range resolved {
@@ -3059,6 +3081,27 @@ func (r *Runtime) modelEndpoint(name string) (string, bool) {
 	return endpoint, found
 }
 
+// sameCatalogInputs reports whether two catalog.Options values and their
+// EndpointKey credential paths represent identical catalog construction inputs.
+// All non-function fields of catalog.Options are compared via reflect.DeepEqual
+// so new fields added to catalog.Options participate automatically.
+func sameCatalogInputs(a catalog.Options, aCred string, b catalog.Options, bCred string) bool {
+	if aCred != bCred || a.HTTPClient != b.HTTPClient || a.Logger != b.Logger {
+		return false
+	}
+	if (a.ProbeCLI == nil) != (b.ProbeCLI == nil) {
+		return false
+	}
+	if (a.EndpointKey == nil) != (b.EndpointKey == nil) {
+		return false
+	}
+	a.ProbeCLI, b.ProbeCLI = nil, nil
+	a.EndpointKey, b.EndpointKey = nil, nil
+	a.HTTPClient, b.HTTPClient = nil, nil
+	a.Logger, b.Logger = nil, nil
+	return reflect.DeepEqual(a, b)
+}
+
 // resolveModels builds the catalog and resolves the roles.
 //
 // The catalog is built from the settings and the models file, as the settings
@@ -3074,11 +3117,23 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	// layer twice and warn twice when the cache is unreadable. A deferred build
 	// probes, so its layer comes from the probe's own read of the cache.
 	catalogOptions.Cached = opts.NoChatModel
-	cat := catalog.New(catalogOptions)
+	credFile := r.Settings.CredentialFile()
+	r.catalogOptions = catalogOptions
+	r.catalogCredFile = credFile
+	var cat *catalog.Catalog
+	if base := opts.BaseRuntime; base != nil && base.Catalog != nil &&
+		sameCatalogInputs(base.catalogOptions, base.catalogCredFile, catalogOptions, credFile) {
+		cat = base.Catalog
+	} else {
+		cat = catalog.New(catalogOptions)
+	}
+	r.deferredCommandDiscovery = opts.DeferCommandDiscovery
 	// A command-backed endpoint's models live behind its CLI, and the probe
 	// that asks costs a CLI launch. A deferred build asks only the endpoints a
 	// launch role's model is served by: the cache can name a model the CLI has
 	// retired, and the role has to be checked against what the CLI says now.
+	// Reusing the base catalog still refreshes the child's own launch endpoints
+	// so overrides outside the base launch set do not race startup refresh.
 	// Every other build asks every command-backed endpoint, which is what a
 	// command line does — an HTTP endpoint is never reached either way.
 	if !opts.NoChatModel {
@@ -3086,8 +3141,10 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 			if err := cat.RefreshCommandBackedEndpoints(context.Background(), r.launchModelEndpoints()); err != nil {
 				return fmt.Errorf("config: %w", err)
 			}
-		} else if err := cat.RefreshCommandBacked(context.Background()); err != nil {
-			return fmt.Errorf("config: %w", err)
+		} else if opts.BaseRuntime == nil || cat != opts.BaseRuntime.Catalog || opts.BaseRuntime.deferredCommandDiscovery {
+			if err := cat.RefreshCommandBacked(context.Background()); err != nil {
+				return fmt.Errorf("config: %w", err)
+			}
 		}
 	}
 	if err := cat.CheckRoles(); err != nil {

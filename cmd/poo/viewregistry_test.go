@@ -96,9 +96,14 @@ func TestTheRegistryRunnerRunsTheSessionEntry(t *testing.T) {
 	// against, so a name it does not hold is a name the command cannot
 	// read.
 	env := []string{"PATH=" + os.Getenv("PATH"), "FIXTURE_MARKER=visible"}
-	runner := registryRunner(catalog, hook.ProbeEnv{Executor: executor, Env: env})
-	if runner == nil {
-		t.Fatal("the runner is nil with a catalog and an executor")
+	runner := sessionRegistry(func(id string) (*cliregistry.Catalog, hook.ProbeEnv) {
+		if id == "s1" {
+			return catalog, hook.ProbeEnv{Executor: executor, Env: env}
+		}
+		return nil, hook.ProbeEnv{}
+	})
+	if _, err := runner.Run(t.Context(), viewhost.RegistryCall{SessionID: "s2", Command: "probe", Args: map[string]any{"name": "release-scout"}}); !isRefusal(err) {
+		t.Fatalf("unregistered session err = %v, want RegistryRefusal", err)
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
