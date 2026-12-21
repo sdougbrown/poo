@@ -51,11 +51,10 @@ const (
 	// content, and notes the lost call so the model can send it again.
 	QuirkLeakedToolMarkup = "leaked_tool_markup"
 	// QuirkImpossibleUsage drops a usage report that names more prompt
-	// tokens than the request carries bytes. The opencode-go gateway
-	// reported such a count for one session: 440,680 prompt tokens for a
-	// request of about 74 kilobytes, twenty-six times the run's own
-	// estimate, which drove the run to compact against a window it had
-	// never filled.
+	// tokens than the request carries bytes, for a gateway that can report
+	// a count far above the prompt it read. A trusted count that size makes
+	// a run compact against a window it never filled; with the report
+	// dropped, the run falls back to its own estimate.
 	QuirkImpossibleUsage = "impossible_usage"
 )
 
