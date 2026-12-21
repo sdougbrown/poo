@@ -7,7 +7,7 @@ import (
 )
 
 func TestBothDoorsRecognizeTheSameSlashNames(t *testing.T) {
-	for _, line := range []string{"/quit", "/q", "/exit", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/roles", "/roles decider some model", "/thinking", "/thinking high", "/cancel", "/bg", "/copy"} {
+	for _, line := range []string{"/quit", "/q", "/exit", "/detach", "/kill", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/roles", "/roles decider some model", "/thinking", "/thinking high", "/cancel", "/bg", "/copy"} {
 		r, _ := Resolve(line)
 		name := string(r.Name)
 		tuiOK := line != "/less" && !strings.HasPrefix(line, "/roles")
@@ -81,9 +81,32 @@ func TestExtrasAreOfferedAndHelped(t *testing.T) {
 
 func TestReservedNamesCoverTheTable(t *testing.T) {
 	reserved := Reserved()
-	for _, want := range []string{"/quit", "/q", "/exit", "/help", "/h", "?"} {
+	for _, want := range []string{"/quit", "/q", "/exit", "/detach", "/kill", "/help", "/h", "?"} {
 		if !slices.Contains(reserved, want) {
 			t.Errorf("reserved names omit %q", want)
+		}
+	}
+}
+
+func TestParseExitChoice(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want Name
+		ok   bool
+	}{
+		{"d", Detach, true},
+		{"DETACH", Detach, true},
+		{"k", Kill, true},
+		{"kill", Kill, true},
+		{"c", "", true},
+		{"cancel", "", true},
+		{"esc", "", true},
+		{"", "", true},
+		{"y", "", false},
+	} {
+		got, ok := ParseExitChoice(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("ParseExitChoice(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
 		}
 	}
 }

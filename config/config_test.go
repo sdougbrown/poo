@@ -403,11 +403,11 @@ func TestTheSettingsWarningsReachTheRuntime(t *testing.T) {
 
 func TestServerSettings(t *testing.T) {
 	for _, parse := range []func([]byte, config.Format) (*config.Settings, error){config.Parse, config.ParseStrict} {
-		s, err := parse([]byte("version: 1\nserver:\n  socket: /run/server.sock\n"), config.FormatYAML)
+		s, err := parse([]byte("version: 1\nserver:\n  auto_attach: true\n  socket: /run/server.sock\n"), config.FormatYAML)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.Server.Socket != "/run/server.sock" {
+		if s.Server.AutoAttach == nil || !*s.Server.AutoAttach || s.Server.Socket != "/run/server.sock" {
 			t.Fatalf("server: %+v", s.Server)
 		}
 		for _, path := range []string{"relative", "/run/../s", "/" + strings.Repeat("x", 103)} {

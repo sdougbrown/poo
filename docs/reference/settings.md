@@ -32,7 +32,10 @@ Every key in a poo settings file is optional except `version`. A key poo does no
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `server.auto_attach` | `bool` | `false` | Try the shared server for interactive sessions. Fall back to standalone if no server is running and attachment is optional. |
 | `server.socket` | `string` | unset | Absolute Unix socket path, at most 103 bytes. Exclude NUL, `/`, and `..` components. |
+
+See [interactive server flags](/reference/cli#interactive-server-flags) for overrides.
 
 ## Profiles
 

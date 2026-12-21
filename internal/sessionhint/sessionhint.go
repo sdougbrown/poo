@@ -5,6 +5,8 @@ package sessionhint
 import (
 	"fmt"
 	"strings"
+
+	"github.com/sdougbrown/poo/internal/sanitize"
 )
 
 // Resume renders the exit line for a session. door is the command that
@@ -94,6 +96,20 @@ func Exit(door string, id Identity) string {
 		}
 	}
 	return Resume(door, id.ID, name, dir, id.StoreFlags)
+}
+
+// Reconnect renders the exit line for a detached or disconnected attached
+// session so the person can reattach to it on the shared server.
+func Reconnect(id, server string) string {
+	cleanID := sanitize.Line(id)
+	if cleanID == "" {
+		return ""
+	}
+	transport := "--attach"
+	if server != "" {
+		transport = "--server " + shellQuote(sanitize.Line(server))
+	}
+	return fmt.Sprintf("Session %s detached; reconnect with: poo %s --resume %s", cleanID, transport, shellQuote(cleanID))
 }
 
 // shellQuote leaves a safe word bare and quotes a word a shell would split.

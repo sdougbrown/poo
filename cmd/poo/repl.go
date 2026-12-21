@@ -10,7 +10,9 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/server/standard"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/ui/repl"
@@ -25,8 +27,7 @@ const (
 	doorTUI  door = "tui"
 )
 
-// replOptions are the flags of `poo repl`: the serve flags, plus the two
-// that reopen a logged session instead of starting one.
+// replOptions selects the transport and session for either door.
 type replOptions struct {
 	serveOptions
 	// door is the interface the line opens, which picks its profile key.
@@ -34,7 +35,11 @@ type replOptions struct {
 	// cont opens the newest session in the working directory.
 	cont bool
 	// resume names the session to open.
-	resume string
+	resume             string
+	attach, standalone bool
+	server             string
+	serverSupplied     bool
+	processFlag        string
 }
 
 // bind reads the repl's flags out of a parsed invocation.
@@ -42,19 +47,14 @@ func (o *replOptions) bind(inv clicontract.Invocation) {
 	o.serveOptions.bind(inv)
 	o.cont = inv.Bools["continue"]
 	o.resume = inv.Flags["resume"]
+	o.serverSupplied = inv.Supplied["server"]
+	o.attach = inv.Bools["attach"] || o.serverSupplied
+	o.server = inv.Flags["server"]
+	o.standalone = inv.Bools["standalone"]
+	o.processFlag = processOnlyFlag(inv)
 }
 
 // handleRepl executes `poo repl`.
-//
-// The flags are the serve flags, and they pass through to the server
-// the repl starts: the repl holds no configuration of its own, so one
-// flag set says what both sides run. The parse and the validation run
-// here too, so a bad flag is refused before the server starts.
-//
-// --continue and --resume open a session the store already holds. The
-// id is resolved here, before the server starts, so a session that
-// cannot be continued is a refusal rather than a repl that failed to
-// open one; the server loads the session the id names.
 func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	o := replOptions{door: doorRepl}
 	o.bind(inv)
@@ -63,12 +63,20 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return code
 	}
 	return exit{repl.Run(repl.Options{
-		ServerArgs:   session.serverArgs,
-		WorkingDir:   session.workingDir,
-		SettingsPath: session.settingsPath,
-		SessionDir:   session.sessionDir,
-		ResumeID:     session.resumeID,
-		HistoryFile:  historyPath(),
+		ServerArgs:      session.serverArgs,
+		StartServer:     session.startServer,
+		Attached:        session.attached,
+		ReconnectServer: session.reconnectServer,
+		Continue:        session.cont,
+		Profile:         session.profile,
+		Model:           session.model,
+		Mode:            session.mode,
+		WorkingDir:      session.workingDir,
+		VerifyResumeDir: session.verifyResumeDir,
+		SettingsPath:    session.settingsPath,
+		SessionDir:      session.sessionDir,
+		ResumeID:        session.resumeID,
+		HistoryFile:     historyPath(),
 	})}
 }
 
@@ -80,6 +88,12 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 // resolution is here once, and a line the repl refuses is the line the
 // fullscreen interface refuses, in the same words.
 type doorSession struct {
+	attached             bool
+	reconnectServer      string
+	startServer          func([]string) (io.WriteCloser, io.ReadCloser, func() error, error)
+	profile, model, mode string
+	cont                 bool
+	verifyResumeDir      bool
 	// serverArgs is the argv the interface hands its server.
 	serverArgs []string
 	// workingDir is where the session's tools work.
@@ -104,6 +118,10 @@ type doorSession struct {
 // whether the line resolved. A store failure is operational rather than a
 // refusal: the line the person typed is not at fault.
 func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io.Writer) (doorSession, exit, bool) {
+	if err := o.transportConflict(); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return doorSession{}, exit{usageExitCode}, false
+	}
 	if !o.validate(name, stderr) {
 		return doorSession{}, exit{usageExitCode}, false
 	}
@@ -112,6 +130,10 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 	// and a settings error would hide the conflict.
 	if o.cont && o.resume != "" {
 		fmt.Fprintf(stderr, "%s: %v\n", name, errContinueResume)
+		return doorSession{}, exit{usageExitCode}, false
+	}
+	if o.ephemeral && (o.cont || o.resume != "") {
+		fmt.Fprintf(stderr, "%s: %v\n", name, errEphemeralResume)
 		return doorSession{}, exit{usageExitCode}, false
 	}
 
@@ -128,6 +150,22 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return doorSession{}, exit{usageExitCode}, false
+	}
+	if o.mayAttach(settings) {
+		session, err := o.connect(workingDir, settings)
+		var u usageError
+		switch {
+		case err == nil:
+			return session, exit{}, true
+		case !o.requiresServer() && errors.Is(err, client.ErrServerNotRunning):
+			fmt.Fprintln(stderr, "poo: server not running; starting standalone")
+		case errors.Is(err, errProcessFlag), o.server != "" && errors.As(err, &u):
+			fmt.Fprintf(stderr, "%s: %v\n", name, err)
+			return doorSession{}, exit{usageExitCode}, false
+		default:
+			fmt.Fprintf(stderr, "%s: cannot attach: %v; start poo server or use --standalone\n", name, err)
+			return doorSession{}, exit{operationalExitCode}, false
+		}
 	}
 	overrides, err := o.overrides()
 	if err != nil {
@@ -162,10 +200,72 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 	}, exit{}, true
 }
 
+func autoAttach(settings *config.Settings) bool {
+	return settings.Server.AutoAttach != nil && *settings.Server.AutoAttach
+}
+
+func (o *replOptions) requiresServer() bool {
+	return o.attach || os.Getenv(client.EnvServer) != ""
+}
+
+func (o *replOptions) mayAttach(settings *config.Settings) bool {
+	return !o.standalone && (o.requiresServer() || autoAttach(settings))
+}
+
+var errProcessFlag = errors.New("cannot configure a running server; use --standalone or configure poo server")
+
+func (o *replOptions) transportConflict() error {
+	if o.serverSupplied && o.server == "" {
+		return errors.New("--server requires a socket path")
+	}
+	if o.standalone && o.attach {
+		return errors.New("--standalone conflicts with --attach or --server")
+	}
+	if !o.standalone && o.requiresServer() && o.processFlag != "" {
+		return fmt.Errorf("--%s %w", o.processFlag, errProcessFlag)
+	}
+	return nil
+}
+
+func (o *replOptions) connect(dir string, settings *config.Settings) (doorSession, error) {
+	path, err := resolveServerSocket(o.server, func() (*config.Settings, error) { return settings, nil })
+	if err != nil {
+		return doorSession{}, err
+	}
+	in, out, wait, err := dialServerSocket(context.Background(), path)
+	if err != nil {
+		return doorSession{}, err
+	}
+	// Checked after Dial so auto_attach still falls back cleanly to standalone
+	// (where process flags are valid) when no server is running.
+	if o.processFlag != "" {
+		_ = wait()
+		return doorSession{}, fmt.Errorf("--%s %w", o.processFlag, errProcessFlag)
+	}
+	profile := o.profile
+	if profile == "" && !o.cont && o.resume == "" {
+		profile = interactiveProfileKey(settings, o.door)
+	}
+	// Hand off the verified connection rather than racing a second dial.
+	s := doorSession{attached: true, workingDir: dir, verifyResumeDir: o.workingDir != "", profile: profile, model: o.model, cont: o.cont, resumeID: o.resume, copyScreen: settings.UICopy == "screen",
+		startServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, wait, nil },
+	}
+	if o.server != "" || os.Getenv(client.EnvServer) != "" || settings.Server.Socket != "" {
+		s.reconnectServer = path
+	}
+	if o.ephemeral {
+		s.mode = "ephemeral"
+	}
+	return s, nil
+}
+
 // errContinueResume is the refusal both doors share: each checks it
 // before its settings resolve, so a line that names both flags is
 // refused for the flags, whatever shape its settings are in.
-var errContinueResume = errors.New("--continue and --resume are alternatives: give one")
+var (
+	errContinueResume  = errors.New("--continue and --resume are alternatives: give one")
+	errEphemeralResume = errors.New("--continue and --resume open a logged session, and this command runs without one: drop --ephemeral, or the settings' session.mode")
+)
 
 // serverArgs returns the argv the repl hands its server: the serve
 // subcommand, the flags the line parsed spelled a second time for the
@@ -280,7 +380,7 @@ func (o *replOptions) resumeID(workingDir string, settings *config.Settings) (st
 		return "", err
 	}
 	if config.SessionMode(settings, overrides) == "ephemeral" {
-		return "", errors.New("--continue and --resume open a logged session, and this command runs without one: drop --ephemeral, or the settings' session.mode")
+		return "", errEphemeralResume
 	}
 	dir, err := config.SessionDirectory(settings, overrides)
 	if err != nil {
@@ -345,43 +445,35 @@ func namedSession(storeDir, id, workingDir string) (string, error) {
 // activity is latest among the sessions that work in dir and that no
 // process holds.
 func pickContinue(listings []session.Listing, dir string) (session.Listing, bool) {
-	var newest session.Listing
-	for _, listing := range listings {
-		if listing.Locked || !sameDir(listing.WorkingDir, dir) {
-			continue
-		}
-		if newest.ID == "" || listing.LastActivity.After(newest.LastActivity) {
-			newest = listing
+	candidates := make([]commands.ContinueCandidate, len(listings))
+	for i, listing := range listings {
+		candidates[i] = commands.ContinueCandidate{
+			ID:          listing.ID,
+			WorkingDir:  listing.WorkingDir,
+			Activity:    listing.LastActivity,
+			Unavailable: listing.Locked,
 		}
 	}
-	return newest, newest.ID != ""
+	id, ok := commands.PickContinue(candidates, dir)
+	if !ok {
+		return session.Listing{}, false
+	}
+	for _, listing := range listings {
+		if listing.ID == id {
+			return listing, true
+		}
+	}
+	return session.Listing{}, false
 }
 
 // sameDir reports whether two paths name the same directory.
-//
-// A session records the directory it worked in as it was resolved then,
-// and a symbolic link may spell that directory another way: both sides
-// are made absolute and resolved before they are compared. A path that
-// will not resolve is compared as it is absolute, and an empty one names
-// no directory at all.
 func sameDir(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	return canonicalDir(a) == canonicalDir(b)
+	return commands.SameDir(a, b)
 }
 
 // canonicalDir resolves one side of a directory comparison.
 func canonicalDir(path string) string {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return path
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return abs
-	}
-	return resolved
+	return commands.CanonicalDir(path)
 }
 
 // historyPath is where the repl keeps its input history between

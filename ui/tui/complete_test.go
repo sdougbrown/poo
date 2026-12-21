@@ -46,7 +46,7 @@ func TestTheSlashPopupListsAndFiltersTheCommandsAndSkills(t *testing.T) {
 	typeText(t, m, "/")
 	row := editorRow(t, m, "/")
 	frame := screenText(m)
-	for _, want := range []string{"/quit", "leave the session", "/model [model]", "/copy", "/release-checklist"} {
+	for _, want := range []string{"/quit", "leave the session", "/detach", "/kill", "/model [model]", "/copy"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("the popup does not list %q:\n%s", want, frame)
 		}
@@ -55,7 +55,7 @@ func TestTheSlashPopupListsAndFiltersTheCommandsAndSkills(t *testing.T) {
 		t.Errorf("the popup lists a REPL-only command:\n%s", frame)
 	}
 	rows := screen(m)
-	if strings.TrimSpace(ansi.Strip(rows[row-1])) != "" || !strings.Contains(ansi.Strip(rows[row-2]), "/release-checklist") {
+	if strings.TrimSpace(ansi.Strip(rows[row-1])) != "" || !strings.Contains(ansi.Strip(rows[row-2]), "/copy") {
 		t.Errorf("the popup does not end on the body's last row above the blank row:\n%s", frame)
 	}
 	if strings.Contains(frame, "/force-tags") {
@@ -65,6 +65,11 @@ func TestTheSlashPopupListsAndFiltersTheCommandsAndSkills(t *testing.T) {
 	if frame := screenText(m); !strings.Contains(frame, "❯ /force-tags") || !strings.Contains(frame, "Rewrite the release tags.") {
 		t.Errorf("up from the first entry did not scroll to the last, the hidden skill:\n%s", frame)
 	}
+	press(t, m, "up")
+	if !strings.Contains(screenText(m), "❯ /release-checklist") {
+		t.Errorf("the popup did not scroll to the preceding skill:\n%s", screenText(m))
+	}
+	press(t, m, "down")
 	press(t, m, "down")
 
 	typeText(t, m, "mo")

@@ -1,11 +1,12 @@
 ---
 title: Wire Protocol
-description: JSON-RPC 2.0 over stdio or WebSockets, including session and run methods, server notifications, and permission asks.
+description: JSON-RPC 2.0 over stdio, Unix sockets, or WebSockets, including session and run methods, server notifications, and permission asks.
 ---
 
 # Wire Protocol
 
 `poo serve` sends JSON-RPC 2.0 over stdin and stdout, one JSON object per line (NDJSON).
+`poo server` uses the same framing over a Unix socket.
 The public contract lives in `poo/wire/protocol`.
 A [custom binary](/extending/custom-binary#serving-websocket-clients) can also serve one JSON-RPC message per WebSocket text message.
 
@@ -94,6 +95,14 @@ Render `thinking` before `text`, as separate content. A thinking-only message ke
 
 Older servers reject `include_thinking` with `unknown_field`. Retry without the parameter; those servers combine reasoning and reply in `text`.
 
+### Live sessions and guarded close
+
+Set `ListParams.live_only` to `true` on `session/list` to list only sessions this hub hosts, including ephemeral sessions.
+
+In a `SessionRow`, `open` means any process holds a store lock or lease, or the session is live and ephemeral. Only `live` indicates that this hub hosts the session. The hub reports attached connections (`attachments`), whether a run is active (`running`), and counts of active jobs (`active_jobs`) and feeds (`active_feeds`). Rows omit false or zero values for these five local fields.
+
+Set `CloseParams.if_idle` to `true` on `session/close` to leave the session open if another connection is attached or a run, job, or feed is active. The `session_busy` error data includes `attachments`, `running`, `active_jobs`, and `active_feeds`, even when zero or false. `attachments` includes the caller if attached. Omit `if_idle` for an unconditional close.
+
 ## Observer stream
 
 With observation enabled for any [profile](/configuration/profiles-and-prompts#visibility-by-profile), `poo serve` opens a Unix socket in a private directory.
@@ -136,11 +145,10 @@ The [Go client](/extending/go-client) needs no attachment, history or view.
 
 A binary can serve its sessions from a hub shared across connections.
 Then a session's lifetime is the process's, not one connection's: the
-connection that opened it holds an attachment, a dropped connection ends
+connection that opened it holds an attachment. A dropped connection ends
 only its attachment, and another can pick the session up with
 `session/attach`. The handshake announces `capabilities.attach` when it
-does; a client that reads no `attach` key serves a server whose sessions
-close when the connection does, exactly as `poo serve` always has.
+does. Without `attach`, sessions close with the connection, as in `poo serve`.
 
 The hub performs no per-connection authorization: every connection is
 granted full read access to, and partial control over, every session the
@@ -150,9 +158,8 @@ opener.
 `session/attach {session_id, after_seq}` replays the opening's retained
 events after `after_seq` as `event` notifications, in sequence order,
 then answers with `{session_id, opening, replayed}` and streams live
-events. The opening is the one the session's create or load registered:
-an attach reuses it, so the hints and snapshots a client holds from an
-earlier attachment stay current, and a live_state client keeps its
+events. The opening is the one the session's create or load registered.
+Reattaching preserves earlier hints and snapshots. A `live_state` client keeps its
 revision tracking.
 
 The hub bounds each session's replay buffer by event count and bytes.
@@ -189,12 +196,9 @@ the output queue before the client retries.
 
 A permission ask reaches every attachment that negotiated
 `permission_answers`, and the first valid answer wins. The connection whose
-answer won reads the decision in the ask's own result; the others are
-told with a `permission/resolved` notification carrying `session_id`,
+answer won reads the decision in the ask's own result. The others receive a `permission/resolved` notification carrying `session_id`,
 `ask_id`, `decision` (`allow`, `deny`, `fallback`, or `defer`) and
-`answered_by`, so their prompts retire. A `defer` says the ask ended
-without an answer — the run was cancelled or the ask's budget was cut —
-and retires the prompt like any other resolution. A client that
+`answered_by`, so their prompts retire. A `defer` retires the prompt without an answer. The run was cancelled or the ask's budget was cut. A client that
 attaches while an ask is pending
 receives the ask on attach, after the replay. A client that did not
 negotiate `permission_answers` is never asked, and its absence never
@@ -432,7 +436,7 @@ A custom binary may link a [`wire.Extension`](/extending/custom-binary#wire-exte
 - The handshake's `capabilities` object carries the extension's keys beside the contract's. A client ignores a key it does not know. A key the contract already has is refused: the handshake answers `internal_error` rather than shadow the contract's key.
 - A request for one of the extension's methods is answered like a built-in method. It dispatches off the reader goroutine, and its result or failure is the extension's. A method the extension does not serve, or any method when the binary links no extension, is answered `method_not_found`.
 - An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know. A field whose key the result already holds is refused, and the method answers `internal_error`.
-- An extension sends notifications under its own method names and may send `event` notifications of its own types. The server numbers those events with the same counter the session's own events use, so `seq` stays unique and increasing across both. An event the extension numbered above the counter's next is refused, so a caller-supplied number cannot lift the counter past its ceiling and wrap the next event's number negative. A client ignores an event type it does not know. A type the wire reads for a run's outcome (`run.settling`, `run.settled`) is refused, so an extension cannot settle a run.
+- An extension sends notifications under its own method names and may send `event` notifications of its own types. The server numbers those events with the same counter the session's own events use, so `seq` stays unique and increasing across both. An event the extension numbered above the counter's next is refused. This prevents counter overflow. A client ignores an event type it does not know. A type the wire reads for a run's outcome (`run.settling`, `run.settled`) is refused, so an extension cannot settle a run.
 
 The extension cannot shadow a method the protocol serves or sends. `wire.Serve` refuses a built-in method, a `view/*` method, and a notification or request the server sends on its own.
 
@@ -445,8 +449,8 @@ The root `oneOf` references named message definitions under `$defs`, such as `Ru
 Event variants such as `RunStartedEvent` also sit directly under `$defs`. They come from `protocol.EventPayloads` and are distinguished by `type`. The `$defs.methods` table comes from `protocol.Methods`: clients can look up a method's params schema and, for requests, its result schema.
 
 - The generator lives at `cmd/poo-schema` (`go run ./cmd/poo-schema`). A protocol type that changes without the schema being regenerated fails `internal/genschema`'s drift test, which runs in CI.
-- Next to the schema, the file `docs/public/schema/fixtures/conformance.ndjson` holds the recorded NDJSON of a conformance run: handshake, session, prompts, events, asks and closes, one JSON object per line. A client in any language tests its decoding against lines a real server produced. Re-record with `POO_RECORD_FIXTURES=<path> go test ./cmd/poo -run '^TestTheBinarySpeaksTheProtocol$'` — remove the file first, and run only the one suite, so a recording never quietly replaces the checked-in coverage with the last run's lines.
-- The conformance suite decodes every event it receives through the payload struct its type names, so a payload the core emits that the contract does not own fails the run.
+- Next to the schema, the file `docs/public/schema/fixtures/conformance.ndjson` holds the recorded NDJSON of a conformance run. It includes the handshake, session, prompts, events, asks and closes, one JSON object per line. A client in any language tests its decoding against lines a real server produced. Re-record with `POO_RECORD_FIXTURES=<path> go test ./cmd/poo -run '^TestTheBinarySpeaksTheProtocol$'`. Remove the file first and run only one suite to avoid overwriting coverage.
+- The conformance suite decodes every event it receives through the payload struct its type names. A payload outside the contract fails the run.
 
 ## `poo/wire/protocol` package
 
@@ -459,10 +463,10 @@ Event variants such as `RunStartedEvent` also sit directly under `$defs`. They c
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
 - Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `unsupported_attachment`, `live_state_too_large`, `attach_reset`, `not_attached`, `view_not_negotiated`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
-When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait. The hub's per-session replay buffer shares the queue's budgets: 10,000 events and 16 MiB of event bytes, both bounded so a process that serves many long sessions holds a bounded tail of each.
+When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait. The hub's per-session replay buffer shares the queue's budgets: 10,000 events and 16 MiB of event bytes. These limits bound memory use per session.
 
 ## `poo/client` package
 
-Go clients do not speak this protocol by hand: the [`client` package](/extending/go-client) is the one connection every Go client talks through — it sends requests, demuxes answers, events, permission asks and (with its option on) the live-state contract — and it imports this contract and the standard library and nothing else.
+Use the [`client` package](/extending/go-client) to send requests and route answers, events, permission asks, and optional live-state updates. It imports only this contract and the standard library.
 
 When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.

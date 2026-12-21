@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,6 +30,47 @@ func TestTheUIFollowsTheSettings(t *testing.T) {
 	settings.UI = "repl"
 	if name, _ := pickUI(settings, defaultUI, frontDoors); name != "repl" {
 		t.Errorf("the settings' ui is %q, want repl", name)
+	}
+}
+
+func TestFrontDoorTransportConflict(t *testing.T) {
+	t.Setenv("POO_SETTINGS", filepath.Join(t.TempDir(), "missing.yaml"))
+	code, stderr := runCLI(t, "--standalone", "--attach")
+	if code != 2 || !strings.Contains(stderr, "--standalone conflicts") {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+}
+
+func TestFrontDoorAttachment(t *testing.T) {
+	path, _ := startTestServer(t)
+	dir := filepath.Dir(path)
+	settings := filepath.Join(dir, "client.yaml")
+	t.Setenv("POO_SETTINGS", settings)
+	t.Setenv("POO_SERVER", "")
+	old := runTUI
+	t.Cleanup(func() { runTUI = old })
+	for _, tc := range []struct {
+		args           []string
+		socket         string
+		attached       bool
+		resume, notice string
+	}{
+		{[]string{"--attach", "--resume", "session-id"}, path, true, "session-id", ""},
+		{[]string{"--server", path}, path, true, "", ""},
+		{[]string{"--standalone"}, path, false, "", ""},
+		{nil, path, true, "", ""},
+		{nil, filepath.Join(dir, "missing"), false, "", "poo: server not running; starting standalone"},
+	} {
+		body := fmt.Sprintf("version: 1\nui: tui\nserver: {auto_attach: true, socket: %q}\n", tc.socket)
+		if err := os.WriteFile(settings, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var got *tui.Options
+		runTUI = func(opts tui.Options) int { got = &opts; return 0 }
+		code, stderr := runCLI(t, tc.args...)
+		if code != 0 || strings.TrimSpace(stderr) != tc.notice || got == nil || got.Attached != tc.attached || got.ResumeID != tc.resume {
+			t.Errorf("%+v: exit %d, stderr %q, launch %+v", tc, code, stderr, got)
+		}
 	}
 }
 
@@ -634,5 +676,25 @@ func TestTheContinueAliasIsTheFrontDoor(t *testing.T) {
 				t.Errorf("the argv is %q, want %q", got, c.argv)
 			}
 		})
+	}
+}
+
+func TestFrontDoorEqualsTransportAlias(t *testing.T) {
+	extra, ok := frontDoorAlias([]string{"--server=/tmp/poo.sock"})
+	if !ok {
+		t.Fatal("frontDoorAlias rejected --server=/tmp/poo.sock")
+	}
+	o, parsed := frontDoorOptions(extra)
+	if !parsed || !o.attach || o.server != "/tmp/poo.sock" || o.transportConflict() != nil {
+		t.Fatalf("parsed=%t opts=%+v conflict=%v", parsed, o, o.transportConflict())
+	}
+
+	emptyExtra, ok := frontDoorAlias([]string{"--server="})
+	if !ok {
+		t.Fatal("frontDoorAlias rejected --server=")
+	}
+	emptyOpts, parsed := frontDoorOptions(emptyExtra)
+	if !parsed || emptyOpts.transportConflict() == nil {
+		t.Fatalf("expected empty --server= conflict, got parsed=%t conflict=%v", parsed, emptyOpts.transportConflict())
 	}
 }

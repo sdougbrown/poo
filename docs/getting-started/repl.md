@@ -5,7 +5,7 @@ description: Using poo repl — vi input mode, Bash Ctrl chords, slash commands,
 
 # Interactive REPL
 
-`poo repl` is poo's terminal interface. It accepts the same flags as `poo serve`, launches `poo serve` as a subprocess, and connects to it over the JSON-RPC wire protocol. Replies render as Markdown with syntax-highlighted code blocks. At a terminal, each tool call draws one line with its summary and outcome, and `Ctrl-O` inspects the latest call.
+`poo repl` is poo's terminal interface. By default, it runs standalone with a private `poo serve` subprocess. Replies render as Markdown with syntax-highlighted code blocks. At a terminal, each tool call draws one line with its summary and outcome, and `Ctrl-O` inspects the latest call.
 
 ## Starting the REPL
 
@@ -22,6 +22,14 @@ Running bare `poo` launches the interface configured by `ui` in settings (defaul
 To use a different default profile in interactive sessions than in headless `poo run` / `poo serve` invocations, set `interactive_profile` in your settings file. `repl_profile` overrides it for the REPL alone. See [interactive profiles](/configuration/profiles-and-prompts#interactive-profiles-interactive-profile-repl-profile-tui-profile).
 
 When stdin and stdout are both terminals, the REPL pins the input editor and statusline to the bottom. The transcript scrolls above them. When piped, it falls back to plain line-oriented I/O.
+
+## Keep a session running between terminals
+
+Start `poo server` in one terminal. In another, run `poo --attach` or specify the socket with `poo --server <path>`. Both require a running server. Use `poo --standalone` instead to ignore `POO_SERVER` and `server.auto_attach`.
+
+Type `/detach` to leave work running. Find the session ID with `poo server ps`, then reconnect with `poo --attach --resume <session-id>`. For a custom socket, use `poo --server <path> --resume <session-id>`.
+
+On a shared server, `/quit` requests a close with `IfIdle` set. Another attached client or an active run, job, or feed triggers `session_busy`. Choose detach (`d`), kill (`k`), or cancel (`c`) to stay connected.
 
 ## Input Editing and Keybindings
 
@@ -79,7 +87,9 @@ At a terminal, a tool call draws one line once its result lands: the tool, its s
 | `/copy` | Copy the last reply to the system clipboard as its Markdown source, through OSC 52. |
 | `/help` | Show the command list (aliases: `/h`, `?`). |
 | `/cancel` | Cancel the active run. |
-| `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
+| `/detach` | Exit the REPL without closing the shared session. |
+| `/kill` | Close the shared session for everyone, even during active work. |
+| `/quit` | Close and exit, prompting if the shared session is busy (aliases: `/q`, `/exit`). |
 
 Inside tmux, enable [`allow-passthrough`](/getting-started/tui#title-and-clipboard-through-tmux) for `/copy`. Without it, tmux drops the clipboard write.
 

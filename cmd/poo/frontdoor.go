@@ -37,33 +37,7 @@ var frontDoors = map[string]func(io.Writer) *clicontract.Command{
 // settings name — or, without them, the binary's default — runs with the
 // settings file, so the session it opens reads what it read.
 func runUI() int {
-	path, settings, err := frontDoorSettings("", "", false)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
-		return usageExitCode
-	}
-	if path == "" {
-		// Nothing is configured, so the welcome flow asks for what a
-		// session needs and writes the settings file that records it. A
-		// run with no terminal to ask on is refused with the commands
-		// that do the same work on their own. A repl that starts and
-		// fails a moment later is no answer.
-		if !interactive() {
-			fmt.Fprintln(os.Stderr, "poo: nothing is configured yet: run `poo` from a terminal to set a sign-in and a chat model up, or `poo login` and a settings file on their own")
-			return operationalExitCode
-		}
-		written, ok := runWelcome(settings, os.Stdout, os.Stderr)
-		if !ok {
-			return operationalExitCode
-		}
-		path = written
-	}
-	name, err := pickUI(settings, defaultUI, frontDoors)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
-		return usageExitCode
-	}
-	return run(frontDoorLine(name, path, false, nil))
+	return runUIWith(nil)
 }
 
 // runUIWith executes the front door with the words the invocation added
@@ -90,6 +64,10 @@ func runUIWith(extra []string) int {
 	// The conflict is the front door's to refuse, before the settings
 	// resolve: the doors refuse the same line for the same reason,
 	// and a settings error would hide it.
+	if err := o.transportConflict(); err != nil {
+		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
+		return usageExitCode
+	}
 	if o.cont && o.resume != "" {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", errContinueResume)
 		return usageExitCode
@@ -98,6 +76,26 @@ func runUIWith(extra []string) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
 		return usageExitCode
+	}
+	// Let the interface discover settings on its own when it may attach:
+	// an explicit --settings would ask it to configure a running server.
+	if o.mayAttach(settings) {
+		path = ""
+	} else if len(extra) == 0 && path == "" {
+		// Nothing is configured, so the welcome flow asks for what a
+		// session needs and writes the settings file that records it. A
+		// run with no terminal to ask on is refused with the commands
+		// that do the same work on their own. A repl that starts and
+		// fails a moment later is no answer.
+		if !interactive() {
+			fmt.Fprintln(os.Stderr, "poo: nothing is configured yet: run `poo` from a terminal to set a sign-in and a chat model up, or `poo login` and a settings file on their own")
+			return operationalExitCode
+		}
+		written, ok := runWelcome(settings, os.Stdout, os.Stderr)
+		if !ok {
+			return operationalExitCode
+		}
+		path = written
 	}
 	name, err := pickUI(settings, defaultUI, frontDoors)
 	if err != nil {
@@ -137,14 +135,11 @@ func frontDoorOptions(extra []string) (replOptions, bool) {
 	return o, true
 }
 
-// frontDoorAlias returns the words a front-door alias carries and
-// whether the invocation is one: `poo -c`, `poo --continue` and `poo
-// --resume <id>` open a logged session in the repl, and the rest of the
-// line is the repl's flags. Every other leading flag is not the front
-// door's, so it keeps the behaviour it has.
+// Session and transport flags select the configured interactive interface.
 func frontDoorAlias(args []string) ([]string, bool) {
-	switch args[0] {
-	case "-c", "--continue", "--resume":
+	flag, _, _ := strings.Cut(args[0], "=")
+	switch flag {
+	case "-c", "--continue", "--resume", "--attach", "--server", "--standalone":
 		return args, true
 	}
 	return nil, false

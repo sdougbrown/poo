@@ -13,6 +13,30 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+type exitMsg struct {
+	action commands.Name
+	busy   string
+	err    error
+}
+
+func (m *model) exit(action commands.Name) tea.Cmd {
+	if !m.shared {
+		if action == commands.Detach {
+			m.transcript.notice(commands.NotAttached)
+			m.refreshViewport()
+			return nil
+		}
+		return tea.Quit
+	}
+	m.exiting = true
+	m.busyPrompt = ""
+	conn, id := m.conn, m.sessionID
+	return func() tea.Msg {
+		busy, err := commands.Exit(conn, id, action)
+		return exitMsg{action: action, busy: busy, err: err}
+	}
+}
+
 func (m *model) command(line string) tea.Cmd {
 	m.editor.reset()
 	command, arg := commands.ResolveExtra(line, m.slashExtras())
@@ -40,8 +64,8 @@ func (m *model) command(line string) tea.Cmd {
 			return tea.Batch(m.editor.paste(arg+" "), m.receive(false))
 		}
 		return m.receive(false)
-	case commands.Quit:
-		return tea.Quit
+	case commands.Quit, commands.Detach, commands.Kill:
+		return m.exit(command.Name)
 	case commands.HelpList:
 		m.transcript.notice("%s", commands.HelpExtra(commands.TUI, m.slashExtras()))
 		m.refreshViewport()

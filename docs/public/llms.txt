@@ -48,13 +48,13 @@ Full concatenated documentation: https://gopoo.dev/llms-full.txt
 - [The Go client package](https://gopoo.dev/extending/go-client): A Go program talks to `poo serve` through the [`client` package](https://pkg.go.dev/github.com/sdougbrown/poo/client): one connection implementation that writes requests and demuxes the server's answers, events, permissi
 - [Custom Tools & Prompts](https://gopoo.dev/extending/custom-tools-and-prompts): Inject Go tools via core.Tool, override embedded prompt sections with PromptFS, and implement custom command executors with poo/safety/exec.
 - [The client intent table and keymap](https://gopoo.dev/extending/client-contract): The data contract every Go or non-Go client of poo's wire starts from — the umpire intent table whose rules read the live state's conditions, and the base keymap's scopes and protected intents.
-- [Wire Protocol](https://gopoo.dev/extending/wire-protocol): JSON-RPC 2.0 over stdio or WebSockets, including session and run methods, server notifications, and permission asks.
+- [Wire Protocol](https://gopoo.dev/extending/wire-protocol): JSON-RPC 2.0 over stdio, Unix sockets, or WebSockets, including session and run methods, server notifications, and permission asks.
 - [Conformance & Testing](https://gopoo.dev/extending/conformance-and-testing): Verify custom binaries with poo/wire/conformance, run client integration tests with conformance.NewFakeEndpoint, and unit-test sessions with poo/pootest.
 - [Prior Art](https://gopoo.dev/extending/prior-art): What poo adopts and rejects from mini-swe-agent and pi-durable, and how those choices shaped the harness.
 
 ## Reference
 
-- [CLI Reference](https://gopoo.dev/reference/cli): Complete reference for the poo CLI front door, shared flags, and every subcommand.
+- [CLI Reference](https://gopoo.dev/reference/cli): Complete reference for the poo CLI front door, shared server, flags, and every subcommand.
 - [Settings Reference](https://gopoo.dev/reference/settings): Complete key-by-key reference for poo settings files across JSON, YAML, and TOML.
 - [Models File Reference](https://gopoo.dev/reference/models-file): Complete schema for models.yaml, pi models.json import rules, builtin-models.yaml, and POO_BUILTIN_MODELS.
 - [Manifests Reference](https://gopoo.dev/reference/manifests): Side-by-side schema reference for feeds, cli_registry, mcp.json, and lsp.json manifests, XDG default directories, and profile interaction.

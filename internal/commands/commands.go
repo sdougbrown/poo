@@ -1,10 +1,16 @@
-// Package commands is the slash-command vocabulary of both terminal interfaces.
+// Package commands shares the slash-command vocabulary and session actions of both terminal interfaces.
 package commands
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 type Door uint8
@@ -19,6 +25,8 @@ type Name string
 
 const (
 	Quit     Name = "/quit"
+	Detach   Name = "/detach"
+	Kill     Name = "/kill"
 	HelpList Name = "/help"
 	Less     Name = "/less"
 	Model    Name = "/model"
@@ -43,6 +51,8 @@ type Command struct {
 
 var table = []Command{
 	{Name: Quit, Help: "leave the session", doors: both, aliases: []string{"/q", "/exit"}},
+	{Name: Detach, Help: "leave the session running on the server", doors: both},
+	{Name: Kill, Help: "close the session and stop its jobs and feeds", doors: both},
 	{Name: Less, Help: "read the transcript again in less", doors: REPL},
 	{Name: Model, arg: "model", Help: "list or switch chat models", doors: both},
 	{Name: Models, arg: "model", Help: "re-probe endpoints, then list or switch chat models", doors: both},
@@ -172,4 +182,242 @@ func HelpExtra(door Door, extras []Extra) string {
 		lines = append(lines, fmt.Sprintf("%-18s%s", entry.Usage(), help))
 	}
 	return strings.Join(lines, "\n")
+}
+
+var (
+	ErrUnsupported         = errors.New("server does not support shared attachments")
+	ErrNoSessionToContinue = errors.New("no session to continue")
+	ErrWrongWorkingDir     = errors.New("session works in a different directory")
+	ErrSessionNotFound     = errors.New("session not found")
+)
+
+// StartExitCode maps a session startup failure to a CLI exit code: usage-class
+// refusals like --continue finding no session, --resume naming a missing or
+// invalid session, or --resume directory mismatch return 2, matching standalone.
+func StartExitCode(err error) int {
+	if errors.Is(err, ErrNoSessionToContinue) || errors.Is(err, ErrWrongWorkingDir) || errors.Is(err, ErrSessionNotFound) {
+		return 2
+	}
+	return 1
+}
+
+const (
+	NotAttached = "not attached to a shared server; use /quit to exit"
+	Choices     = "detach (d) / kill (k) / cancel (c)"
+)
+
+// ParseExitChoice interprets a reply or key name at the busy-exit prompt
+// (Choices). It returns (Detach, true) or (Kill, true) for those actions,
+// ("", true) for cancel, and ("", false) when input is unrecognized.
+func ParseExitChoice(input string) (Name, bool) {
+	switch strings.ToLower(strings.TrimSpace(input)) {
+	case "d", "detach":
+		return Detach, true
+	case "k", "kill":
+		return Kill, true
+	case "c", "cancel", "esc", "":
+		return "", true
+	default:
+		return "", false
+	}
+}
+
+type Session struct {
+	WorkingDir, Profile, Model, Mode string
+	ResumeID                         string
+	Continue                         bool
+	VerifyResumeDir                  bool
+}
+
+func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
+	var info protocol.SessionInfo
+	if opts.Continue {
+		id, err := latest(conn, opts.WorkingDir)
+		if err != nil {
+			return info, err
+		}
+		opts.ResumeID = id
+	}
+	if opts.ResumeID != "" {
+		if !opts.Continue && opts.VerifyResumeDir && opts.WorkingDir != "" {
+			if err := verifyResumeDir(conn, opts.ResumeID, opts.WorkingDir); err != nil {
+				return info, err
+			}
+		}
+		// Loading an ID already in the hub joins the live session, even when ephemeral.
+		err := conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: opts.ResumeID}, &info)
+		var refusal *protocol.Error
+		if errors.As(err, &refusal) && refusal.Data != nil {
+			switch refusal.Data.Code {
+			case protocol.DataSessionNotFound, protocol.DataInvalidParams:
+				return info, fmt.Errorf("%w: %w", ErrSessionNotFound, err)
+			}
+		}
+		return info, err
+	}
+	params := protocol.CreateParams{WorkingDir: opts.WorkingDir, Profile: opts.Profile, Mode: opts.Mode}
+	if opts.Model != "" {
+		params.Models = &protocol.ModelRoles{Chat: opts.Model}
+	}
+	err := conn.Call(protocol.MethodSessionCreate, params, &info)
+	return info, err
+}
+
+func verifyResumeDir(conn *client.Conn, id, dir string) error {
+	rows, err := ListSessions(conn, protocol.ListParams{Limit: protocol.MaxSessionListLimit})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.SessionID == id {
+			if row.WorkingDir != "" && !SameDir(row.WorkingDir, dir) {
+				return fmt.Errorf("%w: session %s works in %s: resume it from there, or pass --working-dir %s",
+					ErrWrongWorkingDir, id, row.WorkingDir, row.WorkingDir)
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+// ContinueCandidate is one session considered by --continue.
+type ContinueCandidate struct {
+	ID          string
+	WorkingDir  string
+	Activity    time.Time
+	Unavailable bool
+}
+
+// CanonicalDir resolves a directory path for equality comparisons.
+func CanonicalDir(path string) string {
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return abs
+	}
+	return resolved
+}
+
+// SameDir reports whether two paths name the same directory.
+func SameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return CanonicalDir(a) == CanonicalDir(b)
+}
+
+// PickContinue returns the ID of the most recently active available
+// session whose WorkingDir matches dir.
+func PickContinue(candidates []ContinueCandidate, dir string) (string, bool) {
+	target := CanonicalDir(dir)
+	if target == "" {
+		return "", false
+	}
+	var best ContinueCandidate
+	for _, c := range candidates {
+		if c.Unavailable || c.WorkingDir == "" || CanonicalDir(c.WorkingDir) != target {
+			continue
+		}
+		if best.ID == "" || c.Activity.After(best.Activity) {
+			best = c
+		}
+	}
+	return best.ID, best.ID != ""
+}
+
+// ListSessions fetches every page of session/list matching query, guarding
+// against empty non-final pages and non-advancing cursors.
+func ListSessions(conn *client.Conn, query protocol.ListParams) ([]protocol.SessionRow, error) {
+	if query.Limit <= 0 {
+		query.Limit = protocol.MaxSessionListLimit
+	}
+	rows := []protocol.SessionRow{}
+	for {
+		var page protocol.ListResult
+		if err := conn.Call(protocol.MethodSessionList, query, &page); err != nil {
+			return nil, err
+		}
+		rows = append(rows, page.Sessions...)
+		if !page.HasMore {
+			return rows, nil
+		}
+		if len(page.Sessions) == 0 {
+			return nil, errors.New("empty session/list page with more sessions")
+		}
+		next := page.Sessions[len(page.Sessions)-1].SessionID
+		if next == "" || query.Before != "" && next >= query.Before {
+			return nil, errors.New("invalid session/list cursor")
+		}
+		query.Before = next
+	}
+}
+
+// Pages are ordered by ID, not by last activity. Only this hub's live
+// sessions can be joined while open.
+func latest(conn *client.Conn, dir string) (string, error) {
+	rows, err := ListSessions(conn, protocol.ListParams{Limit: protocol.MaxSessionListLimit})
+	if err != nil {
+		return "", err
+	}
+	candidates := make([]ContinueCandidate, len(rows))
+	for i, row := range rows {
+		at, err := time.Parse(time.RFC3339Nano, row.LastActivity)
+		if err != nil {
+			at, _ = time.Parse(time.RFC3339Nano, row.CreatedAt)
+		}
+		candidates[i] = ContinueCandidate{
+			ID:          row.SessionID,
+			WorkingDir:  row.WorkingDir,
+			Activity:    at,
+			Unavailable: row.Open && !row.Live,
+		}
+	}
+	id, ok := PickContinue(candidates, dir)
+	if !ok {
+		return "", fmt.Errorf("%w in %s", ErrNoSessionToContinue, dir)
+	}
+	return id, nil
+}
+
+// Exit returns a nonempty prompt only when the server refused the
+// conditional close. Never retry an ambiguous failure as a kill.
+func Exit(conn *client.Conn, id string, action Name) (string, error) {
+	switch action {
+	case Detach:
+		return "", conn.Call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: id}, nil)
+	case Kill, Quit:
+		params := protocol.CloseParams{SessionID: id, IfIdle: action == Quit}
+		err := conn.Call(protocol.MethodSessionClose, params, nil)
+		var refusal *protocol.Error
+		if params.IfIdle && errors.As(err, &refusal) && refusal.Data != nil && refusal.Data.Code == protocol.DataSessionBusy {
+			d := refusal.Data
+			if d.Attachments == nil || d.Running == nil || d.ActiveJobs == nil || d.ActiveFeeds == nil {
+				return "session busy", nil
+			}
+			return fmt.Sprintf("attachments=%d running=%t jobs=%d feeds=%d", *d.Attachments, *d.Running, *d.ActiveJobs, *d.ActiveFeeds), nil
+		}
+		return "", err
+	default:
+		return "", fmt.Errorf("unknown exit action %q", action)
+	}
+}
+
+// ExitAlreadyEnded reports whether an exit RPC failed because the session or
+// attachment is already gone, so the interface should close rather than trap
+// the user.
+func ExitAlreadyEnded(err error) bool {
+	var refusal *protocol.Error
+	if errors.As(err, &refusal) && refusal.Data != nil {
+		switch refusal.Data.Code {
+		case protocol.DataSessionNotFound, protocol.DataSessionClosed, protocol.DataNotAttached:
+			return true
+		}
+	}
+	return false
 }

@@ -1,6 +1,6 @@
 ---
 title: CLI Reference
-description: Complete reference for the poo CLI front door, shared flags, and every subcommand.
+description: Complete reference for the poo CLI front door, shared server, flags, and every subcommand.
 ---
 
 # CLI Reference
@@ -106,9 +106,21 @@ poo run --endpoint http://localhost:4000/v1 --model-id gemma4 \
 
 ---
 
+### Interactive Server Flags
+
+`poo`, `poo repl`, and `poo tui` start a private `poo serve` by default.
+
+| Flag | Effect |
+|---|---|
+| `--attach` | Require a running `poo server`. A nonempty `POO_SERVER` also requires attachment and supplies the socket path. |
+| `--server <path>` | Select the Unix socket and imply `--attach`. |
+| `--standalone` | Ignore `POO_SERVER` and `server.auto_attach`. Conflicts with `--attach` and `--server`. |
+
+Set process flags such as `--executor` when starting the server, not when attaching.
+
 ### `poo repl`
 
-Launch an interactive terminal session with vi keybindings and markdown rendering. Starts `poo serve` as a child process and forwards supplied shared, endpoint, and tool flags to it. Type `/help` inside the REPL for interactive commands. See [Interactive REPL](/getting-started/repl).
+Launch an interactive terminal session with vi keybindings and markdown rendering. By default, the REPL starts `poo serve` as a child process and forwards supplied shared, endpoint, and tool flags to it. Type `/help` inside the REPL for interactive commands. See [Interactive REPL](/getting-started/repl).
 
 **Flags:** Accepts [Shared Flags](#shared-flags), [Endpoint Flags](#endpoint-flags), and:
 
@@ -128,7 +140,7 @@ poo repl --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ### `poo tui`
 
-Launch a fullscreen terminal session. It takes the same flags as `poo repl`, starts `poo serve` as a child process, and drives the session through the wire protocol. The transcript fills the terminal, the editor sits below it, and the footer carries the model, its context, and the job and feed chip. See [Fullscreen TUI](/getting-started/tui).
+Launch a fullscreen terminal session. It takes the same flags as `poo repl`, starts a private server by default, and drives the session through the wire protocol. The transcript fills the terminal, the editor sits below it, and the footer carries the model, its context, and the job and feed chip. See [Fullscreen TUI](/getting-started/tui).
 
 Against a server that links a view host, the interface draws the host's chrome, keymap and availability. Against a server with no view host, it evaluates the base intents itself and draws its own footer. `Enter` submits a prompt when the session is idle, and steers the run when one is active.
 

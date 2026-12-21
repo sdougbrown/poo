@@ -82,7 +82,11 @@ type model struct {
 	// conn is the connection the session is on.
 	conn *client.Conn
 	// sessionID identifies the session the interface drives.
-	sessionID string
+	sessionID  string
+	shared     bool
+	exiting    bool
+	detached   bool
+	busyPrompt string
 	// host says a view host renders the chrome, so the slots, the keymap and
 	// the availability are the host's.
 	host bool
@@ -169,6 +173,7 @@ func newModel(ctx context.Context, sess *session, term *adapter) *model {
 		ctx:          ctx,
 		conn:         sess.conn,
 		sessionID:    sess.info.SessionID,
+		shared:       sess.shared,
 		host:         sess.host,
 		state:        sess.state,
 		keys:         baseKeymap(),
@@ -224,7 +229,43 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.selection = nil
 		return m, m.resize(msg.Width, msg.Height)
+	case exitMsg:
+		if msg.err != nil {
+			m.exiting = false
+			if commands.ExitAlreadyEnded(msg.err) {
+				return m, tea.Quit
+			}
+			m.fail(msg.err.Error())
+			return m, nil
+		}
+		if msg.busy != "" {
+			m.exiting = false
+			m.busyPrompt = msg.busy
+			return m, nil
+		}
+		m.detached = msg.action == commands.Detach
+		return m, tea.Quit
 	case tea.KeyPressMsg, tea.PasteMsg:
+		if m.exiting {
+			return m, nil
+		}
+		if m.busyPrompt != "" {
+			if k, ok := msg.(tea.KeyPressMsg); ok {
+				if interruptKey(k) {
+					return m, m.exit(commands.Detach)
+				}
+				if name := keyName(k); name != "" {
+					if action, ok := commands.ParseExitChoice(name); ok {
+						if action == "" {
+							m.busyPrompt = ""
+							return m, nil
+						}
+						return m, m.exit(action)
+					}
+				}
+			}
+			return m, nil
+		}
 		m.selection = nil
 		return m, m.routeDrag(msg)
 	case dragDeadline:
@@ -409,6 +450,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.formSubmitted(msg.form, msg.err)
 		return m, nil
 	case closedMsg:
+		if m.shared && m.sessionID != "" {
+			m.detached = true
+		}
 		return m, tea.Quit
 	}
 	return m, nil
@@ -494,6 +538,9 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	// draft that is not empty is the editor's to clear, which Ctrl-C does.
 	if interruptKey(msg) {
 		if m.interruptQuits() {
+			if m.shared {
+				return m.exit(commands.Quit)
+			}
 			return tea.Quit
 		}
 		m.editor.reset()
@@ -501,6 +548,9 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	}
 	name := keyName(msg)
 	scope, base := m.focus(), m.base()
+	if m.shared && scope == scopeEditor && m.interruptQuits() && (name == "ctrl+d" || msg.Code == 4) {
+		return m.exit(commands.Quit)
+	}
 	if scope != base {
 		keys := m.keys
 		if scope == scopeOverlayAsk {
@@ -1325,7 +1375,13 @@ func (m *model) footerLines() []string {
 	if m.footerRows() == 2 {
 		rows = append(rows, m.renderer.fittedFooter(left.Lines[len(left.Lines)-2], m.width))
 	}
+	if m.busyPrompt != "" {
+		return append(rows, ansi.Truncate(commands.Choices+" · "+m.busyPrompt, m.width, "…"))
+	}
 	rhs := m.renderer.fittedFooter(firstLine(right), m.width)
+	if m.shared {
+		rhs = ansi.Truncate("attached · "+rhs, m.width, "…")
+	}
 	lhs := ""
 	if room := m.width - width(rhs) - 1; room > 0 {
 		lhs = m.renderer.fittedFooter(lastLine(left), room)
