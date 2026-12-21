@@ -71,6 +71,16 @@ func TestAttachedContinueSkipsExternalLock(t *testing.T) {
 	if code != usageExitCode || !strings.Contains(out2.String(), "works in") {
 		t.Fatalf("attached resume wrong dir: exit %d; out %s", code, out2.String())
 	}
+	// Attached --resume with a nonexistent session ID refuses with exit 2.
+	s3, code, msg := resolveDoor(t, "--server", path, "--working-dir", dir, "--resume", "missing-session-id")
+	if code != 0 || !s3.attached {
+		t.Fatalf("resolveDoor resume missing: %d %s", code, msg)
+	}
+	var out3 strings.Builder
+	code = repl.Run(repl.Options{WorkingDir: dir, Attached: true, ResumeID: s3.resumeID, StartServer: s3.startServer, In: strings.NewReader(""), Out: &out3})
+	if code != usageExitCode {
+		t.Fatalf("attached resume missing: exit %d; out %s", code, out3.String())
+	}
 }
 
 func TestAutoAttachRefusesProcessFlagWhenServerRunning(t *testing.T) {
@@ -203,8 +213,11 @@ func TestAttachedReopen(t *testing.T) {
 		var info protocol.SessionInfo
 		serverCall(t, owner, protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: dir, Mode: mode}, &info)
 		for _, flags := range [][]string{{"--continue"}, {"--resume", info.SessionID}} {
-			s, code, msg := resolveDoor(t, append([]string{"--working-dir", dir, "--ephemeral"}, flags...)...)
-			if code != 0 || s.startServer == nil {
+			if _, code, msg := resolveDoor(t, append([]string{"--working-dir", dir, "--ephemeral"}, flags...)...); code != usageExitCode || !strings.Contains(msg, "without one") {
+				t.Fatalf("ephemeral + %v: %d %s", flags, code, msg)
+			}
+			s, code, msg := resolveDoor(t, append([]string{"--working-dir", dir}, flags...)...)
+			if code != 0 || !s.attached {
 				t.Fatalf("%v: %d %s", flags, code, msg)
 			}
 			var out strings.Builder

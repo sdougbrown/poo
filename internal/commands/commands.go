@@ -188,13 +188,14 @@ var (
 	ErrUnsupported         = errors.New("server does not support shared attachments")
 	ErrNoSessionToContinue = errors.New("no session to continue")
 	ErrWrongWorkingDir     = errors.New("session works in a different directory")
+	ErrSessionNotFound     = errors.New("session not found")
 )
 
 // StartExitCode maps a session startup failure to a CLI exit code: usage-class
-// refusals like --continue finding no session or --resume directory mismatch
-// return 2, matching standalone.
+// refusals like --continue finding no session, --resume naming a missing or
+// invalid session, or --resume directory mismatch return 2, matching standalone.
 func StartExitCode(err error) int {
-	if errors.Is(err, ErrNoSessionToContinue) || errors.Is(err, ErrWrongWorkingDir) {
+	if errors.Is(err, ErrNoSessionToContinue) || errors.Is(err, ErrWrongWorkingDir) || errors.Is(err, ErrSessionNotFound) {
 		return 2
 	}
 	return 1
@@ -245,6 +246,13 @@ func Open(conn *client.Conn, opts Session) (protocol.SessionInfo, error) {
 		}
 		// Loading an ID already in the hub joins the live session, even when ephemeral.
 		err := conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: opts.ResumeID}, &info)
+		var refusal *protocol.Error
+		if errors.As(err, &refusal) && refusal.Data != nil {
+			switch refusal.Data.Code {
+			case protocol.DataSessionNotFound, protocol.DataInvalidParams:
+				return info, fmt.Errorf("%w: %w", ErrSessionNotFound, err)
+			}
+		}
 		return info, err
 	}
 	params := protocol.CreateParams{WorkingDir: opts.WorkingDir, Profile: opts.Profile, Mode: opts.Mode}

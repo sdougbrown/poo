@@ -65,7 +65,7 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	return exit{repl.Run(repl.Options{
 		ServerArgs:      session.serverArgs,
 		StartServer:     session.startServer,
-		Attached:        session.startServer != nil,
+		Attached:        session.attached,
 		ReconnectServer: session.reconnectServer,
 		Continue:        session.cont,
 		Profile:         session.profile,
@@ -88,6 +88,7 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 // resolution is here once, and a line the repl refuses is the line the
 // fullscreen interface refuses, in the same words.
 type doorSession struct {
+	attached             bool
 	reconnectServer      string
 	startServer          func([]string) (io.WriteCloser, io.ReadCloser, func() error, error)
 	profile, model, mode string
@@ -129,6 +130,10 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 	// and a settings error would hide the conflict.
 	if o.cont && o.resume != "" {
 		fmt.Fprintf(stderr, "%s: %v\n", name, errContinueResume)
+		return doorSession{}, exit{usageExitCode}, false
+	}
+	if o.ephemeral && (o.cont || o.resume != "") {
+		fmt.Fprintf(stderr, "%s: %v\n", name, errEphemeralResume)
 		return doorSession{}, exit{usageExitCode}, false
 	}
 
@@ -242,7 +247,7 @@ func (o *replOptions) connect(dir string, settings *config.Settings) (doorSessio
 		profile = interactiveProfileKey(settings, o.door)
 	}
 	// Hand off the verified connection rather than racing a second dial.
-	s := doorSession{workingDir: dir, verifyResumeDir: o.workingDir != "", profile: profile, model: o.model, cont: o.cont, resumeID: o.resume, copyScreen: settings.UICopy == "screen",
+	s := doorSession{attached: true, workingDir: dir, verifyResumeDir: o.workingDir != "", profile: profile, model: o.model, cont: o.cont, resumeID: o.resume, copyScreen: settings.UICopy == "screen",
 		startServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, wait, nil },
 	}
 	if o.server != "" || os.Getenv(client.EnvServer) != "" || settings.Server.Socket != "" {
@@ -257,7 +262,10 @@ func (o *replOptions) connect(dir string, settings *config.Settings) (doorSessio
 // errContinueResume is the refusal both doors share: each checks it
 // before its settings resolve, so a line that names both flags is
 // refused for the flags, whatever shape its settings are in.
-var errContinueResume = errors.New("--continue and --resume are alternatives: give one")
+var (
+	errContinueResume  = errors.New("--continue and --resume are alternatives: give one")
+	errEphemeralResume = errors.New("--continue and --resume open a logged session, and this command runs without one: drop --ephemeral, or the settings' session.mode")
+)
 
 // serverArgs returns the argv the repl hands its server: the serve
 // subcommand, the flags the line parsed spelled a second time for the
@@ -372,7 +380,7 @@ func (o *replOptions) resumeID(workingDir string, settings *config.Settings) (st
 		return "", err
 	}
 	if config.SessionMode(settings, overrides) == "ephemeral" {
-		return "", errors.New("--continue and --resume open a logged session, and this command runs without one: drop --ephemeral, or the settings' session.mode")
+		return "", errEphemeralResume
 	}
 	dir, err := config.SessionDirectory(settings, overrides)
 	if err != nil {

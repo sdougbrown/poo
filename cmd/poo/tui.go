@@ -76,7 +76,7 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 	return exit{runTUI(tui.Options{
 		ServerArgs:      session.serverArgs,
 		StartServer:     session.startServer,
-		Attached:        session.startServer != nil,
+		Attached:        session.attached,
 		ReconnectServer: session.reconnectServer,
 		Continue:        session.cont,
 		Profile:         session.profile,
