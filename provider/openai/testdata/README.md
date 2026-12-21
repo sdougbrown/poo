@@ -16,6 +16,8 @@ response, exactly as an endpoint sent it.
 | `vllm-native-tool-calls.sse` | **Shaped.** The vLLM shape with a native tool call. |
 | `vllm-think-tags.sse` | **Shaped.** The vLLM shape with the thinking in the model's own tags. |
 | `subq-answer.sse` | **Recorded.** SubQ Savant's `POST /v1/chat/completions` at `https://api.subq.ai/v1`, on 2026-12-02: the answer, and its reasoning as the encrypted blob the server calls `reasoning`. |
+| `opencode-go-answer.sse` | **Recorded.** The opencode-go gateway's `POST /v1/chat/completions` at `https://opencode.ai/inference/go/openai/v1`, on 2026-12-21: the answer to a `deepseek-v4.1-flash` request of 74,604 bytes, whose usage chunk names 17,161 prompt tokens. |
+| `opencode-go-impossible-usage.sse` | **Shaped.** The recorded stream above with its usage chunk replaced by the counts the failing session (`01MABSCD294XKX2EVT9GEKJ3MM`) recorded for a request of the same shape and size: 440,680 prompt tokens, 1,669 output. The frames are the endpoint's; only the counts are the session's. |
 
 A **recorded** fixture is a response an endpoint really sent. A
 **shaped** one is written to the wire shape of that endpoint, from the

@@ -84,6 +84,12 @@ type ReaderOptions struct {
 	// rather than text: it cannot be read as the model's thinking, and the
 	// wire has no field to carry it back, so the reader leaves it out.
 	DropReasoning bool
+	// InputCeiling is the largest prompt count a usage report may name.
+	// A report above it is impossible and is left out, so a consumer
+	// falls back to its own estimate instead of trusting a count the
+	// request cannot hold. Zero means the reader holds the endpoint to
+	// no ceiling: the report is taken as it comes.
+	InputCeiling int
 }
 
 // Reader reads a Chat Completions SSE answer.
@@ -126,6 +132,9 @@ type Reader struct {
 	// dropReasoning reports that the server's reasoning is not the model's
 	// thinking and is left out of the answer.
 	dropReasoning bool
+	// inputCeiling is the largest prompt count a usage report may name.
+	// Zero means no ceiling.
+	inputCeiling int
 	// progress restarts the stream's progress bound.
 	progress support.Progress
 }
@@ -138,6 +147,7 @@ func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
 		filters:       opts.Filters,
 		deferParsed:   opts.DeferParsed,
 		dropReasoning: opts.DropReasoning,
+		inputCeiling:  opts.InputCeiling,
 		ctx:           stream.Context,
 		parent:        stream.Parent,
 		ttft:          stream.TTFT,
@@ -377,7 +387,7 @@ func (r *Reader) events(chunk streamChunk) ([]core.StreamItem, error) {
 		}
 	}
 
-	if chunk.Usage != nil {
+	if chunk.Usage != nil && !r.impossibleUsage(chunk.Usage.PromptTokens) {
 		u := &core.UsageReport{
 			InputTokens:  chunk.Usage.PromptTokens,
 			OutputTokens: chunk.Usage.CompletionTokens,
@@ -398,6 +408,19 @@ func (r *Reader) events(chunk streamChunk) ([]core.StreamItem, error) {
 	}
 
 	return out, nil
+}
+
+// impossibleUsage reports whether a usage report names more prompt tokens
+// than the request could hold.
+//
+// An endpoint's count is the authority on the prompt it read, and the reader
+// takes it: a client cannot tokenize a prompt the way the server did. What a
+// request cannot do is hold more tokens than it has bytes, because every
+// token covers at least one byte of it. A count above the request's size is
+// therefore not a count of that request, and trusting it makes a run compact
+// against a window it never filled.
+func (r *Reader) impossibleUsage(promptTokens int) bool {
+	return r.inputCeiling > 0 && promptTokens > r.inputCeiling
 }
 
 // finishReason maps the endpoint's stop reason to the core's.

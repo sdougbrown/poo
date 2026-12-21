@@ -489,3 +489,106 @@ func TestTheDeepSeekLeakedToolMarkupIsNoted(t *testing.T) {
 		t.Errorf("the message %q does not name the tool call", errs[0].Message)
 	}
 }
+
+// usageOf returns the stream's usage report.
+func usageOf(t *testing.T, events []core.StreamItem) *core.UsageReport {
+	t.Helper()
+	var usage *core.UsageReport
+	for _, ev := range events {
+		if ev.Kind == "usage" {
+			usage = ev.Usage
+		}
+	}
+	if usage == nil {
+		t.Fatal("the stream held no usage report")
+	}
+	return usage
+}
+
+// TestTheImpossibleUsageIsDropped covers the opencode-go gateway's report.
+//
+// One request in a recorded session came back naming 440,680 prompt tokens
+// for a request of about 74 kilobytes whose own history was 16,489, and the
+// run compacted three times and died of context exhaustion on a conversation
+// that had never left the first fifth of its window. The recorded stream is
+// the one a request of the same shape and size produced; its usage object
+// carries the counts that session recorded.
+func TestTheImpossibleUsageIsDropped(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// quirk is the profile the model info names.
+		quirk string
+		// wantInput is the prompt count the report names: the endpoint's
+		// own, or none when the repair drops it.
+		wantInput int
+	}{
+		{name: "without the repair", wantInput: 440680},
+		{name: "with the repair", quirk: openai.QuirkImpossibleUsage},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var quirks []string
+			if c.quirk != "" {
+				quirks = []string{c.quirk}
+			}
+			srv := newSSEServer(t, fixture(t, "opencode-go-impossible-usage.sse"))
+			tr := openai.New(openai.Options{
+				Endpoint:  srv.URL,
+				Model:     "deepseek-v4.1-flash",
+				ModelInfo: core.ModelInfo{Name: "deepseek-v4.1-flash", Quirks: quirks},
+			})
+
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
+				Model:     "deepseek-v4.1-flash",
+				Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "say pong")},
+				MaxTokens: 384000,
+			})
+			if err != nil {
+				t.Fatalf("starting the request: %v", err)
+			}
+			defer reader.Close()
+
+			usage := usageOf(t, read(t, reader))
+			if usage.InputTokens != c.wantInput {
+				t.Errorf("the prompt count is %d, want %d", usage.InputTokens, c.wantInput)
+			}
+			if c.quirk != "" && usage.OutputTokens != 0 {
+				t.Errorf("the output count is %d, want the report dropped whole", usage.OutputTokens)
+			}
+		})
+	}
+}
+
+// TestAUsageThatFitsTheRequestIsKept covers the other half of the rule: a
+// report the request can carry is the endpoint's own count, and the repair
+// leaves it alone.
+func TestAUsageThatFitsTheRequestIsKept(t *testing.T) {
+	srv := newSSEServer(t, fixture(t, "opencode-go-answer.sse"))
+	tr := openai.New(openai.Options{
+		Endpoint: srv.URL,
+		Model:    "deepseek-v4.1-flash",
+		ModelInfo: core.ModelInfo{
+			Name:   "deepseek-v4.1-flash",
+			Quirks: []string{openai.QuirkImpossibleUsage},
+		},
+	})
+
+	// The recorded stream names 17,161 prompt tokens, so the request it
+	// answers carries more bytes than that.
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
+		Model:     "deepseek-v4.1-flash",
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, strings.Repeat("pong ", 5000))},
+		MaxTokens: 384000,
+	})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	usage := usageOf(t, read(t, reader))
+	if usage.InputTokens != 17161 || usage.OutputTokens != 17 {
+		t.Errorf("the usage is %d/%d, want the endpoint's 17161/17", usage.InputTokens, usage.OutputTokens)
+	}
+	if usage.CacheReadTokens == nil || *usage.CacheReadTokens != 0 {
+		t.Errorf("the cache-read count is %v, want the endpoint's 0", usage.CacheReadTokens)
+	}
+}

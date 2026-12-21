@@ -1167,6 +1167,7 @@ Shipped quirks:
 | `audio_url` | Request | Rewrites `input_audio` content parts to `audio_url` data URLs (needed by servers such as SGLang that mirror `image_url`) |
 | `opaque_reasoning` | Response | Drops reasoning a server streams as an encrypted blob rather than text (SubQ Savant), because a blob is not the model's thinking |
 | `leaked_tool_markup` | Response | Strips the tool-call markup a model leaks into its prose when its serializer reaches the endpoint as content, and notes the lost call so the model can send it again. Reads SubQ Savant's `SQML` tags and DeepSeek's `｜｜DSML｜｜` tags (SubQ Savant, DeepSeek) |
+| `impossible_usage` | Response | Drops a usage report that names more prompt tokens than the request carries bytes, which no prompt count can exceed, so the run falls back to its own estimate instead of compacting against a window it never filled (opencode-go) |
 
 Rules:
 - Quirks run in the order listed.

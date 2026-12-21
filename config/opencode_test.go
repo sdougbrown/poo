@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/provider/openai"
 )
 
 // The OpenCode Console's provider ids, as the built-in record names its
@@ -390,5 +392,29 @@ func TestEachEndpointReadsItsOwnStoredKey(t *testing.T) {
 	}
 	if got := runtime.EndpointKey(pay); got != "oc_sk_test" {
 		t.Errorf("the pay-as-you-go key is %q, want the OpenCode credential", got)
+	}
+}
+
+// TestTheGoGatewayModelCarriesItsQuirks covers the record's quirk list for
+// the model that met the gateway's impossible prompt count. The list a model
+// file sets is the model's whole set, so the deepseek family rule's quirk has
+// to be spelled beside the repair or the model loses it.
+func TestTheGoGatewayModelCarriesItsQuirks(t *testing.T) {
+	// The variable is pinned empty so the environment a test runs in cannot
+	// decide whether the built-in endpoints are offered or which key answers.
+	t.Setenv("OPENCODE_API_KEY", "")
+
+	dir := t.TempDir()
+	runtime, _ := opencodeRuntime(t, dir, map[string]string{"opencode": "oc_sk_test"}, "opencode-go/glm-5.3", &opencodeGateway{})
+
+	model, err := runtime.Catalog.Resolve(opencodeGo + "/deepseek-v4.1-flash")
+	if err != nil {
+		t.Fatalf("resolving the model: %v", err)
+	}
+	if !slices.Equal(model.Quirks, []string{"leaked_tool_markup", "impossible_usage"}) {
+		t.Errorf("the model's quirks are %v, want the family's and the repair", model.Quirks)
+	}
+	if !openai.KnowsQuirk(model.Quirks[1]) {
+		t.Errorf("the transport does not ship the quirk the record names: %v", model.Quirks)
 	}
 }
