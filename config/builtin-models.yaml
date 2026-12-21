@@ -194,6 +194,12 @@ endpoints:
     session_header: x-opencode-session
     models:
       glm-5.3: {}
+      # The Go gateway reported a prompt count above the request's own size
+      # for this model: 440,680 tokens for a 74-kilobyte request, which the
+      # impossible_usage quirk drops. The list is the model's whole set, so
+      # the deepseek family rule's quirk is spelled here with it.
+      deepseek-v4.1-flash:
+        quirks: [leaked_tool_markup, impossible_usage]
   opencode-anthropic:
     endpoint: https://opencode.ai/inference/anthropic/v1
     api: anthropic_messages
