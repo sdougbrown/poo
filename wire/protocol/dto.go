@@ -845,6 +845,8 @@ type LiveState struct {
 	Run *LiveRun `json:"run,omitempty"`
 	// InterruptedRuns are the runs a restore found interrupted.
 	InterruptedRuns []string `json:"interrupted_runs"`
+	// LimitWait is the wait to continue a run a provider limit ended.
+	LimitWait *LiveLimitWait `json:"limit_wait,omitempty"`
 	// Asks are the permission asks waiting for an answer, by ask id.
 	Asks map[string]LiveAsk `json:"asks"`
 	// Calls are the tool calls the session knows, by handle.
@@ -908,6 +910,14 @@ type LiveFocus struct {
 	// Linked reports that the root is a linked worktree rather than a
 	// checkout.
 	Linked bool `json:"linked,omitempty"`
+}
+
+// LiveLimitWait is a wait for a provider limit to reset.
+type LiveLimitWait struct {
+	// RunID is the run the limit ended. Cancelling it calls off the wait.
+	RunID string `json:"run_id"`
+	// Until is when the session continues, in RFC 3339.
+	Until string `json:"until"`
 }
 
 // LiveRun is the active or pending run carried in LiveState.
@@ -1314,8 +1324,6 @@ type ProviderDetail struct {
 	RetryAfterS int `json:"retry_after_s,omitempty"`
 	// ResetsAt is when the limit resets, in RFC 3339.
 	ResetsAt string `json:"resets_at,omitempty"`
-	// ResumeAt is when the session will continue by itself, in RFC 3339.
-	ResumeAt string `json:"resume_at,omitempty"`
 }
 
 // Settled is how a run settled.

@@ -243,9 +243,9 @@ type Session struct {
 	// unattendedWakes counts the woken runs that followed one another
 	// with no client input in between.
 	unattendedWakes int
-	// limitResume is the wait for a provider limit to reset, nil when the
+	// limitWait is the wait for a provider limit to reset, nil when the
 	// session waits for none.
-	limitResume *limitResume
+	limitWait *limitWait
 	// limitResumes counts the runs the session continued by itself since a
 	// run last ended for another reason.
 	limitResumes int
@@ -479,6 +479,9 @@ type runState struct {
 	cancel context.CancelCauseFunc
 	// requests counts the provider requests made so far.
 	requests int
+	// continues is the run a provider limit ended that this run carries on,
+	// empty otherwise.
+	continues string
 	// tokens counts the run's cumulative input and output tokens.
 	tokens int
 	// usage is the run's cumulative token accounting: the sum of what

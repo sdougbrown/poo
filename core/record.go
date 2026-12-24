@@ -660,8 +660,6 @@ type ProviderDetail struct {
 	// ResetsAt is when the endpoint says its limit resets, in RFC 3339.
 	// It is absent when the endpoint said nothing about it.
 	ResetsAt string `json:"resets_at,omitempty"`
-	// ResumeAt is when the session will continue by itself, in RFC 3339.
-	ResumeAt string `json:"resume_at,omitempty"`
 }
 
 // SettleUsage is the token accounting of a run's provider requests.

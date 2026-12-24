@@ -75,17 +75,14 @@ func TestAResetLaterTodayOmitsTheDate(t *testing.T) {
 func TestCancelStopsASessionThatWouldContinue(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
 	size(t, m, 80, 24)
-	feed(m, eventMsg{event: protocol.Event{Type: "run.settled", Payload: map[string]any{
-		"run_id": "r1", "reason": "provider_limit",
-		"detail": protocol.SettleDetail{Provider: &protocol.ProviderDetail{Kind: "usage_limit", ResumeAt: "2030-01-05T06:00:00Z"}},
-	}}})
-	if m.resumingRun != "r1" {
-		t.Fatalf("waiting on %q, want the limited run", m.resumingRun)
-	}
+	m.applyState(protocol.LiveState{LimitWait: &protocol.LiveLimitWait{RunID: "r1", Until: "2030-01-05T06:00:00Z"}})
 	if cmd := m.command("/cancel"); cmd == nil {
 		t.Fatal("/cancel sent nothing")
 	}
-	if frame := ansi.Strip(m.render()); !strings.Contains(frame, "will not continue by itself") {
-		t.Errorf("the transcript does not say the wait is off:\n%s", frame)
+	frame := ansi.Strip(m.render())
+	for _, want := range []string{"continues by itself at", "will not continue by itself"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the transcript does not say %q:\n%s", want, frame)
+		}
 	}
 }

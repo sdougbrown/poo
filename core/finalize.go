@@ -144,7 +144,7 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// wins, and the outcome is fixed from here.
 	s.mu.Lock()
 	reason, detail := s.commitLocked(run)
-	resumeAt := s.planLimitResumeLocked(reason, &detail)
+	s.planLimitWaitLocked(run.id, reason, detail)
 	run.committed = true
 	turns := run.turn
 	run.result = Result{Reason: reason, Detail: detail, Turns: turns}
@@ -231,6 +231,8 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	tx := s.liveTxLocked()
 	waiters := s.commitRunLocked(tx, run, result)
 	tx.commitLocked()
+	// Before the settled event, so whoever acts on the event finds the wait.
+	s.startLimitWaitLocked(run.id, reason)
 	s.events.emit(EventRunSettled, map[string]any{
 		"run_id": run.id,
 		"reason": string(reason),
@@ -239,11 +241,6 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// The dropped inputs are reported in the same critical section, so
 	// they follow this run's settle and precede the next run's start.
 	s.emitDropped(run, undelivered, reason)
-	// Armed with the settle, so a cancel that follows the event finds it. A
-	// store failure has changed the reason by now.
-	if reason == ReasonProviderLimit {
-		s.armLimitResumeLocked(run.id, resumeAt)
-	}
 	run.finalizeErr = commitErr
 	close(run.finalizeDone)
 	s.mu.Unlock()
@@ -793,9 +790,7 @@ func releaseWaiters(waiters []chan Result, result Result) {
 func (s *Session) Cancel(source string) {
 	s.mu.Lock()
 	run := s.run
-	if run == nil {
-		s.disarmLimitResumeLocked()
-	}
+	s.endLimitWaitLocked()
 	s.mu.Unlock()
 	if run == nil {
 		return
@@ -811,20 +806,21 @@ func (s *Session) Cancel(source string) {
 // that run, so a settle and a replacement in between cannot redirect
 // the cancel. The source names what asked for the cancel, as Cancel's
 // does. Naming the run a provider limit ended calls off the session's wait to
-// continue it. It reports whether it ended a run or a wait.
+// continue it, and cancels the continuation if it has started. It reports
+// whether it ended a run or a wait.
 func (s *Session) CancelRun(runID, source string) bool {
 	s.mu.Lock()
 	run := s.run
-	if run != nil && run.id != runID {
+	if run != nil && run.id != runID && run.continues != runID {
 		run = nil
 	}
-	calledOff := s.limitResume != nil && s.limitResume.runID == runID && s.disarmLimitResumeLocked()
-	s.mu.Unlock()
+	calledOff := s.limitWait != nil && s.limitWait.runID == runID
 	if calledOff {
-		return true
+		s.endLimitWaitLocked()
 	}
+	s.mu.Unlock()
 	if run == nil {
-		return false
+		return calledOff
 	}
 	s.cancelRun(run, cancelSource(source))
 	return true
@@ -1359,7 +1355,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	}
 	s.closing.Store(true)
 	s.closed = true
-	s.disarmLimitResumeLocked()
+	s.endLimitWaitLocked()
 	run := s.run
 	s.publishRunLocked()
 	// The lease watcher ends with the session: the lease it watched is

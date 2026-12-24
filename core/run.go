@@ -123,6 +123,17 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		s.mu.Unlock()
 		return "", ErrSessionBroken
 	}
+	var continues string
+	if trigger == TriggerLimitReset {
+		// A cancel that landed since the run was reserved took the wait.
+		wait := s.limitWait
+		if wait == nil || wait.next != runID {
+			s.mu.Unlock()
+			return "", errLimitWaitCalledOff
+		}
+		continues = wait.runID
+		s.limitResumes++
+	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	run := &runState{
 		callOwner: callOwner{
@@ -132,6 +143,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 			workDone:     make(chan struct{}, 1),
 			repeats:      newRepeatCounter(),
 		},
+		continues: continues,
 		cancel:    cancel,
 		startedAt: s.now(),
 		trigger:   trigger,
@@ -140,7 +152,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 	run.callOwner.run = run
 	s.run = run
 	// Whatever starts a run takes over from a wait to continue the last one.
-	s.disarmLimitResumeLocked()
+	s.endLimitWaitLocked()
 	if trigger == TriggerPrompt {
 		s.limitResumes = 0
 	}

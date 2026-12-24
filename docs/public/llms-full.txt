@@ -5213,7 +5213,7 @@ The first `SIGINT` or `SIGTERM` cancels the active run so it can settle cleanly 
 
 ## Continuing after a limit resets
 
-An interactive or daemon session continues by itself after a `provider_limit` settle. It waits for the recorded reset time, plus up to 90 seconds, and then starts a run that asks the model to continue. The settle records that time as `resume_at`, and the new run has the trigger `limit_reset`.
+An interactive or daemon session continues by itself after a `provider_limit` settle. It waits for the recorded reset time, plus up to 90 seconds, and then starts a run that asks the model to continue. That run has the trigger `limit_reset`. While the session waits, its live state holds `limit_wait`, with the limited run and the time.
 
 The session does not continue in these cases:
 
@@ -5223,7 +5223,7 @@ The session does not continue in these cases:
 - The session already continued three times in a row.
 - `poo run` started the session, because the command exits after its run.
 
-To stop the wait, run `/cancel`, send a new prompt, or close the session. A restarted process does not restore the wait.
+To stop the wait, run `/cancel`, send a new prompt, or close the session. Any other new run also ends the wait, including one that a job or a feed wakes. A restarted process does not restore the wait.
 
 To turn this off, set `session.resume_on_limit_reset: false`.
 

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"time"
 )
@@ -27,32 +28,42 @@ const (
 	limitResumeText = "The provider limit has reset. Continue where you left off."
 )
 
-// limitResume is a run that waits for a provider limit to reset.
-type limitResume struct {
+var errLimitWaitCalledOff = errors.New("poo: the wait for the limit to reset was called off")
+
+// limitWait is a run that waits for a provider limit to reset.
+//
+// It exists from the commit of the run the limit ended until the run that
+// continues it is installed, so a cancel at any point in between finds it.
+type limitWait struct {
 	// runID is the run the limit ended, which is what a cancel names.
 	runID string
 	at    time.Time
-	stop  chan struct{}
+	// next is the run that will continue it, set once that run is reserved.
+	next string
+	// stop closes when the wait is called off.
+	stop chan struct{}
+	// released says a reservation the wait found standing has been given up.
+	released chan struct{}
 }
 
 func defaultLimitResumeDelay() time.Duration {
 	return limitResumeSlack + rand.N(limitResumeSpread)
 }
 
-// planLimitResumeLocked says when the session will continue after a run that
-// settled with reason, and notes it on the settle's detail. It returns the zero
-// time when the session will not continue by itself. The caller holds s.mu.
-func (s *Session) planLimitResumeLocked(reason Reason, detail *SettleDetail) time.Time {
+// planLimitWaitLocked records, at the commit of a run, that the session will
+// continue it. The wait starts once the run's end is published. The caller
+// holds s.mu.
+func (s *Session) planLimitWaitLocked(runID string, reason Reason, detail SettleDetail) {
 	if reason != ReasonProviderLimit {
 		s.limitResumes = 0
-		return time.Time{}
+		return
 	}
 	p := detail.Provider
 	if !s.opts.LimitResume || s.closed || s.limitResumes >= maxLimitResumes || p == nil {
-		return time.Time{}
+		return
 	}
 	if kind := ProviderKind(p.Kind); kind != ProviderKindUsageLimit && kind != ProviderKindRateLimited {
-		return time.Time{}
+		return
 	}
 	now := s.now()
 	var reset time.Time
@@ -62,76 +73,111 @@ func (s *Session) planLimitResumeLocked(reason Reason, detail *SettleDetail) tim
 		reset = now.Add(time.Duration(p.RetryAfterS) * time.Second)
 	}
 	if reset.IsZero() || reset.Sub(now) > maxLimitResumeWait {
-		return time.Time{}
+		return
 	}
 	if reset.Before(now) {
 		reset = now
 	}
-	at := reset.Add(s.limitResumeDelay())
-	planned := *p
-	planned.ResumeAt = at.UTC().Format(time.RFC3339)
-	detail.Provider = &planned
-	return at
+	s.limitWait = &limitWait{
+		runID:    runID,
+		at:       reset.Add(s.limitResumeDelay()),
+		stop:     make(chan struct{}),
+		released: make(chan struct{}, 1),
+	}
 }
 
-// armLimitResumeLocked starts the wait. The caller holds s.mu.
-func (s *Session) armLimitResumeLocked(runID string, at time.Time) {
-	s.disarmLimitResumeLocked()
-	if at.IsZero() || s.closed || s.broken {
+// startLimitWaitLocked publishes the wait the run planned and starts its timer.
+// A run that did not end on the limit after all, because its record could not
+// be written, drops the plan. The caller holds s.mu.
+func (s *Session) startLimitWaitLocked(runID string, reason Reason) {
+	wait := s.limitWait
+	if wait == nil || wait.runID != runID {
 		return
 	}
-	pending := &limitResume{runID: runID, at: at, stop: make(chan struct{})}
-	s.limitResume = pending
-	go s.awaitLimitReset(pending)
-}
-
-// disarmLimitResumeLocked ends the wait and reports whether there was one. The
-// caller holds s.mu.
-func (s *Session) disarmLimitResumeLocked() bool {
-	if s.limitResume == nil {
-		return false
+	if reason != ReasonProviderLimit || s.closed || s.broken {
+		s.endLimitWaitLocked()
+		return
 	}
-	close(s.limitResume.stop)
-	s.limitResume = nil
-	return true
+	s.publishLimitWaitLocked(&LiveLimitWait{RunID: runID, Until: wait.at.UTC().Format(time.RFC3339)})
+	go s.awaitLimitReset(wait)
 }
 
-func (s *Session) awaitLimitReset(pending *limitResume) {
+// endLimitWaitLocked calls off the wait, if there is one. The caller holds s.mu.
+func (s *Session) endLimitWaitLocked() {
+	if s.limitWait == nil {
+		return
+	}
+	close(s.limitWait.stop)
+	s.limitWait = nil
+	s.publishLimitWaitLocked(nil)
+}
+
+func (s *Session) publishLimitWaitLocked(row *LiveLimitWait) {
+	tx := s.liveTxLocked()
+	tx.stage(func(state *LiveState) {
+		state.LimitWait = row
+	})
+	tx.commitLocked()
+}
+
+func (s *Session) awaitLimitReset(wait *limitWait) {
 	for {
-		left := pending.at.Sub(s.now())
+		left := wait.at.Sub(s.now())
 		if left <= 0 {
 			break
 		}
 		timer := time.NewTimer(min(left, limitResumeCheck))
 		select {
-		case <-pending.stop:
+		case <-wait.stop:
 			timer.Stop()
 			return
 		case <-timer.C:
 		}
 	}
-	s.resumeAfterLimit(pending)
+	for !s.resumeAfterLimit(wait) {
+		select {
+		case <-wait.stop:
+			return
+		case <-wait.released:
+		}
+	}
 }
 
-// resumeAfterLimit starts the run that continues the one the limit ended.
-func (s *Session) resumeAfterLimit(pending *limitResume) {
+// resumeAfterLimit starts the run that continues the one the limit ended. It
+// reports false when a reservation stands, and the wait tries again once that
+// is released.
+func (s *Session) resumeAfterLimit(wait *limitWait) bool {
 	s.mu.Lock()
-	if s.limitResume != pending || s.admissionErrLocked() != nil {
+	if s.limitWait != wait {
 		s.mu.Unlock()
-		return
+		return true
 	}
-	s.limitResume = nil
-	s.limitResumes++
+	if err := s.admissionErrLocked(); err != nil {
+		busy := errors.Is(err, ErrBusy)
+		if !busy {
+			s.endLimitWaitLocked()
+		}
+		s.mu.Unlock()
+		if busy {
+			s.raceHook("limit-busy")
+		}
+		return !busy
+	}
 	runID := NewULID()
+	wait.next = runID
 	s.reserveLocked(runID)
 	s.mu.Unlock()
 
-	// A start that fails has nobody to tell: the session is closed or
-	// broken, and says so to whoever asks next.
+	// A start that fails has nobody to tell: the wait was called off, or the
+	// session is closed or broken and says so to whoever asks next.
 	_, _ = s.start(context.Background(), runID, limitResumeText, nil, TriggerLimitReset, nil, "")
 
 	s.mu.Lock()
+	if s.limitWait == wait {
+		s.endLimitWaitLocked()
+	}
 	s.releaseReservationLocked()
 	s.mu.Unlock()
 	s.handleIdleJobResults()
+	return true
 }

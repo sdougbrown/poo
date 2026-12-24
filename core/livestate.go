@@ -157,6 +157,9 @@ type LiveState struct {
 	// feeds that asked after that. It is a count of the feeds in that state,
 	// not of the refusals the session has made.
 	FeedsTruncated int `json:"feeds_truncated,omitempty"`
+	// LimitWait is the session's wait to continue a run a provider limit
+	// ended, and nil when it waits for none.
+	LimitWait *LiveLimitWait `json:"limit_wait,omitempty"`
 	// Model is the model the session talks to and the reasoning it asks for.
 	Model LiveModel `json:"model"`
 	// Context is how full the session's context is.
@@ -243,6 +246,14 @@ type LiveFocus struct {
 	// Linked reports that the root is a linked worktree rather than a
 	// checkout.
 	Linked bool `json:"linked,omitempty"`
+}
+
+// LiveLimitWait is a wait for a provider limit to reset.
+type LiveLimitWait struct {
+	// RunID is the run the limit ended. Cancelling it calls off the wait.
+	RunID string `json:"run_id"`
+	// Until is when the session continues, in RFC 3339.
+	Until string `json:"until"`
 }
 
 // LiveRun is the run the session has.
@@ -427,6 +438,7 @@ type liveSummary struct {
 	Session   LiveSession      `json:"session"`
 	Admission string           `json:"admission"`
 	Run       *LiveRun         `json:"run,omitempty"`
+	LimitWait *LiveLimitWait   `json:"limit_wait,omitempty"`
 	Model     liveSummaryModel `json:"model"`
 	Context   LiveContext      `json:"context"`
 	Rev       int64            `json:"rev"`
@@ -454,6 +466,7 @@ type liveMinimal struct {
 	Session   liveMinimalSession `json:"session"`
 	Admission string             `json:"admission"`
 	Run       *LiveRun           `json:"run,omitempty"`
+	LimitWait *LiveLimitWait     `json:"limit_wait,omitempty"`
 	Rev       int64              `json:"rev"`
 	Truncated bool               `json:"truncated"`
 }
@@ -484,6 +497,7 @@ func (l LiveState) summaryDocument() liveSummary {
 		Session:   l.Session,
 		Admission: l.Admission,
 		Run:       l.Run,
+		LimitWait: l.LimitWait,
 		Model: liveSummaryModel{
 			Chat:          l.Model.Chat,
 			Reasoning:     l.Model.Reasoning,
@@ -505,6 +519,7 @@ func (l LiveState) minimalDocument() liveMinimal {
 		Session:   liveMinimalSession{ID: l.Session.ID},
 		Admission: l.Admission,
 		Run:       l.Run,
+		LimitWait: l.LimitWait,
 		Rev:       l.Rev,
 		Truncated: true,
 	}
@@ -552,6 +567,10 @@ func (l LiveState) summaryForm() LiveState {
 		focus := *l.Focus
 		out.Focus = &focus
 	}
+	if l.LimitWait != nil {
+		wait := *l.LimitWait
+		out.LimitWait = &wait
+	}
 	out.Model.ReasoningLevels = nil
 	out.Context.InputTokens = cloneInt(l.Context.InputTokens)
 	if l.Run != nil {
@@ -574,6 +593,10 @@ func (l LiveState) minimalForm() LiveState {
 	if l.Focus != nil {
 		focus := *l.Focus
 		out.Focus = &focus
+	}
+	if l.LimitWait != nil {
+		wait := *l.LimitWait
+		out.LimitWait = &wait
 	}
 	if l.Run != nil {
 		run := *l.Run
@@ -631,6 +654,10 @@ func (l LiveState) copy(values bool) LiveState {
 	if l.Focus != nil {
 		focus := *l.Focus
 		out.Focus = &focus
+	}
+	if l.LimitWait != nil {
+		wait := *l.LimitWait
+		out.LimitWait = &wait
 	}
 	if l.Compaction != nil {
 		compaction := *l.Compaction
@@ -907,6 +934,12 @@ func (s *Session) releaseReservationLocked() {
 	s.reserved = false
 	s.reservedID = ""
 	s.publishRunLocked()
+	if s.limitWait != nil {
+		select {
+		case s.limitWait.released <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // publishRunLocked publishes the run row and admission in a transaction of
