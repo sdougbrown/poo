@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/provider/auth"
+	"github.com/sdougbrown/poo/provider/catalog"
 )
 
 // defaultsFor resolves the settings the front door hands the flow.
@@ -40,16 +40,29 @@ func noAmbientKeys(t *testing.T) {
 	}
 }
 
+// acceptDefaults answers enough prompts with the empty line that every
+// question left takes its default.
+var acceptDefaults = strings.Repeat("\n", 8)
+
+// chatRoleOf is the chat model the written configuration launches with.
+func chatRoleOf(t *testing.T, path string) string {
+	t.Helper()
+	info, err := resolveStarterRole(path, "code", catalog.RoleChat)
+	if err != nil {
+		t.Fatalf("the chat role of %s does not resolve: %v", path, err)
+	}
+	return info.Name
+}
+
 // TestTheWelcomeFlowWritesTheSettings covers the front door a bare
 // invocation takes when nothing is configured: it signs the operator in,
-// asks for a chat model and a starting profile, and writes the settings
-// file that records the answers. The file is the one discovery finds on
-// the next run, and it loads.
+// asks for the model, the interface and the posture, and writes the files
+// discovery finds on the next run.
 func TestTheWelcomeFlowWritesTheSettings(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "2\nollama-key\n1\n\n")
+	withStdin(t, "1\n2\nollama-key\n1\n"+acceptDefaults)
 	var stdout, stderr bytes.Buffer
 
 	path, ok := runWelcome(defaultsFor(t), &stdout, &stderr)
@@ -60,39 +73,28 @@ func TestTheWelcomeFlowWritesTheSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the user config directory is not resolvable here: %v", err)
 	}
-	if path != filepath.Join(dir, config.SettingsFileName) {
-		t.Errorf("the flow wrote %q, want the settings file in the user config directory", path)
+	if path != filepath.Join(dir, "settings.yaml") {
+		t.Errorf("the flow wrote %q, want settings.yaml in the user config directory", path)
 	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading the settings the flow wrote: %v", err)
+	for _, name := range []string{"settings.yaml", "roles.yaml", "profiles.yaml"} {
+		if !strings.Contains(stdout.String(), filepath.Join(dir, name)) {
+			t.Errorf("the flow's output is %q, want it to name %s", stdout.String(), name)
+		}
 	}
-	var decoded struct {
-		Profile string            `json:"profile"`
-		Roles   map[string]string `json:"roles"`
+	for _, want := range []string{"poo roles", "poo docs", "roles.chat resolves to ollama-cloud/minimax-m3.1-flash"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("the flow's output is %q, want %q", stdout.String(), want)
+		}
 	}
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("the settings the flow wrote do not read: %v", err)
-	}
-	if decoded.Roles["chat"] != "ollama-cloud/minimax-m3.1-flash" {
-		t.Errorf("the chat role is %q, want the model the operator picked", decoded.Roles["chat"])
-	}
-	if decoded.Profile != "code" {
-		t.Errorf("the profile is %q, want the default the empty answer took", decoded.Profile)
-	}
-	if !strings.Contains(stderr.String(), path) {
-		t.Errorf("the flow's output is %q, want it to say where the settings are", stderr.String())
-	}
-
-	// The file is the one discovery finds, and it loads: the session the
-	// front door opens next reads what the flow wrote.
-	loaded, err := config.Load(path)
+	loaded, err := config.LoadStrict(path)
 	if err != nil {
 		t.Fatalf("the settings the flow wrote do not load: %v", err)
 	}
-	if loaded.Roles["chat"] != "ollama-cloud/minimax-m3.1-flash" || loaded.Profile != "code" {
-		t.Errorf("the loaded settings are roles %v profile %q, want what the flow wrote", loaded.Roles, loaded.Profile)
+	if loaded.UI != "tui" || loaded.Profile != "code" {
+		t.Errorf("the loaded settings are ui %q profile %q, want the defaults the empty answers took", loaded.UI, loaded.Profile)
+	}
+	if got := chatRoleOf(t, path); got != "ollama-cloud/minimax-m3.1-flash" {
+		t.Errorf("the chat role is %q, want the model the operator picked", got)
 	}
 }
 
@@ -104,7 +106,7 @@ func TestAWelcomeRecoversFromASignInWithNoChatModel(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "6\ntypesafe-key\ny\n5\nopencode-key\n1\n\n")
+	withStdin(t, "1\n6\ntypesafe-key\ny\n5\nopencode-key\n1\n"+acceptDefaults)
 	var stdout, stderr bytes.Buffer
 
 	path, ok := runWelcome(defaultsFor(t), &stdout, &stderr)
@@ -117,18 +119,8 @@ func TestAWelcomeRecoversFromASignInWithNoChatModel(t *testing.T) {
 	if !strings.Contains(stderr.String(), "Sign in with another provider?") {
 		t.Errorf("the flow's output is %q, want the offer of another sign-in", stderr.String())
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading the settings the flow wrote: %v", err)
-	}
-	var decoded struct {
-		Roles map[string]string `json:"roles"`
-	}
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("the settings the flow wrote do not read: %v", err)
-	}
-	if decoded.Roles["chat"] != "opencode-anthropic/claude-haiku-5-5" {
-		t.Errorf("the chat role is %q, want the model the second sign-in can run", decoded.Roles["chat"])
+	if got := chatRoleOf(t, path); got != "opencode-anthropic/claude-haiku-5-5" {
+		t.Errorf("the chat role is %q, want the model the second sign-in can run", got)
 	}
 }
 
@@ -139,7 +131,7 @@ func TestAWelcomeWithNoChatModelStopsWhenDeclined(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "6\ntypesafe-key\nn\n")
+	withStdin(t, "1\n6\ntypesafe-key\nn\n")
 	var stdout, stderr bytes.Buffer
 
 	if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
@@ -152,7 +144,7 @@ func TestAWelcomeWithNoChatModelStopsWhenDeclined(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the user config directory is not resolvable here: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, config.SettingsFileName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "settings.yaml")); !os.IsNotExist(err) {
 		t.Errorf("the flow wrote a settings file on a declined re-sign-in")
 	}
 	path, err := config.DefaultAuthFile()
@@ -241,7 +233,7 @@ func TestAWelcomeWithACredentialSkipsTheSignIn(t *testing.T) {
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
 	storeCredential(t, auth.Opencode, auth.Credential{Kind: auth.KindAPIKey, Key: "oc-key"})
-	withStdin(t, "1\n\n")
+	withStdin(t, "1\n1\n"+acceptDefaults)
 	var stdout, stderr bytes.Buffer
 
 	path, ok := runWelcome(defaultsFor(t), &stdout, &stderr)
@@ -251,12 +243,8 @@ func TestAWelcomeWithACredentialSkipsTheSignIn(t *testing.T) {
 	if strings.Contains(stderr.String(), "Sign in with:") {
 		t.Errorf("the flow's output is %q, and it asked for a sign-in the credential file already holds", stderr.String())
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading the settings the flow wrote: %v", err)
-	}
-	if !strings.Contains(string(data), "opencode-anthropic/claude-haiku-5-5") {
-		t.Errorf("the settings are %q, want the chat model the credential runs", string(data))
+	if got := chatRoleOf(t, path); got != "opencode-anthropic/claude-haiku-5-5" {
+		t.Errorf("the chat role is %q, want the chat model the credential runs", got)
 	}
 }
 
@@ -272,7 +260,7 @@ func TestThePickerOffersOnlyModelsTheCredentialRuns(t *testing.T) {
 		noAmbientKeys(t)
 		t.Setenv("POO_SETTINGS", "")
 		storeCredential(t, auth.Opencode, auth.Credential{Kind: auth.KindAPIKey, Key: "oc-key"})
-		withStdin(t, "1\n\n")
+		withStdin(t, "1\n1\n"+acceptDefaults)
 		var stderr bytes.Buffer
 		if _, ok := runWelcome(defaultsFor(t), io.Discard, &stderr); !ok {
 			t.Fatalf("the flow did not finish; stderr: %s", stderr.String())
@@ -295,7 +283,7 @@ func TestThePickerOffersOnlyModelsTheCredentialRuns(t *testing.T) {
 		noAmbientKeys(t)
 		t.Setenv("POO_SETTINGS", "")
 		storeCredential(t, auth.Codex, auth.Credential{Access: "access", Refresh: "refresh", AccountID: "acc"})
-		withStdin(t, "1\n\n")
+		withStdin(t, "1\n1\n"+acceptDefaults)
 		var stderr bytes.Buffer
 		path, ok := runWelcome(defaultsFor(t), io.Discard, &stderr)
 		if !ok {
@@ -304,12 +292,8 @@ func TestThePickerOffersOnlyModelsTheCredentialRuns(t *testing.T) {
 		if !strings.Contains(stderr.String(), "openai-codex/gpt-5.4-mini") {
 			t.Errorf("the picker's output is %q, want the Codex models the credential runs", stderr.String())
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("reading the settings the flow wrote: %v", err)
-		}
-		if !strings.Contains(string(data), "openai-codex/gpt-5.4-mini") {
-			t.Errorf("the settings are %q, want the Codex model the operator picked", string(data))
+		if got := chatRoleOf(t, path); got != "openai-codex/gpt-5.4-mini" {
+			t.Errorf("the chat role is %q, want the Codex model the operator picked", got)
 		}
 	})
 }
@@ -331,7 +315,7 @@ func TestAWelcomeDoesNotClobberExistingSettings(t *testing.T) {
 	if err := os.WriteFile(path, []byte(operators), 0o644); err != nil {
 		t.Fatalf("writing the operator's settings: %v", err)
 	}
-	withStdin(t, "1\n\n")
+	withStdin(t, "1\n1\n"+acceptDefaults)
 	var stdout, stderr bytes.Buffer
 
 	if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
@@ -351,56 +335,41 @@ func TestAWelcomeDoesNotClobberExistingSettings(t *testing.T) {
 
 // TestAWelcomeRefusesWhatIsNotAnAnswer covers the answers the flow's
 // prompts do not take: a word, a number outside the list, and an input
-// that ends first. The flow stops where the answer failed, and no
-// settings file is written.
+// that ends first. The flow stops where the answer failed, and no file is
+// written.
 func TestAWelcomeRefusesWhatIsNotAnAnswer(t *testing.T) {
-	refused := func(t *testing.T, input, want string) {
-		t.Helper()
-		isolatedConfigHome(t)
-		noAmbientKeys(t)
-		t.Setenv("POO_SETTINGS", "")
-		withStdin(t, input)
-		var stdout, stderr bytes.Buffer
-		if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
-			t.Fatalf("the flow finished on %q; stderr: %s", input, stderr.String())
-		}
-		if !strings.Contains(stderr.String(), want) {
-			t.Errorf("the flow's output is %q, want it to refuse with %q", stderr.String(), want)
-		}
-		dir, err := config.UserConfigDir()
-		if err != nil {
-			t.Fatalf("the user config directory is not resolvable here: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, config.SettingsFileName)); !os.IsNotExist(err) {
-			t.Errorf("the flow wrote a settings file on a refused answer")
-		}
+	for name, tc := range map[string]struct{ input, want string }{
+		"a word at the source":             {"later\n", "no model source was chosen"},
+		"no answer at the source":          {"", "the input ended"},
+		"a word at the sign-in":            {"1\nlater\n", "that is not one of the sign-ins"},
+		"a number outside the sign-ins":    {"1\n9\n", "that is not one of the sign-ins"},
+		"a word at the model picker":       {"1\n5\noc-key\nlater\n", "no model was chosen"},
+		"a number outside the models":      {"1\n5\noc-key\n999\n", "no model was chosen"},
+		"no answer at the model picker":    {"1\n5\noc-key\n", "the input ended"},
+		"not an environment variable name": {"2\n\nsk-not-a-name\n", "not an environment variable name"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolatedConfigHome(t)
+			noAmbientKeys(t)
+			t.Setenv("POO_SETTINGS", "")
+			withStdin(t, tc.input)
+			var stdout, stderr bytes.Buffer
+			if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
+				t.Fatalf("the flow finished on %q; stderr: %s", tc.input, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), tc.want) {
+				t.Errorf("the flow's output is %q, want it to refuse with %q", stderr.String(), tc.want)
+			}
+			if strings.Contains(stderr.String(), "sk-not-a-name") {
+				t.Errorf("the flow echoed a pasted key: %q", stderr.String())
+			}
+			dir, err := config.UserConfigDir()
+			if err != nil {
+				t.Fatalf("the user config directory is not resolvable here: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "settings.yaml")); !os.IsNotExist(err) {
+				t.Errorf("the flow wrote a settings file on a refused answer")
+			}
+		})
 	}
-	t.Run("a word at the sign-in", func(t *testing.T) {
-		refused(t, "later\n", "that is not one of the sign-ins")
-	})
-	t.Run("a number outside the sign-ins", func(t *testing.T) {
-		refused(t, "9\n", "that is not one of the sign-ins")
-	})
-	t.Run("no answer at the sign-in", func(t *testing.T) {
-		refused(t, "", "nothing was chosen")
-	})
-	t.Run("a word at the model picker", func(t *testing.T) {
-		refused(t, "5\noc-key\nlater\n", "no model was chosen")
-	})
-	t.Run("a number outside the models", func(t *testing.T) {
-		refused(t, "5\noc-key\n9\n", "no model was chosen")
-	})
-	t.Run("no answer at the profile picker", func(t *testing.T) {
-		isolatedConfigHome(t)
-		noAmbientKeys(t)
-		t.Setenv("POO_SETTINGS", "")
-		withStdin(t, "5\noc-key\n1\n")
-		var stdout, stderr bytes.Buffer
-		if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
-			t.Fatalf("the flow finished on an answer that never came")
-		}
-		if !strings.Contains(stderr.String(), "no profile was chosen") {
-			t.Errorf("the flow's output is %q, want the profile refusal", stderr.String())
-		}
-	})
 }

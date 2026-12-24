@@ -9,7 +9,7 @@ Every command, flag, and help text in `poo` comes from a single declaration in `
 
 ## Front Door
 
-A bare `poo` launches the front-door interface linked into the binary — `repl` by default, or whichever linked interface the resolved settings file names under `ui` (`repl` or `tui`). If no settings file exists yet, a bare `poo` on a terminal runs the interactive welcome flow; non-interactively, it exits `1`.
+A bare `poo` launches the front-door interface linked into the binary — `repl` by default, or whichever linked interface the resolved settings file names under `ui` (`repl` or `tui`). If no settings file exists yet, a bare `poo` on a terminal runs the [`poo init`](#poo-init) questions. It then opens the interface you chose. Without a terminal, it exits `1`.
 
 Three top-level shortcuts dispatch directly without naming a subcommand:
 
@@ -68,6 +68,40 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 | `--tools-mode` | string | `native` | How tool calls are requested: `native`, `text`, or `auto`. |
 
 ## Subcommands
+
+### `poo init`
+
+Write a starter configuration into the user config directory. The command writes three files: `settings.yaml`, `roles.yaml`, and `profiles.yaml`.
+
+```bash
+poo init [--posture careful|balanced|yolo] [--ui tui|repl] [--model <ref>] [--dry-run] [--force] [--yes]
+```
+
+At a terminal, the command asks four questions. A flag answers its own question.
+
+1. **Model source:** a [built-in provider](/configuration/providers-and-auth), a local OpenAI-compatible endpoint, or the `claude-agent` CLI.
+2. **Chat model:** the model for [`roles.chat`](/configuration/models-and-catalog#roles-and-required-operations). A decision-capable model can also fill `roles.decider`.
+3. **Interface:** `tui` (default) or `repl`.
+4. **Safety posture:** `balanced` (default), `careful`, or `yolo`.
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--posture` | string | ask | Safety posture: `careful`, `balanced`, or `yolo`. With `--yes`, the default is `balanced`. |
+| `--ui` | string | ask | Interface a bare `poo` opens: `tui` or `repl`. With `--yes`, the default is `tui`. |
+| `--model` | string | ask | Catalog model for `roles.chat`, or `claude-agent/<id>`. |
+| `--dry-run` | bool | `false` | Print the files under `--- <path> ---` headers and write nothing. Does not sign in. |
+| `--force` | bool | `false` | Overwrite existing files. An existing `settings.json` moves to `settings.json.bak`. |
+| `--yes` | bool | `false` | Ask nothing. Without `--model`, take the first chat model that a stored credential or environment key serves. |
+
+| Posture | Unmatched side-effecting call | Other protection |
+|---|---|---|
+| `balanced` | allow | Asks before `rm -rf` and `git push --force`. This is a tripwire, not a security boundary. |
+| `careful` | ask, then deny | Protects `~/.ssh`, `~/.aws`, and `.env` files. On Linux with `bwrap`, offers the [sandbox](/operations/sandbox). |
+| `yolo` | allow | None. Use it in containers, VMs, or full-trust work. |
+
+Every posture stops repeated calls with the doom-loop check. With the sandbox on, `.env` protection covers only files under your home directory.
+
+The command refuses to run if the directory holds any `settings.*` file, `roles.yaml`, or `profiles.yaml`. In that case it writes nothing unless you pass `--force`. `--settings` does not apply.
 
 ### `poo run`
 

@@ -57,7 +57,8 @@ func replace(credentials auth.Credentials, provider auth.Provider, force bool, c
 // interactive reports whether there is a terminal to ask on.
 //
 // The question is internal/term's, so this and the repl answer it the same way.
-func interactive() bool {
+// The var is the tests' seam: their input is a pipe.
+var interactive = func() bool {
 	return term.IsTerminal(os.Stdin)
 }
 

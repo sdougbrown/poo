@@ -816,6 +816,7 @@ func TestEveryCommandWithItsOwnFlagsHasABindingTest(t *testing.T) {
 		"auth refresh":   "TestAuthRefresh",
 		"auth import pi": "TestEveryOtherCommandBindsItsFlags/auth_import_pi",
 		"login":          "TestEveryOtherCommandBindsItsFlags/login",
+		"init":           "TestTheInitFlagsReachTheOptions",
 		"sessions list":  "TestEveryOtherCommandBindsItsFlags/sessions_list",
 		"sessions prune": "TestEveryOtherCommandBindsItsFlags/sessions_prune",
 		"mcp list":       "TestEveryOtherCommandBindsItsFlags/mcp_list",

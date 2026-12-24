@@ -7,6 +7,18 @@ description: Run your first poo session in 60 seconds against a local OpenAI-com
 
 You can run a headless session in under a minute with either a local OpenAI-compatible server or a built-in cloud provider.
 
+## Guided setup: `poo init`
+
+Run `poo init`, or a bare `poo` when no settings file exists. It asks for a model source, a chat model, an interface, and a safety posture. Then it writes three short files to your user config directory:
+
+| File | Holds |
+|---|---|
+| `settings.yaml` | Interface, endpoints, safety posture, context, skills, and session settings. |
+| `roles.yaml` | Which model does which job. |
+| `profiles.yaml` | Your own [profiles](/configuration/profiles-and-prompts), starting with a `coder` example. |
+
+Preview the files without writing them with `poo init --dry-run`. See [`poo init`](/reference/cli#poo-init) for every flag.
+
 ## Option A: Local OpenAI-compatible endpoint
 
 No settings file is required. Pass `--endpoint` and `--model-id` directly to `poo run`:
@@ -76,7 +88,7 @@ poo roles
 
 ## Launch the interactive REPL
 
-With a settings file in place, run a bare `poo` to open the interactive REPL:
+With a settings file in place, run a bare `poo` to open the interface its `ui` names (`repl` if it names none):
 
 ```bash
 poo

@@ -12,7 +12,7 @@ import (
 
 // welcome is what the frame draws where the header goes while the
 // conversation has not started: the mark, the build and the profile beside
-// one line of keys, so an opened client reads as poo's own before the first
+// the keys, so an opened client reads as poo's own before the first
 // turn fills the screen.
 //
 // It is the client's own, and only while the transcript is empty: a session
@@ -65,7 +65,7 @@ func (w *welcome) setTheme(theme protocol.Theme) {
 }
 
 // lines renders the welcome: the brand beside the build, the facts under
-// it, and one line of keys. The rows are cut to the width, so a long build
+// it, and two lines of keys. The rows are cut to the width, so a long build
 // or profile name cannot push the frame past the terminal's columns.
 func (w welcome) lines(width int) []string {
 	if width <= 0 {
@@ -85,5 +85,6 @@ func (w welcome) lines(width int) []string {
 		cut(w.ink.Render(strings.Join(facts, " · "))),
 		"",
 		cut(w.ink.Render("Type a prompt and press enter; / for commands.")),
+		cut(w.ink.Render("Ctrl-P palette · Shift-Tab reasoning · /help commands")),
 	}
 }

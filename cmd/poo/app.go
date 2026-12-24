@@ -25,7 +25,8 @@ import (
 const rootLong = `poo runs a session against an OpenAI-compatible endpoint.
 
 A bare poo launches the front door: the interface the binary links, the
-repl, or the one the settings' ui names.
+repl, or the one the settings' ui names. With no settings file, it first
+runs the questions of poo init.
 
 Use --attach or --server <path> to connect to a running poo server.
 Use --standalone to ignore POO_SERVER and server.auto_attach.
@@ -266,6 +267,7 @@ func pooApp(stdout io.Writer) *clicontract.App {
 					return handleModels(inv, stdout, cmdStderr), nil
 				},
 			},
+			initCommand(stdout),
 			loginCommand(stdout, "poo login"),
 			{
 				Name:  "roles",

@@ -3,239 +3,529 @@ package main
 import (
 	"bufio"
 	"context"
-	"errors"
+	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"slices"
+	"runtime"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/provider/auth"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/provider/claudeagent"
 )
 
-// The welcome front door is what a bare `poo` runs when discovery finds
-// no settings file. It is an operator's first run, with nothing configured
-// to open a session on. It asks for what a session needs: a credential, a
-// chat model, a starting profile. It writes the settings file that records
-// the answers. The front door that follows opens on what was just set up.
+// The welcome flow is what `poo init` asks, and what a bare `poo` runs when
+// discovery finds no settings file: where models come from, which one
+// chats, which interface opens, and how careful the session is.
+
+const (
+	defaultLocalURL     = "http://localhost:11434/v1"
+	defaultContextLimit = 131072
+)
+
+// The seams the flow reaches the machine through.
+var (
+	lookPath = exec.LookPath
+	hostOS   = runtime.GOOS
+	// localClient probes a local endpoint for the models it serves.
+	localClient = &http.Client{Timeout: 3 * time.Second}
+)
+
+// wizard asks the questions. Every answer is read from in, so the whole
+// flow works with one scan of the input.
+type wizard struct {
+	ctx            context.Context
+	in             *bufio.Scanner
+	stdout, stderr io.Writer
+	settings       *config.Settings
+	opts           initOptions
+}
 
 // runWelcome walks an operator through their first run. The settings are
 // the ones the front door resolved; the flow works from them and resolves
 // them again only when a sign-in wrote the credential file they read. It
 // returns the settings file it wrote. The boolean says whether the front
-// door carries on to the interface it names. Every answer is read from
-// in, so the whole flow works with one scan of the input.
+// door carries on to the interface it names.
 func runWelcome(settings *config.Settings, stdout, stderr io.Writer) (string, bool) {
-	ctx := context.Background()
-	in := bufio.NewScanner(os.Stdin)
+	w := newWizard(settings, initOptions{}, stdout, stderr)
+	fmt.Fprintf(stderr, "Welcome to poo.\n\nFour questions set up a model, an interface and a safety posture. The answers go into files you can edit later.\n\n")
+	path, err := w.run()
+	if err != nil {
+		fmt.Fprintf(stderr, "poo: %v\n", err)
+		return "", false
+	}
+	return path, true
+}
 
-	fmt.Fprintf(stderr, "Welcome to poo.\n\nA session needs a sign-in and a chat model. The answers go into a settings file you can edit later.\n\n")
+func newWizard(settings *config.Settings, opts initOptions, stdout, stderr io.Writer) *wizard {
+	return &wizard{
+		ctx:      context.Background(),
+		in:       bufio.NewScanner(os.Stdin),
+		stdout:   stdout,
+		stderr:   stderr,
+		settings: settings,
+		opts:     opts,
+	}
+}
 
-	// A sign-in whose provider serves no chat turns is a dead end the
-	// credential file alone cannot leave. The operator signs in again, with
-	// a provider whose models can run chat.
+// run collects the answers and writes, or prints, the files. It returns the
+// settings file's path, empty for a dry run.
+func (w *wizard) run() (string, error) {
+	dir, err := config.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	// A collision is refused before the first question, not after the last.
+	if !w.opts.force && !w.opts.dryRun {
+		found, err := starterCollisions(dir)
+		if err != nil {
+			return "", err
+		}
+		if len(found) > 0 {
+			return "", collisionError(found)
+		}
+	}
+	answers, err := w.answers()
+	if err != nil {
+		return "", err
+	}
+	return w.finish(dir, answers)
+}
+
+func (w *wizard) answers() (starter, error) {
+	var s starter
+	var err error
+	if w.opts.model != "" {
+		err = w.namedModel(&s)
+	} else {
+		err = w.modelSource(&s)
+	}
+	if err != nil {
+		return s, err
+	}
+	if err := w.deciderModel(&s); err != nil {
+		return s, err
+	}
+	if s.ui = w.opts.ui; s.ui == "" {
+		if s.ui, err = w.choose("Interface:", []string{"tui   fullscreen terminal UI", "repl  line-oriented readline REPL"}, []string{"tui", "repl"}); err != nil {
+			return s, err
+		}
+	}
+	if s.posture = w.opts.posture; s.posture == "" {
+		if s.posture, err = w.choose("Safety posture:", []string{
+			"balanced  run normal edits and commands, ask before rm -rf and git push --force",
+			"careful   ask before every side-effecting call, protect key and .env files",
+			"yolo      allow everything (containers, VMs, full-trust work)",
+		}, []string{postureBalanced, postureCareful, postureYolo}); err != nil {
+			return s, err
+		}
+	}
+	if s.posture == postureCareful && hostOS == "linux" {
+		if _, err := lookPath("bwrap"); err == nil {
+			s.bwrap, err = w.yesByDefault("Run bash commands in a bwrap sandbox? [Y/n] ")
+			if err != nil {
+				return s, err
+			}
+		}
+	}
+	return s, nil
+}
+
+// line reads one answer. Under --yes every answer is the empty one, which
+// takes the default.
+func (w *wizard) line() (string, error) {
+	if w.opts.yes {
+		return "", nil
+	}
+	if !w.in.Scan() {
+		return "", fmt.Errorf("the input ended: nothing was set up")
+	}
+	return strings.TrimSpace(w.in.Text()), nil
+}
+
+// pick asks for a number from 1 to n; an empty answer picks the first.
+func (w *wizard) pick(prompt string, n int, what string) (int, error) {
+	fmt.Fprint(w.stderr, prompt)
+	line, err := w.line()
+	if err != nil {
+		return 0, fmt.Errorf("no %s was chosen: %w", what, err)
+	}
+	if line == "" {
+		return 0, nil
+	}
+	choice, err := strconv.Atoi(line)
+	if err != nil || choice < 1 || choice > n {
+		return 0, fmt.Errorf("no %s was chosen: %q is not one of the choices", what, line)
+	}
+	return choice - 1, nil
+}
+
+// choose lists labels and returns the value beside the picked one.
+func (w *wizard) choose(title string, labels, values []string) (string, error) {
+	// A question --yes answers is not worth printing.
+	if w.opts.yes {
+		return values[0], nil
+	}
+	fmt.Fprintln(w.stderr, title)
+	for i, label := range labels {
+		fmt.Fprintf(w.stderr, "  %d. %s\n", i+1, label)
+	}
+	i, err := w.pick(fmt.Sprintf("Which one? [1-%d, empty for 1] ", len(labels)), len(labels), strings.ToLower(strings.TrimSuffix(title, ":")))
+	if err != nil {
+		return "", err
+	}
+	return values[i], nil
+}
+
+func (w *wizard) yesByDefault(prompt string) (bool, error) {
+	if w.opts.yes {
+		return true, nil
+	}
+	fmt.Fprint(w.stderr, prompt)
+	line, err := w.line()
+	if err != nil {
+		return false, err
+	}
+	switch strings.ToLower(line) {
+	case "", "y", "yes":
+		return true, nil
+	case "n", "no":
+		return false, nil
+	}
+	return false, fmt.Errorf("%q is neither yes nor no: nothing was set up", line)
+}
+
+// namedModel takes --model in place of the first two questions.
+func (w *wizard) namedModel(s *starter) error {
+	if id, ok := strings.CutPrefix(w.opts.model, claudeagent.Provider+"/"); ok && id != "" {
+		s.claude, s.model = id, w.opts.model
+		return nil
+	}
+	info, err := w.catalog().Resolve(w.opts.model)
+	if err != nil {
+		return fmt.Errorf("--model: %w (sign in with `poo login` first, or run `poo models`)", err)
+	}
+	if !info.HasOp(core.OpChat) {
+		return fmt.Errorf("--model: %q does not serve chat", w.opts.model)
+	}
+	s.model = info.Name
+	return nil
+}
+
+func (w *wizard) modelSource(s *starter) error {
+	claudeLabel := "claude-agent  the Claude Code CLI and its own login"
+	if _, err := lookPath("claude"); err != nil {
+		claudeLabel += " (claude was not found on PATH)"
+	}
+	source, err := w.choose("Model source:", []string{
+		"Built-in provider  sign in to a hosted service",
+		"Local endpoint     an OpenAI-compatible server",
+		claudeLabel,
+	}, []string{"builtin", "local", "claude"})
+	if err != nil {
+		return err
+	}
+	switch source {
+	case "local":
+		return w.localModel(s)
+	case "claude":
+		s.claude, err = w.choose("Claude model:", []string{"claude-agent/sonnet", "claude-agent/opus"}, []string{"sonnet", "opus"})
+		s.model = claudeagent.Provider + "/" + s.claude
+		return err
+	}
+	return w.builtinModel(s)
+}
+
+// builtinModel signs in when there is no credential, then picks the chat
+// model. A sign-in whose provider serves no chat turns is a dead end the
+// credential file alone cannot leave, so the operator may sign in again.
+func (w *wizard) builtinModel(s *starter) error {
 	again := false
 	for {
-		signedIn, ok := welcomeSignIn(ctx, in, stdout, stderr, settings, again)
-		if !ok {
-			return "", false
+		if err := w.signIn(again); err != nil {
+			return err
 		}
-		if signedIn {
-			// The credential file the defaults read changed with the
-			// sign-in, so the settings resolve once more: the picker's
-			// catalog is the one the session the front door opens would
-			// run on what is now on disk.
-			resolved, err := config.LoadDefaults()
-			if err != nil {
-				fmt.Fprintf(stderr, "poo: %v\n", err)
-				return "", false
+		var models []string
+		for _, info := range w.catalog().List() {
+			if info.HasOp(core.OpChat) {
+				models = append(models, info.Name)
 			}
-			settings = resolved
 		}
-		model, ok, stalled := welcomeModel(settings, stderr, in)
-		if ok {
-			return welcomeFinish(stderr, in, model)
+		if len(models) > 0 {
+			if !w.opts.yes {
+				fmt.Fprintln(w.stderr, "The models that can run chat:")
+				for i, name := range models {
+					fmt.Fprintf(w.stderr, "  %d. %s\n", i+1, name)
+				}
+			}
+			i := 0
+			if !w.opts.yes {
+				var err error
+				if i, err = w.pick(fmt.Sprintf("Chat model? [1-%d, empty for %s] ", len(models), models[0]), len(models), "model"); err != nil {
+					return err
+				}
+			}
+			s.model = models[i]
+			return nil
 		}
-		if !stalled {
-			return "", false
+		refusal := "no model in the catalog serves chat"
+		if w.opts.yes || w.opts.dryRun {
+			return fmt.Errorf("%s: run `poo login` first, or name one with --model", refusal)
 		}
-		fmt.Fprint(stderr, "Sign in with another provider? [y/N] ")
-		if !askYes(in) {
-			fmt.Fprintln(stderr, "poo: nothing was set up. Run `poo` again, or name the chat model in a settings file.")
-			return "", false
+		fmt.Fprintf(w.stderr, "poo: %s. The credential signs in to a provider whose models are not chat models, and no key in the environment wakes one.\n", refusal)
+		fmt.Fprint(w.stderr, "Sign in with another provider? [y/N] ")
+		if !confirmed(w.in) {
+			return fmt.Errorf("nothing was set up. Run `poo init` again, or name the chat model in a settings file")
 		}
 		again = true
 	}
 }
 
-// welcomeFinish asks for the starting profile and writes the settings
-// file the answers go into.
-func welcomeFinish(stderr io.Writer, in *bufio.Scanner, model string) (string, bool) {
-	profileName, ok := welcomeProfile(stderr, in)
-	if !ok {
-		return "", false
-	}
-	path, err := writeWelcomeSettings(model, profileName)
+// signIn makes sure a credential is in poo's own file. The one that is there
+// counts. Again is a re-sign-in, which replaces it. A dry run and --yes
+// never sign in: they work from what is already there.
+func (w *wizard) signIn(again bool) error {
+	// The credential file resolves the way the picker's catalog does, so a
+	// sign-in writes where the picker reads.
+	credPath, err := pooCredentialFile("", w.settings)
 	if err != nil {
-		fmt.Fprintf(stderr, "poo: writing the settings: %v\n", err)
-		return "", false
+		return err
 	}
-	fmt.Fprintf(stderr, "\nThe settings are in %s. Edit them there: the model, the profile, the tools, and more.\n", path)
-	return path, true
-}
-
-// welcomeSignIn makes sure a credential is in poo's own file. The one
-// that is there counts. Otherwise the operator picks a sign-in from the
-// list the login command offers, and the flow runs it. Again is a
-// re-sign-in: a credential is already in the file. The flow is here
-// because it serves no chat model. The operator's pick replaces it.
-func welcomeSignIn(ctx context.Context, in *bufio.Scanner, stdout, stderr io.Writer, settings *config.Settings, again bool) (bool, bool) {
-	// The credential file resolves the way the picker's catalog does: the
-	// same settings answer both, so a sign-in writes where the picker reads.
-	credPath, err := pooCredentialFile("", settings)
-	if err != nil {
-		fmt.Fprintf(stderr, "poo: %v\n", err)
-		return false, false
+	if w.opts.yes || w.opts.dryRun {
+		return nil
 	}
 	if !again {
 		if _, err := os.Stat(credPath); err == nil {
-			fmt.Fprintf(stderr, "A credential is already in %s.\n", credPath)
-			return false, true
+			fmt.Fprintf(w.stderr, "A credential is already in %s.\n", credPath)
+			return nil
 		}
 	}
 	o := loginOptions{force: again, command: "poo"}
-	flow, ok := o.choose(in, stderr)
+	flow, ok := o.choose(w.in, w.stderr)
 	if !ok {
-		return false, false
+		return fmt.Errorf("nothing was set up")
 	}
-	_, failed := o.signInAndStore(ctx, flow, "", settings, in, stdout, stderr)
-	return !failed, !failed
+	if _, failed := o.signInAndStore(w.ctx, flow, "", w.settings, w.in, w.stdout, w.stderr); failed {
+		return fmt.Errorf("nothing was set up")
+	}
+	// The credential file the defaults read changed with the sign-in.
+	resolved, err := config.LoadDefaults()
+	if err != nil {
+		return err
+	}
+	w.settings = resolved
+	return nil
 }
 
-// welcomeModel asks which model the chat role runs on. The catalog comes from the
-// settings the flow is about to write. They are the defaults, with the credential the
-// step before put in place. Stalled reports a catalog that holds no chat model the
-// credential can run. A re-sign-in can leave that state. A refused answer is not
-// stalled, and nothing re-runs it.
-func welcomeModel(settings *config.Settings, stderr io.Writer, in *bufio.Scanner) (model string, ok bool, stalled bool) {
-	options := settings.CatalogOptions()
+func (w *wizard) catalog() *catalog.Catalog {
+	options := w.settings.CatalogOptions()
 	options.UserAgent = userAgent()
-	models := []string{}
-	cat := catalog.New(options)
-	for _, info := range cat.List() {
-		if info.HasOp(core.OpChat) {
+	return catalog.New(options)
+}
+
+// deciderModel offers the decision-capable models, when the catalog has any.
+// An empty answer skips it.
+func (w *wizard) deciderModel(s *starter) error {
+	if w.opts.yes {
+		return nil
+	}
+	var models []string
+	for _, info := range w.catalog().List() {
+		// The Codex provider answers no decision questions.
+		if info.Provider != auth.ProviderCodex && (info.HasOp(core.OpDecisions) || info.HasOp(core.OpSystemOne)) {
 			models = append(models, info.Name)
 		}
 	}
 	if len(models) == 0 {
-		fmt.Fprintln(stderr, "poo: no model in the catalog serves chat. The credential signs in to a provider whose models are not chat models, and no key in the environment wakes one.")
-		return "", false, true
+		return nil
 	}
-	fmt.Fprintln(stderr, "The models that can run chat:")
+	fmt.Fprintln(w.stderr, "A decider model can answer permission asks for you. These can:")
 	for i, name := range models {
-		fmt.Fprintf(stderr, "  %d. %s\n", i+1, name)
+		fmt.Fprintf(w.stderr, "  %d. %s\n", i+1, name)
 	}
-	fmt.Fprintf(stderr, "Chat model? [1-%d, empty for %s] ", len(models), models[0])
-	choice := askChoice(in, stderr, len(models), 1)
-	if choice == 0 {
-		fmt.Fprintln(stderr, "poo: no model was chosen. Run `poo` again to set up, or name the chat model in a settings file.")
-		return "", false, false
+	fmt.Fprintf(w.stderr, "Decider model? [1-%d, empty to skip] ", len(models))
+	line, err := w.line()
+	if err != nil || line == "" {
+		return err
 	}
-	return models[choice-1], true, false
+	choice, err := strconv.Atoi(line)
+	if err != nil || choice < 1 || choice > len(models) {
+		return fmt.Errorf("no decider was chosen: %q is not one of the choices", line)
+	}
+	s.decider = models[choice-1]
+	return nil
 }
 
-// welcomeProfile asks which of the profiles the binary links a session
-// starts under. The default is the one sessions run under when nothing
-// names a profile.
-func welcomeProfile(stderr io.Writer, in *bufio.Scanner) (string, bool) {
-	opts := pooOptions(nil, config.Overrides{}, "")
-	names := profile.Names(opts.Profiles)
-	def := slices.Index(names, opts.DefaultProfile) + 1
-	fmt.Fprintln(stderr, "The profiles a session runs under:")
-	for i, name := range names {
-		fmt.Fprintf(stderr, "  %d. %s\n", i+1, name)
-	}
-	fmt.Fprintf(stderr, "Starting profile? [1-%d, empty for %s] ", len(names), opts.DefaultProfile)
-	choice := askChoice(in, stderr, len(names), def)
-	if choice == 0 {
-		fmt.Fprintln(stderr, "poo: no profile was chosen. Run `poo` again to set up, or name the profile in a settings file.")
-		return "", false
-	}
-	return names[choice-1], true
-}
-
-// askChoice reads one answer line. A number from 1 to max picks one. An
-// empty line picks the default, which 0 says was never offered. An input
-// that ends first, or a line that is neither, is no answer.
-func askChoice(in *bufio.Scanner, stderr io.Writer, max, def int) int {
-	if !in.Scan() {
-		return 0
-	}
-	line := strings.TrimSpace(in.Text())
-	if line == "" {
-		return def
-	}
-	var choice int
-	if _, err := fmt.Sscanf(line, "%d", &choice); err != nil || choice < 1 || choice > max {
-		fmt.Fprintln(stderr, "That is not one of the choices.")
-		return 0
-	}
-	return choice
-}
-
-// askYes reads one answer line, and reads anything but yes as no.
-func askYes(in *bufio.Scanner) bool {
-	if !in.Scan() {
-		return false
-	}
-	switch strings.ToLower(strings.TrimSpace(in.Text())) {
-	case "y", "yes":
-		return true
-	}
-	return false
-}
-
-// writeWelcomeSettings writes the settings file the answers go into: the
-// user config directory's own, the one discovery finds on the next run.
-// The document is the smallest one that says what was answered, so the
-// file an operator opens to change things reads as it was written.
-//
-// The file is created, not overwritten. A settings file already there is
-// one discovery will find on the next run. A flow that clobbered it would
-// trade the operator's settings for its own answers.
-func writeWelcomeSettings(model, profileName string) (string, error) {
-	dir, err := config.UserConfigDir()
+// localModel asks where the server is and which of its models chats.
+func (w *wizard) localModel(s *starter) error {
+	local := &starterLocal{baseURL: defaultLocalURL, contextLimit: defaultContextLimit}
+	fmt.Fprintf(w.stderr, "Base URL? [empty for %s] ", defaultLocalURL)
+	line, err := w.line()
 	if err != nil {
-		return "", err
+		return err
 	}
-	// The credential store makes this directory its own when it writes,
-	// and the settings sit beside the credential.
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+	if line != "" {
+		local.baseURL = strings.TrimRight(line, "/")
 	}
-	document := fmt.Sprintf(`{
-  "version": 1,
-  "profile": %q,
-  "roles": {
-    "chat": %q
-  }
-}
-`, profileName, model)
-	path := filepath.Join(dir, config.SettingsFileName)
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if u, err := url.Parse(local.baseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%q is not an http or https URL", local.baseURL)
+	}
+	fmt.Fprint(w.stderr, "Environment variable holding the API key? [empty for none] ")
+	if local.apiKeyEnv, err = w.line(); err != nil {
+		return err
+	}
+	// The answer is written to the settings, so a pasted key is refused and
+	// never echoed.
+	if !envName(local.apiKeyEnv) {
+		return fmt.Errorf("that is not an environment variable name: give the name, not the key")
+	}
+
+	models, err := probeLocal(w.ctx, local.baseURL, local.apiKeyEnv)
 	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return "", fmt.Errorf("%s is already there: remove it first, or run `poo` with it as the settings", path)
+		fmt.Fprintf(w.stderr, "Could not list the server's models: %v\n", err)
+	}
+	if len(models) > 0 {
+		fmt.Fprintln(w.stderr, "The server's models:")
+		for i, name := range models {
+			fmt.Fprintf(w.stderr, "  %d. %s\n", i+1, name)
 		}
-		return "", err
+		i, err := w.pick(fmt.Sprintf("Chat model? [1-%d, empty for %s] ", len(models), models[0]), len(models), "model")
+		if err != nil {
+			return err
+		}
+		local.modelID = models[i]
+	} else {
+		fmt.Fprint(w.stderr, "Model ID? ")
+		if local.modelID, err = w.line(); err != nil {
+			return err
+		}
+		if local.modelID == "" {
+			return fmt.Errorf("no model was chosen")
+		}
 	}
-	defer file.Close()
-	if _, err := file.WriteString(document); err != nil {
-		return "", err
+
+	fmt.Fprintf(w.stderr, "Context limit in tokens? [empty for %d] ", defaultContextLimit)
+	if line, err = w.line(); err != nil {
+		return err
 	}
+	if line != "" {
+		if local.contextLimit, err = strconv.Atoi(line); err != nil || local.contextLimit <= 0 {
+			return fmt.Errorf("%q is not a context limit", line)
+		}
+	}
+	s.local, s.model = local, "local/"+local.modelID
+	return nil
+}
+
+func envName(name string) bool {
+	for i, r := range name {
+		if r != '_' && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// probeLocal lists the models an OpenAI-compatible server serves.
+func probeLocal(ctx context.Context, baseURL, apiKeyEnv string) ([]string, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", userAgent())
+	if key := os.Getenv(apiKeyEnv); apiKeyEnv != "" && key != "" {
+		request.Header.Set("Authorization", "Bearer "+key)
+	}
+	response, err := localClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s/models answered %s", baseURL, response.Status)
+	}
+	var list struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&list); err != nil {
+		return nil, err
+	}
+	var models []string
+	for _, model := range list.Data {
+		// The ids are a server's words: one that could redraw the terminal
+		// is not offered.
+		if model.ID != "" && !strings.ContainsFunc(model.ID, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+			models = append(models, model.ID)
+		}
+	}
+	return models, nil
+}
+
+// finish writes the files, or prints them for a dry run.
+func (w *wizard) finish(dir string, answers starter) (string, error) {
+	files := answers.files()
+	if w.opts.dryRun {
+		for _, file := range files {
+			fmt.Fprintf(w.stdout, "--- %s ---\n%s", filepath.Join(dir, file.name), file.body)
+		}
+		return "", nil
+	}
+	written, backup, err := writeStarter(dir, files, w.opts.force)
+	if err != nil {
+		return "", fmt.Errorf("writing the settings: %w", err)
+	}
+	path := written[len(written)-1]
+	fmt.Fprintln(w.stdout, "\nWrote:")
+	for _, file := range written {
+		fmt.Fprintf(w.stdout, "  %s\n", file)
+	}
+	if backup != "" {
+		fmt.Fprintf(w.stdout, "The old %s was moved to %s, so it does not shadow settings.yaml.\n", config.SettingsFileName, backup)
+	}
+	reportChatRole(w.stdout, path)
+	fmt.Fprint(w.stdout, `
+Next steps:
+  - Verify models and credentials: poo roles
+  - Customize with your agent: ask poo to "run `+"`poo docs`"+` and customize my settings"
+    (for example, add a reviewer profile, tune permissions, or add a local model).
+`)
 	return path, nil
+}
+
+// reportChatRole says whether the written chat role resolves, reading only
+// what is on disk.
+func reportChatRole(stdout io.Writer, path string) {
+	resolved, err := resolveStarterRole(path, "code", catalog.RoleChat)
+	if err != nil {
+		fmt.Fprintf(stdout, "Warning: roles.chat does not resolve yet: %v\n", err)
+		return
+	}
+	fmt.Fprintf(stdout, "roles.chat resolves to %s (%s).\n", resolved.Name, resolved.Provider)
+}
+
+// resolveStarterRole resolves one role of the settings at path the way
+// `poo roles` does.
+func resolveStarterRole(path, profileName string, role catalog.Role) (core.ModelInfo, error) {
+	settings, err := config.LoadStrict(path)
+	if err != nil {
+		return core.ModelInfo{}, err
+	}
+	resolution, err := settings.ResolveLaunchRoles(config.Overrides{}, profileName)
+	if err != nil {
+		return core.ModelInfo{}, err
+	}
+	options := resolution.Apply(settings).CatalogOptions()
+	options.UserAgent = userAgent()
+	return catalog.New(options).Role(role)
 }

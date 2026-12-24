@@ -323,8 +323,8 @@ func screenText(m *model) string {
 }
 
 // welcomeRows is the rows a fresh session's welcome draws: the brand, the
-// facts line, a blank, and the keys line.
-const welcomeRows = 4
+// facts line, a blank, and the two keys lines.
+const welcomeRows = 5
 
 // baseState is a live state with the collections a rendering state carries.
 func baseState(sessionID string) protocol.LiveState {
