@@ -3,6 +3,7 @@ package docs_test
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -289,4 +290,90 @@ func TestEmbeddedCatalogMatchesDiskAndSectionTitles(t *testing.T) {
 	if !slices.Equal(embedded, onDisk) {
 		t.Errorf("embedded docs %v != on-disk docs %v", embedded, onDisk)
 	}
+
+	// Verify each page's title and description in catalog.json still match its
+	// on-disk markdown file, so frontmatter edits cannot leave catalog.json stale.
+	for _, page := range docs.List() {
+		raw, err := os.ReadFile(filepath.FromSlash(page.Path + ".md"))
+		if err != nil {
+			t.Fatalf("reading %s.md: %v", page.Path, err)
+		}
+		wantTitle, wantDesc := parseDiskMeta(string(raw), page.Slug)
+		if page.Title != wantTitle {
+			t.Errorf("%s: catalog title = %q, on-disk = %q (run `npm --prefix docs run docs:build`)", page.Path, page.Title, wantTitle)
+		}
+		if page.Description != wantDesc {
+			t.Errorf("%s: catalog description = %q, on-disk = %q (run `npm --prefix docs run docs:build`)", page.Path, page.Description, wantDesc)
+		}
+	}
+}
+
+// parseDiskMeta extracts title and description using the same rules as
+// docs/scripts/generate-llms.mjs.
+func parseDiskMeta(raw, slug string) (title, desc string) {
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	body := text
+	fm := map[string]string{}
+	if strings.HasPrefix(text, "---\n") {
+		if end := strings.Index(text[4:], "\n---\n"); end >= 0 {
+			for _, line := range strings.Split(text[4:4+end], "\n") {
+				if k, v, ok := strings.Cut(line, ":"); ok {
+					k = strings.TrimSpace(k)
+					v = strings.TrimSpace(v)
+					if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+						v = v[1 : len(v)-1]
+					}
+					fm[k] = v
+				}
+			}
+			body = strings.TrimLeft(text[4+end+5:], " \t\n")
+		}
+	}
+	title = fm["title"]
+	if title == "" {
+		for _, line := range strings.Split(body, "\n") {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "# "); ok {
+				title = strings.TrimSpace(rest)
+				break
+			}
+		}
+	}
+	if title == "" {
+		title = slug
+	}
+	desc = fm["description"]
+	if desc == "" {
+		var para []string
+		inCode := false
+		for _, line := range strings.Split(body, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "```") {
+				inCode = !inCode
+				continue
+			}
+			if inCode {
+				continue
+			}
+			if trimmed == "" {
+				if len(para) > 0 {
+					break
+				}
+				continue
+			}
+			if strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ">") ||
+				strings.HasPrefix(trimmed, "|") || strings.HasPrefix(trimmed, ":::") {
+				if len(para) > 0 {
+					break
+				}
+				continue
+			}
+			para = append(para, trimmed)
+		}
+		joined := strings.Join(para, " ")
+		if len(joined) > 220 {
+			joined = joined[:220]
+		}
+		desc = joined
+	}
+	return title, desc
 }
