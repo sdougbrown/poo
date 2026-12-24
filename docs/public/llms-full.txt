@@ -6996,6 +6996,49 @@ poo sessions prune --keep 20
 
 ---
 
+### `poo docs`
+
+Read the markdown documentation embedded in the binary. The command runs offline without a settings file or chat model. It adds nothing to the default system prompt.
+
+**Positional arguments:** `[topic]` (optional). A topic resolves an exact path, a page slug, or a unique short name such as `profiles`, `permissions`, `settings`, `mcp`, or `auth`. Without a topic, the command prints the grouped topic index.
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--search <query>` | string | — | Search titles, slugs, descriptions, headings, and body lines. |
+| `--json` | bool | `false` | Print the index metadata, search matches, or page object as JSON. |
+
+A search with no matches prints a message to stderr and exits `1`. An unknown or ambiguous topic, or `--search` combined with a topic, exits `2`.
+
+```bash
+poo docs
+poo docs settings
+poo docs profiles
+poo docs --search compaction
+poo docs --json
+poo docs --search compaction --json
+```
+
+---
+
+### `poo schema`
+
+Print the settings schema embedded in the binary. The command runs offline without a settings file or chat model.
+
+**Flags:**
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--keys` | bool | `false` | Print the sorted settings leaf keys, one dotted key per line. |
+
+```bash
+poo schema
+poo schema --keys
+```
+
+---
+
 ### `poo version`
 
 Print the binary's version, VCS revision, commit timestamp, dirty/modified status, and Go toolchain version embedded by the Go build.

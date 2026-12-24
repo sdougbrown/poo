@@ -301,6 +301,8 @@ func pooApp(stdout io.Writer) *clicontract.App {
 				Long:        mcpLong,
 				Subcommands: []*clicontract.Command{mcpListCommand(stdout), mcpAddCommand(stdout), mcpRemoveCommand(stdout)},
 			},
+			docsCommand(stdout),
+			schemaCommand(stdout),
 			{
 				Name:  "version",
 				Short: "Print the binary's version and build information",
