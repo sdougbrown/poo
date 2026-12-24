@@ -28,6 +28,8 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 		wantWarn bool
 		// list serves the OpenAI-compatible model list beside the show.
 		list bool
+		// limit is the model's configured context_limit.
+		limit int
 	}{
 		{
 			name: "an explicit window",
@@ -60,6 +62,19 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 			show: map[string]any{"details": local},
 			ps:   []map[string]any{{"name": "qwen3:latest", "context_length": 4096}},
 			want: 4096,
+		},
+		{
+			name:  "a configured window needs no warning",
+			limit: 16384,
+			show:  map[string]any{"details": local},
+			ps:    []map[string]any{},
+			want:  16384,
+		},
+		{
+			name: "a loaded model that reports no window",
+			show: map[string]any{"details": local},
+			ps:   []map[string]any{{"name": "qwen3:latest"}},
+			want: 40960, wantWarn: true,
 		},
 		{
 			name: "another tag is loaded",
@@ -106,7 +121,7 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 			c := catalog.New(catalog.Options{
 				Settings: catalog.Settings{
 					Endpoints: map[string]catalog.EndpointSettings{"local": {Endpoint: server.URL}},
-					Models:    map[string]catalog.ModelSettings{"qwen": {Endpoint: "local", ModelID: id}},
+					Models:    map[string]catalog.ModelSettings{"qwen": {Endpoint: "local", ModelID: id, ContextLimit: tc.limit}},
 				},
 				StateDir: t.TempDir(),
 				Logger:   slog.New(slog.NewTextHandler(&logged, nil)),
@@ -121,7 +136,7 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 			if info.ContextLimit != tc.want {
 				t.Errorf("context limit = %d, want %d", info.ContextLimit, tc.want)
 			}
-			if warned := strings.Contains(logged.String(), "context window is unknown"); warned != tc.wantWarn {
+			if warned := strings.Contains(logged.String(), "reports no loaded window"); warned != tc.wantWarn {
 				t.Errorf("warned = %v, want %v: %s", warned, tc.wantWarn, logged.String())
 			}
 		})

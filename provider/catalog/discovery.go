@@ -835,6 +835,24 @@ feed:
 	return out, nil
 }
 
+// windowConfigured reports whether the settings or the models file fix the
+// context window of every model declared for this id at the endpoint.
+func (c *Catalog) windowConfigured(endpoint, id string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	declared := false
+	for _, e := range c.entries {
+		if e.endpoint != endpoint || e.modelID != id || e.discoveryOnly {
+			continue
+		}
+		if e.file.ContextLimit == 0 && e.settings.ContextLimit == 0 {
+			return false
+		}
+		declared = true
+	}
+	return declared
+}
+
 // ollamaName returns one spelling for the names Ollama reads as one model: the
 // default registry and namespace are optional, an untagged name means its latest
 // tag, and case does not matter.
@@ -882,11 +900,11 @@ func (c *Catalog) applyLoadedWindows(ctx context.Context, client *http.Client, e
 		}
 	}
 	unknown := slices.DeleteFunc(local, func(id string) bool {
-		return loaded[ollamaName(id)] > 0
+		return loaded[ollamaName(id)] > 0 || c.windowConfigured(endpoint.Name, id)
 	})
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		c.warn("ollama has not loaded these models, so their context window is unknown and the advertised maximum is used; "+
+		c.warn("ollama reports no loaded window for these models, so the advertised maximum is used; "+
 			"set context_limit, or OLLAMA_CONTEXT_LENGTH on the server",
 			slog.Any("models", unknown))
 	}
