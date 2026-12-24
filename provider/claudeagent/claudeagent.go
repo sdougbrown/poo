@@ -711,6 +711,9 @@ func (r *streamReader) Close() error {
 func (r *streamReader) ReportUsage() *core.UsageReport { return r.st.reportedUsageReport() }
 
 type stream struct {
+	// rateLimit is the last limit the CLI reported during this turn.
+	rateLimit *wireRateLimit
+
 	session *session
 	proc    *process
 	ctx     context.Context
@@ -843,6 +846,8 @@ func (s *stream) abortError() error {
 
 func (s *stream) handle(env *wireEnvelope, raw []byte) {
 	switch env.Type {
+	case "rate_limit_event":
+		s.rateLimit = env.RateLimit
 	case "stream_event":
 		s.handleStreamEvent(env.Event)
 	case "assistant":
@@ -1174,7 +1179,7 @@ func (s *stream) handleResult(env *wireEnvelope) {
 	s.mergeUsage(env.Usage)
 	s.emitUsage()
 	if env.IsError || (env.Subtype != "" && env.Subtype != "success") {
-		s.session.failStream(s, resultError(env))
+		s.session.failStream(s, limitError(resultError(env), s.rateLimit))
 		return
 	}
 	finish := finishReason(env.StopReason)
@@ -1244,6 +1249,41 @@ func asProviderError(err error, fallback core.ProviderKind) error {
 		return err
 	}
 	return cliError(0, "", "", "", err.Error(), fallback)
+}
+
+// limitError adds what the CLI's limit event says to a failed turn.
+//
+// The failure says whether the account is out of quota; the event alone does
+// not, because a later failure of another sort can follow it. A refusal that
+// reads as a rate limit is a usage limit when the event says the account's
+// limit rejected it. The reset is the latest one among the limits the event
+// shows as blocking.
+func limitError(err error, limit *wireRateLimit) error {
+	var perr *core.ProviderError
+	if limit == nil || !errors.As(err, &perr) {
+		return err
+	}
+	rejected := limit.Status == "rejected"
+	switch {
+	case perr.Kind == core.ProviderKindUsageLimit:
+	case perr.Kind == core.ProviderKindRateLimited && rejected:
+		perr.Kind = core.ProviderKindUsageLimit
+	default:
+		return err
+	}
+	var latest float64
+	if rejected {
+		latest = limit.ResetsAt
+	}
+	for _, window := range limit.UnifiedWindows {
+		if window.Status == "rejected" || window.Utilization >= 1 {
+			latest = max(latest, window.ResetsAt)
+		}
+	}
+	if latest > 0 {
+		perr.ResetsAt = time.Unix(int64(latest), 0)
+	}
+	return err
 }
 
 func resultError(env *wireEnvelope) error {

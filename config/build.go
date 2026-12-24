@@ -28,6 +28,7 @@ import (
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/provider/claudeagent"
 	"github.com/sdougbrown/poo/provider/embed"
+	"github.com/sdougbrown/poo/provider/ollamacloud"
 	"github.com/sdougbrown/poo/provider/openai"
 	"github.com/sdougbrown/poo/provider/responses"
 	"github.com/sdougbrown/poo/safety/exec"
@@ -5233,6 +5234,15 @@ func (r *Runtime) CompactionModel() (poo.ModelInfo, error) {
 // The transport talks to the endpoint the model is served by, with the
 // key EndpointKey resolves for it.
 func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
+	transport, err := r.wireTransport(model)
+	if err != nil || model.Provider != auth.OllamaCloud.ID {
+		return transport, err
+	}
+	return ollamacloud.Transport(transport, model.Endpoint, r.EndpointKey(model), r.httpClient), nil
+}
+
+// wireTransport is the transport that speaks a model's wire API.
+func (r *Runtime) wireTransport(model poo.ModelInfo) (poo.ChatTransport, error) {
 	// The Codex provider has a transport of its own, because its credential
 	// and its endpoint belong together. Every other provider is carried by
 	// the transport its model's wire API names. A provider added later is a

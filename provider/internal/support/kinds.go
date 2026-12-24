@@ -67,7 +67,7 @@ func FailureKind(status int, code, errType, message string, fallback core.Provid
 		return core.ProviderKindContextLength
 	case isOutputLimit(status, message):
 		return core.ProviderKindOutputLimit
-	case isQuota(code, message):
+	case isQuota(code, message), errType == "usage_limit_reached":
 		return core.ProviderKindUsageLimit
 	case isBilling(code, errType):
 		return core.ProviderKindPlanInactive

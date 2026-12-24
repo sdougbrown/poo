@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
+	poo "github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/anthropic"
 	"github.com/sdougbrown/poo/provider/openai"
 	"github.com/sdougbrown/poo/provider/responses"
@@ -64,6 +65,11 @@ session:
 			transport, err := runtime.Transport(model)
 			if err != nil {
 				t.Fatalf("building the transport: %v", err)
+			}
+			if wrapped, ok := transport.(interface{ Unwrap() poo.ChatTransport }); ok {
+				transport = wrapped.Unwrap()
+			} else {
+				t.Errorf("the transport is %T, want one that says when a usage limit resets", transport)
 			}
 			switch tc.transport {
 			case "openai":
