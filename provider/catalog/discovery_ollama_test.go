@@ -2,6 +2,7 @@ package catalog_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -25,6 +26,8 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 		ps       []map[string]any
 		want     int
 		wantWarn bool
+		// list serves the OpenAI-compatible model list beside the show.
+		list bool
 	}{
 		{
 			name: "an explicit window",
@@ -43,6 +46,20 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 			show: map[string]any{"details": local, "serving_context_length": 8192},
 			ps:   []map[string]any{{"name": "qwen3:latest", "context_length": 2048}},
 			want: 2048,
+		},
+		{
+			name: "a registry-qualified id",
+			id:   "registry.ollama.ai/library/Qwen3",
+			show: map[string]any{"details": local},
+			ps:   []map[string]any{{"name": "qwen3:latest", "context_length": 4096}},
+			want: 4096,
+		},
+		{
+			name: "the model list advertises a window too",
+			list: true,
+			show: map[string]any{"details": local},
+			ps:   []map[string]any{{"name": "qwen3:latest", "context_length": 4096}},
+			want: 4096,
 		},
 		{
 			name: "another tag is loaded",
@@ -76,14 +93,20 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"models": tc.ps})
 			})
+			if tc.list {
+				mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"id": "qwen3", "context_length": 40960}}})
+				})
+			}
 			server := httptest.NewServer(mux)
 			t.Cleanup(server.Close)
 
+			id := cmp.Or(tc.id, "qwen3")
 			var logged bytes.Buffer
 			c := catalog.New(catalog.Options{
 				Settings: catalog.Settings{
 					Endpoints: map[string]catalog.EndpointSettings{"local": {Endpoint: server.URL}},
-					Models:    map[string]catalog.ModelSettings{"qwen": {Endpoint: "local", ModelID: "qwen3"}},
+					Models:    map[string]catalog.ModelSettings{"qwen": {Endpoint: "local", ModelID: id}},
 				},
 				StateDir: t.TempDir(),
 				Logger:   slog.New(slog.NewTextHandler(&logged, nil)),

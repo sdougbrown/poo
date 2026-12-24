@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"text/tabwriter"
 
 	clicontract "github.com/sdougbrown/cli-contract"
@@ -51,6 +52,7 @@ func handleModels(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	options := settings.CatalogOptions()
 	options.Cached = false
 	options.UserAgent = userAgent()
+	options.Logger = slog.New(slog.NewTextHandler(stderr, nil))
 	cat := catalog.New(options)
 	// A probe that fails falls back to the cache and then to the
 	// curated catalog, with a warning: the list is still the list.

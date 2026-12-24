@@ -770,11 +770,11 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 				}
 				mu.Unlock()
 				var show struct {
-					Template     string            `json:"template"`
-					ModelInfo    map[string]any    `json:"model_info"`
-					Capabilities []string          `json:"capabilities"`
-					Details      map[string]any    `json:"details"`
-					RemoteHost   string            `json:"remote_host"`
+					Template     string         `json:"template"`
+					ModelInfo    map[string]any `json:"model_info"`
+					Capabilities []string       `json:"capabilities"`
+					Details      map[string]any `json:"details"`
+					RemoteHost   string         `json:"remote_host"`
 					// ServingContextLength is the window an explicit
 					// server or model setting fixes. Zero means unknown.
 					ServingContextLength int `json:"serving_context_length"`
@@ -835,6 +835,18 @@ feed:
 	return out, nil
 }
 
+// ollamaName returns one spelling for the names Ollama reads as one model: the
+// default registry and namespace are optional, an untagged name means its latest
+// tag, and case does not matter.
+func ollamaName(name string) string {
+	name = strings.TrimPrefix(strings.ToLower(name), "registry.ollama.ai/")
+	name = strings.TrimPrefix(name, "library/")
+	if !strings.Contains(name[strings.LastIndex(name, "/")+1:], ":") {
+		name += ":latest"
+	}
+	return name
+}
+
 // applyLoadedWindows replaces a model's window with the one Ollama loaded it
 // with.
 //
@@ -860,18 +872,17 @@ func (c *Catalog) applyLoadedWindows(ctx context.Context, client *http.Client, e
 	loaded := map[string]int{}
 	for _, m := range ps.Models {
 		if m.ContextLength > 0 {
-			loaded[m.Name] = m.ContextLength
+			loaded[ollamaName(m.Name)] = m.ContextLength
 		}
 	}
 	for id, model := range models {
-		// Ollama lists an untagged name under its latest tag.
-		if length := cmp.Or(loaded[id], loaded[id+":latest"]); length > 0 {
+		if length := loaded[ollamaName(id)]; length > 0 {
 			model.ContextLimit = length
 			models[id] = model
 		}
 	}
 	unknown := slices.DeleteFunc(local, func(id string) bool {
-		return cmp.Or(loaded[id], loaded[id+":latest"]) > 0
+		return loaded[ollamaName(id)] > 0
 	})
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
