@@ -28,7 +28,8 @@ type completion struct {
 }
 
 // completionEntry is one name the popup offers: what the person types, how
-// the help shows it, and its help line.
+// the help shows it, its help line, and whether it is a session's skill
+// rather than a command.
 type completionEntry struct {
 	name, usage, help string
 	skill             bool
