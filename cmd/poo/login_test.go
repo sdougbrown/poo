@@ -80,6 +80,21 @@ func TestALoginWithNoProviderNamesTheOnesItOffers(t *testing.T) {
 	}
 }
 
+func TestLoginDiagnosticsNameTheInvokedCommand(t *testing.T) {
+	settings := loginSettings(t, t.TempDir())
+	withoutATerminal(t)
+	for _, command := range [][]string{{"login"}, {"auth", "login"}} {
+		want := "poo " + strings.Join(command, " ") + ": "
+		for _, args := range [][]string{nil, {"unknown-provider"}, {"ollama-cloud", "--no-browser"}} {
+			argv := append(command, "--settings", settings)
+			code, stderr := runCLI(t, append(argv, args...)...)
+			if code != usageExitCode || !strings.HasPrefix(stderr, want) {
+				t.Errorf("%v %v: exit %d, stderr %q, want usage error starting with %q", command, args, code, stderr, want)
+			}
+		}
+	}
+}
+
 // TestALoginWithAnUnknownProviderIsRefused covers the name that is not one of the sign-ins.
 func TestALoginWithAnUnknownProviderIsRefused(t *testing.T) {
 	dir := t.TempDir()
