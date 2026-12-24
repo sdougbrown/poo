@@ -6844,6 +6844,12 @@ printf '%s' "$OPENCODE_API_KEY" | poo login opencode --force
 
 ---
 
+### `poo auth login`
+
+`poo auth login` is an alias for [`poo login`](#poo-login). Both commands accept the same providers and flags.
+
+---
+
 ### `poo auth status`
 
 Report the resolved credential file, file format, provider, OAuth client, account ID, expiry, and state (`live`, `refresh needed`, `no readable expiry`, or expired under a read-only file). Prints no secrets and does not refresh tokens.

@@ -133,11 +133,11 @@ func (o *loginOptions) bind(inv clicontract.Invocation) {
 func handleLogin(ctx context.Context, inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o loginOptions
 	o.bind(inv)
-	o.command = "poo login"
+	o.command = strings.Join(append([]string{"poo", inv.Command}, inv.Path...), " ")
 	// The list is the question, and a run with no terminal to ask on has no answer to it, so it
 	// says what to type instead of guessing.
 	if o.provider == "" && !interactive() {
-		fmt.Fprintf(stderr, "poo login: name a provider: %s\n", strings.Join(loginNames(), ", "))
+		fmt.Fprintf(stderr, "%s: name a provider: %s\n", o.command, strings.Join(loginNames(), ", "))
 		return exit{usageExitCode}
 	}
 	flow, ok := o.choose(bufio.NewScanner(os.Stdin), stderr)
@@ -145,15 +145,15 @@ func handleLogin(ctx context.Context, inv clicontract.Invocation, stdout, stderr
 		return exit{usageExitCode}
 	}
 	if err := o.refuseBrowserFlags(flow); err != nil {
-		fmt.Fprintf(stderr, "poo login: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", o.command, err)
 		return exit{usageExitCode}
 	}
 	settingsPath, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
 	if err != nil {
-		fmt.Fprintf(stderr, "poo login: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", o.command, err)
 		return exit{usageExitCode}
 	}
-	reportSettingsWarnings(stderr, "poo login", settings)
+	reportSettingsWarnings(stderr, o.command, settings)
 	if _, failed := o.signInAndStore(ctx, flow, settingsPath, settings, nil, stdout, stderr); failed {
 		return exit{operationalExitCode}
 	}
