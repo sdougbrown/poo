@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -579,5 +580,80 @@ func TestMergeProjectReasoningBeatsUserRolesFile(t *testing.T) {
 	r, err := f.mustLoad().ResolveLaunchRoles(Overrides{}, "")
 	if err != nil || r.Reasoning != "low" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// TestEverySettingsSliceFieldHasAMergeRule fails if a slice-typed field is
+// added to Settings (or a nested struct) without classifying it in
+// additiveLists, prependedLists, or replacedLists — or if any map names a key
+// that no longer exists on Settings.
+func TestEverySettingsSliceFieldHasAMergeRule(t *testing.T) {
+	discovered := map[string]bool{}
+	var walk func(t reflect.Type, prefix string)
+	walk = func(rt reflect.Type, prefix string) {
+		for i := range rt.NumField() {
+			field := rt.Field(i)
+			if field.PkgPath != "" {
+				continue
+			}
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == "" || name == "-" {
+				continue
+			}
+			path := prefix + name
+			switch field.Type.Kind() {
+			case reflect.Struct:
+				walk(field.Type, path+".")
+			case reflect.Slice:
+				discovered[path] = true
+			}
+		}
+	}
+	walk(reflect.TypeOf(Settings{}), "")
+
+	for path := range discovered {
+		count := 0
+		if additiveLists[path] {
+			count++
+		}
+		if prependedLists[path] {
+			count++
+		}
+		if replacedLists[path] {
+			count++
+		}
+		if count != 1 {
+			t.Errorf("Settings slice field %q is classified in %d merge rule maps, want exactly 1", path, count)
+		}
+	}
+	for label, table := range map[string]map[string]bool{
+		"additiveLists":  additiveLists,
+		"prependedLists": prependedLists,
+		"replacedLists":  replacedLists,
+	} {
+		for path := range table {
+			if !discovered[path] {
+				t.Errorf("%s names %q, which is not a slice field on Settings", label, path)
+			}
+		}
+	}
+}
+
+// TestExclusivePairsIncludeSchemaDisablesRules checks that exclusivePairs
+// derives its rules from settings.umpire.json plus the auth_file/pi_auth_file
+// runtime check.
+func TestExclusivePairsIncludeSchemaDisablesRules(t *testing.T) {
+	pairs := exclusivePairs()
+	for _, want := range []exclusivePair{
+		{trigger: "skills.default", target: "skills.user_path"},
+		{trigger: "skills.user_path", target: "skills.default"},
+		{trigger: "system_prompt.base_file", target: "system_prompt.replace"},
+		{trigger: "system_prompt.replace", target: "system_prompt.base_file"},
+		{trigger: "auth_file", target: "pi_auth_file"},
+		{trigger: "pi_auth_file", target: "auth_file"},
+	} {
+		if !slices.Contains(pairs, want) {
+			t.Errorf("exclusivePairs missing %+v", want)
+		}
 	}
 }

@@ -57,7 +57,7 @@ type Options struct {
 	// Create, Load, and Fork.
 	DiscoverPerWorkingDir bool
 	// ExplicitSettingsPath replaces per-project settings discovery and its
-	// merge with the user's settings.
+	// merge with the single file it names.
 	ExplicitSettingsPath string
 	// RootIndexPath persists non-default session roots across restarts.
 	// An empty path keeps them in memory for this server only.

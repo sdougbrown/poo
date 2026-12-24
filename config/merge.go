@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Discovery layers the user's settings below the project's. Each file is
@@ -34,6 +35,72 @@ var additiveLists = map[string]bool{
 // prependedLists are the lists the project's items go in front of: the first
 // permission rule that matches wins.
 var prependedLists = map[string]bool{"permission.rules": true}
+
+// replacedLists are the slice-typed settings whose project list replaces the
+// user's list whole. Keeping them listed beside additiveLists and
+// prependedLists lets TestEverySettingsSliceFieldHasAMergeRule catch any newly
+// added slice field before it silently falls into a default rule.
+var replacedLists = map[string]bool{
+	"permission.askers":     true,
+	"tools.bwrap.ro_binds":  true,
+	"tools.bwrap.rw_binds":  true,
+	"tools.env.passthrough": true,
+	"cli_registry.commands": true,
+	"feeds.commands":        true,
+}
+
+type exclusivePair struct {
+	trigger string
+	target  string
+}
+
+var (
+	exclusivePairsOnce sync.Once
+	exclusivePairsList []exclusivePair
+)
+
+// exclusivePairs returns every field-exclusivity rule the merge clears when
+// the project layer sets the trigger field: every "disables" rule in the
+// generated ruleMeta (settings_gen.go), plus the runtime-checked auth_file /
+// pi_auth_file pair enforced by Settings.resolveCredentialFile.
+func exclusivePairs() []exclusivePair {
+	exclusivePairsOnce.Do(func() {
+		fieldPaths := map[string]string{}
+		rt := reflect.TypeOf(SettingsFields{})
+		for i := range rt.NumField() {
+			field := rt.Field(i)
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name != "" && name != "-" {
+				fieldPaths[field.Name] = name
+			}
+		}
+		for _, rule := range ruleMeta {
+			if rule.RuleType != "disables" {
+				continue
+			}
+			target, ok := fieldPaths[rule.Field]
+			if !ok {
+				panic(fmt.Sprintf("config: disables rule targets unknown field %q", rule.Field))
+			}
+			triggerName, hasPrefix := strings.CutPrefix(rule.Expr, "f.")
+			triggerName, hasSuffix := strings.CutSuffix(triggerName, " != nil")
+			if !hasPrefix || !hasSuffix {
+				continue
+			}
+			trigger, ok := fieldPaths[triggerName]
+			if !ok {
+				panic(fmt.Sprintf("config: disables rule references unknown field %q", triggerName))
+			}
+			exclusivePairsList = append(exclusivePairsList, exclusivePair{trigger: trigger, target: target})
+		}
+		// Runtime-checked exclusivity in Settings.resolveCredentialFile (config/modelsfile.go).
+		exclusivePairsList = append(exclusivePairsList,
+			exclusivePair{trigger: "auth_file", target: "pi_auth_file"},
+			exclusivePair{trigger: "pi_auth_file", target: "auth_file"},
+		)
+	})
+	return exclusivePairsList
+}
 
 // settingsLayer is one file's settings, before any merge.
 type settingsLayer struct {
@@ -148,29 +215,76 @@ func readLayer(path string, strict bool) (*settingsLayer, error) {
 func mergeSettings(dst *Settings, layer *settingsLayer) {
 	src := layer.settings
 	// One side of an exclusive pair, set above, drops the other set below.
-	if src.AuthFile != "" {
-		dst.PiAuthFile = ""
+	dstVal := reflect.ValueOf(dst).Elem()
+	for _, pair := range exclusivePairs() {
+		if documentHasPath(layer.document, pair.trigger) {
+			zeroStructPath(dstVal, pair.target)
+		}
 	}
-	if src.PiAuthFile != "" {
-		dst.AuthFile = ""
-	}
-	if src.Skills.Default != nil {
-		dst.Skills.UserPath = nil
-	}
-	if src.Skills.UserPath != nil {
-		dst.Skills.Default = nil
-	}
-	if src.SystemPrompt.BaseFile != "" {
-		dst.SystemPrompt.Replace = ""
-	}
-	if src.SystemPrompt.Replace != "" {
-		dst.SystemPrompt.BaseFile = ""
-	}
-	mergeStruct(reflect.ValueOf(dst).Elem(), reflect.ValueOf(src).Elem(), layer.document, "")
+	mergeStruct(dstVal, reflect.ValueOf(src).Elem(), layer.document, "")
 	// An empty asker list appends nothing and decodes like an absent one, so
 	// whether it was named is carried apart from the list.
 	dst.Permission.askersNamed = dst.Permission.askersNamed || src.Permission.askersNamed
 	dst.warnings = append(dst.warnings, src.warnings...)
+}
+
+// documentHasPath reports whether a normalized settings document sets the
+// dotted key path to a non-nil value.
+func documentHasPath(document map[string]any, dotted string) bool {
+	parts := strings.Split(dotted, ".")
+	current := document
+	for i, part := range parts {
+		val := documentValue(current, part)
+		if val == nil {
+			return false
+		}
+		if i == len(parts)-1 {
+			return true
+		}
+		nested, ok := val.(map[string]any)
+		if !ok {
+			return false
+		}
+		current = nested
+	}
+	return false
+}
+
+// zeroStructPath clears the struct field named by a dotted JSON tag path.
+func zeroStructPath(v reflect.Value, dotted string) {
+	parts := strings.Split(dotted, ".")
+	current := v
+	for i, part := range parts {
+		for current.Kind() == reflect.Pointer {
+			if current.IsNil() {
+				return
+			}
+			current = current.Elem()
+		}
+		if current.Kind() != reflect.Struct {
+			return
+		}
+		var matched reflect.Value
+		for j := range current.NumField() {
+			field := current.Type().Field(j)
+			if field.PkgPath != "" {
+				continue
+			}
+			name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			if name == part {
+				matched = current.Field(j)
+				break
+			}
+		}
+		if !matched.IsValid() {
+			return
+		}
+		if i == len(parts)-1 {
+			matched.Set(reflect.Zero(matched.Type()))
+			return
+		}
+		current = matched
+	}
 }
 
 // mergeStruct overlays one struct. A nested struct merges field by field and a
