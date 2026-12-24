@@ -116,12 +116,7 @@ func frontDoorSettings(settingsFile, workingDir string, strictSettings bool) ([]
 	if err != nil {
 		return nil, nil, err
 	}
-	paths, err := config.FindSettingsFiles(settingsFile, wd)
-	if err != nil {
-		return nil, nil, err
-	}
-	settings, err := config.LoadMerged(paths, strictSettings)
-	return paths, settings, err
+	return resolveSettings(settingsFile, wd, strictSettings)
 }
 
 // frontDoorOptions reads the alias's words the way the repl reads them,

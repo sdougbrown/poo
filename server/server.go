@@ -433,15 +433,12 @@ func (f *Server) openingModel(o openingState, name string) (core.ModelInfo, bool
 // base HTTP transport and identical base catalogs are still reused via
 // opts.BaseRuntime.
 func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (openingState, error) {
-	paths, err := config.FindSettingsFiles(f.explicitSettings, dir)
-	if err != nil {
-		return openingState{}, err
-	}
 	opts := f.build
 	opts.WorkingDir = dir
 	opts.BaseRuntime = f.runtime
 	opts.ProjectSkills = true
-	opts.Settings, err = config.LoadMerged(paths, false)
+	var err error
+	_, opts.Settings, err = config.DiscoverAndLoad(f.explicitSettings, dir, false)
 	if err != nil {
 		return openingState{}, err
 	}

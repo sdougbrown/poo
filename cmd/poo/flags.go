@@ -163,26 +163,19 @@ func (f *sharedFlags) settings(workingDir string) (*config.Settings, error) {
 // hand both to the interface, so the exit hint can carry the settings
 // the session actually read.
 func (f *sharedFlags) settingsResolved(workingDir string) (string, *config.Settings, error) {
-	return resolveSettings(f.settingsFile, workingDir, f.strictSettings)
+	paths, settings, err := resolveSettings(f.settingsFile, workingDir, f.strictSettings)
+	return singleSettingsPath(paths), settings, err
 }
 
 // resolveSettings finds and loads the settings a command runs under:
 // the explicit file a flag or the environment names, else the user's and the
-// project's found from the working directory, merged, else the defaults. The
-// path comes back with the settings when one file answered, for the commands
-// that hand it to a child; merged settings have none, and a child discovers
-// them again. Strict refuses every key the settings do not know; a lenient
-// load warns about them instead.
-func resolveSettings(explicit, workingDir string, strict bool) (string, *config.Settings, error) {
-	paths, err := config.FindSettingsFiles(explicit, workingDir)
-	if err != nil {
-		return "", nil, err
-	}
-	settings, err := config.LoadMerged(paths, strict)
-	if err != nil {
-		return "", nil, err
-	}
-	return singleSettingsPath(paths), settings, nil
+// project's found from the working directory, merged, else the defaults. It
+// returns the discovered paths (lowest to highest precedence) alongside the
+// loaded settings; callers that need a single-file path derive it with
+// singleSettingsPath. Strict refuses every key the settings do not know; a
+// lenient load warns about them instead.
+func resolveSettings(explicit, workingDir string, strict bool) ([]string, *config.Settings, error) {
+	return config.DiscoverAndLoad(explicit, workingDir, strict)
 }
 
 // singleSettingsPath is the file that alone answers for the settings.

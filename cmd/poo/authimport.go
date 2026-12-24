@@ -39,11 +39,12 @@ func (o *authImportOptions) bind(inv clicontract.Invocation) {
 func handleAuthImportPi(ctx context.Context, inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o authImportOptions
 	o.bind(inv)
-	settingsPath, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
+	settingsPaths, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo auth import: %v\n", err)
 		return exit{usageExitCode}
 	}
+	settingsPath := singleSettingsPath(settingsPaths)
 	reportSettingsWarnings(stderr, "poo auth import", settings)
 	target, err := pooCredentialFile(settingsPath, settings)
 	if err != nil {

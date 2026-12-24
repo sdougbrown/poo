@@ -148,11 +148,12 @@ func handleLogin(ctx context.Context, inv clicontract.Invocation, stdout, stderr
 		fmt.Fprintf(stderr, "%s: %v\n", o.command, err)
 		return exit{usageExitCode}
 	}
-	settingsPath, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
+	settingsPaths, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", o.command, err)
 		return exit{usageExitCode}
 	}
+	settingsPath := singleSettingsPath(settingsPaths)
 	reportSettingsWarnings(stderr, o.command, settings)
 	if _, failed := o.signInAndStore(ctx, flow, settingsPath, settings, nil, stdout, stderr); failed {
 		return exit{operationalExitCode}

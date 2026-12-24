@@ -121,6 +121,21 @@ type modelsRef struct {
 	project bool
 }
 
+// DiscoverAndLoad finds the settings files for explicit and workingDir via
+// FindSettingsFiles and loads them via LoadMerged, returning the discovered
+// paths (lowest to highest precedence) alongside the loaded settings.
+func DiscoverAndLoad(explicit, workingDir string, strict bool) ([]string, *Settings, error) {
+	paths, err := FindSettingsFiles(explicit, workingDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	settings, err := LoadMerged(paths, strict)
+	if err != nil {
+		return nil, nil, err
+	}
+	return paths, settings, nil
+}
+
 // LoadMerged loads the settings files discovery found, given from the lowest
 // precedence to the highest, as FindSettingsFiles returns them. No path loads
 // the defaults and one path loads that file alone. Strict refuses every key
