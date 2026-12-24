@@ -349,6 +349,8 @@ func TestTheDraftMarksANameARowStarts(t *testing.T) {
 // typed matches: a skill named by one word comes before the dashed names that
 // share its stem, which the listing's name order alone would put first.
 func TestTheSlashPopupOffersWholeWordSkillsBeforeCompounds(t *testing.T) {
+	// "/princ" opens the command popup, and "apply /princ" opens the
+	// mid-draft skill popup.
 	for _, draft := range []string{"/princ", "apply /princ"} {
 		server := &fakeServer{t: t, state: baseState("s1"), skills: []protocol.SkillInfo{
 			{Name: "principle-boundaries-hold"},
