@@ -271,8 +271,6 @@ poo prompt --profile search
 
 ### `poo login`
 
-`poo auth login` accepts the same providers and flags as `poo login`.
-
 Sign in to a provider and store the credential in `auth_file` (or poo's default `auth.json`). Keys are read from an interactive terminal prompt or stdin — never via a flag. Existing credentials are not overwritten unless confirmed interactively or forced with `--force`. See [Providers & Auth](/configuration/providers-and-auth).
 
 **Positional arguments:** `[provider]` (optional). Supported providers:
@@ -301,6 +299,12 @@ poo login codex
 poo login codex --no-browser --wait 600
 printf '%s' "$OPENCODE_API_KEY" | poo login opencode --force
 ```
+
+---
+
+### `poo auth login`
+
+`poo auth login` is an alias for [`poo login`](#poo-login). Both commands accept the same providers and flags.
 
 ---
 
