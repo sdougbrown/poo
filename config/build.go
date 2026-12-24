@@ -5234,6 +5234,15 @@ func (r *Runtime) CompactionModel() (poo.ModelInfo, error) {
 // The transport talks to the endpoint the model is served by, with the
 // key EndpointKey resolves for it.
 func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
+	transport, err := r.wireTransport(model)
+	if err != nil || model.Provider != auth.OllamaCloud.ID {
+		return transport, err
+	}
+	return ollamacloud.Transport(transport, model.Endpoint, r.EndpointKey(model), r.httpClient), nil
+}
+
+// wireTransport is the transport that speaks a model's wire API.
+func (r *Runtime) wireTransport(model poo.ModelInfo) (poo.ChatTransport, error) {
 	// The Codex provider has a transport of its own, because its credential
 	// and its endpoint belong together. Every other provider is carried by
 	// the transport its model's wire API names. A provider added later is a
@@ -5252,10 +5261,6 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 	if endpoint, ok := r.Catalog.Endpoints()[model.Provider]; ok {
 		session = endpoint.SessionHeader
 	}
-	client := r.httpClient
-	if model.Provider == auth.OllamaCloud.ID {
-		client = ollamacloud.Client(client)
-	}
 	switch model.API {
 	case "", poo.APIChatCompletions:
 		return openai.New(openai.Options{
@@ -5266,7 +5271,7 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			ToolsMode:     string(model.Tools.Mode),
 			ModelInfo:     model,
 			Sampling:      model.Sampling,
-			HTTPClient:    client,
+			HTTPClient:    r.httpClient,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
 	case poo.APIAnthropicMessages:
@@ -5277,7 +5282,7 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			SessionHeader: session,
 			ModelInfo:     model,
 			Sampling:      model.Sampling,
-			HTTPClient:    client,
+			HTTPClient:    r.httpClient,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
 	case poo.APIResponses:
@@ -5288,7 +5293,7 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			SessionHeader: session,
 			ModelInfo:     model,
 			Sampling:      model.Sampling,
-			HTTPClient:    client,
+			HTTPClient:    r.httpClient,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
 	case poo.APICLIAgent:

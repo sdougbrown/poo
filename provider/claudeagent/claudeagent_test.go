@@ -951,15 +951,35 @@ func TestProbeDiscoversModelsAndContext(t *testing.T) {
 	}
 }
 
-func TestARejectedLimitEventSaysWhenItResets(t *testing.T) {
-	tr, _ := newTransport(t, "FAKE_CLAUDE_ERROR=blocked")
-	r, _, err := tr.Stream(context.Background(), chatRequest("s1", "hello"))
-	if err != nil {
-		t.Fatalf("streaming: %v", err)
-	}
-	_, err = drain(t, r)
-	var perr *core.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindUsageLimit || perr.ResetsAt.Unix() != 1893456000 {
-		t.Fatalf("error = %#v, want a usage limit resetting at 1893456000", err)
+func TestTheLimitEventSaysWhenAUsageLimitResets(t *testing.T) {
+	for _, tc := range []struct {
+		mode  string
+		kind  core.ProviderKind
+		reset int64
+	}{
+		{"blocked", core.ProviderKindUsageLimit, 1893456000},
+		{"spent_window", core.ProviderKindUsageLimit, 1893456000},
+		{"blocked_then_server", core.ProviderKindServer, 0},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			tr, _ := newTransport(t, "FAKE_CLAUDE_ERROR="+tc.mode)
+			req := chatRequest("s1", "hello")
+			req.ModelInfo.Retry = &core.Retry{Attempts: 1}
+			r, _, err := tr.Stream(context.Background(), req)
+			if err == nil {
+				_, err = drain(t, r)
+			}
+			var perr *core.ProviderError
+			if !errors.As(err, &perr) {
+				t.Fatalf("error = %v, want a provider failure", err)
+			}
+			var reset int64
+			if !perr.ResetsAt.IsZero() {
+				reset = perr.ResetsAt.Unix()
+			}
+			if perr.Kind != tc.kind || reset != tc.reset {
+				t.Errorf("got %s resetting at %d, want %s at %d", perr.Kind, reset, tc.kind, tc.reset)
+			}
+		})
 	}
 }

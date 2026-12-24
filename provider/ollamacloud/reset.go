@@ -3,77 +3,76 @@
 package ollamacloud
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
-	"strconv"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/sdougbrown/poo/core"
 )
 
 // balanceTimeout bounds the balance lookup, so a slow endpoint cannot hold
 // up the failure it describes.
 const balanceTimeout = 5 * time.Second
 
-// maxBody bounds how much of a refusal or a balance is read.
-const maxBody = 1 << 16
+// maxBalance bounds how much of a balance is read.
+const maxBalance = 1 << 16
 
-// resetHeader is the header the shared error classification reads a reset
-// time from.
-const resetHeader = "X-Ratelimit-Reset"
-
-// Client returns a copy of base that says when an exhausted usage limit
-// resets. A nil base gets the bounds the transports give their own clients.
+// Transport wraps next so that a usage limit says when it resets.
 //
-// Ollama Cloud's refusal names no reset time; its balance endpoint does. The
-// returned client looks it up and adds it to the refusal as a reset header.
-// A lookup that fails leaves the refusal as it arrived.
-func Client(base *http.Client) *http.Client {
-	client := http.Client{}
-	if base != nil {
-		client = *base
-	} else {
-		client.Transport = &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 30 * time.Second,
-			IdleConnTimeout:       90 * time.Second,
-		}
+// Ollama Cloud's refusal names no reset time; its balance endpoint does. A
+// refusal next classified as a usage limit is looked up there, on endpoint's
+// host and with the same key. A lookup that fails leaves the failure as it
+// was. A nil client is the default one.
+func Transport(next core.ChatTransport, endpoint, key string, client *http.Client) core.ChatTransport {
+	lookup := http.Client{}
+	if client != nil {
+		lookup = *client
 	}
-	next := client.Transport
-	if next == nil {
-		next = http.DefaultTransport
-	}
-	client.Transport = roundTripper{next: next}
-	return &client
+	// The key goes only to the configured host.
+	lookup.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return transport{next: next, endpoint: endpoint, key: key, client: &lookup}
 }
 
-type roundTripper struct{ next http.RoundTripper }
+type transport struct {
+	next          core.ChatTransport
+	endpoint, key string
+	client        *http.Client
+}
 
-func (t roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.next.RoundTrip(req)
-	if err != nil || resp.StatusCode != http.StatusTooManyRequests {
-		return resp, err
+func (t transport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	reader, rendered, err := t.next.Stream(ctx, req)
+	t.describe(ctx, err)
+	return reader, rendered, err
+}
+
+func (t transport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
+	reader, err := t.next.Fork(ctx, prev, appended, maxTokens, opts)
+	t.describe(ctx, err)
+	return reader, err
+}
+
+// Unwrap returns the wire transport underneath.
+func (t transport) Unwrap() core.ChatTransport { return t.next }
+
+// describe fills in when a usage limit resets.
+func (t transport) describe(ctx context.Context, err error) {
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindUsageLimit || !perr.ResetsAt.IsZero() {
+		return
 	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	resp.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(body), resp.Body), resp.Body}
-	message := strings.ToLower(string(body))
-	if !strings.Contains(message, "usage limit") {
-		return resp, nil
+	if got, ok := t.balance(ctx); ok {
+		perr.ResetsAt = got.reset(strings.ToLower(perr.Message))
 	}
-	if reset, ok := t.reset(req, message); ok {
-		resp.Header.Set(resetHeader, strconv.FormatInt(reset.Unix(), 10))
-	}
-	return resp, nil
 }
 
 // limitWindow is one of the windows a plan with session and weekly limits has.
 type limitWindow struct {
-	RemainingPercent float64   `json:"remaining_percent"`
+	RemainingPercent *float64  `json:"remaining_percent"`
 	ResetsAt         time.Time `json:"resets_at"`
 }
 
@@ -93,45 +92,50 @@ type balance struct {
 	} `json:"purchased"`
 }
 
-// reset asks the endpoint the refused request went to when its account can be
-// used again, with the same credential.
-func (t roundTripper) reset(refused *http.Request, message string) (time.Time, bool) {
-	ctx, cancel := context.WithTimeout(refused.Context(), balanceTimeout)
-	defer cancel()
-	target := *refused.URL
+func (t transport) balance(ctx context.Context) (balance, bool) {
+	var got balance
+	target, err := url.Parse(t.endpoint)
+	if err != nil {
+		return got, false
+	}
 	target.Path, target.RawPath, target.RawQuery = "/api/balance", "", ""
+	ctx, cancel := context.WithTimeout(ctx, balanceTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return time.Time{}, false
+		return got, false
 	}
-	req.Header.Set("Authorization", refused.Header.Get("Authorization"))
-	resp, err := t.next.RoundTrip(req)
+	req.Header.Set("Authorization", "Bearer "+t.key)
+	resp, err := t.client.Do(req)
 	if err != nil {
-		return time.Time{}, false
+		return got, false
 	}
 	defer resp.Body.Close()
-	var got balance
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&got) != nil {
-		return time.Time{}, false
-	}
-	return got.reset(message)
+	ok := resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, maxBalance)).Decode(&got) == nil
+	return got, ok
 }
 
 // reset is the latest reset among the limits that block the account: the ones
-// with nothing left, and the one the refusal names.
-func (b balance) reset(message string) (time.Time, bool) {
+// with nothing left, and the one the refusal names. It is the zero time when
+// none is known to block.
+func (b balance) reset(message string) time.Time {
 	var latest time.Time
+	later := func(at time.Time) {
+		if at.After(latest) {
+			latest = at
+		}
+	}
 	for name, window := range map[string]*limitWindow{"session": b.Included.Session, "weekly": b.Included.Weekly} {
 		if window == nil {
 			continue
 		}
-		blocks := window.RemainingPercent <= 0 || strings.Contains(message, name+" usage limit")
-		if blocks && window.ResetsAt.After(latest) {
-			latest = window.ResetsAt
+		spent := window.RemainingPercent != nil && *window.RemainingPercent <= 0
+		if spent || strings.Contains(message, name+" usage limit") {
+			later(window.ResetsAt)
 		}
 	}
 	if usd := b.Included.USD; usd != nil && *usd <= 0 && b.Purchased.USD <= 0 {
-		latest = b.Included.Period.Until
+		later(b.Included.Period.Until)
 	}
-	return latest, !latest.IsZero()
+	return latest
 }

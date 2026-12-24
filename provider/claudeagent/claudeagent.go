@@ -1251,21 +1251,37 @@ func asProviderError(err error, fallback core.ProviderKind) error {
 	return cliError(0, "", "", "", err.Error(), fallback)
 }
 
-// limitError reclassifies a failed turn the CLI reported as refused by the
-// account's limit. The CLI's own event is what says so, whatever words the
-// failure used, and it names when the limit resets.
+// limitError adds what the CLI's limit event says to a failed turn.
+//
+// The failure says whether the account is out of quota; the event alone does
+// not, because a later failure of another sort can follow it. A refusal that
+// reads as a rate limit is a usage limit when the event says the account's
+// limit rejected it. The reset is the latest one among the limits the event
+// shows as blocking.
 func limitError(err error, limit *wireRateLimit) error {
 	var perr *core.ProviderError
-	if limit == nil || limit.Status != "rejected" || !errors.As(err, &perr) {
+	if limit == nil || !errors.As(err, &perr) {
 		return err
 	}
-	if perr.Kind == core.ProviderKindAuthFailed {
+	rejected := limit.Status == "rejected"
+	switch {
+	case perr.Kind == core.ProviderKindUsageLimit:
+	case perr.Kind == core.ProviderKindRateLimited && rejected:
+		perr.Kind = core.ProviderKindUsageLimit
+	default:
 		return err
 	}
-	perr.Kind = core.ProviderKindUsageLimit
-	perr.OutputLimit, perr.PromptTokens = 0, 0
-	if limit.ResetsAt > 0 {
-		perr.ResetsAt = time.Unix(int64(limit.ResetsAt), 0)
+	var latest float64
+	if rejected {
+		latest = limit.ResetsAt
+	}
+	for _, window := range limit.UnifiedWindows {
+		if window.Status == "rejected" || window.Utilization >= 1 {
+			latest = max(latest, window.ResetsAt)
+		}
+	}
+	if latest > 0 {
+		perr.ResetsAt = time.Unix(int64(latest), 0)
 	}
 	return err
 }

@@ -83,8 +83,16 @@ type wireEnvelope struct {
 
 // wireRateLimit is what a rate_limit_event says about the account's limit.
 type wireRateLimit struct {
-	Status   string  `json:"status"`
-	ResetsAt float64 `json:"resetsAt"`
+	Status         string                `json:"status"`
+	ResetsAt       float64               `json:"resetsAt"`
+	UnifiedWindows map[string]wireWindow `json:"unifiedWindows"`
+}
+
+// wireWindow is one of the limits a rate_limit_event reports.
+type wireWindow struct {
+	Status      string  `json:"status"`
+	ResetsAt    float64 `json:"resetsAt"`
+	Utilization float64 `json:"utilization"`
 }
 
 type lockedBuffer struct {

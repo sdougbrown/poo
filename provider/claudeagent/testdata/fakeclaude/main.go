@@ -588,6 +588,22 @@ func sendErrorResult(mode string, send func(any)) {
 			"type":            "rate_limit_event",
 			"rate_limit_info": map[string]any{"status": "rejected", "resetsAt": 1893456000, "rateLimitType": "five_hour"},
 		})
+	case "blocked_then_server":
+		status = 500
+		send(map[string]any{
+			"type":            "rate_limit_event",
+			"rate_limit_info": map[string]any{"status": "rejected", "resetsAt": 1893456000},
+		})
+	case "spent_window":
+		msg = "usage limit reached"
+		terminal = "usage_limit"
+		send(map[string]any{
+			"type": "rate_limit_event",
+			"rate_limit_info": map[string]any{"status": "allowed", "resetsAt": 1893000000, "unifiedWindows": map[string]any{
+				"five_hour": map[string]any{"status": "allowed", "resetsAt": 1893000000, "utilization": 0.2},
+				"seven_day": map[string]any{"status": "allowed", "resetsAt": 1893456000, "utilization": 1},
+			}},
+		})
 	}
 	send(map[string]any{
 		"type": "result", "subtype": "success", "is_error": true,
