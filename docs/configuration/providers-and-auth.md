@@ -328,6 +328,8 @@ A literal `api_key` in settings resolves per endpoint name, so write it under ea
 
 ### Claude Agent (`claude-agent`)
 
+When Claude Code reports `OAuth session expired`, poo returns `auth_failed` with code `claude_oauth_expired`. Run `claude auth login` in another terminal, then retry your prompt in the same session.
+
 `claude-agent` delegates model calls to the installed Claude Code CLI. It uses the login the CLI already holds: a Claude subscription, an API key, or a cloud provider configured for `claude`. poo stores no credential for it. The CLI is reached through the `cli_agent` wire API. poo remains the harness: tools run through poo's policy and executor, and poo's store owns the history and compaction.
 
 ```yaml

@@ -177,9 +177,12 @@ func settleReason(reason string, provider *protocol.ProviderDetail) string {
 	var cause, advice string
 	switch provider.Kind {
 	case "auth_failed":
-		if provider.Code == "token_expired" {
+		switch provider.Code {
+		case "claude_oauth_expired":
+			cause, advice = "Claude Code session expired", "run claude auth login in another terminal, then retry here"
+		case "token_expired":
 			cause, advice = "token expired", "refresh with the tool that manages your credentials"
-		} else {
+		default:
 			cause, advice = "authentication failed", "check your credentials"
 		}
 	case "usage_limit":

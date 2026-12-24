@@ -21,6 +21,7 @@ func TestProviderFailureInLiveTranscript(t *testing.T) {
 		detail       any
 		want         string
 	}{
+		{"expired Claude session", "provider_error", failure("auth_failed", 0, "claude_oauth_expired"), "Claude Code session expired; run claude auth login in another terminal, then retry here"},
 		{"expired token", "provider_error", failure("auth_failed", 401, "token_expired"), "token expired (HTTP 401); refresh with the tool that manages your credentials"},
 		{"other authentication failure", "provider_error", failure("auth_failed", 401, "token_expired"+hostile), "authentication failed (HTTP 401); check your credentials"},
 		{"quota", "provider_limit", failure("usage_limit", 429, hostile), "quota exhausted (HTTP 429); check your usage limits"},

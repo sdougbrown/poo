@@ -1214,8 +1214,14 @@ func cliError(status int, code, errType, terminalReason, message string, fallbac
 		perr.PromptTokens = 0
 		return perr
 	}
+	lower := strings.ToLower(message)
+	if strings.Contains(lower, "oauth session expired") {
+		perr.Kind = core.ProviderKindAuthFailed
+		perr.Code = "claude_oauth_expired"
+		perr.Message = "Claude Code session expired; run claude auth login in another terminal, then retry here"
+		return perr
+	}
 	if perr.Kind == fallback || perr.Kind == core.ProviderKindInvalidRequest {
-		lower := strings.ToLower(message)
 		switch {
 		case strings.Contains(lower, "usage limit") || strings.Contains(lower, "out of extra usage"):
 			perr.Kind = core.ProviderKindUsageLimit
