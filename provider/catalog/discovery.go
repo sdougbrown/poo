@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -355,7 +356,7 @@ func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs
 	if err != nil {
 		return nil, "", err
 	}
-	shown, err := c.probeOllama(ctx, client, endpoint, key, c.probeIDs(modelIDs, list))
+	shown, local, err := c.probeOllama(ctx, client, endpoint, key, c.probeIDs(modelIDs, list))
 	if err != nil {
 		return nil, "", err
 	}
@@ -443,6 +444,11 @@ func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs
 			}
 			models[id] = model
 		}
+	}
+	// The loaded windows apply to every model, not only the ones the show
+	// limit let the probe ask about.
+	if len(shown) > 0 {
+		c.applyLoadedWindows(ctx, client, endpoint, key, models, local)
 	}
 	return models, shape, nil
 }
@@ -717,7 +723,10 @@ func (c *Catalog) probeLlamaCPP(ctx context.Context, client *http.Client, endpoi
 // show fails costs that model its own fields and nothing else — the list already
 // said the model is there — and only a probe that learned nothing about any id
 // reports an error, which is what falls back to the cache.
-func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint Endpoint, key string, modelIDs []string) (map[string]Discovered, error) {
+//
+// It also returns the ids of local models whose window no setting on the server
+// fixes, so only the loaded window from /api/ps can settle it.
+func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint Endpoint, key string, modelIDs []string) (map[string]Discovered, []string, error) {
 	if len(modelIDs) > showLimit {
 		modelIDs = modelIDs[:showLimit]
 	}
@@ -727,6 +736,8 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 		failed  error
 		asked   int
 		missing bool
+		// local holds the ids whose window only loading them settles.
+		local []string
 	)
 	// The queue holds every id before the workers start, so a worker that stops early
 	// — the shape is not served, so nothing more is worth asking — cannot leave the
@@ -767,10 +778,14 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 				}
 				mu.Unlock()
 				var show struct {
-					Template     string            `json:"template"`
-					ModelInfo    map[string]any    `json:"model_info"`
-					Capabilities []string          `json:"capabilities"`
-					Details      map[string]string `json:"details"`
+					Template     string         `json:"template"`
+					ModelInfo    map[string]any `json:"model_info"`
+					Capabilities []string       `json:"capabilities"`
+					Details      map[string]any `json:"details"`
+					RemoteHost   string         `json:"remote_host"`
+					// ServingContextLength is the window an explicit
+					// server or model setting fixes. Zero means unknown.
+					ServingContextLength int `json:"serving_context_length"`
 				}
 				if err := json.Unmarshal(body, &show); err != nil {
 					mu.Lock()
@@ -781,7 +796,7 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 					continue
 				}
 				model := Discovered{ModelID: id}
-				model.ContextLimit = contextLength(show.ModelInfo)
+				model.ContextLimit = cmp.Or(show.ServingContextLength, contextLength(show.ModelInfo))
 				if hasCapability(show.Capabilities, "tools") {
 					model.Tools = core.ToolsNative
 				}
@@ -800,6 +815,9 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 				}
 				mu.Lock()
 				out[id] = model
+				if show.ServingContextLength == 0 && show.RemoteHost == "" && show.Details["format"] == "gguf" {
+					local = append(local, id)
+				}
 				mu.Unlock()
 			}
 		}()
@@ -817,9 +835,84 @@ feed:
 	if len(out) == 0 && !missing && failed != nil {
 		// Not one model was described: the probe learned nothing about this
 		// endpoint's show, which is the failure the caller falls back over.
-		return nil, failed
+		return nil, nil, failed
 	}
-	return out, nil
+	return out, local, nil
+}
+
+// windowConfigured reports whether the settings or the models file fix the
+// context window of every model declared for this id at the endpoint.
+func (c *Catalog) windowConfigured(endpoint, id string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	declared := false
+	for _, e := range c.entries {
+		if e.endpoint != endpoint || e.modelID != id || e.discoveryOnly {
+			continue
+		}
+		if e.file.ContextLimit == 0 && e.settings.ContextLimit == 0 {
+			return false
+		}
+		declared = true
+	}
+	return declared
+}
+
+// ollamaName returns one spelling for the names Ollama reads as one model: the
+// default registry and namespace are optional, an untagged name means its latest
+// tag, and case does not matter.
+func ollamaName(name string) string {
+	name = strings.TrimPrefix(strings.ToLower(name), "registry.ollama.ai/")
+	name = strings.TrimPrefix(name, "library/")
+	if !strings.Contains(name[strings.LastIndex(name, "/")+1:], ":") {
+		name += ":latest"
+	}
+	return name
+}
+
+// applyLoadedWindows replaces a model's window with the one Ollama loaded it
+// with.
+//
+// Ollama sizes an unconfigured window from the machine's memory and cuts a
+// longer prompt without telling the client, so the advertised window can be
+// far too large. Only a loaded model reports the real one, and a probe does
+// not load models. A server that does not list its loaded models keeps what
+// the show reported.
+func (c *Catalog) applyLoadedWindows(ctx context.Context, client *http.Client, endpoint Endpoint, key string, models map[string]Discovered, local []string) {
+	body, err := c.get(ctx, client, serverRoot(endpoint.Endpoint)+"/api/ps", endpoint, key)
+	if err != nil {
+		return
+	}
+	var ps struct {
+		Models []struct {
+			Name          string `json:"name"`
+			ContextLength int    `json:"context_length"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(body, &ps); err != nil {
+		return
+	}
+	loaded := map[string]int{}
+	for _, m := range ps.Models {
+		if m.ContextLength > 0 {
+			loaded[ollamaName(m.Name)] = m.ContextLength
+		}
+	}
+	for id, model := range models {
+		if length := loaded[ollamaName(id)]; length > 0 {
+			model.ContextLimit = length
+			models[id] = model
+		}
+	}
+	unknown := slices.DeleteFunc(local, func(id string) bool {
+		return loaded[ollamaName(id)] > 0 || c.windowConfigured(endpoint.Name, id)
+	})
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		c.warn("ollama reports no loaded window for these models, so the advertised maximum is used; "+
+			"set context_limit, or OLLAMA_CONTEXT_LENGTH on the server",
+			slog.Any("models", unknown))
+	}
 }
 
 // showWorkers is how many model shows one probe has in flight at once.

@@ -104,6 +104,14 @@ Each model in the catalog is assembled from four layers merged in order. Later l
 
 1. **`curated`** — family rules embedded in the binary (`gemma`, `qwen`, `minimax`, `deepseek`, `subq-savant`, `glm`), matched by `model_id` prefix. They supply family defaults such as `context_limit`, `ops`, `tools.mode`, `reasoning`, `temperature`, `prompt_cache`, and `quirks`. The list is not exhaustive: a family earns a rule only for a field its endpoint's own record cannot express.
 2. **`discovery`** — what the endpoint reports when probed (OpenAI `/models`, llama.cpp server props, or Ollama model show). Results are cached at `<StateDir>/poo/discovery.json` with a 10-minute freshness TTL (`DefaultDiscoveryTTL`). Session builds read the local cache without blocking on network probes; `poo models` and `poo models --explain` reprobe live. Set `skip_probe: true` on endpoints that do not expose a model list.
+
+   Ollama can serve a smaller context window than a model advertises, and it cuts a longer prompt without an error. For a local Ollama model, discovery takes the window in this order:
+
+   - The loaded model's window, from `/api/ps`.
+   - The window that `OLLAMA_CONTEXT_LENGTH` or the model's `num_ctx` fixes. Ollama versions that predate `serving_context_length` do not report it.
+   - The advertised maximum, with a warning.
+
+   A probe does not load a model, and sessions read the cached result. Run `poo models` while the model is loaded to record its window. A later probe of the unloaded model records the advertised maximum again. To fix the window, set `OLLAMA_CONTEXT_LENGTH` on the server or `context_limit` on the model.
 3. **`models_file`** — endpoints and models declared in a models file, assembled in two steps:
    - First, the embedded `builtin-models.yaml` (or the file named by `POO_BUILTIN_MODELS`) when a credential file exists, gated to endpoints whose credentials are present.
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
