@@ -133,9 +133,25 @@ func ParseStrict(data []byte, format Format) (*Settings, error) {
 // strict says the load refuses a key the settings do not have, even one
 // a newer poo would accept.
 func parse(data []byte, format Format, dir string, strict bool) (*Settings, error) {
-	normalized, err := Normalize(data, format)
+	settings, _, err := decode(data, format, dir, strict)
 	if err != nil {
 		return nil, err
+	}
+	if err := settings.importPi(dir); err != nil {
+		return nil, err
+	}
+	if err := settings.Check(); err != nil {
+		return nil, err
+	}
+	return settings, nil
+}
+
+// decode is parse up to the models file and the checks: what one file says on
+// its own, with the normalized document it said it in.
+func decode(data []byte, format Format, dir string, strict bool) (*Settings, []byte, error) {
+	normalized, err := Normalize(data, format)
+	if err != nil {
+		return nil, nil, err
 	}
 	// The cliregistry key was renamed to cli_registry; a settings
 	// file that predates the rename still loads.
@@ -152,7 +168,7 @@ func parse(data []byte, format Format, dir string, strict bool) (*Settings, erro
 		decoder.DisallowUnknownFields()
 	}
 	if err := decoder.Decode(&settings); err != nil {
-		return nil, decodeError(err)
+		return nil, nil, decodeError(err)
 	}
 	if !strict {
 		// The strict decode refuses the keys it does not know, so the
@@ -161,7 +177,7 @@ func parse(data []byte, format Format, dir string, strict bool) (*Settings, erro
 		// newer release names, and the settings carry it as a warning.
 		warnings, err := unknownFields(normalized)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		settings.warnings = warnings
 	}
@@ -170,27 +186,21 @@ func parse(data []byte, format Format, dir string, strict bool) (*Settings, erro
 	// known: a relative name is beside the settings file, and a prompt file
 	// inside one answers to the profiles file's own directory.
 	if err := settings.importProfilesFiles(dir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The hooks files are read here, where the settings' own hooks are
 	// already decoded: a file's hook is a layer below them, and a relative
 	// name is beside the settings file.
 	if err := settings.importHooksFiles(dir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The prompt and schema files are resolved here, where the document's
 	// directory is known: a relative name is beside the settings file, and
 	// every reader — the check and the build — sees one path.
 	if err := settings.resolveNamedFiles(dir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err := settings.importPi(dir); err != nil {
-		return nil, err
-	}
-	if err := settings.Check(); err != nil {
-		return nil, err
-	}
-	return &settings, nil
+	return &settings, normalized, nil
 }
 
 // aliasKey renames a settings key at any depth, when the new name is

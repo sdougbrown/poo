@@ -163,6 +163,11 @@ type Settings struct {
 	// operator's word that the other tool does. An access token past its
 	// expiry is an error naming the tool that owns the file, not a trade.
 	AuthReadonly *bool `json:"auth_readonly,omitempty"`
+	// roleLayers is set on merged settings, whose role precedence the merged
+	// maps alone cannot say.
+	roleLayers *roleLayers
+	// piKeyed are the endpoints a pi models file's literal key added.
+	piKeyed map[string]bool
 	// credentialPath is the resolved path of the file the Codex credential is
 	// read from, empty when a Settings built by hand named none.
 	credentialPath string

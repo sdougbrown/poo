@@ -50,6 +50,15 @@ func piLayer(file piimport.File) catalog.FileSettings {
 // addLayer folds a layer into the models file's, a later one overruling an
 // earlier one by name.
 func (s *Settings) addLayer(layer catalog.FileSettings) {
+	// A key an earlier pi file added belongs to the endpoint that file
+	// declared. A later file that declares the name differently drops it,
+	// so the key is not sent elsewhere and the old address does not win.
+	for name, endpoint := range layer.Endpoints {
+		if held := s.Endpoints[name]; s.piKeyed[name] && (held.Endpoint != endpoint.Endpoint || held.APIKeyEnv != endpoint.APIKeyEnv) {
+			delete(s.Endpoints, name)
+			delete(s.piKeyed, name)
+		}
+	}
 	if s.modelsFileLayer.Endpoints == nil {
 		s.modelsFileLayer.Endpoints = map[string]catalog.EndpointSettings{}
 	}
@@ -78,7 +87,7 @@ func (s *Settings) importPiKeys(file piimport.File, layer catalog.FileSettings) 
 		if provider.APIKey == "" {
 			continue
 		}
-		if _, ok := s.Endpoints[name]; ok {
+		if _, ok := s.Endpoints[name]; ok && !s.piKeyed[name] {
 			continue
 		}
 		declared := layer.Endpoints[name]
@@ -91,5 +100,9 @@ func (s *Settings) importPiKeys(file piimport.File, layer catalog.FileSettings) 
 			APIKey:    provider.APIKey,
 			SkipProbe: declared.SkipProbe,
 		}
+		if s.piKeyed == nil {
+			s.piKeyed = map[string]bool{}
+		}
+		s.piKeyed[name] = true
 	}
 }

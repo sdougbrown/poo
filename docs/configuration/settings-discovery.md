@@ -5,25 +5,55 @@ description: How poo locates settings files, selects parsers, validates keys, an
 
 # Settings Discovery
 
-Every poo command loads a single settings file—there is no merging across project and user settings files. If discovery finds no file, poo runs on defaults that CLI flags can override.
+Poo loads the settings file you name, or merges your user settings with the project's. If discovery finds no file, poo runs on defaults that CLI flags can override.
 
 For the full list of supported keys, see the [Settings Reference](/reference/settings).
 
 ## Discovery Order
 
-Commands check these locations in order and stop at the first match:
+An explicit path names the only file poo loads:
 
 1. **CLI flag (`--settings <path>`)**: Uses the exact path given. If the file does not exist, poo fails immediately.
 2. **Environment variable (`POO_SETTINGS`)**: Uses the exact path in `POO_SETTINGS`. If the file does not exist, poo fails immediately.
-3. **Project directory (`.poo/`)**: Starts in the working directory (or current directory when empty) and walks up to the filesystem root, checking `<dir>/.poo/` at each level.
-4. **User config directories**:
-   - **Linux**: `$XDG_CONFIG_HOME/poo` when set, otherwise `~/.config/poo`.
-   - **macOS**: `~/Library/Application Support/poo` first, then `~/.config/poo`.
-   - **Windows**: `%AppData%\poo`.
+
+Neither one merges with any other file, so CI, evals, and tests read exactly what they name. To run a project file without your user settings, pass `--settings .poo/settings.yaml`.
+
+Without either, poo looks in both of these places and [merges](#merging-user-and-project-settings) what it finds:
+
+- **User config directories**:
+  - **Linux**: `$XDG_CONFIG_HOME/poo` when set, otherwise `~/.config/poo`.
+  - **macOS**: `~/Library/Application Support/poo` first, then `~/.config/poo`.
+  - **Windows**: `%AppData%\poo`.
+- **Project directory (`.poo/`)**: The nearest one holding a settings file. The walk starts in the working directory (or current directory when empty) and goes up to the filesystem root.
 
 ::: tip Explicit paths are promises
 Missing files in `.poo/` or user config directories are skipped silently. A missing path passed via `--settings` or `POO_SETTINGS` always fails the command.
 :::
+
+## Merging User and Project Settings
+
+The user file is the base and the project file goes over it. No trust prompt and no opt-out key exist.
+
+Each file is read on its own first: legacy key aliases, unknown keys, and typos are reported against the file that wrote them. Each file's file-relative paths resolve against its own directory. Poo then merges the two and runs the schema and runtime checks on the result. So a project profile can use a user profile as its `base`, and a project role can name a user model.
+
+| Setting | Merge rule |
+|---|---|
+| Single values and nested keys | The project's value wins for each key it writes, including `0`, `false`, and `""`. A key it omits, or sets to `null`, keeps the user's value. |
+| Lists not named below (such as `permission.askers`) | The project's list replaces the user's. `permission.askers: []` means no askers. |
+| `permission.rules` | Project rules go **before** user rules. The first match wins, so a project rule can override a user rule, and unmatched calls still reach the user's rules. |
+| `tools.disabled`, `tools.protected_paths`, `tools.env.scrub`, `cli_registry.paths`, `feeds.paths`, `mcp.paths`, `lsp.paths`, `skills.paths`, `system_prompt.remove` | Project items are appended to user items, and exact duplicates are dropped. |
+| `endpoints`, `models`, `roles`, `profiles`, `hooks`, `sampling`, `tools.env.set`, `system_prompt.sections` | Merged by name. A project entry replaces the whole user entry of the same name. |
+
+Three pairs are mutually exclusive: `auth_file` and `pi_auth_file`, `skills.default` and `skills.user_path`, and `system_prompt.base_file` and `system_prompt.replace`. When the project sets one side, the user's other side is dropped.
+
+Companion files layer too:
+
+- **Profiles and hooks**: For one name, project inline beats project `*_files`, which beats user inline, which beats user `*_files`.
+- **Models files**: Built-in providers come first, then the user's `models_file` (or sibling `models.yaml`/`models.json`), then the project's. Inline `endpoints` and `models` go on top. A literal key from a pi models file is dropped when a later file declares that endpoint differently.
+- **Credential file**: A named `auth_file` or `pi_auth_file` wins. Otherwise, a credential file beside the project's models file wins. Otherwise, the user's setup still answers, so declaring a model in a project does not sign you out.
+- **Roles**: User inline, then the user's `roles_file`, then project inline, then the project's `roles_file`. `--roles-file` applies after both files' values, and `--model` and `--reasoning-effort` apply last.
+
+`version` must be `1` in any file that writes it.
 
 ## File Extension Priority & Formats
 

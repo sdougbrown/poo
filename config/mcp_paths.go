@@ -87,6 +87,12 @@ func ProjectDir(workingDir string) (string, error) {
 	}
 }
 
+// ProjectSettingsFiles returns the files discovery merges for a working
+// directory, whatever an explicit path or the environment names.
+func ProjectSettingsFiles(workingDir string) []string {
+	return discoveredSettingsFiles(workingDir)
+}
+
 // ProjectSettingsPath returns the settings file the project's poo
 // directory holds, walking up from the working directory. A project
 // with no settings file of its own has none here: the user's settings

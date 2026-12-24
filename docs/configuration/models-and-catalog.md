@@ -92,7 +92,7 @@ profiles:
 
 Roles use the same catalog names as `roles`. A relative `roles_file` resolves against the settings file's directory. A relative `--roles-file` resolves against the invocation's working directory. Both expand a leading `~/`.
 
-Later scopes override earlier ones: settings, file defaults, the file entry for the active profile, then `--model` and `--reasoning-effort`. A profile entry applies only under its exact name. Profile inheritance adds no role entries.
+Later scopes override earlier ones: settings, file defaults, the file entry for the active profile, then `--model` and `--reasoning-effort`. A profile entry applies only under its exact name. Profile inheritance adds no role entries. [Merged user and project settings](/configuration/settings-discovery#merging-user-and-project-settings) run these scopes for each file in turn.
 
 A chat assignment at a scope without `reasoning.chat` resets the level to the model's default. A scope with only reasoning overrides the level. `--model` overrides only `chat`, and resets inherited reasoning unless `--reasoning-effort` is given.
 

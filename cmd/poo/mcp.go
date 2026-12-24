@@ -457,7 +457,7 @@ func theProjectHint(target string, o mcpOptions) string {
 	if !ok {
 		return fmt.Sprintf("no project settings load this manifest yet: name %q in the mcp.paths of a settings file in the project's .poo directory", target)
 	}
-	settings, err := config.Load(path)
+	settings, err := config.LoadMerged(config.ProjectSettingsFiles(workingDir), false)
 	if err != nil {
 		return fmt.Sprintf("the project settings at %s do not load: %v", path, err)
 	}

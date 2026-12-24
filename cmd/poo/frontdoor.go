@@ -33,9 +33,9 @@ var frontDoors = map[string]func(io.Writer) *clicontract.Command{
 // runUI executes a bare `poo`.
 //
 // The settings resolve the way every command's do: the explicit file, the
-// environment's, the project's, or the user's. The interface the
-// settings name — or, without them, the binary's default — runs with the
-// settings file, so the session it opens reads what it read.
+// environment's, or the user's and the project's merged. The interface the
+// settings name — or, without them, the binary's default — resolves them the
+// same way, so the session it opens reads what was read here.
 func runUI() int {
 	return runUIWith(nil)
 }
@@ -72,16 +72,17 @@ func runUIWith(extra []string) int {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", errContinueResume)
 		return usageExitCode
 	}
-	path, settings, err := frontDoorSettings(o.settingsFile, o.workingDir, o.strictSettings)
+	paths, settings, err := frontDoorSettings(o.settingsFile, o.workingDir, o.strictSettings)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
 		return usageExitCode
 	}
-	// Let the interface discover settings on its own when it may attach:
-	// an explicit --settings would ask it to configure a running server.
-	if o.mayAttach(settings) {
-		path = ""
-	} else if len(extra) == 0 && path == "" {
+	// The interface discovers the settings on its own: a --settings added
+	// here would load one file where discovery merges two, and would ask an
+	// attaching interface to configure a running server. Only a file the
+	// welcome flow writes is named.
+	var written string
+	if !o.mayAttach(settings) && len(extra) == 0 && len(paths) == 0 {
 		// Nothing is configured, so the welcome flow asks for what a
 		// session needs and writes the settings file that records it. A
 		// run with no terminal to ask on is refused with the commands
@@ -91,18 +92,18 @@ func runUIWith(extra []string) int {
 			fmt.Fprintln(os.Stderr, "poo: nothing is configured yet: run `poo` from a terminal to set a sign-in and a chat model up, or `poo login` and a settings file on their own")
 			return operationalExitCode
 		}
-		written, ok := runWelcome(settings, os.Stdout, os.Stderr)
+		var ok bool
+		written, ok = runWelcome(settings, os.Stdout, os.Stderr)
 		if !ok {
 			return operationalExitCode
 		}
-		path = written
 	}
 	name, err := pickUI(settings, defaultUI, frontDoors)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
 		return usageExitCode
 	}
-	return run(frontDoorLine(name, path, o.settingsFile != "", extra))
+	return run(frontDoorLine(name, written, o.settingsFile != "", extra))
 }
 
 // frontDoorSettings resolves the settings a front-door invocation runs
@@ -110,12 +111,17 @@ func runUIWith(extra []string) int {
 // directory is resolved before the settings, so discovery walks up from
 // where the line's own --working-dir points, not from this process's
 // directory.
-func frontDoorSettings(settingsFile, workingDir string, strictSettings bool) (string, *config.Settings, error) {
+func frontDoorSettings(settingsFile, workingDir string, strictSettings bool) ([]string, *config.Settings, error) {
 	wd, err := workingDirectory(workingDir)
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
-	return resolveSettings(settingsFile, wd, strictSettings)
+	paths, err := config.FindSettingsFiles(settingsFile, wd)
+	if err != nil {
+		return nil, nil, err
+	}
+	settings, err := config.LoadMerged(paths, strictSettings)
+	return paths, settings, err
 }
 
 // frontDoorOptions reads the alias's words the way the repl reads them,
@@ -146,17 +152,15 @@ func frontDoorAlias(args []string) ([]string, bool) {
 }
 
 // frontDoorLine is the argv a bare invocation dispatches: the interface
-// the settings named, and the settings file itself, so the session it
-// opens reads what the settings said.
+// the settings named, and the settings file when the front door wrote one.
 //
-// The settings file is the one the invocation's own words do not name: a
-// line that spells --settings carries it through, and one prepended here
+// A line that spells --settings carries it through, and one prepended here
 // would be a second answer to a question the person already answered.
 // explicitGiven reports the parse found one.
-func frontDoorLine(name, discoveredPath string, explicitGiven bool, extra []string) []string {
+func frontDoorLine(name, writtenPath string, explicitGiven bool, extra []string) []string {
 	args := []string{name}
-	if !explicitGiven && discoveredPath != "" {
-		args = append(args, "--settings", discoveredPath)
+	if !explicitGiven && writtenPath != "" {
+		args = append(args, "--settings", writtenPath)
 	}
 	return append(args, extra...)
 }

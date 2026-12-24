@@ -167,17 +167,30 @@ func (f *sharedFlags) settingsResolved(workingDir string) (string, *config.Setti
 }
 
 // resolveSettings finds and loads the settings a command runs under:
-// the explicit file a flag or the environment names, then discovery
-// walking up from the working directory, then the defaults. The path
-// comes back with the settings, for the commands that hand it to a
-// child. Strict refuses every key the settings do not know; a lenient
+// the explicit file a flag or the environment names, else the user's and the
+// project's found from the working directory, merged, else the defaults. The
+// path comes back with the settings when one file answered, for the commands
+// that hand it to a child; merged settings have none, and a child discovers
+// them again. Strict refuses every key the settings do not know; a lenient
 // load warns about them instead.
 func resolveSettings(explicit, workingDir string, strict bool) (string, *config.Settings, error) {
-	path, err := config.FindSettings(explicit, workingDir)
+	paths, err := config.FindSettingsFiles(explicit, workingDir)
 	if err != nil {
 		return "", nil, err
 	}
-	return loadSettings(path, strict)
+	settings, err := config.LoadMerged(paths, strict)
+	if err != nil {
+		return "", nil, err
+	}
+	return singleSettingsPath(paths), settings, nil
+}
+
+// singleSettingsPath is the file that alone answers for the settings.
+func singleSettingsPath(paths []string) string {
+	if len(paths) == 1 {
+		return paths[0]
+	}
+	return ""
 }
 
 func (f *sharedFlags) userSettings() (*config.Settings, error) {
@@ -185,27 +198,11 @@ func (f *sharedFlags) userSettings() (*config.Settings, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, settings, err := loadSettings(path, f.strictSettings)
-	return settings, err
-}
-
-func loadSettings(path string, strict bool) (string, *config.Settings, error) {
-	if path == "" {
-		// The defaults are what a written settings file in poo's own
-		// directory would load with. A command with no file reports on
-		// the catalog that the welcome front door and the next run see.
-		settings, err := config.LoadDefaults()
-		if err != nil {
-			return "", nil, err
-		}
-		return "", settings, nil
+	var paths []string
+	if path != "" {
+		paths = []string{path}
 	}
-	if strict {
-		loaded, err := config.LoadStrict(path)
-		return path, loaded, err
-	}
-	settings, err := config.Load(path)
-	return path, settings, err
+	return config.LoadMerged(paths, f.strictSettings)
 }
 
 // reportSettingsWarnings prints the warnings a settings load recorded,
