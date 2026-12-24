@@ -207,10 +207,10 @@ func TestAFrontDoorIsADeclaredCommand(t *testing.T) {
 	}
 }
 
-// TestABareInvocationHandsTheSettingsToTheInterface covers the argv a bare
-// invocation dispatches: the settings file the command resolved reaches the
-// interface, so the session it opens reads what it read.
-func TestABareInvocationHandsTheSettingsToTheInterface(t *testing.T) {
+// TestFrontDoorLineHandsWrittenSettingsToTheInterface covers the argv a bare
+// invocation dispatches: a settings file the front door wrote reaches the
+// interface; a discovered one does not.
+func TestFrontDoorLineHandsWrittenSettingsToTheInterface(t *testing.T) {
 	cases := []struct {
 		name     string
 		path     string
@@ -218,11 +218,11 @@ func TestABareInvocationHandsTheSettingsToTheInterface(t *testing.T) {
 		extra    []string
 		want     []string
 	}{
-		{name: "the settings were found", path: "/project/.poo/settings.yaml", want: []string{"repl", "--settings", "/project/.poo/settings.yaml"}},
-		{name: "no settings were found", path: "", want: []string{"repl"}},
+		{name: "the settings were written", path: "/user/poo/settings.yaml", want: []string{"repl", "--settings", "/user/poo/settings.yaml"}},
+		{name: "no settings were written", path: "", want: []string{"repl"}},
 		{
 			name:     "the line names the settings file",
-			path:     "/project/.poo/settings.yaml",
+			path:     "/user/poo/settings.yaml",
 			explicit: true,
 			extra:    []string{"-c", "--settings", "/mine/settings.json"},
 			want:     []string{"repl", "-c", "--settings", "/mine/settings.json"},

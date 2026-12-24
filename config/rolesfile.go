@@ -41,61 +41,142 @@ func (r *RoleResolution) Apply(s *Settings) *Settings {
 		level := r.Reasoning
 		effective.Reasoning.Chat = &level
 	}
+	// The resolved roles are the whole answer.
+	if effective.roleLayers != nil {
+		applied := &roleLayers{
+			layers: []roleLayer{{
+				roles:     maps.Clone(effective.Roles),
+				reasoning: cloneStringPtr(effective.Reasoning.Chat),
+			}},
+		}
+		applied.snapshotMerged(&effective)
+		effective.roleLayers = applied
+	}
 	return &effective
+}
+
+// roleLayer is one file's inline roles, chat reasoning, and roles_file.
+type roleLayer struct {
+	roles     map[string]string
+	reasoning *string
+	rolesFile string
+}
+
+// roleLayers keeps each merged file's role layer apart so an earlier file's
+// roles_file does not outrank a later file's inline roles or reasoning. It
+// also records the load-time merged fields so any post-load mutation to s.Roles,
+// s.Reasoning.Chat, or s.RolesFile still applies on top, matching single-file
+// resolution.
+type roleLayers struct {
+	layers          []roleLayer
+	mergedRoles     map[string]string
+	mergedReasoning *string
+	mergedRolesFile string
+}
+
+// addLayer appends one file's inline roles, chat reasoning, and roles_file.
+func (l *roleLayers) addLayer(s *Settings) {
+	l.layers = append(l.layers, roleLayer{
+		roles:     maps.Clone(s.Roles),
+		reasoning: cloneStringPtr(s.Reasoning.Chat),
+		rolesFile: s.RolesFile,
+	})
+}
+
+// snapshotMerged records the merged settings' live role fields right after
+// LoadMerged finishes so ResolveLaunchRoles can detect post-load mutations.
+func (l *roleLayers) snapshotMerged(s *Settings) {
+	l.mergedRoles = maps.Clone(s.Roles)
+	l.mergedReasoning = cloneStringPtr(s.Reasoning.Chat)
+	l.mergedRolesFile = s.RolesFile
+}
+
+func cloneStringPtr(p *string) *string {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func equalStringPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // ResolveLaunchRoles resolves the roles and reasoning a launch runs with.
 //
 // Precedence runs from settings to file defaults to the exact profile entry
 // to explicit overrides. Profile ancestry does not affect assignments.
+// Merged settings run that sequence per file from lowest to highest precedence,
+// then apply any post-load mutations made to the live Settings fields. An
+// explicit --roles-file replaces the settings' roles_file layers, matching
+// single-file mode.
 func (s *Settings) ResolveLaunchRoles(overrides Overrides, profile string) (*RoleResolution, error) {
 	resolution := &RoleResolution{
 		Roles:   map[catalog.Role]string{},
 		Sources: map[catalog.Role]string{},
 	}
-	applyRoleScope(resolution, roleScope{
-		roles:          s.Roles,
-		reasoning:      s.Reasoning.Chat,
-		roleSource:     "roles",
-		reasoningField: "reasoning.chat",
-	})
 
-	path := overrides.RolesFile
-	field := "--roles-file"
-	if path == "" {
-		path = s.RolesFile
-		field = "roles_file"
-	}
-	if path != "" {
-		resolved, err := resolvePath(path, "", false)
-		if err != nil {
-			return nil, &Error{
-				Code:    CodeInvalid,
-				Field:   field,
-				Message: "the roles file cannot be resolved",
-				Err:     err,
+	if layers := s.roleLayers; layers != nil {
+		for _, layer := range layers.layers {
+			applyRoleScope(resolution, roleScope{
+				roles:          layer.roles,
+				reasoning:      layer.reasoning,
+				roleSource:     "roles",
+				reasoningField: "reasoning.chat",
+			})
+			if overrides.RolesFile == "" {
+				if err := applyRolesFile(resolution, layer.rolesFile, "roles_file", profile); err != nil {
+					return nil, err
+				}
 			}
 		}
-		file, err := readRolesDocument(resolved, field)
-		if err != nil {
+		// Apply any post-load mutations made to the live Settings fields.
+		var mutatedRoles map[string]string
+		for role, model := range s.Roles {
+			if prev, existed := layers.mergedRoles[role]; !existed || prev != model {
+				if mutatedRoles == nil {
+					mutatedRoles = map[string]string{}
+				}
+				mutatedRoles[role] = model
+			}
+		}
+		var mutatedReasoning *string
+		if !equalStringPtr(s.Reasoning.Chat, layers.mergedReasoning) {
+			mutatedReasoning = s.Reasoning.Chat
+		}
+		if len(mutatedRoles) > 0 || mutatedReasoning != nil {
+			applyRoleScope(resolution, roleScope{
+				roles:          mutatedRoles,
+				reasoning:      mutatedReasoning,
+				roleSource:     "roles",
+				reasoningField: "reasoning.chat",
+			})
+		}
+		if overrides.RolesFile == "" && s.RolesFile != layers.mergedRolesFile && s.RolesFile != "" {
+			if err := applyRolesFile(resolution, s.RolesFile, "roles_file", profile); err != nil {
+				return nil, err
+			}
+		}
+		if err := applyRolesFile(resolution, overrides.RolesFile, "--roles-file", profile); err != nil {
 			return nil, err
 		}
+	} else {
 		applyRoleScope(resolution, roleScope{
-			roles:          file.Roles,
-			reasoning:      file.Reasoning.Chat,
-			roleSource:     "roles_file.roles",
-			reasoningField: "roles_file.reasoning.chat",
+			roles:          s.Roles,
+			reasoning:      s.Reasoning.Chat,
+			roleSource:     "roles",
+			reasoningField: "reasoning.chat",
 		})
-		if profile != "" {
-			if entry, ok := file.Profiles[profile]; ok {
-				prefix := "roles_file.profiles." + profile
-				applyRoleScope(resolution, roleScope{
-					roles:          entry.Roles,
-					reasoning:      entry.Reasoning.Chat,
-					roleSource:     prefix + ".roles",
-					reasoningField: prefix + ".reasoning.chat",
-				})
-			}
+		path, field := overrides.RolesFile, "--roles-file"
+		if path == "" {
+			path, field = s.RolesFile, "roles_file"
+		}
+		if err := applyRolesFile(resolution, path, field, profile); err != nil {
+			return nil, err
 		}
 	}
 
@@ -118,6 +199,45 @@ func (s *Settings) ResolveLaunchRoles(overrides Overrides, profile string) (*Rol
 		resolution.ReasoningSource = "--reasoning-effort"
 	}
 	return resolution, nil
+}
+
+// applyRolesFile overlays a roles file's defaults and its entry for the
+// profile. An empty path applies nothing.
+func applyRolesFile(resolution *RoleResolution, path, field, profile string) error {
+	if path == "" {
+		return nil
+	}
+	resolved, err := resolvePath(path, "", false)
+	if err != nil {
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   field,
+			Message: "the roles file cannot be resolved",
+			Err:     err,
+		}
+	}
+	file, err := readRolesDocument(resolved, field)
+	if err != nil {
+		return err
+	}
+	applyRoleScope(resolution, roleScope{
+		roles:          file.Roles,
+		reasoning:      file.Reasoning.Chat,
+		roleSource:     "roles_file.roles",
+		reasoningField: "roles_file.reasoning.chat",
+	})
+	if profile != "" {
+		if entry, ok := file.Profiles[profile]; ok {
+			prefix := "roles_file.profiles." + profile
+			applyRoleScope(resolution, roleScope{
+				roles:          entry.Roles,
+				reasoning:      entry.Reasoning.Chat,
+				roleSource:     prefix + ".roles",
+				reasoningField: prefix + ".reasoning.chat",
+			})
+		}
+	}
+	return nil
 }
 
 // roleScope is one layer of role and reasoning assignments.

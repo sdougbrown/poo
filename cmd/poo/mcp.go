@@ -442,12 +442,10 @@ func theEnv(words []string) (map[string]string, error) {
 	return env, nil
 }
 
-// theProjectHint tells an add that wrote a project manifest whether the
-// project's settings load it. The project's settings name the manifests
-// their sessions read, so a file they do not name is one no session
-// reads, and the hint gives the exact path to name. The project's own
-// settings file is the only one the hint reads: the user's settings are
-// not the project's, whatever --settings names.
+// theProjectHint tells an add that wrote a project manifest whether
+// automatic discovery in this directory loads it. The hint reads the
+// user's settings with the project's merged over them, ignoring
+// --settings and POO_SETTINGS.
 func theProjectHint(target string, o mcpOptions) string {
 	workingDir, err := os.Getwd()
 	if err != nil {
@@ -457,9 +455,9 @@ func theProjectHint(target string, o mcpOptions) string {
 	if !ok {
 		return fmt.Sprintf("no project settings load this manifest yet: name %q in the mcp.paths of a settings file in the project's .poo directory", target)
 	}
-	settings, err := config.Load(path)
+	settings, err := config.LoadMerged(config.ProjectSettingsFiles(workingDir), false)
 	if err != nil {
-		return fmt.Sprintf("the project settings at %s do not load: %v", path, err)
+		return fmt.Sprintf("the discovered settings do not load: %v", err)
 	}
 	opts := pooOptions(settings, config.Overrides{}, workingDir).BuildOptions()
 	word, err := config.ProfileMCPDefaults(settings, opts, theProfileName(settings, o.profile))

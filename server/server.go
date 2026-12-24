@@ -56,7 +56,8 @@ type Options struct {
 	// the base runtime; project-defined profiles are accepted by name on
 	// Create, Load, and Fork.
 	DiscoverPerWorkingDir bool
-	// ExplicitSettingsPath overrides per-project settings discovery.
+	// ExplicitSettingsPath replaces per-project settings discovery and its
+	// merge with the single file it names.
 	ExplicitSettingsPath string
 	// RootIndexPath persists non-default session roots across restarts.
 	// An empty path keeps them in memory for this server only.
@@ -432,19 +433,12 @@ func (f *Server) openingModel(o openingState, name string) (core.ModelInfo, bool
 // base HTTP transport and identical base catalogs are still reused via
 // opts.BaseRuntime.
 func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (openingState, error) {
-	path, err := config.FindSettings(f.explicitSettings, dir)
-	if err != nil {
-		return openingState{}, err
-	}
 	opts := f.build
 	opts.WorkingDir = dir
 	opts.BaseRuntime = f.runtime
 	opts.ProjectSkills = true
-	if path == "" {
-		opts.Settings, err = config.LoadDefaults()
-	} else {
-		opts.Settings, err = config.Load(path)
-	}
+	var err error
+	_, opts.Settings, err = config.DiscoverAndLoad(f.explicitSettings, dir, false)
 	if err != nil {
 		return openingState{}, err
 	}

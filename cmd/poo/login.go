@@ -148,11 +148,12 @@ func handleLogin(ctx context.Context, inv clicontract.Invocation, stdout, stderr
 		fmt.Fprintf(stderr, "%s: %v\n", o.command, err)
 		return exit{usageExitCode}
 	}
-	settingsPath, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
+	settingsPaths, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", o.command, err)
 		return exit{usageExitCode}
 	}
+	settingsPath := singleSettingsPath(settingsPaths)
 	reportSettingsWarnings(stderr, o.command, settings)
 	if _, failed := o.signInAndStore(ctx, flow, settingsPath, settings, nil, stdout, stderr); failed {
 		return exit{operationalExitCode}
@@ -260,10 +261,11 @@ func (o *loginOptions) probeSignedIn(ctx context.Context, flow auth.Flow, settin
 }
 
 // reloadSettings reads the settings the sign-in wrote a credential for. A caller with no
-// settings file of its own — the welcome front door — reads the defaults discovery finds.
+// single settings file — merged settings, or the welcome front door — discovers them again.
 func (o *loginOptions) reloadSettings(settingsPath string) (*config.Settings, error) {
 	if settingsPath == "" {
-		return config.LoadDefaults()
+		_, settings, err := resolveSettings(o.settingsFile, "", o.strictSettings)
+		return settings, err
 	}
 	if o.strictSettings {
 		return config.LoadStrict(settingsPath)

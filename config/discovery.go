@@ -36,7 +36,8 @@ var settingsFileNames = []string{
 	"settings.toml",
 }
 
-// FindSettings returns the path of the settings file a command reads.
+// FindSettings returns the path of the highest-precedence settings file.
+// Commands load what FindSettingsFiles returns.
 //
 // An explicit path — a flag or the environment's — is the file it
 // names, and a file that is not there is an error: an explicit name
@@ -47,6 +48,46 @@ var settingsFileNames = []string{
 // defaults.
 func FindSettings(explicit, workingDir string) (string, error) {
 	return findSettings(explicit, workingDir, true)
+}
+
+// FindSettingsFiles returns the settings files a command loads, from the
+// lowest precedence to the highest, for LoadMerged.
+//
+// An explicit path or the environment's is that one file. Otherwise the
+// user's file and the project's are both returned when both exist, the one
+// that does when only one does, and nil when neither does.
+func FindSettingsFiles(explicit, workingDir string) ([]string, error) {
+	if explicit != "" || os.Getenv(EnvSettings) != "" {
+		path, err := FindSettings(explicit, workingDir)
+		if err != nil {
+			return nil, err
+		}
+		return []string{path}, nil
+	}
+	return discoveredSettingsFiles(workingDir), nil
+}
+
+// discoveredSettingsFiles returns the user's and the project's settings files.
+func discoveredSettingsFiles(workingDir string) []string {
+	var paths []string
+	user, hasUser := userSettings()
+	if hasUser {
+		paths = append(paths, user)
+	}
+	if project, ok := findProjectSettings(workingDir); ok {
+		// One file reached both ways is loaded once.
+		if hasUser && sameSettingsFile(user, project) {
+			return []string{project}
+		}
+		paths = append(paths, project)
+	}
+	return paths
+}
+
+func sameSettingsFile(a, b string) bool {
+	one, errA := os.Stat(a)
+	two, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(one, two)
 }
 
 // FindUserSettings resolves explicit, POO_SETTINGS and user settings without
