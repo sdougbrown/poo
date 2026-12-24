@@ -68,7 +68,7 @@ func Find(text string, names []string) []Span {
 		// carries a separator: single plain words — a skill named "how" —
 		// ride in ordinary prose, and the "/" is how a person names one
 		// deliberately.
-		if text[start] != '/' && !separated(name) {
+		if text[start] != '/' && !Separated(name) {
 			continue
 		}
 		out = append(out, Span{Name: name, Start: start, End: end})
@@ -76,11 +76,11 @@ func Find(text string, names []string) []Span {
 	return out
 }
 
-// separated says whether a skill's name carries a separator — a hyphen or
+// Separated says whether a skill's name carries a separator — a hyphen or
 // an underscore joining its parts. A name without one is a single plain
 // word, and a bare mention of it reads as the word itself, so prose
 // mentions leave such a name to the "/" that names it deliberately.
-func separated(name string) bool {
+func Separated(name string) bool {
 	return strings.ContainsAny(name, "-_")
 }
 

@@ -28,9 +28,11 @@ type completion struct {
 }
 
 // completionEntry is one name the popup offers: what the person types, how
-// the help shows it, and its help line.
+// the help shows it, its help line, and whether it is a session's skill
+// rather than a command.
 type completionEntry struct {
 	name, usage, help string
+	skill             bool
 }
 
 // completionEntries are every name a "/" line completes to: the commands
@@ -51,7 +53,7 @@ func (m *model) completionEntries(inline bool) []completionEntry {
 				continue
 			}
 		}
-		entries = append(entries, completionEntry{name: name, usage: name, help: skill.Description})
+		entries = append(entries, completionEntry{name: name, usage: name, help: skill.Description, skill: true})
 	}
 	return entries
 }
@@ -136,16 +138,23 @@ func (m *model) completions() ([]completionEntry, completionWord) {
 	if word.prefix == "" || (inline && len([]rune(word.prefix)) < 3) || (state.dismissed && state.start == word.start) {
 		return nil, word
 	}
-	var matched []completionEntry
+	var matched, compounds []completionEntry
 	for _, entry := range m.completionEntries(inline) {
 		if strings.HasPrefix(entry.name, word.prefix) {
 			if !inline && entry.name == word.prefix && m.editor.area.Value() != word.prefix {
 				return nil, word
 			}
-			matched = append(matched, entry)
+			// A typed name puts one-word skills first: "-" and "_" sort
+			// before lowercase letters, so name order buries "principles"
+			// under every "principle-" skill. The bare "/" keeps name order.
+			if entry.skill && word.prefix != "/" && mention.Separated(entry.name) {
+				compounds = append(compounds, entry)
+			} else {
+				matched = append(matched, entry)
+			}
 		}
 	}
-	return matched, word
+	return append(matched, compounds...), word
 }
 
 // completionSelected is the selection among n entries for word: a word that
