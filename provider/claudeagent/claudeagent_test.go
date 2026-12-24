@@ -950,3 +950,16 @@ func TestProbeDiscoversModelsAndContext(t *testing.T) {
 		}
 	}
 }
+
+func TestARejectedLimitEventSaysWhenItResets(t *testing.T) {
+	tr, _ := newTransport(t, "FAKE_CLAUDE_ERROR=blocked")
+	r, _, err := tr.Stream(context.Background(), chatRequest("s1", "hello"))
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	_, err = drain(t, r)
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindUsageLimit || perr.ResetsAt.Unix() != 1893456000 {
+		t.Fatalf("error = %#v, want a usage limit resetting at 1893456000", err)
+	}
+}

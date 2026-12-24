@@ -711,6 +711,9 @@ func (r *streamReader) Close() error {
 func (r *streamReader) ReportUsage() *core.UsageReport { return r.st.reportedUsageReport() }
 
 type stream struct {
+	// rateLimit is the last limit the CLI reported during this turn.
+	rateLimit *wireRateLimit
+
 	session *session
 	proc    *process
 	ctx     context.Context
@@ -843,6 +846,8 @@ func (s *stream) abortError() error {
 
 func (s *stream) handle(env *wireEnvelope, raw []byte) {
 	switch env.Type {
+	case "rate_limit_event":
+		s.rateLimit = env.RateLimit
 	case "stream_event":
 		s.handleStreamEvent(env.Event)
 	case "assistant":
@@ -1174,7 +1179,7 @@ func (s *stream) handleResult(env *wireEnvelope) {
 	s.mergeUsage(env.Usage)
 	s.emitUsage()
 	if env.IsError || (env.Subtype != "" && env.Subtype != "success") {
-		s.session.failStream(s, resultError(env))
+		s.session.failStream(s, limitError(resultError(env), s.rateLimit))
 		return
 	}
 	finish := finishReason(env.StopReason)
@@ -1244,6 +1249,25 @@ func asProviderError(err error, fallback core.ProviderKind) error {
 		return err
 	}
 	return cliError(0, "", "", "", err.Error(), fallback)
+}
+
+// limitError reclassifies a failed turn the CLI reported as refused by the
+// account's limit. The CLI's own event is what says so, whatever words the
+// failure used, and it names when the limit resets.
+func limitError(err error, limit *wireRateLimit) error {
+	var perr *core.ProviderError
+	if limit == nil || limit.Status != "rejected" || !errors.As(err, &perr) {
+		return err
+	}
+	if perr.Kind == core.ProviderKindAuthFailed {
+		return err
+	}
+	perr.Kind = core.ProviderKindUsageLimit
+	perr.OutputLimit, perr.PromptTokens = 0, 0
+	if limit.ResetsAt > 0 {
+		perr.ResetsAt = time.Unix(int64(limit.ResetsAt), 0)
+	}
+	return err
 }
 
 func resultError(env *wireEnvelope) error {

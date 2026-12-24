@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -53,5 +54,20 @@ func TestProviderFailureInLiveTranscript(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAProviderLimitSaysWhenItResets(t *testing.T) {
+	at := time.Date(2030, 1, 5, 6, 0, 0, 0, time.Local)
+	got := settleReason("provider_limit", &protocol.ProviderDetail{Kind: "usage_limit", ResetsAt: at.UTC().Format(time.RFC3339)})
+	if want := "provider_limit — quota exhausted; check your usage limits; resets Jan 5 06:00"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestAResetLaterTodayOmitsTheDate(t *testing.T) {
+	now := time.Date(2030, 1, 5, 1, 0, 0, 0, time.Local)
+	if got := resetClock(now.Add(5*time.Hour), now); got != "06:00" {
+		t.Errorf("got %q, want 06:00", got)
 	}
 }

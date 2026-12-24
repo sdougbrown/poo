@@ -581,6 +581,13 @@ func sendErrorResult(mode string, send func(any)) {
 	case "usage":
 		msg = "usage limit reached"
 		terminal = "usage_limit"
+	case "blocked":
+		msg = "You've hit your session limit"
+		status = 429
+		send(map[string]any{
+			"type":            "rate_limit_event",
+			"rate_limit_info": map[string]any{"status": "rejected", "resetsAt": 1893456000, "rateLimitType": "five_hour"},
+		})
 	}
 	send(map[string]any{
 		"type": "result", "subtype": "success", "is_error": true,

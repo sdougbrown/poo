@@ -78,6 +78,13 @@ type wireEnvelope struct {
 	APIErrorType    string          `json:"api_error_type"`
 	Errors          []string        `json:"errors"`
 	Usage           *wireUsage      `json:"usage"`
+	RateLimit       *wireRateLimit  `json:"rate_limit_info"`
+}
+
+// wireRateLimit is what a rate_limit_event says about the account's limit.
+type wireRateLimit struct {
+	Status   string  `json:"status"`
+	ResetsAt float64 `json:"resetsAt"`
 }
 
 type lockedBuffer struct {

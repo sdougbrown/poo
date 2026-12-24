@@ -28,6 +28,7 @@ import (
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/provider/claudeagent"
 	"github.com/sdougbrown/poo/provider/embed"
+	"github.com/sdougbrown/poo/provider/ollamacloud"
 	"github.com/sdougbrown/poo/provider/openai"
 	"github.com/sdougbrown/poo/provider/responses"
 	"github.com/sdougbrown/poo/safety/exec"
@@ -5251,6 +5252,10 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 	if endpoint, ok := r.Catalog.Endpoints()[model.Provider]; ok {
 		session = endpoint.SessionHeader
 	}
+	client := r.httpClient
+	if model.Provider == auth.OllamaCloud.ID {
+		client = ollamacloud.Client(client)
+	}
 	switch model.API {
 	case "", poo.APIChatCompletions:
 		return openai.New(openai.Options{
@@ -5261,7 +5266,7 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			ToolsMode:     string(model.Tools.Mode),
 			ModelInfo:     model,
 			Sampling:      model.Sampling,
-			HTTPClient:    r.httpClient,
+			HTTPClient:    client,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
 	case poo.APIAnthropicMessages:
@@ -5272,7 +5277,7 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			SessionHeader: session,
 			ModelInfo:     model,
 			Sampling:      model.Sampling,
-			HTTPClient:    r.httpClient,
+			HTTPClient:    client,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
 	case poo.APIResponses:
@@ -5283,7 +5288,7 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			SessionHeader: session,
 			ModelInfo:     model,
 			Sampling:      model.Sampling,
-			HTTPClient:    r.httpClient,
+			HTTPClient:    client,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
 	case poo.APICLIAgent:

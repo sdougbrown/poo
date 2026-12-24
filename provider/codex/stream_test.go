@@ -989,3 +989,23 @@ func TestTheSnapshotCarriesNoOutputLimit(t *testing.T) {
 		t.Errorf("the snapshot's output limit is %d, want none", rendered.MaxTokens)
 	}
 }
+
+// TestAPlanLimitSaysWhenItResets covers the Codex backend's plan limit, which
+// names itself by error type and carries no code.
+func TestAPlanLimitSaysWhenItResets(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"type":"usage_limit_reached","message":"limit reached","resets_at":1893456000}}`)
+	}))
+	defer srv.Close()
+
+	_, _, err := newTransport(srv.URL).Stream(context.Background(), core.ChatRequest{
+		Model:    "gpt-6.1-sol",
+		Messages: []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+	})
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindUsageLimit || perr.ResetsAt.Unix() != 1893456000 {
+		t.Fatalf("error = %#v, want a usage limit resetting at 1893456000", err)
+	}
+}

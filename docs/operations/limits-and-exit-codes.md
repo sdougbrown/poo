@@ -65,6 +65,7 @@ The first `SIGINT` or `SIGTERM` cancels the active run so it can settle cleanly 
 
 ### Precedence and Multi-Run Exit Codes
 
+- **Reset time:** A `provider_limit` settle records `resets_at` when the provider says when the limit resets. The TUI shows that time. Codex and compatible endpoints send it with the refusal, `claude-agent` reports it as an event, and poo asks Ollama Cloud for it.
 - **Arbitration order:** When multiple settle candidates occur on the same turn, higher-severity reasons win. `cancelled` beats all other reasons, followed by failures (`store_error`, `hook_error`, `tool_fatal`, `provider_limit`/`provider_error`), then limits and refusals (`context_exhausted`, `hook_continue_limit`, `max_turns`, `budget_exhausted`, `invalid_turns`, `refusal`), and finally natural stops (`finished`, `stop_requested`, `output_truncated`, `end_turn`).
 - **Background job wakes:** When `poo run` waits for background jobs (unless `--no-wait-jobs` is set), job completions can wake follow-up runs within the same session. `poo run` combines exit codes across all settled runs so the **first non-zero exit code wins**; exit `0` requires every settled run to succeed.
 

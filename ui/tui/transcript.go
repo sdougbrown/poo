@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -216,7 +217,21 @@ func settleReason(reason string, provider *protocol.ProviderDetail) string {
 	if advice != "" {
 		cause += "; " + advice
 	}
+	// The time is parsed, never echoed: the field comes from the provider.
+	if at, err := time.Parse(time.RFC3339, provider.ResetsAt); err == nil && reason == "provider_limit" {
+		cause += "; resets " + resetClock(at, time.Now())
+	}
 	return reason + " — " + cause
+}
+
+// resetClock writes a reset time in the local zone, with its date when it is
+// not today.
+func resetClock(at, now time.Time) string {
+	at, now = at.Local(), now.Local()
+	if at.Format(time.DateOnly) == now.Format(time.DateOnly) {
+		return at.Format("15:04")
+	}
+	return at.Format("Jan 2 15:04")
 }
 
 // lastReply is the newest reply's text, sanitized, and whether there is one.
