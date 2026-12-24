@@ -2,6 +2,8 @@ package docs_test
 
 import (
 	"errors"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -235,5 +237,56 @@ func TestSearchRanksTitleHitsAndReturnsSnippets(t *testing.T) {
 func TestSearchNoMatchReturnsNothing(t *testing.T) {
 	if matches := docs.Search("xyzzy-no-such-term"); len(matches) != 0 {
 		t.Errorf("Search returned %d matches for a missing term, want none", len(matches))
+	}
+}
+
+// TestEmbeddedCatalogMatchesDiskAndSectionTitles ensures catalog.json stays in
+// sync with the markdown files on disk and preserves the docs site's section
+// titles.
+func TestEmbeddedCatalogMatchesDiskAndSectionTitles(t *testing.T) {
+	wantTitles := map[string]string{
+		"getting-started": "Getting Started",
+		"configuration":   "Configuration & Models",
+		"capabilities":    "Capabilities",
+		"operations":      "Safety & Operations",
+		"extending":       "Extending & Embedding",
+		"reference":       "Reference",
+	}
+	for section, want := range wantTitles {
+		if got := docs.SectionTitle(section); got != want {
+			t.Errorf("SectionTitle(%q) = %q, want %q", section, got, want)
+		}
+	}
+
+	var onDisk []string
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case "node_modules", ".vitepress", "public", "scripts":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".md") && path != "index.md" {
+			onDisk = append(onDisk, strings.TrimSuffix(filepath.ToSlash(path), ".md"))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walking docs directory: %v", err)
+	}
+	slices.Sort(onDisk)
+
+	var embedded []string
+	for _, page := range docs.List() {
+		embedded = append(embedded, page.Path)
+	}
+	slices.Sort(embedded)
+
+	if !slices.Equal(embedded, onDisk) {
+		t.Errorf("embedded docs %v != on-disk docs %v", embedded, onDisk)
 	}
 }

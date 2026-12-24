@@ -146,6 +146,8 @@ const llmsLines = [
   '',
 ]
 
+const catalogSections = []
+
 const fullChunks = [
   '# poo — Complete Documentation',
   '',
@@ -193,6 +195,8 @@ if (missing.length > 0 || unregistered.length > 0) {
 for (const section of sections) {
   if (section.pages.length === 0) continue
 
+  const sectionName = section.pages[0].split('/')[0]
+  const catalogPages = []
   llmsLines.push(`## ${section.title}`, '')
   for (const relPath of section.pages) {
     const abs = path.join(docsRoot, relPath)
@@ -200,15 +204,33 @@ for (const section of sections) {
     const { frontmatter, body } = parseFrontmatterAndBody(raw)
     const title = extractTitle(frontmatter, body, relPath)
     const summary = extractSummary(frontmatter, body)
-    const urlPath = '/' + relPath.replace(/\.md$/, '')
+    const docPath = relPath.replace(/\.md$/, '')
+    const urlPath = '/' + docPath
     llmsLines.push(`- [${title}](${baseUrl}${urlPath})${summary ? `: ${summary}` : ''}`)
+    catalogPages.push({
+      path: docPath,
+      file: relPath,
+      slug: path.basename(relPath, '.md'),
+      title,
+      description: summary,
+    })
 
     fullChunks.push('---', '', `<!-- Source: ${relPath} -->`, '', body.trim(), '')
   }
+  catalogSections.push({
+    name: sectionName,
+    title: section.title,
+    pages: catalogPages,
+  })
   llmsLines.push('')
 }
 
 fs.mkdirSync(publicDir, { recursive: true })
 fs.writeFileSync(path.join(publicDir, 'llms.txt'), llmsLines.join('\n'), 'utf8')
 fs.writeFileSync(path.join(publicDir, 'llms-full.txt'), fullChunks.join('\n'), 'utf8')
-console.log(`Generated llms.txt and llms-full.txt (${fullChunks.length} blocks)`)
+fs.writeFileSync(
+  path.join(docsRoot, 'catalog.json'),
+  JSON.stringify({ sections: catalogSections }, null, 2) + '\n',
+  'utf8',
+)
+console.log(`Generated llms.txt, llms-full.txt, and catalog.json (${fullChunks.length} blocks)`)

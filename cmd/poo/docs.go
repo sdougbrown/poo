@@ -81,10 +81,12 @@ func handleDocs(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 			return exit{usageExitCode}
 		}
 		if asJSON {
-			if err := writeJSON(stdout, page); err != nil {
+			encoded, err := json.MarshalIndent(page, "", "  ")
+			if err != nil {
 				fmt.Fprintf(stderr, "poo docs: %v\n", err)
 				return exit{operationalExitCode}
 			}
+			fmt.Fprintln(stdout, string(encoded))
 			return exit{}
 		}
 		fmt.Fprintln(stdout, page.Body)
@@ -103,10 +105,12 @@ func handleDocs(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 				Description: page.Description,
 			})
 		}
-		if err := writeJSON(stdout, entries); err != nil {
+		encoded, err := json.MarshalIndent(entries, "", "  ")
+		if err != nil {
 			fmt.Fprintf(stderr, "poo docs: %v\n", err)
 			return exit{operationalExitCode}
 		}
+		fmt.Fprintln(stdout, string(encoded))
 		return exit{}
 	}
 	printDocsIndex(pages, stdout)
@@ -118,19 +122,23 @@ func docsSearch(query string, asJSON bool, stdout, stderr io.Writer) exit {
 	matches := podocs.Search(query)
 	if len(matches) == 0 {
 		if asJSON {
-			if err := writeJSON(stdout, []podocs.Match{}); err != nil {
+			encoded, err := json.MarshalIndent([]podocs.Match{}, "", "  ")
+			if err != nil {
 				fmt.Fprintf(stderr, "poo docs: %v\n", err)
 				return exit{operationalExitCode}
 			}
+			fmt.Fprintln(stdout, string(encoded))
 		}
 		fmt.Fprintf(stderr, "poo docs: no matches for %q; run `poo docs` to list topics\n", query)
 		return exit{operationalExitCode}
 	}
 	if asJSON {
-		if err := writeJSON(stdout, matches); err != nil {
+		encoded, err := json.MarshalIndent(matches, "", "  ")
+		if err != nil {
 			fmt.Fprintf(stderr, "poo docs: %v\n", err)
 			return exit{operationalExitCode}
 		}
+		fmt.Fprintln(stdout, string(encoded))
 		return exit{}
 	}
 	printDocsSearch(matches, stdout)
@@ -184,14 +192,4 @@ func printDocsSearch(matches []podocs.Match, stdout io.Writer) {
 			}
 		}
 	}
-}
-
-// writeJSON prints value as indented JSON with a trailing newline.
-func writeJSON(out io.Writer, value any) error {
-	encoded, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(out, string(encoded))
-	return err
 }

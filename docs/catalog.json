@@ -1,0 +1,320 @@
+{
+  "sections": [
+    {
+      "name": "getting-started",
+      "title": "Getting Started",
+      "pages": [
+        {
+          "path": "getting-started/why-poo",
+          "file": "getting-started/why-poo.md",
+          "slug": "why-poo",
+          "title": "Why poo?",
+          "description": "The design philosophy behind poo — engineered agents, the extensibility ladder, stdlib-only core, explicit FSM, non-silent history, and Harbor eval results."
+        },
+        {
+          "path": "getting-started/install",
+          "file": "getting-started/install.md",
+          "slug": "install",
+          "title": "Install",
+          "description": "Install poo via Homebrew, mise, the release script, Linux packages, go install, or from source, and verify with poo version."
+        },
+        {
+          "path": "getting-started/quickstart",
+          "file": "getting-started/quickstart.md",
+          "slug": "quickstart",
+          "title": "Quickstart",
+          "description": "Run your first poo session in 60 seconds against a local OpenAI-compatible endpoint or a built-in provider, verify roles, and launch the REPL."
+        },
+        {
+          "path": "getting-started/repl",
+          "file": "getting-started/repl.md",
+          "slug": "repl",
+          "title": "Interactive REPL",
+          "description": "Using poo repl — vi input mode, Bash Ctrl chords, slash commands, permission prompts, statusline, and continuing or resuming sessions."
+        },
+        {
+          "path": "getting-started/tui",
+          "file": "getting-started/tui.md",
+          "slug": "tui",
+          "title": "Fullscreen TUI",
+          "description": "Using poo tui — the fullscreen transcript, editor, jobs panel, overlays, and host chrome."
+        }
+      ]
+    },
+    {
+      "name": "configuration",
+      "title": "Configuration & Models",
+      "pages": [
+        {
+          "path": "configuration/settings-discovery",
+          "file": "configuration/settings-discovery.md",
+          "slug": "settings-discovery",
+          "title": "Settings Discovery",
+          "description": "How poo locates settings files, selects parsers, validates keys, and resolves relative paths."
+        },
+        {
+          "path": "configuration/models-and-catalog",
+          "file": "configuration/models-and-catalog.md",
+          "slug": "models-and-catalog",
+          "title": "Models & Catalog",
+          "description": "Configure endpoints, models, roles, context limits, and understand how poo layers and inspects its model catalog."
+        },
+        {
+          "path": "configuration/reasoning-and-sampling",
+          "file": "configuration/reasoning-and-sampling.md",
+          "slug": "reasoning-and-sampling",
+          "title": "Reasoning & Sampling",
+          "description": "Configure reasoning controls, effort levels, token budgets, per-model sampling, transport quirks, and tool-calling modes."
+        },
+        {
+          "path": "configuration/providers-and-auth",
+          "file": "configuration/providers-and-auth.md",
+          "slug": "providers-and-auth",
+          "title": "Providers & Auth",
+          "description": "Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ, Z.ai), the Claude Agent CLI provider, custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification."
+        },
+        {
+          "path": "configuration/profiles-and-prompts",
+          "file": "configuration/profiles-and-prompts.md",
+          "slug": "profiles-and-prompts",
+          "title": "Profiles & Prompts",
+          "description": "Configure built-in and named profiles, profile layering, system prompt sections, user and project instructions, and prompt inspection."
+        }
+      ]
+    },
+    {
+      "name": "capabilities",
+      "title": "Capabilities",
+      "pages": [
+        {
+          "path": "capabilities/feeds-and-daemon",
+          "file": "capabilities/feeds-and-daemon.md",
+          "slug": "feeds-and-daemon",
+          "title": "Feeds & Daemon",
+          "description": "Push asynchronous external events into a poo session with long-lived feeds, filter them before delivery, and host always-on agents with poo daemon."
+        },
+        {
+          "path": "capabilities/compaction",
+          "file": "capabilities/compaction.md",
+          "slug": "compaction",
+          "title": "Context Compaction",
+          "description": "How poo manages long sessions transparently with mine, pointer, summary, handoff, native, and none compaction strategies, the fit rule, and the dedicated compaction role."
+        },
+        {
+          "path": "capabilities/decision-model",
+          "file": "capabilities/decision-model.md",
+          "slug": "decision-model",
+          "title": "Decision Model",
+          "description": "Configure roles.decider to power fast yes/no and classifier judgments for permissions, feed filtering, large tool catalog search, and declarative hooks."
+        },
+        {
+          "path": "capabilities/decision-hooks",
+          "file": "capabilities/decision-hooks.md",
+          "slug": "decision-hooks",
+          "title": "Decision Hooks",
+          "description": "Declare hook policies that match tool calls, gather probe evidence, ask the decision model typed questions, and return a typed decision or a policy fallback."
+        },
+        {
+          "path": "capabilities/cli-registry",
+          "file": "capabilities/cli-registry.md",
+          "slug": "cli-registry",
+          "title": "CLI Registry & Script Tools",
+          "description": "Inject custom CLI commands and non-CLI JSON scripts into poo without building a custom Go binary."
+        },
+        {
+          "path": "capabilities/mcp-servers",
+          "file": "capabilities/mcp-servers.md",
+          "slug": "mcp-servers",
+          "title": "MCP Servers",
+          "description": "Connect stdio Model Context Protocol servers, call their tools via call_mcp and find_tool, subscribe to resource feeds, and handle bounded auto-relaunch."
+        },
+        {
+          "path": "capabilities/lsp-servers",
+          "file": "capabilities/lsp-servers.md",
+          "slug": "lsp-servers",
+          "title": "Language Servers",
+          "description": "Configure lsp.json manifests so codegraph resolves symbols through a real language server, with the tree walk standing in for what no server claims."
+        },
+        {
+          "path": "capabilities/codemode",
+          "file": "capabilities/codemode.md",
+          "slug": "codemode",
+          "title": "Codemode",
+          "description": "Execute model-written QuickJS or Starlark scripts through poo's nested-call seam with full permission and session-log enforcement."
+        },
+        {
+          "path": "capabilities/skills",
+          "file": "capabilities/skills.md",
+          "slug": "skills",
+          "title": "Skills",
+          "description": "Offer progressive-disclosure SKILL.md guidance directories without bloating the system prompt."
+        },
+        {
+          "path": "capabilities/ui-plugins",
+          "file": "capabilities/ui-plugins.md",
+          "slug": "ui-plugins",
+          "title": "UI Plugins",
+          "description": "Customize the TUI's chrome with Starlark files that render slots, publish values, and declare intents."
+        },
+        {
+          "path": "capabilities/tools-and-jobs",
+          "file": "capabilities/tools-and-jobs.md",
+          "slug": "tools-and-jobs",
+          "title": "Built-in Tools & Jobs",
+          "description": "Reference for poo's built-in tools and background jobs, including file access, Go navigation, and command execution."
+        }
+      ]
+    },
+    {
+      "name": "operations",
+      "title": "Safety & Operations",
+      "pages": [
+        {
+          "path": "operations/permissions-and-safety",
+          "file": "operations/permissions-and-safety.md",
+          "slug": "permissions-and-safety",
+          "title": "Permissions & Safety",
+          "description": "Configure permission rules, asker chains, doom-loop detection, protected paths, working directory boundaries, and child environment filtering in poo."
+        },
+        {
+          "path": "operations/sandbox",
+          "file": "operations/sandbox.md",
+          "slug": "sandbox",
+          "title": "The sandbox",
+          "description": "Poo runs the commands a model asks for through an **executor**. The executor decides where the command runs. There are two:"
+        },
+        {
+          "path": "operations/sessions-and-durability",
+          "file": "operations/sessions-and-durability.md",
+          "slug": "sessions-and-durability",
+          "title": "Sessions & Durability",
+          "description": "Persistence modes, JSONL and SQLite stores, session locking and lease TTLs, crash recovery, auto-resume, and session retention in poo."
+        },
+        {
+          "path": "operations/limits-and-exit-codes",
+          "file": "operations/limits-and-exit-codes.md",
+          "slug": "limits-and-exit-codes",
+          "title": "Limits & Exit Codes",
+          "description": "Run budgets, truncation retries, settle-reason exit codes for poo run, and daemon exit codes."
+        }
+      ]
+    },
+    {
+      "name": "extending",
+      "title": "Extending & Embedding",
+      "pages": [
+        {
+          "path": "extending/architecture",
+          "file": "extending/architecture.md",
+          "slug": "architecture",
+          "title": "Architecture",
+          "description": "Package layout, stdlib-only core dependency boundary, session FSM states, hook points, and provider-neutral message model."
+        },
+        {
+          "path": "extending/custom-binary",
+          "file": "extending/custom-binary.md",
+          "slug": "custom-binary",
+          "title": "Build Your Own Binary",
+          "description": "Compose a custom poo binary with server.New, wire.Serve, wire.Factory, profiles, executors, and a compile-time closure gate."
+        },
+        {
+          "path": "extending/go-client",
+          "file": "extending/go-client.md",
+          "slug": "go-client",
+          "title": "The Go client package",
+          "description": "A Go program talks to `poo serve` through the [`client` package](https://pkg.go.dev/github.com/sdougbrown/poo/client): one connection implementation that writes requests and demuxes the server's answers, events, permissi"
+        },
+        {
+          "path": "extending/custom-tools-and-prompts",
+          "file": "extending/custom-tools-and-prompts.md",
+          "slug": "custom-tools-and-prompts",
+          "title": "Custom Tools & Prompts",
+          "description": "Inject Go tools via core.Tool, override embedded prompt sections with PromptFS, and implement custom command executors with poo/safety/exec."
+        },
+        {
+          "path": "extending/client-contract",
+          "file": "extending/client-contract.md",
+          "slug": "client-contract",
+          "title": "The client intent table and keymap",
+          "description": "The data contract every Go or non-Go client of poo's wire starts from — the umpire intent table whose rules read the live state's conditions, and the base keymap's scopes and protected intents."
+        },
+        {
+          "path": "extending/wire-protocol",
+          "file": "extending/wire-protocol.md",
+          "slug": "wire-protocol",
+          "title": "Wire Protocol",
+          "description": "JSON-RPC 2.0 over stdio, Unix sockets, or WebSockets, including session and run methods, server notifications, and permission asks."
+        },
+        {
+          "path": "extending/conformance-and-testing",
+          "file": "extending/conformance-and-testing.md",
+          "slug": "conformance-and-testing",
+          "title": "Conformance & Testing",
+          "description": "Verify custom binaries with poo/wire/conformance, run client integration tests with conformance.NewFakeEndpoint, and unit-test sessions with poo/pootest."
+        },
+        {
+          "path": "extending/prior-art",
+          "file": "extending/prior-art.md",
+          "slug": "prior-art",
+          "title": "Prior Art",
+          "description": "What poo adopts and rejects from mini-swe-agent and pi-durable, and how those choices shaped the harness."
+        }
+      ]
+    },
+    {
+      "name": "reference",
+      "title": "Reference",
+      "pages": [
+        {
+          "path": "reference/cli",
+          "file": "reference/cli.md",
+          "slug": "cli",
+          "title": "CLI Reference",
+          "description": "Complete reference for the poo CLI front door, shared server, flags, and every subcommand."
+        },
+        {
+          "path": "reference/settings",
+          "file": "reference/settings.md",
+          "slug": "settings",
+          "title": "Settings Reference",
+          "description": "Complete key-by-key reference for poo settings files across JSON, YAML, and TOML."
+        },
+        {
+          "path": "reference/models-file",
+          "file": "reference/models-file.md",
+          "slug": "models-file",
+          "title": "Models File Reference",
+          "description": "Complete schema for models.yaml, pi models.json import rules, builtin-models.yaml, and POO_BUILTIN_MODELS."
+        },
+        {
+          "path": "reference/manifests",
+          "file": "reference/manifests.md",
+          "slug": "manifests",
+          "title": "Manifests Reference",
+          "description": "Side-by-side schema reference for feeds, cli_registry, mcp.json, and lsp.json manifests, XDG default directories, and profile interaction."
+        },
+        {
+          "path": "reference/session-log-v0",
+          "file": "reference/session-log-v0.md",
+          "slug": "session-log-v0",
+          "title": "Session log v0",
+          "description": "A poo session log is an append-only JSONL file: one JSON object per line, in the order the records were produced. This document is the contract a consumer parses."
+        },
+        {
+          "path": "reference/wire-api-mapping",
+          "file": "reference/wire-api-mapping.md",
+          "slug": "wire-api-mapping",
+          "title": "Wire API mapping",
+          "description": "A paper round-trip through poo's internal message model for each wire API: **Chat Completions**, **OpenAI Responses (stateless)**, **Anthropic Messages**, and the delegated **CLI Agent**."
+        },
+        {
+          "path": "reference/evals",
+          "file": "reference/evals.md",
+          "slug": "evals",
+          "title": "Evals & Benchmarks",
+          "description": "Built-in poo-eval suite, bwrap isolation, baseline management, and the Harbor adapter for Terminal-Bench and SWE-bench."
+        }
+      ]
+    }
+  ]
+}
