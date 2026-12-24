@@ -167,7 +167,7 @@ func (t *transcript) toolItem(item protocol.HistoryItem) {
 			t.latestTool = call
 		}
 	}
-	if item.Type == "tool_result" && call.Parent == nil && call.Tool == "yield" && !call.Quiet() {
+	if item.Type == "tool_result" && call.Parent == nil && call.Revealed() {
 		t.latestTool = call
 	}
 }

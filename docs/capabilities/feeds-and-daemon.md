@@ -270,9 +270,11 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `feeds` with `action: "subs
 
 ### Wait silently (`yield`)
 
-When an event needs no reply, the model can call `yield` alone with `{}`. The session records the call but shows no transcript entry for a successful yield. The tool result alone does not trigger another model request.
+`yield` is an opt-in standalone tool in `poo/tool/yield`; sessions do not register it automatically. Link `yield.New()` into the session's tools to let the model wait silently.
 
-With the timer feed available, the model can set a timeout:
+When an event needs no reply, the model calls `yield` alone with `{}`. The session records the call but shows no transcript entry for a successful yield. The tool result alone does not trigger another model request.
+
+Pass `yield.WithTimeout()` to allow an optional timeout:
 
 ```json
 {"timeout": "10m"}

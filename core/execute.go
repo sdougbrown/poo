@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The visible results the core gives the model for the calls that did
@@ -105,18 +106,25 @@ type callPlan struct {
 	resumedAskReason AskReason
 }
 
+// batchOutcome reports what a turn's tool batch did.
+type batchOutcome struct {
+	processed    bool
+	yielded      bool
+	yieldTimeout time.Duration
+}
+
 // executeBatch runs a turn's tool calls.
 //
 // It opens the turn's activity, records the calls in the turn's summary
 // and runs the batch. A nested batch skips these steps: its calls belong
 // to the turn the parent call runs in, whose activity is already open.
 //
-// It reports whether any call was processed: a call that got a result
-// other than skipped: truncated.
-func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, truncated bool) bool {
+// It reports whether any call was processed (a call that got a result
+// other than skipped: truncated) and whether a successful yield ran.
+func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, truncated bool) batchOutcome {
 	plans := s.planCalls(&run.callOwner, turn, calls, truncated, false)
 	if len(plans) == 0 {
-		return false
+		return batchOutcome{}
 	}
 	// The batch is registered before it runs, so every call in it has an
 	// owner: its own dispatch, the skip path, or the seal. A call the
@@ -124,7 +132,7 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	s.claimBatch(&run.callOwner, turn, plans)
 	// A run that is winding down starts no new effect.
 	if s.runWindingDown(&run.callOwner) {
-		return false
+		return batchOutcome{}
 	}
 	processed := false
 	for _, p := range plans {
@@ -134,6 +142,8 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	}
 
 	s.mu.Lock()
+	run.callOwner.batchYielded = false
+	run.callOwner.batchYieldTimeout = 0
 	s.transitionLocked(nil, StateExecuting)
 	s.mu.Unlock()
 
@@ -147,7 +157,16 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	defer s.endActivity(run)
 
 	s.runBatch(&run.callOwner, turn, plans, false)
-	return processed
+	s.mu.Lock()
+	out := batchOutcome{
+		processed:    processed,
+		yielded:      run.callOwner.batchYielded,
+		yieldTimeout: run.callOwner.batchYieldTimeout,
+	}
+	run.callOwner.batchYielded = false
+	run.callOwner.batchYieldTimeout = 0
+	s.mu.Unlock()
+	return out
 }
 
 // runBatch runs the calls of a batch that has its owner and its
@@ -368,10 +387,14 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 	var plans []callPlan
 	for i, call := range calls {
 		plan := s.planOneCall(s.nextHandle(), i, call, truncated, nested, runningJobs)
-		if call.Name == YieldToolName && len(calls) > 1 && plan.prepared != nil {
+		if _, isYield := plan.prepared.(YieldResult); isYield && len(calls) > 1 {
 			plan.invalid = true
-			plan.prepareErr = errors.New("call yield alone, without other tools")
+			plan.prepareErr = InvalidArgsf("%s: call yield alone, without other tools", call.Name)
 			plan.prepared = nil
+			plan.summary = ""
+			if truncated {
+				plan.complete = false
+			}
 		}
 		plans = append(plans, plan)
 	}
@@ -502,7 +525,7 @@ func (s *Session) resumeExecuting(run *runState, plan *ContinuationPlan) []candi
 	processed := s.replayBatch(run, plan)
 	// The turn end is the turn's own: its queues, its hooks, and every stop
 	// condition. A turn that processed a call goes to the gate from there.
-	outcome := s.turnEnd(run, plan.Turn, processed, &response{}, turnNote{})
+	outcome := s.turnEnd(run, plan.Turn, batchOutcome{processed: processed}, &response{}, turnNote{})
 	if len(outcome.candidates) > 0 {
 		return outcome.candidates
 	}
@@ -1095,6 +1118,12 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				Text:   "the model called finish with a valid result",
 				Result: raw.FinishResult(),
 			}))
+		}
+		if y, ok := prepared.(YieldResult); ok {
+			s.mu.Lock()
+			owner.batchYielded = true
+			owner.batchYieldTimeout = y.YieldTimeout()
+			s.mu.Unlock()
 		}
 	}
 
@@ -1802,6 +1831,20 @@ const FinishToolName = "finish"
 type FinishResult interface {
 	// FinishResult returns the validated result.
 	FinishResult() json.RawMessage
+}
+
+// YieldToolName is the name the silent-yield tool is called by.
+//
+// The core does not build the tool: a consumer links poo/tool/yield and
+// adds it to the session's tools.
+const YieldToolName = "yield"
+
+// YieldResult is implemented by a prepared call that yields the turn
+// silently without requesting another model turn.
+type YieldResult interface {
+	// YieldTimeout returns the optional positive duration to wait before
+	// continuing, or 0 to wait for the next input.
+	YieldTimeout() time.Duration
 }
 
 // interruptNote adds the interrupt's note to a result's text.

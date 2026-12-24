@@ -2653,7 +2653,7 @@ func toolInfo(factory ToolFactory) poo.ToolInfo {
 //
 // They are not the profile's to give up, so the settings cannot disable
 // one.
-var coreToolNames = []string{profile.JobsToolName, poo.YieldToolName, poo.FeedsToolName, poo.FinishToolName, poo.ScriptsToolName}
+var coreToolNames = []string{profile.JobsToolName, poo.FeedsToolName, poo.FinishToolName, poo.ScriptsToolName}
 
 // withJobTools adds the core's job tools to a profile's tools.
 //
@@ -2670,10 +2670,7 @@ func withJobTools(tools []poo.ToolInfo, feeds bool) []poo.ToolInfo {
 	if !offered {
 		return tools
 	}
-	return append(tools,
-		poo.ToolInfo{Name: profile.JobsToolName, Class: poo.ClassReadOnly},
-		poo.ToolInfo{Name: poo.YieldToolName, Class: poo.ClassReadOnly},
-	)
+	return append(tools, poo.ToolInfo{Name: profile.JobsToolName, Class: poo.ClassReadOnly})
 }
 
 // withFeedsTool mirrors the session's model-feed gate.
@@ -3228,7 +3225,7 @@ func linksTool(opts BuildOptions, name string) bool {
 // The core's own job and feed tools are linked by the core, so a rule may
 // name them.
 func linkedTool(opts BuildOptions, name string) bool {
-	if name == profile.JobsToolName || name == poo.YieldToolName || name == poo.FeedsToolName || name == poo.ScriptsToolName {
+	if name == profile.JobsToolName || name == poo.FeedsToolName || name == poo.ScriptsToolName {
 		return true
 	}
 	return linksTool(opts, name)
@@ -4657,7 +4654,6 @@ func promptSources(opts BuildOptions, r *Runtime) prompt.Sources {
 	}
 	sources[prompt.ToolSection(profile.JobsToolName)] = nil
 	sources[prompt.ToolSection(poo.FeedsToolName)] = nil
-	sources[prompt.ToolSection(poo.YieldToolName)] = nil
 	sources[prompt.ToolSection(poo.ScriptsToolName)] = nil
 	linksCall := linksTool(opts, cli.CallToolName)
 	if r.Registry != nil || linksCall {

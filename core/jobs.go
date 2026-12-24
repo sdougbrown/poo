@@ -2344,7 +2344,7 @@ func (s *Session) runHasRunningJob(run *runState) bool {
 //
 // The call reports whether the run is waiting, and whether a queued
 // message was drained instead, in which case the run goes to the gate.
-func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
+func (s *Session) enterWaiting(run *runState, timeout time.Duration) (waiting, drained bool) {
 	// The seam the race is tested at: the drain has happened, and the
 	// run has not waited yet.
 	s.raceHook("waiting")
@@ -2371,6 +2371,7 @@ func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
 	// The transition and the check are one step, so a result that
 	// arrives at the same time either finds the run waiting and wakes
 	// it, or is seen here and drained.
+	run.yieldTimeout = timeout
 	s.transitionLocked(nil, StateWaiting)
 	// A wake that arrived before the run waited is stale, and it is
 	// dropped here: the run must wait for something new.
@@ -2391,6 +2392,8 @@ func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
 // waiting run.
 func (s *Session) waitWhileWaiting(run *runState) {
 	s.mu.Lock()
+	d := run.yieldTimeout
+	run.yieldTimeout = 0
 	if s.state != StateWaiting || s.run != run {
 		s.mu.Unlock()
 		return
@@ -2401,8 +2404,6 @@ func (s *Session) waitWhileWaiting(run *runState) {
 	// The timeout belongs to this wait, not to a subscription. Returning
 	// stops it even if another wait starts immediately on the same run.
 	var tick <-chan time.Time
-	d := run.yieldTimeout
-	run.yieldTimeout = 0
 	if d > 0 {
 		var stop func()
 		tick, stop = newTimer(d)
@@ -2414,7 +2415,7 @@ func (s *Session) waitWhileWaiting(run *runState) {
 	case at := <-tick:
 		var pending bool
 		_ = s.queueFeedInput(feedInput{
-			instance: "timer[yield]",
+			instance: feedInstanceName(TimerFeedName, YieldToolName),
 			text:     timerText(at, d.String()),
 			onIdle:   OnIdleHold,
 			admit: func() bool {

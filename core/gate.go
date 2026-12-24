@@ -161,7 +161,7 @@ func (s *Session) resumeGate(run *runState, plan *ContinuationPlan) []candidate 
 		// The transition and the drain are one step: a queue that already
 		// holds the job's result sends the run to the gate, and one that
 		// does not leaves it waiting for the result to arrive.
-		s.enterWaiting(run)
+		s.enterWaiting(run, 0)
 		return s.loop(run)
 	}
 	// A stream the crash cut short is the one phase the gate resumes from

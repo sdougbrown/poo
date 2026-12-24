@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/tool/yield"
 )
 
 type yieldDeliverySink struct {
@@ -33,7 +34,7 @@ func TestYieldWaitsForDeliveryAcrossDeadline(t *testing.T) {
 			{text: "awake"},
 		})
 		sink := &yieldDeliverySink{release: make(chan struct{})}
-		s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
+		s := newTestSession(t, withYield(testOptions(t, tr, &echoTool{}, sink), yield.WithTimeout()), core.WithFeeds(core.TimerFeed()))
 		if _, err := s.Prompt(context.Background(), "wait"); err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +73,7 @@ func TestYieldWakesOnce(t *testing.T) {
 				}
 				tr := scripted(turns)
 				sink := &recordingSink{}
-				s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
+				s := newTestSession(t, withYield(testOptions(t, tr, &echoTool{}, sink), yield.WithTimeout()), core.WithFeeds(core.TimerFeed()))
 				if _, err := s.Prompt(context.Background(), "wait"); err != nil {
 					t.Fatal(err)
 				}

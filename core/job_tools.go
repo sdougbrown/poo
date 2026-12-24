@@ -2,9 +2,6 @@ package core
 
 import "fmt"
 
-// YieldToolName is the core tool that yields the turn to the next input.
-const YieldToolName = "yield"
-
 // coreToolNames reserves the core's names even when a session does not
 // offer the corresponding tools.
 var coreToolNames = map[string]struct{}{
@@ -50,7 +47,7 @@ func (s *Session) registerJobTools() error {
 	hasBackground := false
 	s.canDetachTools = make(map[string]bool)
 	for name, tool := range s.opts.Tools {
-		if _, reserved := coreToolNames[name]; reserved && name != FinishToolName && name != ScriptsToolName {
+		if _, reserved := coreToolNames[name]; reserved && name != FinishToolName && name != YieldToolName && name != ScriptsToolName {
 			return fmt.Errorf("poo: the tool %q is the core's own", name)
 		}
 		if tool == nil {
@@ -84,13 +81,10 @@ func (s *Session) registerJobTools() error {
 		return s.compileToolSchemas()
 	}
 	if s.opts.Tools == nil {
-		s.opts.Tools = make(map[string]Tool, 3)
+		s.opts.Tools = make(map[string]Tool, 2)
 	}
 	s.opts.Tools[JobsToolName] = &JobTool{session: s}
 	s.opts.ToolOrder = append(s.opts.ToolOrder, JobsToolName)
-	_, timerFeed := s.optionalFeeds[TimerFeedName]
-	s.opts.Tools[YieldToolName] = &YieldTool{timerFeed: timerFeed}
-	s.opts.ToolOrder = append(s.opts.ToolOrder, YieldToolName)
 	if hasFeeds {
 		s.opts.Tools[FeedsToolName] = &FeedsTool{session: s}
 		s.opts.ToolOrder = append(s.opts.ToolOrder, FeedsToolName)

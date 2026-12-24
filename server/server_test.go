@@ -618,7 +618,7 @@ func TestTheHandshakeProfilesWriteTheTimerToolsForAToollessProfile(t *testing.T)
 	if err != nil {
 		t.Fatalf("encoding the profiles: %v", err)
 	}
-	want := `[{"name":"base","tools":[{"name":"jobs","class":"read_only","background":""},{"name":"yield","class":"read_only","background":""},{"name":"feeds","class":"read_only","background":""}]}]`
+	want := `[{"name":"base","tools":[{"name":"jobs","class":"read_only","background":""},{"name":"feeds","class":"read_only","background":""}]}]`
 	if got := string(encoded); got != want {
 		t.Errorf("the profiles encode as %s, want %s", got, want)
 	}

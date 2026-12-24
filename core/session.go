@@ -462,6 +462,10 @@ type callOwner struct {
 	finalizing bool
 	// committed reports that the outcome is fixed.
 	committed bool
+	// batchYielded and batchYieldTimeout hold a successful yield result
+	// observed during the owner's current turn batch. Protected by s.mu.
+	batchYielded      bool
+	batchYieldTimeout time.Duration
 }
 
 type runState struct {
@@ -570,7 +574,7 @@ type runState struct {
 	finalizeErr  error
 	// wake is signalled when the run leaves the waiting state.
 	wake chan struct{}
-	// Only the run loop sets and consumes the next wait's timeout.
+	// yieldTimeout holds the next wait's optional deadline. Protected by s.mu.
 	yieldTimeout time.Duration
 }
 

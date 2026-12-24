@@ -35,7 +35,7 @@ func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 				r.armToolSpinner(call)
 			}
 		} else {
-			if call.Tool == "yield" {
+			if call.Revealed() {
 				// A quiet call drew no head of its own; the failure is
 				// the first moment it has one, above the error.
 				r.writeToolHead(call)
@@ -65,9 +65,9 @@ func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 		if call.Quiet() {
 			return
 		}
-		// A yield that failed is the first moment it has rows to
+		// A quiet call that failed is the first moment it has rows to
 		// inspect, so it becomes the call Ctrl-O shows.
-		if call.Tool == "yield" {
+		if call.Revealed() {
 			r.latestTool = call
 		}
 		r.writeToolHead(call)
