@@ -235,6 +235,12 @@ func TestInitWithALocalEndpoint(t *testing.T) {
 }
 
 func TestInitWithClaudeAgent(t *testing.T) {
+	fakeCLI := filepath.Join(t.TempDir(), "fakeclaude")
+	build := exec.Command("go", "build", "-o", fakeCLI, "../../provider/claudeagent/testdata/fakeclaude")
+	build.Env = os.Environ()
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building fakeclaude: %v\n%s", err, out)
+	}
 	for name, tc := range map[string]struct {
 		args          []string
 		answers, chat string
@@ -245,20 +251,38 @@ func TestInitWithClaudeAgent(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := initHome(t, "claude")
-			// The build probes a command endpoint; a missing CLI keeps
-			// the test off the machine's own.
-			t.Setenv(config.EnvClaudePath, filepath.Join(t.TempDir(), "no-claude"))
+			// Point the probe at the test fixture CLI so it never calls a
+			// real local claude binary.
+			t.Setenv(config.EnvClaudePath, fakeCLI)
+			t.Setenv("FAKE_CLAUDE_STATE", t.TempDir())
+			t.Setenv("FAKE_CLAUDE_CONTEXT", "123456")
 			atTerminal(t)
 			withStdin(t, tc.answers)
 			code, stderr := runCLI(t, append([]string{"init", "--ui", "tui", "--posture", "balanced"}, tc.args...)...)
 			if code != 0 {
 				t.Fatalf("exit %d: %s", code, stderr)
 			}
-			settings := checkStarter(t, dir, tc.chat)
+			path := filepath.Join(dir, "settings.yaml")
+			settings, err := config.LoadStrict(path)
+			if err != nil {
+				t.Fatalf("the written settings do not load: %v", err)
+			}
 			if got := settings.Endpoints["claude-agent"].Command; got != "claude" {
 				t.Errorf("command = %q, want claude", got)
 			}
-			checkBuilds(t, settings, "coder")
+			if len(settings.Models) != 0 {
+				t.Errorf("models = %v, want empty so the CLI probe supplies model metadata", settings.Models)
+			}
+			for _, profileName := range []string{"code", "coder"} {
+				resolution, err := settings.ResolveLaunchRoles(config.Overrides{}, profileName)
+				if err != nil {
+					t.Fatalf("ResolveLaunchRoles(%s): %v", profileName, err)
+				}
+				if got := resolution.Roles[catalog.RoleChat]; got != tc.chat {
+					t.Errorf("roles.chat under %s = %q, want %q", profileName, got, tc.chat)
+				}
+				checkBuilds(t, settings, profileName)
+			}
 		})
 	}
 }
@@ -371,6 +395,29 @@ func TestInitDryRunWritesNothing(t *testing.T) {
 	}
 	if len(after) != len(before) {
 		t.Errorf("a dry run changed the directory: %v", after)
+	}
+}
+
+func TestInitDerivesUIFromFrontDoors(t *testing.T) {
+	saved := frontDoors
+	t.Cleanup(func() { frontDoors = saved })
+	frontDoors = map[string]func(io.Writer) *clicontract.Command{
+		"repl": replCommand,
+	}
+
+	dir := initHome(t)
+	code, stderr := runCLI(t, "init", "--yes", "--ui", "tui")
+	if code == 0 || !strings.Contains(stderr, "repl") {
+		t.Fatalf("unlinked --ui tui: exit %d, stderr %q, want refusal naming repl", code, stderr)
+	}
+
+	code, stderr = runCLI(t, "init", "--yes")
+	if code != 0 {
+		t.Fatalf("--yes with repl-only frontDoors: exit %d: %s", code, stderr)
+	}
+	settings := checkStarter(t, dir, "opencode-anthropic/claude-haiku-5-5")
+	if settings.UI != "repl" {
+		t.Errorf("settings.UI = %q, want repl", settings.UI)
 	}
 }
 

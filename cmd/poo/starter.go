@@ -97,8 +97,10 @@ func (s starter) settingsYAML() string {
 	var b strings.Builder
 	b.WriteString("# poo settings, written by `poo init`. Every key: docs/reference/settings.md.\n")
 	b.WriteString("version: 1\n\n")
-	b.WriteString("# The interface a bare `poo` opens: tui (fullscreen) or repl (lines).\n")
-	fmt.Fprintf(&b, "ui: %s\n", s.ui)
+	if s.ui != "" {
+		b.WriteString("# The interface a bare `poo` opens.\n")
+		fmt.Fprintf(&b, "ui: %s\n", s.ui)
+	}
 	b.WriteString("# The toolset and prompt a session starts with.\n")
 	b.WriteString("profile: code\n")
 	b.WriteString("# Models for each role, and your own profiles.\n")
@@ -122,16 +124,8 @@ func (s starter) settingsYAML() string {
 		fmt.Fprintf(&b, "    context_limit: %d\n", s.local.contextLimit)
 	case s.claude != "":
 		b.WriteString("\n# Model calls go through the Claude Code CLI and its own login.\n")
+		b.WriteString("# Model metadata (context window, effort levels) is probed from the CLI.\n")
 		b.WriteString("endpoints:\n  claude-agent:\n    command: claude\n")
-		b.WriteString("models:\n")
-		fmt.Fprintf(&b, "  %s:\n", quoted("claude-agent/"+s.claude))
-		b.WriteString("    endpoint: claude-agent\n")
-		fmt.Fprintf(&b, "    model_id: %s\n", quoted(s.claude))
-		b.WriteString("    api: cli_agent\n")
-		b.WriteString("    context_limit: 1000000\n")
-		b.WriteString("    inputs: [text, image]\n")
-		b.WriteString("    reasoning: { mode: effort }\n")
-		b.WriteString("    reasoning_levels: [low, medium, high, xhigh, max]\n")
 	}
 
 	s.writePosture(&b)

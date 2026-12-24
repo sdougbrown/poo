@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
@@ -42,13 +43,18 @@ func (o *initOptions) bind(inv clicontract.Invocation) {
 }
 
 func initCommand(stdout io.Writer) *clicontract.Command {
+	doors := frontDoorNames()
+	uiUsage := "Interface a bare poo opens"
+	if len(doors) > 0 {
+		uiUsage = fmt.Sprintf("Interface a bare poo opens: %s (--yes default: %s)", strings.Join(doors, ", "), doors[0])
+	}
 	return &clicontract.Command{
 		Name:  "init",
 		Short: "Write a starter configuration",
 		Long:  initLong,
 		Flags: []clicontract.Flag{
 			{Name: "posture", Kind: clicontract.String, Usage: "Safety posture: careful, balanced or yolo (--yes default: balanced)"},
-			{Name: "ui", Kind: clicontract.String, Usage: "Interface a bare poo opens: tui or repl (--yes default: tui)"},
+			{Name: "ui", Kind: clicontract.String, Usage: uiUsage},
 			{Name: "dry-run", Kind: clicontract.Bool, Usage: "Print the files and write nothing"},
 			{Name: "force", Kind: clicontract.Bool, Usage: "Overwrite existing settings, roles and profiles files"},
 			{Name: "yes", Kind: clicontract.Bool, Usage: "Accept the defaults without asking"},
@@ -73,8 +79,14 @@ func handleInit(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	if opts.posture != "" && !slices.Contains([]string{postureCareful, postureBalanced, postureYolo}, opts.posture) {
 		return usage("--posture %q is not careful, balanced or yolo", opts.posture)
 	}
-	if opts.ui != "" && !slices.Contains([]string{"tui", "repl"}, opts.ui) {
-		return usage("--ui %q is not tui or repl", opts.ui)
+	doors := frontDoorNames()
+	if opts.ui != "" {
+		if _, ok := frontDoors[opts.ui]; !ok {
+			if len(doors) == 0 {
+				return usage("--ui %q is not available: no interfaces are linked into this binary", opts.ui)
+			}
+			return usage("--ui %q is not one of: %s", opts.ui, strings.Join(doors, ", "))
+		}
 	}
 	if !opts.yes && !interactive() {
 		return usage("there is no terminal to ask on: pass --yes, with --model, --posture and --ui as wanted")
@@ -83,8 +95,8 @@ func handleInit(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		if opts.posture == "" {
 			opts.posture = postureBalanced
 		}
-		if opts.ui == "" {
-			opts.ui = "tui"
+		if opts.ui == "" && len(doors) > 0 {
+			opts.ui = doors[0]
 		}
 	}
 	// The defaults, not the discovered settings: the files being written

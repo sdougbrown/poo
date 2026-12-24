@@ -30,6 +30,23 @@ var frontDoors = map[string]func(io.Writer) *clicontract.Command{
 	"tui":  tuiCommand,
 }
 
+// frontDoorNames returns the linked interfaces in display order: tui first
+// when linked, followed by the remaining linked doors sorted by name.
+func frontDoorNames() []string {
+	names := make([]string, 0, len(frontDoors))
+	if _, ok := frontDoors["tui"]; ok {
+		names = append(names, "tui")
+	}
+	var rest []string
+	for name := range frontDoors {
+		if name != "tui" {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	return append(names, rest...)
+}
+
 // runUI executes a bare `poo`.
 //
 // The settings resolve the way every command's do: the explicit file, the

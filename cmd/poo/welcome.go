@@ -114,8 +114,26 @@ func (w *wizard) answers() (starter, error) {
 		return s, err
 	}
 	if s.ui = w.opts.ui; s.ui == "" {
-		if s.ui, err = w.choose("Interface:", []string{"tui   fullscreen terminal UI", "repl  line-oriented readline REPL"}, []string{"tui", "repl"}); err != nil {
-			return s, err
+		doors := frontDoorNames()
+		switch len(doors) {
+		case 0:
+		case 1:
+			s.ui = doors[0]
+		default:
+			labels := make([]string, len(doors))
+			for i, name := range doors {
+				switch name {
+				case "tui":
+					labels[i] = "tui   fullscreen terminal UI"
+				case "repl":
+					labels[i] = "repl  line-oriented readline REPL"
+				default:
+					labels[i] = fmt.Sprintf("%-5s %s", name, frontDoors[name](io.Discard).Short)
+				}
+			}
+			if s.ui, err = w.choose("Interface:", labels, doors); err != nil {
+				return s, err
+			}
 		}
 	}
 	if s.posture = w.opts.posture; s.posture == "" {
@@ -503,8 +521,23 @@ Next steps:
 // reportChatRole says whether the written chat role resolves, reading only
 // what is on disk.
 func reportChatRole(stdout io.Writer, path string) {
+	settings, err := config.LoadStrict(path)
+	if err != nil {
+		fmt.Fprintf(stdout, "Warning: roles.chat does not resolve yet: %v\n", err)
+		return
+	}
+	resolution, err := settings.ResolveLaunchRoles(config.Overrides{}, "code")
+	if err != nil {
+		fmt.Fprintf(stdout, "Warning: roles.chat does not resolve yet: %v\n", err)
+		return
+	}
 	resolved, err := resolveStarterRole(path, "code", catalog.RoleChat)
 	if err != nil {
+		chat := resolution.Roles[catalog.RoleChat]
+		if provider, _, ok := strings.Cut(chat, "/"); ok && settings.Endpoints[provider].Command != "" {
+			fmt.Fprintf(stdout, "roles.chat is set to %s (models are probed from %q on first run or `poo models`).\n", chat, settings.Endpoints[provider].Command)
+			return
+		}
 		fmt.Fprintf(stdout, "Warning: roles.chat does not resolve yet: %v\n", err)
 		return
 	}
