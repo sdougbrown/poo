@@ -144,10 +144,10 @@ func (m *model) completions() ([]completionEntry, completionWord) {
 			if !inline && entry.name == word.prefix && m.editor.area.Value() != word.prefix {
 				return nil, word
 			}
-			// A typed name puts one-word skills first: "-" sorts before
-			// letters, so name order buries "principles" under every
-			// "principle-" skill. The bare "/" keeps name order.
-			if entry.skill && word.prefix != "/" && strings.Contains(entry.name, "-") {
+			// A typed name puts one-word skills first: "-" and "_" sort
+			// before lowercase letters, so name order buries "principles"
+			// under every "principle-" skill. The bare "/" keeps name order.
+			if entry.skill && word.prefix != "/" && mention.Separated(entry.name) {
 				compounds = append(compounds, entry)
 			} else {
 				matched = append(matched, entry)
