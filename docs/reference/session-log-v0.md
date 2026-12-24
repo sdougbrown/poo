@@ -166,7 +166,7 @@ Each entry of `tools` holds:
 | `max_turns` | integer | The turn limit. `0` means the run is unlimited. |
 | `tools_mode` | string | How the run asks for tool calls. |
 | `reasoning_effort` | string | The `reasoning_effort` the run sends. Absent when it sends none. |
-| `trigger` | string | What started the run: `"prompt"`, `"job"` or `"feed"`. Absent on a log written before the field existed. |
+| `trigger` | string | What started the run: `"prompt"`, `"job"`, `"feed"` or `"limit_reset"`. Absent on a log written before the field existed. |
 | `jobs` | array of objects | The job results that started a job run. Absent on a prompt run. |
 | `feeds` | array of strings | The feed instances whose inputs started the run, by label (`feed.started` names the form), in queue order. Absent when no feed's input started the run. A wake that carried both a job's result and a feed's input has the trigger `"job"` and names the feeds too. |
 

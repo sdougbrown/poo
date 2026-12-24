@@ -88,6 +88,12 @@ func (m *model) command(line string) tea.Cmd {
 		}
 		return m.commandIntent("reasoning.set", map[string]any{"level": arg})
 	case commands.Cancel:
+		if runID := m.resumingRun; runID != "" {
+			m.resumingRun = ""
+			m.transcript.notice("the session will not continue by itself")
+			m.refreshViewport()
+			return m.callCmd(protocol.MethodRunCancel, protocol.CancelParams{SessionID: m.sessionID, RunID: runID})
+		}
 		return m.commandIntent("run.cancel", nil)
 	case commands.BG:
 		return m.commandIntent("run.background", nil)

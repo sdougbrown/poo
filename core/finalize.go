@@ -144,6 +144,7 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// wins, and the outcome is fixed from here.
 	s.mu.Lock()
 	reason, detail := s.commitLocked(run)
+	resumeAt := s.planLimitResumeLocked(reason, &detail)
 	run.committed = true
 	turns := run.turn
 	run.result = Result{Reason: reason, Detail: detail, Turns: turns}
@@ -238,6 +239,11 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// The dropped inputs are reported in the same critical section, so
 	// they follow this run's settle and precede the next run's start.
 	s.emitDropped(run, undelivered, reason)
+	// Armed with the settle, so a cancel that follows the event finds it. A
+	// store failure has changed the reason by now.
+	if reason == ReasonProviderLimit {
+		s.armLimitResumeLocked(run.id, resumeAt)
+	}
 	run.finalizeErr = commitErr
 	close(run.finalizeDone)
 	s.mu.Unlock()
@@ -787,6 +793,9 @@ func releaseWaiters(waiters []chan Result, result Result) {
 func (s *Session) Cancel(source string) {
 	s.mu.Lock()
 	run := s.run
+	if run == nil {
+		s.disarmLimitResumeLocked()
+	}
 	s.mu.Unlock()
 	if run == nil {
 		return
@@ -801,14 +810,19 @@ func (s *Session) Cancel(source string) {
 // running: the run is taken under the lock and the finalization names
 // that run, so a settle and a replacement in between cannot redirect
 // the cancel. The source names what asked for the cancel, as Cancel's
-// does. It reports whether it ended a run.
+// does. Naming the run a provider limit ended calls off the session's wait to
+// continue it. It reports whether it ended a run or a wait.
 func (s *Session) CancelRun(runID, source string) bool {
 	s.mu.Lock()
 	run := s.run
 	if run != nil && run.id != runID {
 		run = nil
 	}
+	calledOff := s.limitResume != nil && s.limitResume.runID == runID && s.disarmLimitResumeLocked()
 	s.mu.Unlock()
+	if calledOff {
+		return true
+	}
 	if run == nil {
 		return false
 	}
@@ -1345,6 +1359,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	}
 	s.closing.Store(true)
 	s.closed = true
+	s.disarmLimitResumeLocked()
 	run := s.run
 	s.publishRunLocked()
 	// The lease watcher ends with the session: the lease it watched is

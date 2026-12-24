@@ -600,6 +600,7 @@ func detailOf(detail core.SettleDetail) protocol.SettleDetail {
 			Code:        detail.Provider.Code,
 			RetryAfterS: detail.Provider.RetryAfterS,
 			ResetsAt:    detail.Provider.ResetsAt,
+			ResumeAt:    detail.Provider.ResumeAt,
 		}
 	}
 	if detail.Usage != nil {

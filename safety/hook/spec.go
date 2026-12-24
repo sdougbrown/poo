@@ -130,6 +130,8 @@ const (
 	TriggerJob = core.TriggerJob
 	// TriggerFeed matches a run a feed started.
 	TriggerFeed = core.TriggerFeed
+	// TriggerLimitReset matches a run that continued after a limit reset.
+	TriggerLimitReset = core.TriggerLimitReset
 	// ClassReadOnly matches a tool that only reads.
 	ClassReadOnly = core.ClassReadOnly
 	// ClassSideEffecting matches a tool that changes something.

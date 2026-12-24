@@ -139,6 +139,11 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 	}
 	run.callOwner.run = run
 	s.run = run
+	// Whatever starts a run takes over from a wait to continue the last one.
+	s.disarmLimitResumeLocked()
+	if trigger == TriggerPrompt {
+		s.limitResumes = 0
+	}
 	// The turn summaries and the results belong to the session, not to
 	// the run: a turn keeps its number across the runs, and a handle
 	// names a call for the life of the session.
@@ -359,10 +364,14 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		return runID, nil
 	}
 
-	if trigger == TriggerPrompt {
+	if trigger == TriggerPrompt || trigger == TriggerLimitReset {
 		user := NewTextMessage(RoleUser, withDeliveryNote(text, note))
 		user.Content = append(user.Content, attachmentBlocks(attachments)...)
 		user.Origin = OriginUser
+		if trigger == TriggerLimitReset {
+			// The session wrote this, not the person.
+			user.Origin = OriginNotice
+		}
 		user.DeliveryNote = note
 		if err := s.writeRun(run, &MessageRecord{
 			RecordMeta:   NewRecordMetaFrom("message", user.Origin),

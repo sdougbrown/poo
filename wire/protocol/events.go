@@ -23,7 +23,8 @@ type RunStarted struct {
 	RunID string `json:"run_id"`
 	// PromptHash is the hash of the prompt text.
 	PromptHash string `json:"prompt_hash"`
-	// Trigger is what started the run: "prompt", "job" or "feed".
+	// Trigger is what started the run: "prompt", "job", "feed" or
+	// "limit_reset".
 	Trigger string `json:"trigger"`
 	// Jobs are the job results the run was woken with.
 	Jobs []WokenJob `json:"jobs,omitempty"`

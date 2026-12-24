@@ -690,6 +690,9 @@ const (
 	// TriggerFeed means a feed's input woke the session, and no job's
 	// result joined it.
 	TriggerFeed TriggerKind = "feed"
+	// TriggerLimitReset means the session continued by itself after a
+	// provider limit reset.
+	TriggerLimitReset TriggerKind = "limit_reset"
 )
 
 // JobResult is a background job's result, or a feed's input.

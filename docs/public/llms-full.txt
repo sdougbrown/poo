@@ -2926,7 +2926,7 @@ Hooks declare inline under `hooks`, or in separate files named by `hooks_files`.
 
 | `point` | Allowed `match` fields | Terminal `action.kind` | `fail_open` (default) | `fail_closed` | `fail_run` |
 |---|---|---|---|---|---|
-| `before_run` | `trigger` (`prompt`, `job`, `feed`) | `pass`, `append` (message) | `StartDecision{}` | refused | run fails |
+| `before_run` | `trigger` (`prompt`, `job`, `feed`, `limit_reset`) | `pass`, `append` (message) | `StartDecision{}` | refused | run fails |
 | `before_tool` | `tool`, `class`, `command_prefix`, `command_contains` | `allow`, `deny` (message), `short_circuit` (message) | `Allow()` | `Deny(fail_closed_message)` | run fails |
 | `after_tool` | `tool`, `class`, `command_prefix`, `command_contains`, `is_error` | `keep`, `annotate` (message), `replace` (message), `redact` | `Keep()` | refused | run fails, or the job fails |
 | `after_turn` | `min_turn`, `interrupted` | `pass`, `append` (message), `stop` (message) | `TurnDecision{}` | `StopTurn(fail_closed_message)` | run fails |
@@ -5210,6 +5210,22 @@ The first `SIGINT` or `SIGTERM` cancels the active run so it can settle cleanly 
 - **Reset time:** A `provider_limit` settle records `resets_at` when the provider says when the limit resets. The TUI shows that time. Codex and compatible endpoints send it with the refusal, `claude-agent` reports it as an event, and poo asks Ollama Cloud for it.
 - **Arbitration order:** When multiple settle candidates occur on the same turn, higher-severity reasons win. `cancelled` beats all other reasons, followed by failures (`store_error`, `hook_error`, `tool_fatal`, `provider_limit`/`provider_error`), then limits and refusals (`context_exhausted`, `hook_continue_limit`, `max_turns`, `budget_exhausted`, `invalid_turns`, `refusal`), and finally natural stops (`finished`, `stop_requested`, `output_truncated`, `end_turn`).
 - **Background job wakes:** When `poo run` waits for background jobs (unless `--no-wait-jobs` is set), job completions can wake follow-up runs within the same session. `poo run` combines exit codes across all settled runs so the **first non-zero exit code wins**; exit `0` requires every settled run to succeed.
+
+## Continuing after a limit resets
+
+An interactive or daemon session continues by itself after a `provider_limit` settle. It waits for the recorded reset time, plus up to 90 seconds, and then starts a run that asks the model to continue. The settle records that time as `resume_at`, and the new run has the trigger `limit_reset`.
+
+The session does not continue in these cases:
+
+- The provider gave no reset time.
+- The reset is more than six hours away.
+- The plan is inactive, such as an empty balance.
+- The session already continued three times in a row.
+- `poo run` started the session, because the command exits after its run.
+
+To stop the wait, run `/cancel`, send a new prompt, or close the session. A restarted process does not restore the wait.
+
+To turn this off, set `session.resume_on_limit_reset: false`.
 
 ## `poo daemon` Exit Codes
 
@@ -7581,6 +7597,7 @@ See [Sessions & Durability](/operations/sessions-and-durability).
 | `session.mode` | `string` | `logged` | Session persistence mode: `logged`, `ephemeral`, or `durable`. |
 | `session.dir` | `string` | `~/.local/state/poo/sessions` | Directory where session logs and state live (`~/` expanded). |
 | `session.project_prompt` | `bool` | `false` | Include the working directory's `AGENTS.md` (or `CLAUDE.md` if absent) in the prompt. Reads only the working directory; never walks up. |
+| `session.resume_on_limit_reset` | `bool` | `true` | Continue an open session by itself once an exhausted [provider limit resets](/operations/limits-and-exit-codes#continuing-after-a-limit-resets). |
 | `session.user_prompt` | `bool` | `false` | Load user instructions from the binary's default config path. |
 | `session.user_prompt_file` | `string` | Empty | Path to a custom user instructions file (`~/` expanded). Setting this enables user instructions without setting `user_prompt: true`. |
 | `session.retention.max_age_days` | `int` | Unset (opt-in) | Delete sessions whose last activity is older than this many days on prune (`≥ 0`). |
@@ -8298,7 +8315,7 @@ Each entry of `tools` holds:
 | `max_turns` | integer | The turn limit. `0` means the run is unlimited. |
 | `tools_mode` | string | How the run asks for tool calls. |
 | `reasoning_effort` | string | The `reasoning_effort` the run sends. Absent when it sends none. |
-| `trigger` | string | What started the run: `"prompt"`, `"job"` or `"feed"`. Absent on a log written before the field existed. |
+| `trigger` | string | What started the run: `"prompt"`, `"job"`, `"feed"` or `"limit_reset"`. Absent on a log written before the field existed. |
 | `jobs` | array of objects | The job results that started a job run. Absent on a prompt run. |
 | `feeds` | array of strings | The feed instances whose inputs started the run, by label (`feed.started` names the form), in queue order. Absent when no feed's input started the run. A wake that carried both a job's result and a feed's input has the trigger `"job"` and names the feeds too. |
 

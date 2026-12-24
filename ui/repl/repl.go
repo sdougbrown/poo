@@ -206,6 +206,9 @@ type machine struct {
 	// not say what to stop.
 	runIDMu sync.Mutex
 	runID   string
+	// resumingRun is the run a provider limit ended that the session will
+	// continue by itself, empty when none.
+	resumingRun string
 	// steers holds accepted lines in submission order until delivery or settle.
 	steers []pendingSteer
 	// lastMatches holds the models the last listing offered, in the
@@ -898,6 +901,12 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 		m.roles(arg)
 		return 0, false
 	case commands.Cancel:
+		if runID := m.resumingRun; runID != "" {
+			m.resumingRun = ""
+			m.r.notice("the session will not continue by itself")
+			_ = m.conn.Call(protocol.MethodRunCancel, protocol.CancelParams{SessionID: m.sessionID, RunID: runID}, nil)
+			return 0, false
+		}
 		m.cancelRun(m.activeRun())
 		return 0, false
 	case commands.Thinking:
@@ -1479,6 +1488,12 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 			}
 			m.r.finishTools()
 			m.r.settle(reason, state.turns, input, output, detail.Text)
+			if detail.Provider != nil {
+				if at, err := time.Parse(time.RFC3339, detail.Provider.ResumeAt); err == nil {
+					m.resumingRun = id
+					m.r.notice("the session continues by itself at %s, /cancel to stop it", at.Local().Format("Jan 2 15:04"))
+				}
+			}
 			m.reportUndelivered(detail.UndeliveredInput)
 			return true
 		}
@@ -1503,6 +1518,10 @@ func (m *machine) flushPending() {
 func (m *machine) handleEvent(evt protocol.Event, input input) (int, bool) {
 	if m.state == nil {
 		if evt.Type == "run.started" && evt.SessionID == m.sessionID {
+			m.resumingRun = ""
+			if evt.Payload["trigger"] == "limit_reset" {
+				m.r.notice("the provider limit reset; continuing")
+			}
 			if runID, _ := evt.Payload["run_id"].(string); runID != "" {
 				m.trackRun(runID)
 				m.r.hint()

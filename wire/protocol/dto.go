@@ -1314,6 +1314,8 @@ type ProviderDetail struct {
 	RetryAfterS int `json:"retry_after_s,omitempty"`
 	// ResetsAt is when the limit resets, in RFC 3339.
 	ResetsAt string `json:"resets_at,omitempty"`
+	// ResumeAt is when the session will continue by itself, in RFC 3339.
+	ResumeAt string `json:"resume_at,omitempty"`
 }
 
 // Settled is how a run settled.

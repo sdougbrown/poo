@@ -3333,6 +3333,9 @@
         "resets_at": {
           "type": "string"
         },
+        "resume_at": {
+          "type": "string"
+        },
         "retry_after_s": {
           "type": "integer"
         },

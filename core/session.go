@@ -243,6 +243,14 @@ type Session struct {
 	// unattendedWakes counts the woken runs that followed one another
 	// with no client input in between.
 	unattendedWakes int
+	// limitResume is the wait for a provider limit to reset, nil when the
+	// session waits for none.
+	limitResume *limitResume
+	// limitResumes counts the runs the session continued by itself since a
+	// run last ended for another reason.
+	limitResumes int
+	// limitResumeDelay is how long after the reset the session continues.
+	limitResumeDelay func() time.Duration
 
 	// feeds holds the session's feed instances, by origin: the feeds it
 	// started itself, and the optional ones a subscription started.
@@ -812,6 +820,10 @@ type Options struct {
 	// MaxContinuations is how many BeforeSettle continuations a run may
 	// take. It defaults to 3.
 	MaxContinuations int
+	// LimitResume has the session continue by itself once the provider
+	// limit that ended a run resets. It is for a session that stays open:
+	// one closed after its run never gets that far.
+	LimitResume bool
 	// StopConditions are the conditions that end a run. Each one that
 	// matches adds a candidate stop_requested.
 	StopConditions []StopCondition
@@ -1006,6 +1018,7 @@ func constructSession(opts Options) (*Session, error) {
 	s := &Session{
 		opts:                opts,
 		recordWriteBudget:   defaultRecordWriteBudget,
+		limitResumeDelay:    defaultLimitResumeDelay,
 		state:               StateIdle,
 		results:             map[string]ToolResult{},
 		resultMeta:          map[string]resultMeta{},

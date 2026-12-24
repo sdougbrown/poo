@@ -90,7 +90,7 @@ Hooks declare inline under `hooks`, or in separate files named by `hooks_files`.
 
 | `point` | Allowed `match` fields | Terminal `action.kind` | `fail_open` (default) | `fail_closed` | `fail_run` |
 |---|---|---|---|---|---|
-| `before_run` | `trigger` (`prompt`, `job`, `feed`) | `pass`, `append` (message) | `StartDecision{}` | refused | run fails |
+| `before_run` | `trigger` (`prompt`, `job`, `feed`, `limit_reset`) | `pass`, `append` (message) | `StartDecision{}` | refused | run fails |
 | `before_tool` | `tool`, `class`, `command_prefix`, `command_contains` | `allow`, `deny` (message), `short_circuit` (message) | `Allow()` | `Deny(fail_closed_message)` | run fails |
 | `after_tool` | `tool`, `class`, `command_prefix`, `command_contains`, `is_error` | `keep`, `annotate` (message), `replace` (message), `redact` | `Keep()` | refused | run fails, or the job fails |
 | `after_turn` | `min_turn`, `interrupted` | `pass`, `append` (message), `stop` (message) | `TurnDecision{}` | `StopTurn(fail_closed_message)` | run fails |

@@ -77,6 +77,9 @@ type (
 // model is the interface: the session's state, what the person typed, and the
 // chrome a host rendered.
 type model struct {
+	// resumingRun is the run a provider limit ended that the session will
+	// continue by itself, empty when none.
+	resumingRun string
 	// ctx ends the goroutines the model started.
 	ctx context.Context
 	// conn is the connection the session is on.
@@ -1132,11 +1135,20 @@ func (m *model) event(evt protocol.Event) {
 		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" {
 			m.deliverSteer(id)
 		}
+	case "run.started":
+		m.resumingRun = ""
+		if evt.Payload["trigger"] == "limit_reset" {
+			m.transcript.notice("the provider limit reset; continuing")
+			m.refreshViewport()
+		}
 	case "run.settled":
 		reason, _ := evt.Payload["reason"].(string)
 		detail := client.SettleDetail(evt.Payload)
 		m.transcript.notice("the run settled: %s", settleReason(reason, detail.Provider))
 		runID, _ := evt.Payload["run_id"].(string)
+		if detail.Provider != nil && detail.Provider.ResumeAt != "" {
+			m.resumingRun = runID
+		}
 		m.dropSteers(runID, detail.UndeliveredInput)
 		m.refreshViewport()
 	case "model.output_limit":

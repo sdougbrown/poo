@@ -221,6 +221,9 @@ func settleReason(reason string, provider *protocol.ProviderDetail) string {
 	if at, err := time.Parse(time.RFC3339, provider.ResetsAt); err == nil && reason == "provider_limit" {
 		cause += "; resets " + resetClock(at, time.Now())
 	}
+	if at, err := time.Parse(time.RFC3339, provider.ResumeAt); err == nil && reason == "provider_limit" {
+		cause += "; continues by itself at " + resetClock(at, time.Now()) + ", /cancel to stop it"
+	}
 	return reason + " — " + cause
 }
 

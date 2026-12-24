@@ -89,6 +89,7 @@ type SettingsFields struct {
 	SessionDurableStore             *string        "json:\"session.durable.store,omitempty\""
 	SessionMode                     *string        "json:\"session.mode,omitempty\""
 	SessionProjectPrompt            *bool          "json:\"session.project_prompt,omitempty\""
+	SessionResumeOnLimitReset       *bool          "json:\"session.resume_on_limit_reset,omitempty\""
 	SessionRetentionMaxAgeDays      *float64       "json:\"session.retention.max_age_days,omitempty\""
 	SessionRetentionMaxSessions     *float64       "json:\"session.retention.max_sessions,omitempty\""
 	SessionUserPrompt               *bool          "json:\"session.user_prompt,omitempty\""
@@ -226,6 +227,7 @@ type SettingsAvailability struct {
 	SessionDurableStore             FieldStatus
 	SessionMode                     FieldStatus
 	SessionProjectPrompt            FieldStatus
+	SessionResumeOnLimitReset       FieldStatus
 	SessionRetentionMaxAgeDays      FieldStatus
 	SessionRetentionMaxSessions     FieldStatus
 	SessionUserPrompt               FieldStatus
@@ -475,6 +477,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	SessionModeSatisfied := func() bool { v := f.SessionMode; return v != nil && *v != "" }()
 	SessionProjectPromptEnabled := true
 	SessionProjectPromptSatisfied := f.SessionProjectPrompt != nil
+	SessionResumeOnLimitResetEnabled := true
+	SessionResumeOnLimitResetSatisfied := f.SessionResumeOnLimitReset != nil
 	SessionRetentionMaxAgeDaysEnabled := true
 	SessionRetentionMaxAgeDaysSatisfied := f.SessionRetentionMaxAgeDays != nil
 	SessionRetentionMaxSessionsEnabled := true
@@ -2603,6 +2607,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		SessionResumeOnLimitReset: FieldStatus{
+			Required:  SessionResumeOnLimitResetEnabled && false,
+			Enabled:   SessionResumeOnLimitResetEnabled,
+			Satisfied: SessionResumeOnLimitResetSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		SessionRetentionMaxAgeDays: FieldStatus{
 			Required:  SessionRetentionMaxAgeDaysEnabled && false,
 			Enabled:   SessionRetentionMaxAgeDaysEnabled,
@@ -3883,6 +3909,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return v != nil && *v != ""
 	case "SessionProjectPrompt":
 		return f.SessionProjectPrompt != nil
+	case "SessionResumeOnLimitReset":
+		return f.SessionResumeOnLimitReset != nil
 	case "SessionRetentionMaxAgeDays":
 		return f.SessionRetentionMaxAgeDays != nil
 	case "SessionRetentionMaxSessions":
@@ -4695,6 +4723,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "SessionProjectPrompt", "session.project_prompt":
 		found = true
 		status = avail.SessionProjectPrompt
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "SessionResumeOnLimitReset", "session.resume_on_limit_reset":
+		found = true
+		status = avail.SessionResumeOnLimitReset
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

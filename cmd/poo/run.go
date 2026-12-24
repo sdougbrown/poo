@@ -183,6 +183,8 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	// what the settings and the catalog resolved.
 	model := modelWithFlags(runtime, &o)
 	runtime.Options.Model = model
+	// The command exits after its run, so it never reaches a later reset.
+	runtime.Options.LimitResume = false
 
 	if err := composition.SessionTools(runtime); err != nil {
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
