@@ -2412,15 +2412,25 @@ func (s *Session) waitWhileWaiting(run *runState) {
 	case <-wake:
 	case <-run.ctx.Done():
 	case at := <-tick:
+		var pending bool
 		_ = s.queueFeedInput(feedInput{
 			instance: "timer[yield]",
 			text:     timerText(at, d.String()),
 			onIdle:   OnIdleHold,
 			admit: func() bool {
-				return s.run == run && !run.finalizing && !run.sealed && run.ctx.Err() == nil &&
-					len(wake) == 0 && len(run.delivering) == 0 && !s.hasDrainableSteerLocked() && !s.hasDeliverableJobLocked()
+				pending = len(wake) > 0 || len(run.delivering) > 0 || len(run.deliveringJobs) > 0 ||
+					s.hasDrainableSteerLocked() || s.hasDeliverableJobLocked()
+				return !pending && s.run == run && !run.finalizing && !run.sealed && run.ctx.Err() == nil
 			},
 		})
+		// An input that won the race may still be writing its delivery.
+		// Only its wake guarantees the next request can see it.
+		if pending {
+			select {
+			case <-wake:
+			case <-run.ctx.Done():
+			}
+		}
 	}
 	s.mu.Lock()
 	if s.run == run && s.state == StateWaiting {

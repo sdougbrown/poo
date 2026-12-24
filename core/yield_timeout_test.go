@@ -10,6 +10,53 @@ import (
 	"github.com/sdougbrown/poo/core"
 )
 
+type yieldDeliverySink struct {
+	recordingSink
+	release chan struct{}
+}
+
+func (s *yieldDeliverySink) Append(ctx context.Context, rec core.Record) error {
+	if rec.Meta().Record == "input.delivered" {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.recordingSink.Append(ctx, rec)
+}
+
+func TestYieldWaitsForDeliveryAcrossDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{{Name: "yield", CallID: "pause", Arguments: []byte(`{"timeout":"1s"}`)}}},
+			{text: "awake"},
+		})
+		sink := &yieldDeliverySink{release: make(chan struct{})}
+		s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
+		if _, err := s.Prompt(context.Background(), "wait"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		go func() {
+			if _, err := s.Send("continue", core.Steer); err != nil {
+				t.Error(err)
+			}
+		}()
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if s.State() != core.StateWaiting || len(tr.Requests()) != 1 {
+			t.Error("timeout bypassed the input still being delivered")
+		}
+		close(sink.release)
+		synctest.Wait()
+		if len(tr.Requests()) != 2 || sink.count("input.delivered") != 1 {
+			t.Error("expected one delivery and one new request")
+		}
+	})
+}
+
 func TestYieldWakesOnce(t *testing.T) {
 	for _, wake := range []string{"timeout", "steer", "timer"} {
 		t.Run(wake, func(t *testing.T) {
