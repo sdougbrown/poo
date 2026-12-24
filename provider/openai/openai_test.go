@@ -282,8 +282,21 @@ func TestReasoningContentDeltasDoNotBreakTheStream(t *testing.T) {
 }
 
 func TestStreamAndForkReplayAssistantThinking(t *testing.T) {
-	srv := newSSEServer(t, chunk(`{"choices":[{"delta":{"reasoning_content":"one"}}]}`)+
-		chunk(`{"choices":[{"delta":{"reasoning":" two"}}]}`)+
+	// The thinking goes back under the field the server sent it in.
+	for _, tc := range []struct{ name, first, second, field, absent string }{
+		{"reasoning_content", "reasoning_content", "reasoning", "reasoning_content", "reasoning"},
+		{"reasoning", "reasoning", "reasoning", "reasoning", "reasoning_content"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertThinkingReplay(t, tc.first, tc.second, tc.field, tc.absent)
+		})
+	}
+}
+
+func assertThinkingReplay(t *testing.T, first, second, field, absent string) {
+	t.Helper()
+	srv := newSSEServer(t, chunk(`{"choices":[{"delta":{"`+first+`":"one"}}]}`)+
+		chunk(`{"choices":[{"delta":{"`+second+`":" two"}}]}`)+
 		chunk(`{"choices":[{"delta":{"content":"<think> three</think>answer"},"finish_reason":"stop"}]}`)+done)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 	sink := &recordingSink{}
@@ -326,7 +339,7 @@ func TestStreamAndForkReplayAssistantThinking(t *testing.T) {
 	for _, tc := range []struct{ request, message int }{{1, 1}, {2, 1}, {2, 3}} {
 		messages := srv.requests[tc.request]["messages"].([]any)
 		msg := messages[tc.message].(map[string]any)
-		if msg["reasoning_content"] != "one two three" || msg["content"] != "answer" {
+		if _, ok := msg[absent]; ok || msg[field] != "one two three" || msg["content"] != "answer" {
 			t.Errorf("request %d message %d lost thinking or text: %v", tc.request, tc.message, msg)
 		}
 	}
