@@ -19,6 +19,7 @@ type Message struct {
 	Role             string     `json:"role"`
 	Content          any        `json:"content,omitempty"`
 	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	Reasoning        string     `json:"reasoning,omitempty"`
 	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string     `json:"tool_call_id,omitempty"`
 }
@@ -103,7 +104,7 @@ func Messages(msgs []core.Message) ([]Message, error) {
 func message(m core.Message) (Message, []ContentPart, error) {
 	cm := Message{Role: string(m.Role)}
 
-	var text, thinking strings.Builder
+	var text, thinking, reasoning strings.Builder
 	var calls []ToolCall
 	var attachments []core.ContentBlock
 	toolResult := false
@@ -129,7 +130,11 @@ func message(m core.Message) (Message, []ContentPart, error) {
 			text.WriteString(c.Text)
 		case core.ContentThinking:
 			if m.Role == core.RoleAssistant && c.Text != "" && c.Provider != nil && c.Provider.API == core.APIChatCompletions {
-				thinking.WriteString(c.Text)
+				if c.Provider.Type == reasoningBlock {
+					reasoning.WriteString(c.Text)
+				} else {
+					thinking.WriteString(c.Text)
+				}
 			}
 		case core.ContentToolCall:
 			var ct ToolCall
@@ -178,6 +183,7 @@ func message(m core.Message) (Message, []ContentPart, error) {
 		cm.Content = ""
 	}
 	cm.ReasoningContent = thinking.String()
+	cm.Reasoning = reasoning.String()
 	cm.ToolCalls = calls
 	parts, err := attachmentParts(attachments)
 	return cm, parts, err

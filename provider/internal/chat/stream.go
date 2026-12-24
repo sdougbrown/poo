@@ -132,6 +132,10 @@ type Reader struct {
 	// dropReasoning reports that the server's reasoning is not the model's
 	// thinking and is left out of the answer.
 	dropReasoning bool
+	// sawReasoning and sawReasoningContent report which fields the
+	// thinking arrived in.
+	sawReasoning        bool
+	sawReasoningContent bool
 	// inputCeiling is the largest prompt count a usage report may name.
 	// Zero means no ceiling.
 	inputCeiling int
@@ -294,6 +298,21 @@ func (r *Reader) ReportUsage() *core.UsageReport {
 	return r.usage
 }
 
+// reasoningBlock is the type of the companion on a thinking block that
+// arrived as `reasoning`, and so goes back under that name.
+const reasoningBlock = "reasoning"
+
+// ReportProviderBlocks records that the server names its thinking
+// `reasoning`. A server reads the name it writes: Ollama ignores
+// `reasoning_content` on a request. A response that used
+// `reasoning_content` at all reports nothing, which is the default.
+func (r *Reader) ReportProviderBlocks() []core.ProviderBlock {
+	if !r.sawReasoning || r.sawReasoningContent {
+		return nil
+	}
+	return []core.ProviderBlock{{API: core.APIChatCompletions, Type: reasoningBlock}}
+}
+
 // providerError turns an error chunk into a provider error.
 //
 // The chunk carries no status, so its class comes from the code and the
@@ -326,12 +345,14 @@ func (r *Reader) events(chunk streamChunk) ([]core.StreamItem, error) {
 		if !r.dropReasoning {
 			if thinking := delta.ReasoningContent; thinking != "" {
 				r.ttft.Mark()
+				r.sawReasoningContent = true
 				out = append(out, core.StreamItem{
 					Kind:  "delta",
 					Delta: &core.Delta{Kind: "thinking", Text: thinking},
 				})
 			} else if thinking := delta.Reasoning; thinking != "" {
 				r.ttft.Mark()
+				r.sawReasoning = true
 				out = append(out, core.StreamItem{
 					Kind:  "delta",
 					Delta: &core.Delta{Kind: "thinking", Text: thinking},
