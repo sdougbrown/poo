@@ -459,7 +459,7 @@ func theProjectHint(target string, o mcpOptions) string {
 	}
 	settings, err := config.LoadMerged(config.ProjectSettingsFiles(workingDir), false)
 	if err != nil {
-		return fmt.Sprintf("the project settings at %s do not load: %v", path, err)
+		return fmt.Sprintf("the settings a session here reads do not load: %v", err)
 	}
 	opts := pooOptions(settings, config.Overrides{}, workingDir).BuildOptions()
 	word, err := config.ProfileMCPDefaults(settings, opts, theProfileName(settings, o.profile))

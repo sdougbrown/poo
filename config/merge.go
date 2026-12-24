@@ -177,9 +177,19 @@ func readLayer(path string, strict bool) (*settingsLayer, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The merged check sees one version, so a file's own would be masked.
-	if s.Version != 0 && s.Version != 1 {
-		return nil, &Error{Code: CodeInvalid, Field: "version", Message: "the settings format version is 1"}
+	// The merged check sees one version, so each file checks its own against
+	// the generated schema rule before merging.
+	if s.Version != 0 {
+		fields := SettingsFields{Version: number(float64(s.Version))}
+		if !Check(fields, SettingsConditions{}, SettingsFields{}).Version.Fair {
+			challenge := Challenge("Version", fields, SettingsConditions{}, SettingsFields{})
+			return nil, &Error{
+				Code:      CodeInvalid,
+				Field:     "version",
+				Message:   "the settings do not allow this value",
+				Challenge: challenge.Explanations,
+			}
+		}
 	}
 	layer := &settingsLayer{settings: s}
 	if err := json.Unmarshal(normalized, &layer.document); err != nil {
