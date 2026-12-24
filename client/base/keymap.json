@@ -17,6 +17,7 @@
     { "scope": "overlay.ask", "key": "n", "do": ["ask.deny"] },
     { "scope": "overlay.ask", "key": "esc", "do": ["ask.deny"] },
     { "scope": "overlay.palette", "key": "esc", "do": ["local.close_overlay"] },
+    { "scope": "overlay.panel", "key": "esc", "do": ["local.close_overlay"] },
     { "scope": "overlay.form", "key": "esc", "do": ["local.close_overlay"] }
   ]
 }

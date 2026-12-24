@@ -5,8 +5,6 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-const scopeOverlayPanel = "overlay.panel"
-
 type panelOverlay struct{ offset int }
 
 func (m *model) panelWindow() ([]protocol.Line, int, int) {
@@ -20,10 +18,6 @@ func (m *model) panelWindow() ([]protocol.Line, int, int) {
 }
 
 func (m *model) panelKey(msg tea.KeyPressMsg) {
-	if msg.Code == tea.KeyEscape {
-		m.panel = nil
-		return
-	}
 	_, rows, last := m.panelWindow()
 	start := min(m.panel.offset, last)
 	switch msg.Code {

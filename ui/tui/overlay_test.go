@@ -10,21 +10,27 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+// TestPluginPanel opens the panel from the palette and scrolls until the list shrinks.
+// Permission prompts take priority. The panel absorbs typing until Esc restores the draft.
 func TestPluginPanel(t *testing.T) {
-	server := &fakeServer{t: t}
-	m, sess := openTestModel(t, server, nil)
-	size(t, m, 80, 16)
-	m.host = true
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Keymap = []protocol.KeyBinding{
+		{Scope: scopeOverlayPanel, Key: "esc", Do: []string{"local.close_overlay"}},
+	}
 	lines := []protocol.Line{overlayText("first child", "")}
 	for range 20 {
 		lines = append(lines, overlayText("another child", ""))
 	}
-	m.view.slots = map[string]protocol.Slot{protocol.SlotPanel: {Lines: lines}}
-	press(t, m, "x")
+	snapshot.Slots[protocol.SlotPanel] = protocol.Slot{Lines: lines}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, sess := openTestModel(t, server, nil)
+	size(t, m, 80, 16)
+	press(t, m, "x") // Seed the draft so the test catches both lost text and leaked keys.
 	m.local("local.open_palette")
 	m.palette.filter = "plugin panel"
 	press(t, m, "enter")
-	shown := func(s string) bool { return strings.Contains(strings.Join(m.overlayLines(), "\n"), s) }
+	shown := func(s string) bool { return strings.Contains(screenText(m), s) }
 	if !shown("first child") {
 		t.Fatal(m.overlayLines())
 	}
@@ -32,7 +38,16 @@ func TestPluginPanel(t *testing.T) {
 	if shown("first child") || !shown("another child") {
 		t.Fatal(m.overlayLines())
 	}
-	m.view.slots[protocol.SlotPanel] = protocol.Slot{Lines: []protocol.Line{overlayText("remaining child", "")}}
+	server.pushView(protocol.ViewUpdate{
+		SessionID: sess.info.SessionID, View: 1, Rev: 2,
+		Slots: map[string]protocol.Slot{protocol.SlotPanel: {Lines: []protocol.Line{overlayText("remaining child", "")}}},
+	})
+	select {
+	case <-sess.conn.ViewReady():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the panel update never reached the connection")
+	}
+	m.takeView()
 	if !shown("remaining child") {
 		t.Fatal(m.overlayLines())
 	}

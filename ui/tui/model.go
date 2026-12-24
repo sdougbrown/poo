@@ -743,6 +743,8 @@ func (m *model) local(action string) tea.Cmd {
 			m.form = nil
 		case m.palette.open:
 			m.palette = paletteOverlay{}
+		case m.panel != nil:
+			m.panel = nil
 		default:
 			m.jobs.open = false
 		}
