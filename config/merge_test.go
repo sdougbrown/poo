@@ -583,6 +583,45 @@ func TestMergeProjectReasoningBeatsUserRolesFile(t *testing.T) {
 	}
 }
 
+// TestMergeResolveLaunchRolesHonorsPostLoadMutations ensures mutations made to
+// merged Settings.Roles, Settings.Reasoning.Chat, or Settings.RolesFile after
+// LoadMerged still take effect in ResolveLaunchRoles, matching single-file mode.
+func TestMergeResolveLaunchRolesHonorsPostLoadMutations(t *testing.T) {
+	f := newMergeFixture(t)
+	f.write(f.userDir, "roles.yaml", "roles: {chat: user-file, decider: user-decider}\nreasoning: {chat: high}\n")
+	f.user("roles_file: roles.yaml\n")
+	f.proj("ui: tui\n")
+
+	s := f.mustLoad()
+	if s.Roles == nil {
+		s.Roles = map[string]string{}
+	}
+	s.Roles["chat"] = "mutated-chat"
+	level := "minimal"
+	s.Reasoning.Chat = &level
+
+	got, err := s.ResolveLaunchRoles(Overrides{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Roles[catalog.RoleChat] != "mutated-chat" || got.Roles[catalog.RoleDecider] != "user-decider" {
+		t.Errorf("roles = %v, want mutated chat and inherited decider", got.Roles)
+	}
+	if got.Reasoning != "minimal" {
+		t.Errorf("reasoning = %q, want minimal", got.Reasoning)
+	}
+
+	extra := f.write(f.project, "mutated-roles.yaml", "roles: {chat: mutated-file}\n")
+	s.RolesFile = extra
+	got, err = s.ResolveLaunchRoles(Overrides{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Roles[catalog.RoleChat] != "mutated-file" {
+		t.Errorf("mutated RolesFile chat = %q, want mutated-file", got.Roles[catalog.RoleChat])
+	}
+}
+
 // TestEverySettingsSliceFieldHasAMergeRule fails if a slice-typed field is
 // added to Settings (or a nested struct) without classifying it in
 // additiveLists, prependedLists, or replacedLists — or if any map names a key

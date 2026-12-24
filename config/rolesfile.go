@@ -43,12 +43,14 @@ func (r *RoleResolution) Apply(s *Settings) *Settings {
 	}
 	// The resolved roles are the whole answer.
 	if effective.roleLayers != nil {
-		effective.roleLayers = &roleLayers{
+		applied := &roleLayers{
 			layers: []roleLayer{{
 				roles:     maps.Clone(effective.Roles),
-				reasoning: effective.Reasoning.Chat,
+				reasoning: cloneStringPtr(effective.Reasoning.Chat),
 			}},
 		}
+		applied.snapshotMerged(&effective)
+		effective.roleLayers = applied
 	}
 	return &effective
 }
@@ -61,31 +63,56 @@ type roleLayer struct {
 }
 
 // roleLayers keeps each merged file's role layer apart so an earlier file's
-// roles_file does not outrank a later file's inline roles or reasoning.
+// roles_file does not outrank a later file's inline roles or reasoning. It
+// also records the load-time merged fields so any post-load mutation to s.Roles,
+// s.Reasoning.Chat, or s.RolesFile still applies on top, matching single-file
+// resolution.
 type roleLayers struct {
-	layers []roleLayer
+	layers          []roleLayer
+	mergedRoles     map[string]string
+	mergedReasoning *string
+	mergedRolesFile string
 }
 
 // addLayer appends one file's inline roles, chat reasoning, and roles_file.
 func (l *roleLayers) addLayer(s *Settings) {
-	var reasoning *string
-	if s.Reasoning.Chat != nil {
-		level := *s.Reasoning.Chat
-		reasoning = &level
-	}
 	l.layers = append(l.layers, roleLayer{
 		roles:     maps.Clone(s.Roles),
-		reasoning: reasoning,
+		reasoning: cloneStringPtr(s.Reasoning.Chat),
 		rolesFile: s.RolesFile,
 	})
+}
+
+// snapshotMerged records the merged settings' live role fields right after
+// LoadMerged finishes so ResolveLaunchRoles can detect post-load mutations.
+func (l *roleLayers) snapshotMerged(s *Settings) {
+	l.mergedRoles = maps.Clone(s.Roles)
+	l.mergedReasoning = cloneStringPtr(s.Reasoning.Chat)
+	l.mergedRolesFile = s.RolesFile
+}
+
+func cloneStringPtr(p *string) *string {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func equalStringPtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // ResolveLaunchRoles resolves the roles and reasoning a launch runs with.
 //
 // Precedence runs from settings to file defaults to the exact profile entry
 // to explicit overrides. Profile ancestry does not affect assignments.
-// Merged settings run that sequence per file from lowest to highest precedence.
-// An explicit --roles-file replaces the settings' roles_file layers, matching
+// Merged settings run that sequence per file from lowest to highest precedence,
+// then apply any post-load mutations made to the live Settings fields. An
+// explicit --roles-file replaces the settings' roles_file layers, matching
 // single-file mode.
 func (s *Settings) ResolveLaunchRoles(overrides Overrides, profile string) (*RoleResolution, error) {
 	resolution := &RoleResolution{
@@ -105,6 +132,33 @@ func (s *Settings) ResolveLaunchRoles(overrides Overrides, profile string) (*Rol
 				if err := applyRolesFile(resolution, layer.rolesFile, "roles_file", profile); err != nil {
 					return nil, err
 				}
+			}
+		}
+		// Apply any post-load mutations made to the live Settings fields.
+		var mutatedRoles map[string]string
+		for role, model := range s.Roles {
+			if prev, existed := layers.mergedRoles[role]; !existed || prev != model {
+				if mutatedRoles == nil {
+					mutatedRoles = map[string]string{}
+				}
+				mutatedRoles[role] = model
+			}
+		}
+		var mutatedReasoning *string
+		if !equalStringPtr(s.Reasoning.Chat, layers.mergedReasoning) {
+			mutatedReasoning = s.Reasoning.Chat
+		}
+		if len(mutatedRoles) > 0 || mutatedReasoning != nil {
+			applyRoleScope(resolution, roleScope{
+				roles:          mutatedRoles,
+				reasoning:      mutatedReasoning,
+				roleSource:     "roles",
+				reasoningField: "reasoning.chat",
+			})
+		}
+		if overrides.RolesFile == "" && s.RolesFile != layers.mergedRolesFile && s.RolesFile != "" {
+			if err := applyRolesFile(resolution, s.RolesFile, "roles_file", profile); err != nil {
+				return nil, err
 			}
 		}
 		if err := applyRolesFile(resolution, overrides.RolesFile, "--roles-file", profile); err != nil {

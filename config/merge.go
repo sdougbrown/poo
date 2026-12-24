@@ -151,6 +151,7 @@ func LoadMerged(paths []string, strict bool) (*Settings, error) {
 		}
 		mergeSettings(merged, layer)
 	}
+	roles.snapshotMerged(merged)
 	merged.roleLayers = roles
 	err := merged.importModelsLayers(models)
 	if err == nil {
