@@ -144,6 +144,7 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// wins, and the outcome is fixed from here.
 	s.mu.Lock()
 	reason, detail := s.commitLocked(run)
+	s.planLimitWaitLocked(run.id, reason, detail)
 	run.committed = true
 	turns := run.turn
 	run.result = Result{Reason: reason, Detail: detail, Turns: turns}
@@ -230,6 +231,8 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	tx := s.liveTxLocked()
 	waiters := s.commitRunLocked(tx, run, result)
 	tx.commitLocked()
+	// Before the settled event, so whoever acts on the event finds the wait.
+	s.startLimitWaitLocked(run.id, reason)
 	s.events.emit(EventRunSettled, map[string]any{
 		"run_id": run.id,
 		"reason": string(reason),
@@ -787,6 +790,7 @@ func releaseWaiters(waiters []chan Result, result Result) {
 func (s *Session) Cancel(source string) {
 	s.mu.Lock()
 	run := s.run
+	s.endLimitWaitLocked()
 	s.mu.Unlock()
 	if run == nil {
 		return
@@ -801,16 +805,22 @@ func (s *Session) Cancel(source string) {
 // running: the run is taken under the lock and the finalization names
 // that run, so a settle and a replacement in between cannot redirect
 // the cancel. The source names what asked for the cancel, as Cancel's
-// does. It reports whether it ended a run.
+// does. Naming the run a provider limit ended calls off the session's wait to
+// continue it, and cancels the continuation if it has started. It reports
+// whether it ended a run or a wait.
 func (s *Session) CancelRun(runID, source string) bool {
 	s.mu.Lock()
 	run := s.run
-	if run != nil && run.id != runID {
+	if run != nil && run.id != runID && run.continues != runID {
 		run = nil
+	}
+	calledOff := s.limitWait != nil && s.limitWait.runID == runID
+	if calledOff {
+		s.endLimitWaitLocked()
 	}
 	s.mu.Unlock()
 	if run == nil {
-		return false
+		return calledOff
 	}
 	s.cancelRun(run, cancelSource(source))
 	return true
@@ -1345,6 +1355,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	}
 	s.closing.Store(true)
 	s.closed = true
+	s.endLimitWaitLocked()
 	run := s.run
 	s.publishRunLocked()
 	// The lease watcher ends with the session: the lease it watched is

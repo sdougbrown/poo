@@ -584,6 +584,7 @@ See [Sessions & Durability](/operations/sessions-and-durability).
 | `session.mode` | `string` | `logged` | Session persistence mode: `logged`, `ephemeral`, or `durable`. |
 | `session.dir` | `string` | `~/.local/state/poo/sessions` | Directory where session logs and state live (`~/` expanded). |
 | `session.project_prompt` | `bool` | `false` | Include the working directory's `AGENTS.md` (or `CLAUDE.md` if absent) in the prompt. Reads only the working directory; never walks up. |
+| `session.resume_on_limit_reset` | `bool` | `true` | Continue an open session by itself once an exhausted [provider limit resets](/operations/limits-and-exit-codes#continuing-after-a-limit-resets). |
 | `session.user_prompt` | `bool` | `false` | Load user instructions from the binary's default config path. |
 | `session.user_prompt_file` | `string` | Empty | Path to a custom user instructions file (`~/` expanded). Setting this enables user instructions without setting `user_prompt: true`. |
 | `session.retention.max_age_days` | `int` | Unset (opt-in) | Delete sessions whose last activity is older than this many days on prune (`≥ 0`). |

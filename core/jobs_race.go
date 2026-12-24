@@ -53,6 +53,8 @@ type JobRaceHooks struct {
 	BeforeResumeRelease func()
 	// BeforeRunStart is called after a run has taken the session's
 	// reservation and before the run is installed.
+	// LimitWaitBusy runs when a due wait finds the session reserved.
+	LimitWaitBusy  func()
 	BeforeRunStart func()
 	// AfterFaultFold is called after a fault joined an existing report —
 	// one the queue holds, one the delivery holds in flight, or one
@@ -109,6 +111,10 @@ func (s *Session) raceHook(name string) {
 		return
 	}
 	switch name {
+	case "limit-busy":
+		if hooks.LimitWaitBusy != nil {
+			hooks.LimitWaitBusy()
+		}
 	case "waiting":
 		if hooks.BeforeWaiting != nil {
 			hooks.BeforeWaiting(s.waitForJobResult)

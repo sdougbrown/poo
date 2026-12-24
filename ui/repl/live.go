@@ -203,6 +203,13 @@ func (l *live) apply(state protocol.LiveState) {
 	}
 }
 
+// limitWait is the session's wait for a provider limit to reset, if it has one.
+func (l *live) limitWait() *protocol.LiveLimitWait {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.state.LimitWait
+}
+
 // sameFocus reports whether two focus rows name the same repository.
 func sameFocus(a, b *protocol.LiveFocus) bool {
 	if a == nil || b == nil {

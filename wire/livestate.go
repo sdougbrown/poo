@@ -273,6 +273,9 @@ func LiveStateOf(state core.LiveState) protocol.LiveState {
 	if state.Focus != nil {
 		out.Focus = &protocol.LiveFocus{Root: state.Focus.Root, Linked: state.Focus.Linked}
 	}
+	if state.LimitWait != nil {
+		out.LimitWait = &protocol.LiveLimitWait{RunID: state.LimitWait.RunID, Until: state.LimitWait.Until}
+	}
 	if state.Run != nil {
 		out.Run = &protocol.LiveRun{ID: state.Run.ID, Phase: state.Run.Phase}
 	}

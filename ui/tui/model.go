@@ -77,6 +77,9 @@ type (
 // model is the interface: the session's state, what the person typed, and the
 // chrome a host rendered.
 type model struct {
+	// limitWaitShown is the run whose wait for a limit reset the transcript
+	// already announced.
+	limitWaitShown string
 	// ctx ends the goroutines the model started.
 	ctx context.Context
 	// conn is the connection the session is on.
@@ -958,6 +961,20 @@ func (m *model) applyState(state protocol.LiveState) {
 	m.state.LiveState = state
 	m.state.Roles = roles
 	m.refresh()
+	m.announceLimitWait()
+}
+
+// announceLimitWait says once that the session will continue by itself.
+func (m *model) announceLimitWait() {
+	wait := m.state.LimitWait
+	if wait == nil || wait.RunID == m.limitWaitShown {
+		return
+	}
+	if at, err := time.Parse(time.RFC3339, wait.Until); err == nil {
+		m.limitWaitShown = wait.RunID
+		m.transcript.notice("the session continues by itself at %s, /cancel to stop it", resetClock(at, time.Now()))
+		m.refreshViewport()
+	}
 }
 
 // viewState is what a host sent: the chrome, the availability, the keymap and
@@ -1065,6 +1082,7 @@ func (m *model) applyViewState(raw json.RawMessage) {
 	}
 	m.state = state
 	m.rows = rows(m.state, time.Now())
+	m.announceLimitWait()
 	// The room the draft takes follows the state: once the view's transcript
 	// carries the first turn, the editor holds its compact height again.
 	m.fitDraftRoom()
@@ -1131,6 +1149,11 @@ func (m *model) event(evt protocol.Event) {
 	case "input.delivered":
 		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" {
 			m.deliverSteer(id)
+		}
+	case "run.started":
+		if evt.Payload["trigger"] == "limit_reset" {
+			m.transcript.notice("the provider limit reset; continuing")
+			m.refreshViewport()
 		}
 	case "run.settled":
 		reason, _ := evt.Payload["reason"].(string)

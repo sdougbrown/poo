@@ -55,6 +55,7 @@ func (l LiveState) summaryForm() LiveState {
 		Session:   l.Session,
 		Admission: l.Admission,
 		Run:       l.Run,
+		LimitWait: l.LimitWait,
 		Model:     l.Model,
 		Context:   l.Context,
 		Rev:       l.Rev,
@@ -72,6 +73,7 @@ func (l LiveState) minimalForm() LiveState {
 		Session:   LiveSession{ID: l.Session.ID},
 		Admission: l.Admission,
 		Run:       l.Run,
+		LimitWait: l.LimitWait,
 		Rev:       l.Rev,
 		Truncated: true,
 		form:      liveFormMinimal,
@@ -112,6 +114,7 @@ func (l LiveState) summaryDocument() LiveStateSummary {
 		Session:   l.Session,
 		Admission: l.Admission,
 		Run:       l.Run,
+		LimitWait: l.LimitWait,
 		Model: LiveStateSummaryModel{
 			Chat:          l.Model.Chat,
 			Reasoning:     l.Model.Reasoning,
@@ -133,6 +136,7 @@ func (l LiveState) minimalDocument() LiveStateMinimal {
 		Session:   LiveStateMinimalSession{ID: l.Session.ID},
 		Admission: l.Admission,
 		Run:       l.Run,
+		LimitWait: l.LimitWait,
 		Rev:       l.Rev,
 		Truncated: true,
 	}
@@ -146,6 +150,7 @@ type LiveStateSummary struct {
 	Session   LiveSession           `json:"session"`
 	Admission string                `json:"admission"`
 	Run       *LiveRun              `json:"run,omitempty"`
+	LimitWait *LiveLimitWait        `json:"limit_wait,omitempty"`
 	Model     LiveStateSummaryModel `json:"model"`
 	Context   LiveContext           `json:"context"`
 	Rev       int64                 `json:"rev"`
@@ -173,6 +178,7 @@ type LiveStateMinimal struct {
 	Session   LiveStateMinimalSession `json:"session"`
 	Admission string                  `json:"admission"`
 	Run       *LiveRun                `json:"run,omitempty"`
+	LimitWait *LiveLimitWait          `json:"limit_wait,omitempty"`
 	Rev       int64                   `json:"rev"`
 	Truncated bool                    `json:"truncated"`
 }

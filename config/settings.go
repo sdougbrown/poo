@@ -911,6 +911,9 @@ type Session struct {
 	// AGENTS.md — in the prompt. The loader reads the working
 	// directory only; it never walks up to a parent.
 	ProjectPrompt *bool `json:"project_prompt,omitempty"`
+	// ResumeOnLimitReset has an open session continue by itself once the
+	// provider limit that ended a run resets. The default is true.
+	ResumeOnLimitReset *bool `json:"resume_on_limit_reset,omitempty"`
 	// UserPrompt asks for the user's own instructions from the binary's
 	// default path. It is the operator's guidance, not the project's:
 	// the file is read with the build, not once per session.

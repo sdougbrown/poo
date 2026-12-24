@@ -69,6 +69,22 @@ The first `SIGINT` or `SIGTERM` cancels the active run so it can settle cleanly 
 - **Arbitration order:** When multiple settle candidates occur on the same turn, higher-severity reasons win. `cancelled` beats all other reasons, followed by failures (`store_error`, `hook_error`, `tool_fatal`, `provider_limit`/`provider_error`), then limits and refusals (`context_exhausted`, `hook_continue_limit`, `max_turns`, `budget_exhausted`, `invalid_turns`, `refusal`), and finally natural stops (`finished`, `stop_requested`, `output_truncated`, `end_turn`).
 - **Background job wakes:** When `poo run` waits for background jobs (unless `--no-wait-jobs` is set), job completions can wake follow-up runs within the same session. `poo run` combines exit codes across all settled runs so the **first non-zero exit code wins**; exit `0` requires every settled run to succeed.
 
+## Continuing after a limit resets
+
+An interactive or daemon session continues by itself after a `provider_limit` settle. It waits for the recorded reset time, plus up to 90 seconds, and then starts a run that asks the model to continue. That run has the trigger `limit_reset`. While the session waits, its live state holds `limit_wait`, with the limited run and the time.
+
+The session does not continue in these cases:
+
+- The provider gave no reset time.
+- The reset is more than six hours away.
+- The plan is inactive, such as an empty balance.
+- The session already continued three times in a row.
+- `poo run` started the session, because the command exits after its run.
+
+To stop the wait, run `/cancel`, send a new prompt, or close the session. Any other new run also ends the wait, including one that a job or a feed wakes. A restarted process does not restore the wait.
+
+To turn this off, set `session.resume_on_limit_reset: false`.
+
 ## `poo daemon` Exit Codes
 
 `poo daemon` hosts a long-lived durable session driven by feeds (see [Feeds & Daemon](/capabilities/feeds-and-daemon) and [CLI Reference](/reference/cli#poo-daemon)). Its exit codes report daemon lifecycle status to a process supervisor:

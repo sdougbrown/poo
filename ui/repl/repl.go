@@ -206,6 +206,9 @@ type machine struct {
 	// not say what to stop.
 	runIDMu sync.Mutex
 	runID   string
+	// limitWaitShown is the run whose wait for a limit reset was already
+	// announced.
+	limitWaitShown string
 	// steers holds accepted lines in submission order until delivery or settle.
 	steers []pendingSteer
 	// lastMatches holds the models the last listing offered, in the
@@ -340,6 +343,7 @@ func (m *machine) run() int {
 		case session := <-m.conn.LiveReady():
 			if session == m.sessionID {
 				m.live.pull(m.ctx, m.conn, m.sessionID)
+				m.announceLimitWait()
 				m.repaintFooter()
 			}
 		case _, ok := <-m.conn.ModelsReady():
@@ -898,6 +902,11 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 		m.roles(arg)
 		return 0, false
 	case commands.Cancel:
+		if wait := m.live.limitWait(); wait != nil && m.activeRun() == "" {
+			m.r.notice("the session will not continue by itself")
+			_ = m.conn.Call(protocol.MethodRunCancel, protocol.CancelParams{SessionID: m.sessionID, RunID: wait.RunID}, nil)
+			return 0, false
+		}
 		m.cancelRun(m.activeRun())
 		return 0, false
 	case commands.Thinking:
@@ -1008,6 +1017,7 @@ func (m *machine) cd(arg string) {
 	}
 	if params.Clear || params.Dir != "" {
 		m.live.pull(m.ctx, m.conn, m.sessionID)
+		m.announceLimitWait()
 		m.repaintFooter()
 	}
 	if len(result.Roots) == 0 {
@@ -1503,6 +1513,9 @@ func (m *machine) flushPending() {
 func (m *machine) handleEvent(evt protocol.Event, input input) (int, bool) {
 	if m.state == nil {
 		if evt.Type == "run.started" && evt.SessionID == m.sessionID {
+			if evt.Payload["trigger"] == "limit_reset" {
+				m.r.notice("the provider limit reset; continuing")
+			}
 			if runID, _ := evt.Payload["run_id"].(string); runID != "" {
 				m.trackRun(runID)
 				m.r.hint()
@@ -1529,6 +1542,7 @@ func (m *machine) handleAsk(req client.Ask, input input) (int, bool) {
 		case session := <-m.conn.LiveReady():
 			if session == m.sessionID {
 				m.live.pull(m.ctx, m.conn, m.sessionID)
+				m.announceLimitWait()
 				m.repaintFooter()
 			}
 		case evt, ok := <-m.conn.Events():
@@ -1669,3 +1683,15 @@ func (i *plainInput) read() (string, error) {
 }
 
 func (i *plainInput) close() {}
+
+// announceLimitWait says once that the session will continue by itself.
+func (m *machine) announceLimitWait() {
+	wait := m.live.limitWait()
+	if wait == nil || wait.RunID == m.limitWaitShown {
+		return
+	}
+	if at, err := time.Parse(time.RFC3339, wait.Until); err == nil {
+		m.limitWaitShown = wait.RunID
+		m.r.notice("the session continues by itself at %s, /cancel to stop it", at.Local().Format("Jan 2 15:04"))
+	}
+}

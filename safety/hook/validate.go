@@ -283,7 +283,7 @@ func checkMatchers(name string, spec Spec) error {
 // checkMatcherValues checks the words a matcher is spelled with.
 func checkMatcherValues(name string, spec Spec) error {
 	match := spec.Match
-	triggers := []core.TriggerKind{TriggerPrompt, TriggerJob, TriggerFeed}
+	triggers := []core.TriggerKind{TriggerPrompt, TriggerJob, TriggerFeed, TriggerLimitReset}
 	if match.Trigger != "" && !slices.Contains(triggers, match.Trigger) {
 		return &Error{
 			Hook:    name,

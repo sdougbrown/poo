@@ -356,6 +356,9 @@
     "session.project_prompt": {
       "isEmpty": "boolean"
     },
+    "session.resume_on_limit_reset": {
+      "isEmpty": "boolean"
+    },
     "session.user_prompt": {
       "isEmpty": "boolean"
     },

@@ -323,3 +323,9 @@ func QueuedInputIDs(s *Session) []string {
 	}
 	return ids
 }
+
+// ResumeAtTheReset has the session continue the moment a limit resets, with no
+// slack and no spread.
+func ResumeAtTheReset(s *Session) {
+	s.limitResumeDelay = func() time.Duration { return 0 }
+}

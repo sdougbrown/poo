@@ -71,3 +71,18 @@ func TestAResetLaterTodayOmitsTheDate(t *testing.T) {
 		t.Errorf("got %q, want 06:00", got)
 	}
 }
+
+func TestCancelStopsASessionThatWouldContinue(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+	m.applyState(protocol.LiveState{LimitWait: &protocol.LiveLimitWait{RunID: "r1", Until: "2030-01-05T06:00:00Z"}})
+	if cmd := m.command("/cancel"); cmd == nil {
+		t.Fatal("/cancel sent nothing")
+	}
+	frame := ansi.Strip(m.render())
+	for _, want := range []string{"continues by itself at", "will not continue by itself"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the transcript does not say %q:\n%s", want, frame)
+		}
+	}
+}

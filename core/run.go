@@ -123,6 +123,17 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		s.mu.Unlock()
 		return "", ErrSessionBroken
 	}
+	var continues string
+	if trigger == TriggerLimitReset {
+		// A cancel that landed since the run was reserved took the wait.
+		wait := s.limitWait
+		if wait == nil || wait.next != runID {
+			s.mu.Unlock()
+			return "", errLimitWaitCalledOff
+		}
+		continues = wait.runID
+		s.limitResumes++
+	}
 	runCtx, cancel := context.WithCancelCause(ctx)
 	run := &runState{
 		callOwner: callOwner{
@@ -132,6 +143,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 			workDone:     make(chan struct{}, 1),
 			repeats:      newRepeatCounter(),
 		},
+		continues: continues,
 		cancel:    cancel,
 		startedAt: s.now(),
 		trigger:   trigger,
@@ -139,6 +151,11 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 	}
 	run.callOwner.run = run
 	s.run = run
+	// Whatever starts a run takes over from a wait to continue the last one.
+	s.endLimitWaitLocked()
+	if trigger == TriggerPrompt {
+		s.limitResumes = 0
+	}
 	// The turn summaries and the results belong to the session, not to
 	// the run: a turn keeps its number across the runs, and a handle
 	// names a call for the life of the session.
@@ -359,10 +376,14 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		return runID, nil
 	}
 
-	if trigger == TriggerPrompt {
+	if trigger == TriggerPrompt || trigger == TriggerLimitReset {
 		user := NewTextMessage(RoleUser, withDeliveryNote(text, note))
 		user.Content = append(user.Content, attachmentBlocks(attachments)...)
 		user.Origin = OriginUser
+		if trigger == TriggerLimitReset {
+			// The session wrote this, not the person.
+			user.Origin = OriginNotice
+		}
 		user.DeliveryNote = note
 		if err := s.writeRun(run, &MessageRecord{
 			RecordMeta:   NewRecordMetaFrom("message", user.Origin),
