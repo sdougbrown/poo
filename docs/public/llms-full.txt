@@ -682,7 +682,7 @@ Companion files layer too:
 - **Profiles and hooks**: For one name, project inline beats project `*_files`, which beats user inline, which beats user `*_files`.
 - **Models files**: Built-in providers come first, then the user's `models_file` (or sibling `models.yaml`/`models.json`), then the project's. Inline `endpoints` and `models` go on top. A literal key from a pi models file is dropped when a later file declares that endpoint differently.
 - **Credential file**: A named `auth_file` or `pi_auth_file` wins. Otherwise, a credential file beside the project's models file wins. Otherwise, the user's setup still answers, so declaring a model in a project does not sign you out.
-- **Roles**: User inline, then the user's `roles_file`, then project inline, then the project's `roles_file`. `--roles-file` applies after both files' values, and `--model` and `--reasoning-effort` apply last.
+- **Roles**: User inline, then the user's `roles_file`, then project inline, then the project's `roles_file`. `--roles-file` replaces the settings' `roles_file` layers, and `--model` and `--reasoning-effort` apply last.
 
 `version` must be `1` in any file that writes it.
 

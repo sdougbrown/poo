@@ -35,78 +35,88 @@ func (r *RoleResolution) Apply(s *Settings) *Settings {
 		roles[string(role)] = model
 	}
 	effective.Roles = roles
-	// The resolved roles are the whole answer.
-	if effective.roleLayers != nil {
-		effective.roleLayers = &roleLayers{}
-	}
 	if r.Reasoning == "" {
 		effective.Reasoning.Chat = nil
 	} else {
 		level := r.Reasoning
 		effective.Reasoning.Chat = &level
 	}
+	// The resolved roles are the whole answer.
+	if effective.roleLayers != nil {
+		effective.roleLayers = &roleLayers{
+			layers: []roleLayer{{
+				roles:     maps.Clone(effective.Roles),
+				reasoning: effective.Reasoning.Chat,
+			}},
+		}
+	}
 	return &effective
 }
 
-// roleLayers is what merged settings keep apart so that a user's roles_file
-// does not outrank what the project's settings assign inline. The merged
-// Roles and Reasoning hold both files' inline values, the project's on top.
-type roleLayers struct {
-	// userFile and projectFile are each settings file's roles_file.
-	userFile, projectFile string
-	// projectRoles are the roles the project assigns inline.
-	projectRoles []string
-	// projectReasoning says the project sets the chat level inline.
-	projectReasoning bool
+// roleLayer is one file's inline roles, chat reasoning, and roles_file.
+type roleLayer struct {
+	roles     map[string]string
+	reasoning *string
+	rolesFile string
 }
 
-// addOverlay records the project's layer beside the user's.
-func (l *roleLayers) addOverlay(user, project *Settings) {
-	l.userFile, l.projectFile = user.RolesFile, project.RolesFile
-	l.projectRoles = slices.Collect(maps.Keys(project.Roles))
-	l.projectReasoning = project.Reasoning.Chat != nil
+// roleLayers keeps each merged file's role layer apart so an earlier file's
+// roles_file does not outrank a later file's inline roles or reasoning.
+type roleLayers struct {
+	layers []roleLayer
+}
+
+// addLayer appends one file's inline roles, chat reasoning, and roles_file.
+func (l *roleLayers) addLayer(s *Settings) {
+	var reasoning *string
+	if s.Reasoning.Chat != nil {
+		level := *s.Reasoning.Chat
+		reasoning = &level
+	}
+	l.layers = append(l.layers, roleLayer{
+		roles:     maps.Clone(s.Roles),
+		reasoning: reasoning,
+		rolesFile: s.RolesFile,
+	})
 }
 
 // ResolveLaunchRoles resolves the roles and reasoning a launch runs with.
 //
 // Precedence runs from settings to file defaults to the exact profile entry
 // to explicit overrides. Profile ancestry does not affect assignments.
-// Merged settings run that sequence once for the user's file and then for the
-// project's, and a --roles-file applies after both.
+// Merged settings run that sequence per file from lowest to highest precedence.
+// An explicit --roles-file replaces the settings' roles_file layers, matching
+// single-file mode.
 func (s *Settings) ResolveLaunchRoles(overrides Overrides, profile string) (*RoleResolution, error) {
 	resolution := &RoleResolution{
 		Roles:   map[catalog.Role]string{},
 		Sources: map[catalog.Role]string{},
 	}
-	inline := roleScope{
-		roles:          s.Roles,
-		reasoning:      s.Reasoning.Chat,
-		roleSource:     "roles",
-		reasoningField: "reasoning.chat",
-	}
-	applyRoleScope(resolution, inline)
 
 	if layers := s.roleLayers; layers != nil {
-		if err := applyRolesFile(resolution, layers.userFile, "roles_file", profile); err != nil {
-			return nil, err
-		}
-		// The project's inline values go back over the user's file.
-		project := inline
-		project.roles = map[string]string{}
-		for _, name := range layers.projectRoles {
-			project.roles[name] = s.Roles[name]
-		}
-		if !layers.projectReasoning {
-			project.reasoning = nil
-		}
-		applyRoleScope(resolution, project)
-		if err := applyRolesFile(resolution, layers.projectFile, "roles_file", profile); err != nil {
-			return nil, err
+		for _, layer := range layers.layers {
+			applyRoleScope(resolution, roleScope{
+				roles:          layer.roles,
+				reasoning:      layer.reasoning,
+				roleSource:     "roles",
+				reasoningField: "reasoning.chat",
+			})
+			if overrides.RolesFile == "" {
+				if err := applyRolesFile(resolution, layer.rolesFile, "roles_file", profile); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if err := applyRolesFile(resolution, overrides.RolesFile, "--roles-file", profile); err != nil {
 			return nil, err
 		}
 	} else {
+		applyRoleScope(resolution, roleScope{
+			roles:          s.Roles,
+			reasoning:      s.Reasoning.Chat,
+			roleSource:     "roles",
+			reasoningField: "reasoning.chat",
+		})
 		path, field := overrides.RolesFile, "--roles-file"
 		if path == "" {
 			path, field = s.RolesFile, "roles_file"

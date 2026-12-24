@@ -77,11 +77,11 @@ func LoadMerged(paths []string, strict bool) (*Settings, error) {
 		if layer.modelsPath != "" && !slices.ContainsFunc(models, func(r modelsRef) bool { return r.path == layer.modelsPath }) {
 			models = append(models, modelsRef{path: layer.modelsPath, named: s.ModelsFile, project: i > 0})
 		}
+		roles.addLayer(s)
 		if i == 0 {
 			merged = s
 			continue
 		}
-		roles.addOverlay(merged, s)
 		mergeSettings(merged, layer)
 	}
 	merged.roleLayers = roles

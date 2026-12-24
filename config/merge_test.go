@@ -559,7 +559,7 @@ roles_file: roles.yaml
 	}
 	flag := f.write(f.project, "flag.yaml", "roles: {chat: flag-file}\n")
 	got = resolve(Overrides{RolesFile: flag})
-	if got.Roles[catalog.RoleChat] != "flag-file" || got.Roles[catalog.RoleEmbed] != "user-file" {
+	if got.Roles[catalog.RoleChat] != "flag-file" || got.Roles[catalog.RoleDecider] != "user-inline" || got.Roles[catalog.RoleEmbed] != "" {
 		t.Errorf("--roles-file: %v", got.Roles)
 	}
 	if got := resolve(Overrides{Model: "cli", Reasoning: "low"}); got.Roles[catalog.RoleChat] != "cli" || got.Reasoning != "low" {
