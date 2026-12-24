@@ -356,7 +356,7 @@ func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs
 	if err != nil {
 		return nil, "", err
 	}
-	shown, err := c.probeOllama(ctx, client, endpoint, key, c.probeIDs(modelIDs, list))
+	shown, local, err := c.probeOllama(ctx, client, endpoint, key, c.probeIDs(modelIDs, list))
 	if err != nil {
 		return nil, "", err
 	}
@@ -444,6 +444,11 @@ func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs
 			}
 			models[id] = model
 		}
+	}
+	// The loaded windows apply to every model, not only the ones the show
+	// limit let the probe ask about.
+	if len(shown) > 0 {
+		c.applyLoadedWindows(ctx, client, endpoint, key, models, local)
 	}
 	return models, shape, nil
 }
@@ -718,7 +723,10 @@ func (c *Catalog) probeLlamaCPP(ctx context.Context, client *http.Client, endpoi
 // show fails costs that model its own fields and nothing else — the list already
 // said the model is there — and only a probe that learned nothing about any id
 // reports an error, which is what falls back to the cache.
-func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint Endpoint, key string, modelIDs []string) (map[string]Discovered, error) {
+//
+// It also returns the ids of local models whose window no setting on the server
+// fixes, so only the loaded window from /api/ps can settle it.
+func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint Endpoint, key string, modelIDs []string) (map[string]Discovered, []string, error) {
 	if len(modelIDs) > showLimit {
 		modelIDs = modelIDs[:showLimit]
 	}
@@ -827,12 +835,9 @@ feed:
 	if len(out) == 0 && !missing && failed != nil {
 		// Not one model was described: the probe learned nothing about this
 		// endpoint's show, which is the failure the caller falls back over.
-		return nil, failed
+		return nil, nil, failed
 	}
-	if len(out) > 0 {
-		c.applyLoadedWindows(ctx, client, endpoint, key, out, local)
-	}
-	return out, nil
+	return out, local, nil
 }
 
 // windowConfigured reports whether the settings or the models file fix the

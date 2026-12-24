@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -140,5 +141,44 @@ func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
 				t.Errorf("warned = %v, want %v: %s", warned, tc.wantWarn, logged.String())
 			}
 		})
+	}
+}
+
+// A probe shows only so many models, and /api/ps reports every loaded one.
+func TestOllamaLoadedWindowReachesModelsPastTheShowLimit(t *testing.T) {
+	var listed, loaded []map[string]any
+	for i := range 70 {
+		id := fmt.Sprintf("m%02d", i)
+		listed = append(listed, map[string]any{"id": id})
+		loaded = append(loaded, map[string]any{"name": id + ":latest", "context_length": 4096})
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": listed})
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"model_info": map[string]any{"qwen3.context_length": 40960}})
+	})
+	mux.HandleFunc("/api/ps", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": loaded})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{Endpoints: map[string]catalog.EndpointSettings{"local": {Endpoint: server.URL}}},
+		StateDir: t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, model := range listed {
+		info, err := c.Resolve("local/" + model["id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.ContextLimit != 4096 {
+			t.Errorf("%s: context limit = %d, want 4096", info.Name, info.ContextLimit)
+		}
 	}
 }
