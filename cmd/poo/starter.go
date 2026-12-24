@@ -132,7 +132,7 @@ func (s starter) settingsYAML() string {
 		b.WriteString("    endpoint: claude-agent\n")
 		fmt.Fprintf(&b, "    model_id: %s\n", quoted(s.claude))
 		b.WriteString("    api: cli_agent\n")
-		b.WriteString("    context_limit: 200000\n")
+		b.WriteString("    context_limit: 1000000\n")
 		b.WriteString("    inputs: [text, image]\n")
 		b.WriteString("    reasoning: { mode: effort }\n")
 		b.WriteString("    reasoning_levels: [low, medium, high, xhigh, max]\n")
@@ -156,9 +156,9 @@ func (s starter) settingsYAML() string {
 // writePosture writes the permission block, and the sandbox and path
 // guards the careful posture adds.
 //
-// The asker chain is named only when there is a decider: a named decide
-// asker with no decider model stops a session from building, and the
-// binary's own chain already covers the other case.
+// The asker chain is named only when there is a decider. Naming decide
+// without a decider model stops a session from building. The binary's own
+// chain covers the other case.
 func (s starter) writePosture(b *strings.Builder) {
 	switch s.posture {
 	case postureCareful:

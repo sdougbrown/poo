@@ -50,11 +50,9 @@ type wizard struct {
 	opts           initOptions
 }
 
-// runWelcome walks an operator through their first run. The settings are
-// the ones the front door resolved; the flow works from them and resolves
-// them again only when a sign-in wrote the credential file they read. It
-// returns the settings file it wrote. The boolean says whether the front
-// door carries on to the interface it names.
+// runWelcome walks an operator through their first run. It works from the
+// settings the front door resolved and reloads only after a sign-in. It
+// returns the written settings path and whether to open the UI.
 func runWelcome(settings *config.Settings, stdout, stderr io.Writer) (string, bool) {
 	w := newWizard(settings, initOptions{}, stdout, stderr)
 	fmt.Fprintf(stderr, "Welcome to poo.\n\nFour questions set up a model, an interface and a safety posture. The answers go into files you can edit later.\n\n")
@@ -246,8 +244,7 @@ func (w *wizard) modelSource(s *starter) error {
 }
 
 // builtinModel signs in when there is no credential, then picks the chat
-// model. A sign-in whose provider serves no chat turns is a dead end the
-// credential file alone cannot leave, so the operator may sign in again.
+// model. If a provider serves no chat turns, the operator can sign in again.
 func (w *wizard) builtinModel(s *starter) error {
 	again := false
 	for {
