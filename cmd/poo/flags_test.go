@@ -587,31 +587,32 @@ func TestEveryOtherCommandBindsItsFlags(t *testing.T) {
 		}
 	})
 
-	t.Run("login", func(t *testing.T) {
-		inv, err := clicontract.Parse(pooApp(io.Discard), []string{
-			"login", "codex",
-			"--force",
-			"--no-browser",
-			"--wait", "60",
-			"--settings", "s.yaml",
+	for _, command := range [][]string{{"login"}, {"auth", "login"}} {
+		t.Run(strings.Join(command, " "), func(t *testing.T) {
+			inv, err := clicontract.Parse(pooApp(io.Discard), append(command, "codex",
+				"--force",
+				"--no-browser",
+				"--wait", "60",
+				"--settings", "s.yaml",
+			))
+			if err != nil {
+				t.Fatalf("parsing the login's flags: %v", err)
+			}
+			var o loginOptions
+			o.bind(inv)
+			want := loginOptions{
+				sharedFlags: sharedFlags{settingsFile: "s.yaml"},
+				force:       true,
+				noBrowser:   true,
+				wait:        60,
+				waitSet:     true,
+				provider:    "codex",
+			}
+			if !reflect.DeepEqual(o, want) {
+				t.Errorf("the bound options are\n%+v\nwant\n%+v", o, want)
+			}
 		})
-		if err != nil {
-			t.Fatalf("parsing the login's flags: %v", err)
-		}
-		var o loginOptions
-		o.bind(inv)
-		want := loginOptions{
-			sharedFlags: sharedFlags{settingsFile: "s.yaml"},
-			force:       true,
-			noBrowser:   true,
-			wait:        60,
-			waitSet:     true,
-			provider:    "codex",
-		}
-		if !reflect.DeepEqual(o, want) {
-			t.Errorf("the bound options are\n%+v\nwant\n%+v", o, want)
-		}
-	})
+	}
 
 	t.Run("auth import pi", func(t *testing.T) {
 		inv, err := clicontract.Parse(pooApp(io.Discard), []string{
@@ -810,6 +811,7 @@ func TestEveryCommandWithItsOwnFlagsHasABindingTest(t *testing.T) {
 		"daemon":         "TestEveryOtherCommandBindsItsFlags/daemon",
 		"prompt":         "TestEveryOtherCommandBindsItsFlags/prompt",
 		"models":         "TestEveryOtherCommandBindsItsFlags/models",
+		"auth login":     "TestEveryOtherCommandBindsItsFlags/auth_login",
 		"auth status":    "TestEveryOtherCommandBindsItsFlags/auth_status",
 		"auth refresh":   "TestAuthRefresh",
 		"auth import pi": "TestEveryOtherCommandBindsItsFlags/auth_import_pi",

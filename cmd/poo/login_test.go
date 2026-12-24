@@ -137,16 +137,20 @@ func TestAKeyLoginStoresAnAPIKey(t *testing.T) {
 // TestAKeyLoginTakesTheKeyFromStdin covers the key that is not on the command line, so it need
 // not enter a shell's history.
 func TestAKeyLoginTakesTheKeyFromStdin(t *testing.T) {
-	dir := t.TempDir()
-	settings := loginSettings(t, dir)
-	withStdin(t, "the-key-from-stdin\n")
+	for _, command := range [][]string{{"login"}, {"auth", "login"}} {
+		t.Run(strings.Join(command, " "), func(t *testing.T) {
+			dir := t.TempDir()
+			settings := loginSettings(t, dir)
+			withStdin(t, "the-key-from-stdin\n")
 
-	if code := run([]string{"login", "ollama-cloud", "--settings", settings}); code != 0 {
-		t.Errorf("poo login exited with %d", code)
-	}
-	credentials := auth.Credentials{Path: filepath.Join(dir, "auth.json")}
-	if entry, err := credentials.Read(ollamaCloud.Provider); err != nil || entry.Key != "the-key-from-stdin" {
-		t.Errorf("the credential is %+v, %v", entry, err)
+			if code := run(append(command, "ollama-cloud", "--settings", settings)); code != 0 {
+				t.Fatalf("login exited with %d", code)
+			}
+			credentials := auth.Credentials{Path: filepath.Join(dir, "auth.json")}
+			if entry, err := credentials.Read(ollamaCloud.Provider); err != nil || entry.Key != "the-key-from-stdin" {
+				t.Errorf("the credential is %+v, %v", entry, err)
+			}
+		})
 	}
 }
 

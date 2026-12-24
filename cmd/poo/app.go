@@ -189,6 +189,23 @@ func replCommand(stdout io.Writer) *clicontract.Command {
 	}
 }
 
+func loginCommand(stdout io.Writer) *clicontract.Command {
+	return &clicontract.Command{
+		Name:        "login",
+		Short:       "Sign in to a provider and store the credential",
+		Long:        loginLong,
+		Positionals: []clicontract.Positional{{Name: "provider"}},
+		Flags: []clicontract.Flag{
+			{Name: "force", Kind: clicontract.Bool, Usage: "Replace a credential the file already holds, without asking"},
+			{Name: "no-browser", Kind: clicontract.Bool, Usage: "Print the sign-in URL instead of opening a browser"},
+			{Name: "wait", Kind: clicontract.Int, Usage: "Seconds to wait for a browser sign-in to come back (default: 300)"},
+		},
+		Handle: func(ctx context.Context, inv clicontract.Invocation, cmdStderr io.Writer) (any, error) {
+			return handleLogin(ctx, inv, stdout, cmdStderr), nil
+		},
+	}
+}
+
 // pooApp assembles the declared CLI around the writer a command's own
 // stdout goes to. Diagnostics use the writer dispatch hands the command.
 func pooApp(stdout io.Writer) *clicontract.App {
@@ -249,20 +266,7 @@ func pooApp(stdout io.Writer) *clicontract.App {
 					return handleModels(inv, stdout, cmdStderr), nil
 				},
 			},
-			{
-				Name:        "login",
-				Short:       "Sign in to a provider and store the credential",
-				Long:        loginLong,
-				Positionals: []clicontract.Positional{{Name: "provider"}},
-				Flags: []clicontract.Flag{
-					{Name: "force", Kind: clicontract.Bool, Usage: "Replace a credential the file already holds, without asking"},
-					{Name: "no-browser", Kind: clicontract.Bool, Usage: "Print the sign-in URL instead of opening a browser"},
-					{Name: "wait", Kind: clicontract.Int, Usage: "Seconds to wait for a browser sign-in to come back (default: 300)"},
-				},
-				Handle: func(ctx context.Context, inv clicontract.Invocation, cmdStderr io.Writer) (any, error) {
-					return handleLogin(ctx, inv, stdout, cmdStderr), nil
-				},
-			},
+			loginCommand(stdout),
 			{
 				Name:  "roles",
 				Short: "Resolve each role to its model, provider and credential source",
@@ -282,8 +286,8 @@ func pooApp(stdout io.Writer) *clicontract.App {
 			},
 			{
 				Name:        "auth",
-				Short:       "Report, refresh or import stored credentials",
-				Subcommands: []*clicontract.Command{authStatusCommand(stdout), authRefreshCommand(), authImportCommand(stdout)},
+				Short:       "Sign in or manage stored credentials",
+				Subcommands: []*clicontract.Command{loginCommand(stdout), authStatusCommand(stdout), authRefreshCommand(), authImportCommand(stdout)},
 			},
 			{
 				Name:        "sessions",
