@@ -59,6 +59,9 @@ func (m *model) paletteEntries() []protocol.PaletteEntry {
 		entries = m.modelEntries()
 	case m.host:
 		entries = slices.Concat(m.view.palette, localCommands)
+		if _, ok := m.view.slots[protocol.SlotPanel]; ok {
+			entries = append(entries, protocol.PaletteEntry{ID: "local.open_panel", Title: "Show plugin panel", Intent: "local.open_panel"})
+		}
 	default:
 		entries = slices.Concat(builtinCommands, localCommands)
 	}

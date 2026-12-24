@@ -10,6 +10,63 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+// TestPluginPanel opens the panel from the palette and scrolls until the list shrinks.
+// Permission prompts take priority. The panel absorbs typing until Esc restores the draft.
+func TestPluginPanel(t *testing.T) {
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Keymap = []protocol.KeyBinding{
+		{Scope: scopeOverlayPanel, Key: "esc", Do: []string{"local.close_overlay"}},
+	}
+	lines := []protocol.Line{overlayText("first child", "")}
+	for range 20 {
+		lines = append(lines, overlayText("another child", ""))
+	}
+	snapshot.Slots[protocol.SlotPanel] = protocol.Slot{Lines: lines}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, sess := openTestModel(t, server, nil)
+	size(t, m, 80, 16)
+	press(t, m, "x") // Seed the draft so the test catches both lost text and leaked keys.
+	m.local("local.open_palette")
+	m.palette.filter = "plugin panel"
+	press(t, m, "enter")
+	shown := func(s string) bool { return strings.Contains(screenText(m), s) }
+	if !shown("first child") {
+		t.Fatal(m.overlayLines())
+	}
+	press(t, m, "down")
+	if shown("first child") || !shown("another child") {
+		t.Fatal(m.overlayLines())
+	}
+	server.pushView(protocol.ViewUpdate{
+		SessionID: sess.info.SessionID, View: 1, Rev: 2,
+		Slots: map[string]protocol.Slot{protocol.SlotPanel: {Lines: []protocol.Line{overlayText("remaining child", "")}}},
+	})
+	select {
+	case <-sess.conn.ViewReady():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the panel update never reached the connection")
+	}
+	m.takeView()
+	if !shown("remaining child") {
+		t.Fatal(m.overlayLines())
+	}
+	server.ask("srv-1", protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash", Class: "side_effecting", Summary: "inspect files"})
+	takeAsk(t, m, sess)
+	if !shown("inspect files") {
+		t.Fatal(m.overlayLines())
+	}
+	press(t, m, "y")
+	if !shown("remaining child") {
+		t.Fatal(m.overlayLines())
+	}
+	press(t, m, "z")
+	press(t, m, "esc")
+	if shown("remaining child") || m.editor.text() != "x" {
+		t.Fatal(m.editor.text(), m.overlayLines())
+	}
+}
+
 // takeAsk hands the model the next permission ask the connection read.
 func takeAsk(t *testing.T, m *model, sess *session) {
 	t.Helper()

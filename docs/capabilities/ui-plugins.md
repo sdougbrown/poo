@@ -124,6 +124,40 @@ A slot is a named region of the chrome. The built-in slots are `footer.left` and
 
 A client also draws its own welcome in the `header` position while the conversation has not begun. A plugin that renders `header` replaces it: the slot is yours to fill. The client's welcome yields to whatever you render there, or leaves the position empty when your render returns none. The built-in chrome itself renders no `header`.
 
+### Plugin panel
+
+Use `slot("panel", render)` for a read-only list that needs more space than the footer.
+
+Press **Ctrl+P** and choose **Show plugin panel**. The panel covers the bottom of the transcript. Scroll with the arrow keys or Page Up and Page Down. Press **Esc** to return to the draft or jobs. Permission prompts take priority.
+
+Each client controls its own scroll position and visibility. The host renders the slot even when the panel is closed. Only one plugin can own it.
+
+This example shows up to ten children from the Avenor status feed. It bounds each row to stay within the host’s 16 KiB slot limit.
+
+```python
+plugin(name = "children")
+
+def children(self, ui):
+    feed = ui.feeds.get("avenor-status")
+    if not feed or feed.status != "running" or not feed.value:
+        return [line([seg("Waiting for Avenor status")])]
+    rows = []
+    runs = feed.value.get("children", [])
+    for child in runs[:10]:
+        state = "Permission pending" if child["pending_permission"] else child["status"]
+        title = child["label"] + " · " + state + " · " + child["phase"]
+        detail = " · ".join([child[k] for k in ["runtime_id", "agent", "backend", "model"]])
+        rows.append(line([seg(title[:100], bold = True)]))
+        rows.append(line([seg("  " + detail[:100])]))
+    if len(runs) > 10:
+        rows.append(line([seg(str(len(runs) - 10) + " more children")]))
+    if feed.value.get("truncated"):
+        rows.append(line([seg("Avenor omitted some children")]))
+    return rows or [line([seg("No child details in this feed")])]
+
+slot("panel", children)
+```
+
 ## What a plugin reads
 
 Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:

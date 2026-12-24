@@ -15,7 +15,7 @@ import (
 var protected = []string{"ask.allow", "ask.deny"}
 
 // scopes are the focus scopes a binding may name.
-var scopes = []string{"global", "editor", "jobs", "overlay.ask", "overlay.palette", "overlay.form"}
+var scopes = []string{"global", "editor", "jobs", "overlay.ask", "overlay.palette", "overlay.panel", "overlay.form"}
 
 // keymap is the base keymap's document.
 type keymap struct {

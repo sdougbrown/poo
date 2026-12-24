@@ -20,6 +20,7 @@ const (
 	scopeJobs           = "jobs"
 	scopeOverlayAsk     = "overlay.ask"
 	scopeOverlayPalette = "overlay.palette"
+	scopeOverlayPanel   = "overlay.panel"
 	scopeOverlayForm    = "overlay.form"
 )
 
