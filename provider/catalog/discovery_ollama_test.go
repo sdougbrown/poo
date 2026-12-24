@@ -1,0 +1,106 @@
+package catalog_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/sdougbrown/poo/provider/catalog"
+)
+
+// Ollama cuts a prompt to the window it loads a model with, which can be far
+// below the window the model advertises, and says nothing to the client.
+func TestOllamaContextLimitIsTheServedWindow(t *testing.T) {
+	local := map[string]any{"format": "gguf"}
+	cases := []struct {
+		name string
+		id   string
+		show map[string]any
+		// ps lists the loaded models; nil refuses the request.
+		ps       []map[string]any
+		want     int
+		wantWarn bool
+	}{
+		{
+			name: "an explicit window",
+			show: map[string]any{"details": local, "serving_context_length": 8192},
+			ps:   []map[string]any{},
+			want: 8192,
+		},
+		{
+			name: "a loaded model",
+			show: map[string]any{"details": local},
+			ps:   []map[string]any{{"name": "qwen3:latest", "context_length": 4096}},
+			want: 4096,
+		},
+		{
+			name: "what is loaded wins over what is configured",
+			show: map[string]any{"details": local, "serving_context_length": 8192},
+			ps:   []map[string]any{{"name": "qwen3:latest", "context_length": 2048}},
+			want: 2048,
+		},
+		{
+			name: "another tag is loaded",
+			show: map[string]any{"details": local},
+			ps:   []map[string]any{{"name": "qwen3:30b", "context_length": 4096}},
+			want: 40960, wantWarn: true,
+		},
+		{
+			name: "a remote model the local server forwards",
+			show: map[string]any{"details": local, "remote_host": "https://ollama.com"},
+			ps:   []map[string]any{},
+			want: 40960,
+		},
+		{
+			name: "a server that keeps its loaded models to itself",
+			show: map[string]any{"details": map[string]any{"format": ""}},
+			want: 40960,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+				tc.show["model_info"] = map[string]any{"qwen3.context_length": 40960}
+				_ = json.NewEncoder(w).Encode(tc.show)
+			})
+			mux.HandleFunc("/api/ps", func(w http.ResponseWriter, r *http.Request) {
+				if tc.ps == nil {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"models": tc.ps})
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			var logged bytes.Buffer
+			c := catalog.New(catalog.Options{
+				Settings: catalog.Settings{
+					Endpoints: map[string]catalog.EndpointSettings{"local": {Endpoint: server.URL}},
+					Models:    map[string]catalog.ModelSettings{"qwen": {Endpoint: "local", ModelID: "qwen3"}},
+				},
+				StateDir: t.TempDir(),
+				Logger:   slog.New(slog.NewTextHandler(&logged, nil)),
+			})
+			if err := c.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			info, err := c.Resolve("qwen")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.ContextLimit != tc.want {
+				t.Errorf("context limit = %d, want %d", info.ContextLimit, tc.want)
+			}
+			if warned := strings.Contains(logged.String(), "context window is unknown"); warned != tc.wantWarn {
+				t.Errorf("warned = %v, want %v: %s", warned, tc.wantWarn, logged.String())
+			}
+		})
+	}
+}
