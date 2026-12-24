@@ -10,13 +10,14 @@ import (
 )
 
 func TestExpiredClaudeSession(t *testing.T) {
-	err := resultError(&wireEnvelope{
-		Subtype: "success", IsError: true,
-		Result: "Failed to authenticate: OAuth session expired and could not be refreshed",
-	})
-	var failure *core.ProviderError
-	if !errors.As(err, &failure) || failure.Kind != core.ProviderKindAuthFailed || failure.Code != "claude_oauth_expired" || !strings.Contains(failure.Message, "claude auth login") {
-		t.Fatalf("expected Claude login instructions, got %#v", err)
+	const expired = "Failed to authenticate: OAuth session expired and could not be refreshed"
+	for _, message := range []string{expired, expired + ". Please sign in again."} {
+		err := resultError(&wireEnvelope{Subtype: "success", IsError: true, Result: message})
+		var failure *core.ProviderError
+		if !errors.As(err, &failure) || failure.Kind != core.ProviderKindAuthFailed ||
+			failure.Code != "claude_oauth_expired" || !strings.Contains(failure.Message, "claude auth login") {
+			t.Errorf("%q: expected Claude login instructions, got %#v", message, err)
+		}
 	}
 }
 
