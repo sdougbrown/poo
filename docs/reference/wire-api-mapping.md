@@ -76,7 +76,7 @@ Two details matter on replay:
 
 - **Thinking stays separate from the answer.** poo sends it as a server
   extension alongside `content` or `tool_calls`, under the name the server
-  used: `reasoning` when the response carried only `reasoning`, and
+  used. That is `reasoning` when the response carried only `reasoning`, and
   `reasoning_content` otherwise. Without answer
   text, poo omits `content` for tool calls and sends `content: ""` otherwise.
   poo skips thinking marked with another API. The `opaque_reasoning` quirk
