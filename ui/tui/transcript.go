@@ -152,13 +152,23 @@ func (t *transcript) delta(runID, messageID, text string) {
 }
 
 // toolItem adds a tool call or result. A call the model made opens a block;
-// a result and a nested call change the block they belong to.
+// a result and a nested call change the block they belong to. A quiet call
+// opens the block without becoming the one Ctrl-O toggles, until a failure
+// gives it rows to show.
 func (t *transcript) toolItem(item protocol.HistoryItem) {
 	call, added := t.tools.Add(item)
+	if call == nil {
+		return
+	}
 	if added && call.Parent == nil {
 		t.streaming = ""
-		t.latestTool = call
 		t.blocks = append(t.blocks, block{kind: blockTool, call: call})
+		if !call.Quiet() {
+			t.latestTool = call
+		}
+	}
+	if item.Type == "tool_result" && call.Parent == nil && call.Tool == "yield" && !call.Quiet() {
+		t.latestTool = call
 	}
 }
 
@@ -393,6 +403,9 @@ func (t *transcript) blockRows(block *block, width int) []string {
 	case blockAssistant:
 		rows = t.reply(block, width)
 	case blockTool:
+		if block.call.Quiet() {
+			return nil
+		}
 		block.laid.heads = make(map[int]*toolview.Call)
 		style := toolview.Style{
 			Displays: t.displays,

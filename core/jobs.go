@@ -2398,9 +2398,29 @@ func (s *Session) waitWhileWaiting(run *runState) {
 	wake := run.wake
 	s.mu.Unlock()
 
+	// The timeout belongs to this wait, not to a subscription. Returning
+	// stops it even if another wait starts immediately on the same run.
+	var tick <-chan time.Time
+	d := run.yieldTimeout
+	run.yieldTimeout = 0
+	if d > 0 {
+		var stop func()
+		tick, stop = newTimer(d)
+		defer stop()
+	}
 	select {
 	case <-wake:
 	case <-run.ctx.Done():
+	case at := <-tick:
+		_ = s.queueFeedInput(feedInput{
+			instance: "timer[yield]",
+			text:     timerText(at, d.String()),
+			onIdle:   OnIdleHold,
+			admit: func() bool {
+				return s.run == run && !run.finalizing && !run.sealed && run.ctx.Err() == nil &&
+					len(wake) == 0 && len(run.delivering) == 0 && !s.hasDrainableSteerLocked() && !s.hasDeliverableJobLocked()
+			},
+		})
 	}
 	s.mu.Lock()
 	if s.run == run && s.state == StateWaiting {

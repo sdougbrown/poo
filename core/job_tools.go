@@ -2,11 +2,15 @@ package core
 
 import "fmt"
 
+// YieldToolName is the core tool that yields the turn to the next input.
+const YieldToolName = "yield"
+
 // coreToolNames reserves the core's names even when a session does not
 // offer the corresponding tools.
 var coreToolNames = map[string]struct{}{
 	FinishToolName:   {},
 	JobsToolName:     {},
+	YieldToolName:    {},
 	"cancel_job":     {}, // Retired core name: legacy calls must replay through jobs.
 	FeedsToolName:    {},
 	"subscribe_feed": {}, // Retired core name: legacy calls must replay through feeds.
@@ -80,10 +84,13 @@ func (s *Session) registerJobTools() error {
 		return s.compileToolSchemas()
 	}
 	if s.opts.Tools == nil {
-		s.opts.Tools = make(map[string]Tool, 2)
+		s.opts.Tools = make(map[string]Tool, 3)
 	}
 	s.opts.Tools[JobsToolName] = &JobTool{session: s}
 	s.opts.ToolOrder = append(s.opts.ToolOrder, JobsToolName)
+	_, timerFeed := s.optionalFeeds[TimerFeedName]
+	s.opts.Tools[YieldToolName] = &YieldTool{timerFeed: timerFeed}
+	s.opts.ToolOrder = append(s.opts.ToolOrder, YieldToolName)
 	if hasFeeds {
 		s.opts.Tools[FeedsToolName] = &FeedsTool{session: s}
 		s.opts.ToolOrder = append(s.opts.ToolOrder, FeedsToolName)

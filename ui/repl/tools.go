@@ -15,12 +15,18 @@ import (
 // inspection strip. Output without a footer has no strip to expand into,
 // so every call and result draws flat, its preview included, as does a
 // call with no handle to key it by.
+//
+// A quiet call draws nothing until it fails: a yield ends the turn with
+// nothing the person needs to read, and its error keeps the rows it needs.
 func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 	call, added := r.tools.Add(item)
 	if call == nil {
 		return
 	}
 	if r.layout == nil || item.Handle == "" {
+		if call.Quiet() {
+			return
+		}
 		if item.Type == "tool_call" {
 			for _, row := range call.Details(r.toolWidth(), "⚙ ", r.toolStyle()) {
 				r.write(row.Text + "\n")
@@ -29,6 +35,11 @@ func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 				r.armToolSpinner(call)
 			}
 		} else {
+			if call.Tool == "yield" {
+				// A quiet call drew no head of its own; the failure is
+				// the first moment it has one, above the error.
+				r.writeToolHead(call)
+			}
 			r.toolResult(item.Tool, item.Outcome, item.Text, item.ElidedChars)
 		}
 		return
@@ -37,17 +48,28 @@ func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 		r.paintInspection()
 		return
 	}
-	if added {
+	if added && !call.Quiet() {
 		r.latestTool = call
 	}
 	if item.Type == "tool_call" {
 		r.finish()
+		if call.Quiet() {
+			return
+		}
 		r.openTools = append(r.openTools, call)
 		if live {
 			r.armToolSpinner(call)
 		}
 	} else {
 		r.openTools = slices.DeleteFunc(r.openTools, func(open *toolview.Call) bool { return open == call })
+		if call.Quiet() {
+			return
+		}
+		// A yield that failed is the first moment it has rows to
+		// inspect, so it becomes the call Ctrl-O shows.
+		if call.Tool == "yield" {
+			r.latestTool = call
+		}
 		r.writeToolHead(call)
 	}
 	r.paintInspection()

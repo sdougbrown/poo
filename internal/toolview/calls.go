@@ -115,3 +115,11 @@ func FromEvent(event protocol.Event) protocol.HistoryItem {
 
 // Expanded reports whether Rows includes the call's details.
 func (c *Call) Expanded() bool { return c.expanded }
+
+// Quiet reports whether the call draws nothing: a yield that has not
+// failed. A yield ends the turn without a result the person needs to
+// read, so its call and its success leave the transcript alone; a yield
+// that failed keeps the rows an error needs.
+func (c *Call) Quiet() bool {
+	return c.Tool == "yield" && !c.failedOutcome()
+}

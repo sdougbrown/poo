@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -83,6 +84,76 @@ func TestAToolItemIsDrawnOncePerRunAndHandle(t *testing.T) {
 // laidText is the transcript laid out at a width, its styles stripped.
 func laidText(t *transcript, width int) string {
 	return ansi.Strip(strings.Join(t.lines(width), "\n"))
+}
+
+// TestASuccessfulYieldLeavesNoRows covers the quiet call: a yield that
+// succeeded draws nothing and carries none of its result text into the
+// transcript, live or replayed.
+func TestASuccessfulYieldLeavesNoRows(t *testing.T) {
+	call := protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "yield"}
+	result := protocol.HistoryItem{Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "yield", Outcome: "ok", Text: "yielded until the next prompt"}
+	for _, replay := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replay=%t", replay), func(t *testing.T) {
+			var transcript transcript
+			transcript.user("wait for news")
+			feed := func(item protocol.HistoryItem) {
+				if replay {
+					transcript.replay([]protocol.HistoryItem{item})
+				} else {
+					transcript.toolItem(item)
+				}
+			}
+			feed(call)
+			feed(result)
+			transcript.user("carry on")
+
+			lines := laidText(&transcript, 200)
+			for _, unwanted := range []string{"yield", "next prompt"} {
+				if strings.Contains(lines, unwanted) {
+					t.Errorf("a successful yield reached the transcript with %q:\n%s", unwanted, lines)
+				}
+			}
+			if transcript.latestTool != nil {
+				t.Errorf("a successful yield became the call Ctrl-O toggles")
+			}
+			if !strings.Contains(lines, "❯ carry on") {
+				t.Errorf("the prompt after the yield is missing:\n%s", lines)
+			}
+		})
+	}
+}
+
+// TestAYieldThatFailedKeepsItsError covers the quiet call's one visible
+// shape: a failed yield draws its head and keeps the failure text, live
+// or replayed.
+func TestAYieldThatFailedKeepsItsError(t *testing.T) {
+	call := protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "yield"}
+	result := protocol.HistoryItem{Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "yield", Outcome: "error", Text: "timeout must be a duration"}
+	for _, replay := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replay=%t", replay), func(t *testing.T) {
+			var transcript transcript
+			transcript.toolItem(call)
+			if replay {
+				transcript.replay([]protocol.HistoryItem{result})
+			} else {
+				transcript.toolItem(result)
+			}
+
+			lines := laidText(&transcript, 200)
+			for _, want := range []string{"• yield", "⚑ error"} {
+				if !strings.Contains(lines, want) {
+					t.Errorf("the failed yield lacks %q:\n%s", want, lines)
+				}
+			}
+			if transcript.latestTool == nil || transcript.latestTool.Tool != "yield" {
+				t.Fatalf("the failed yield is not the call Ctrl-O toggles")
+			}
+			transcript.latestTool.Toggle()
+			if expanded := laidText(&transcript, 200); !strings.Contains(expanded, "timeout must be a duration") {
+				t.Errorf("the failure text never read:\n%s", expanded)
+			}
+		})
+	}
 }
 
 // TestACopyAcrossAWrappedBlockRejoins covers the transcript's side of the

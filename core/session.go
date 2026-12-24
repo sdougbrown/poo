@@ -570,6 +570,8 @@ type runState struct {
 	finalizeErr  error
 	// wake is signalled when the run leaves the waiting state.
 	wake chan struct{}
+	// Only the run loop sets and consumes the next wait's timeout.
+	yieldTimeout time.Duration
 }
 
 // issuedCall is a call that was issued but has no result yet.

@@ -992,6 +992,18 @@ func (s *Session) turnEndStepsFrom(run *runState, turn int, note turnNote, from 
 	return appended, cands, false
 }
 
+// Only a successful standalone yield can replace the next request. Check
+// the recorded outcome so a denial or validation error still reaches the model.
+func (s *Session) yielded(run *runState, resp *response) bool {
+	if len(resp.calls) != 1 || resp.calls[0].Name != YieldToolName || resp.truncated() {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn := s.turns[len(s.turns)-1]
+	return turn.TurnIndex == run.globalTurn && len(turn.Calls) == 1 && turn.Calls[0].Outcome == OutcomeOK
+}
+
 // turnEnd runs the plan's turn-end algorithm.
 //
 // The steps are normative: emit turn.ended, drain the queues and run the
@@ -1008,8 +1020,15 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 	// Step 6: the turn processed a call, or something was appended, so
 	// the run goes to the gate. A call skipped as truncated is not
 	// processed.
-	if processed || appended {
+	if appended {
 		return turnOutcome{}
+	}
+	var timeout time.Duration
+	if processed {
+		if !s.yielded(run, resp) {
+			return turnOutcome{}
+		}
+		timeout, _ = yieldTimeout(resp.calls[0].Arguments)
 	}
 
 	// Step 7: the response ended without a call the run could use.
@@ -1035,8 +1054,11 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 	// A job started by this run that is still running holds the run
 	// open: the run goes to the waiting state, and the settle hooks do
 	// not run, because the run is not ending.
-	if s.runHasRunningJob(run) {
+	if timeout > 0 || s.runHasRunningJob(run) {
 		waiting, drained := s.enterWaiting(run)
+		if waiting {
+			run.yieldTimeout = timeout
+		}
 		if waiting || drained {
 			// Waiting holds the run; a drained message goes to the
 			// gate, so the model answers it with another request.

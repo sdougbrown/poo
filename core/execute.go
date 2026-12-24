@@ -367,7 +367,13 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 	}
 	var plans []callPlan
 	for i, call := range calls {
-		plans = append(plans, s.planOneCall(s.nextHandle(), i, call, truncated, nested, runningJobs))
+		plan := s.planOneCall(s.nextHandle(), i, call, truncated, nested, runningJobs)
+		if call.Name == YieldToolName && len(calls) > 1 && plan.prepared != nil {
+			plan.invalid = true
+			plan.prepareErr = errors.New("call yield alone, without other tools")
+			plan.prepared = nil
+		}
+		plans = append(plans, plan)
 	}
 	return plans
 }
