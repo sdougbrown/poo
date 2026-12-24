@@ -26,10 +26,6 @@ const (
 	starterProfilesName = "profiles.yaml"
 )
 
-// discoveredSettingsNames are the settings files discovery tries in one
-// directory, in its order.
-var discoveredSettingsNames = []string{config.SettingsFileName, starterSettingsName, "settings.yml", "settings.toml"}
-
 // starterLocal is a local OpenAI-compatible endpoint the operator named.
 type starterLocal struct {
 	baseURL      string
@@ -215,7 +211,7 @@ func (s starter) writePosture(b *strings.Builder) {
 // starterCollisions returns the files in dir that init would overwrite or
 // that discovery would read in place of the new settings.
 func starterCollisions(dir string) ([]string, error) {
-	names := append(append([]string{}, discoveredSettingsNames...), starterRolesName, starterProfilesName)
+	names := append(config.SettingsFileNames(), starterRolesName, starterProfilesName)
 	var found []string
 	for _, name := range names {
 		path := filepath.Join(dir, name)
@@ -235,7 +231,9 @@ func collisionError(found []string) error {
 // writeStarter writes the files into dir and returns their paths, plus the
 // backup of a settings.json that would have shadowed the new settings.yaml.
 // Without force no existing file is touched, and a failed write leaves
-// none of the new ones behind.
+// none of the new ones behind. With force, settings.json is moved aside only
+// after every starter file writes cleanly, so a partial write never strands
+// the old settings in settings.json.bak.
 func writeStarter(dir string, files []starterFile, force bool) (written []string, backup string, err error) {
 	if !force {
 		found, err := starterCollisions(dir)
@@ -254,13 +252,6 @@ func writeStarter(dir string, files []starterFile, force bool) (written []string
 	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
-		old := filepath.Join(dir, config.SettingsFileName)
-		if _, err := os.Lstat(old); err == nil {
-			backup = old + ".bak"
-			if err := os.Rename(old, backup); err != nil {
-				return nil, "", err
-			}
-		}
 	}
 	for _, file := range files {
 		path := filepath.Join(dir, file.name)
@@ -270,11 +261,24 @@ func writeStarter(dir string, files []starterFile, force bool) (written []string
 					_ = os.Remove(done)
 				}
 			}
-			return nil, backup, err
+			return nil, "", err
 		}
 		written = append(written, path)
 	}
+	if force {
+		old := filepath.Join(dir, config.SettingsFileName)
+		if _, err := os.Lstat(old); err == nil {
+			backup = old + ".bak"
+			if err := os.Rename(old, backup); err != nil {
+				return nil, "", err
+			}
+		}
+	}
 	return written, backup, nil
+}
+
+var writeFileString = func(file *os.File, body string) (int, error) {
+	return file.WriteString(body)
 }
 
 func writeFile(path, body string, flags int) error {
@@ -282,6 +286,13 @@ func writeFile(path, body string, flags int) error {
 	if err != nil {
 		return err
 	}
-	_, err = file.WriteString(body)
-	return errors.Join(err, file.Close())
+	_, writeErr := writeFileString(file, body)
+	closeErr := file.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		if flags&os.O_EXCL != 0 {
+			_ = os.Remove(path)
+		}
+		return err
+	}
+	return nil
 }

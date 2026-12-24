@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -263,7 +264,8 @@ func TestInitWithClaudeAgent(t *testing.T) {
 }
 
 func TestInitRefusesToOverwriteWithoutForce(t *testing.T) {
-	for _, existing := range []string{"settings.json", "settings.yaml", "settings.yml", "settings.toml", "roles.yaml", "profiles.yaml"} {
+	collisions := append(config.SettingsFileNames(), starterRolesName, starterProfilesName)
+	for _, existing := range collisions {
 		t.Run(existing, func(t *testing.T) {
 			dir := initHome(t)
 			path := filepath.Join(dir, existing)
@@ -299,6 +301,52 @@ func TestInitRefusesToOverwriteWithoutForce(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWriteStarterForceKeepsSettingsJSONOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, config.SettingsFileName)
+	const operators = `{"version":1}`
+	if err := os.WriteFile(oldPath, []byte(operators), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Block profiles.yaml with a directory so the forced write fails partway.
+	if err := os.Mkdir(filepath.Join(dir, starterProfilesName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := starter{model: opencodeModel, ui: "tui", posture: postureBalanced}
+	if _, _, err := writeStarter(dir, s.files(), true); err == nil {
+		t.Fatal("writeStarter succeeded despite directory at profiles.yaml")
+	}
+	if got := readFileString(t, oldPath); got != operators {
+		t.Errorf("settings.json holds %q, want original intact", got)
+	}
+	if _, err := os.Stat(oldPath + ".bak"); !os.IsNotExist(err) {
+		t.Errorf("failed forced write created settings.json.bak: %v", err)
+	}
+}
+
+func TestWriteStarterNonForceRemovesFailedFile(t *testing.T) {
+	dir := t.TempDir()
+	previous := writeFileString
+	t.Cleanup(func() { writeFileString = previous })
+	calls := 0
+	writeFileString = func(file *os.File, body string) (int, error) {
+		calls++
+		if calls == 2 {
+			return 0, errors.New("simulated disk full")
+		}
+		return file.WriteString(body)
+	}
+	s := starter{model: opencodeModel, ui: "tui", posture: postureBalanced}
+	if _, _, err := writeStarter(dir, s.files(), false); err == nil {
+		t.Fatal("writeStarter succeeded despite simulated write error")
+	}
+	for _, name := range starterNames {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("failed non-force write left %s behind", name)
+		}
 	}
 }
 
