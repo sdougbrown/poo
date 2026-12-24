@@ -135,6 +135,7 @@ type model struct {
 	asks []client.Ask
 	// palette is the command palette's state.
 	palette paletteOverlay
+	panel   *panelOverlay
 	// skills are the session's skills a "/" line invokes by name: the slash
 	// popup completes against them beside the commands.
 	skills []protocol.SkillInfo
@@ -653,6 +654,9 @@ func (m *model) overlayKey(scope string, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch scope {
 	case scopeOverlayPalette:
 		return m.paletteKey(msg)
+	case scopeOverlayPanel:
+		m.panelKey(msg)
+		return nil, true
 	case scopeOverlayForm:
 		return m.formKey(msg)
 	}
@@ -670,6 +674,8 @@ func (m *model) focus() string {
 		return scopeOverlayForm
 	case m.palette.open:
 		return scopeOverlayPalette
+	case m.panel != nil:
+		return scopeOverlayPanel
 	}
 	return m.base()
 }
@@ -723,6 +729,8 @@ func (m *model) local(action string) tea.Cmd {
 			m.transcript.notice("mouse capture off — the terminal selects, and a click no longer expands a tool call")
 		}
 		m.refreshViewport()
+	case "local.open_panel":
+		m.panel = &panelOverlay{}
 	case "local.open_jobs":
 		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true
@@ -1320,6 +1328,8 @@ func (m *model) overlayLines() []string {
 		lines = m.form.lines()
 	case scopeOverlayPalette:
 		lines = m.paletteLines()
+	case scopeOverlayPanel:
+		lines = m.panelLines()
 	default:
 		lines = m.completionLines()
 	}

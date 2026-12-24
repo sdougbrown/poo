@@ -26,12 +26,13 @@ const (
 	SlotFooterLeft   = "footer.left"
 	SlotFooterRight  = "footer.right"
 	SlotWidgetsAbove = "widgets.above_editor"
+	SlotPanel        = "panel"
 )
 
 // DeclaredSlots is the slot vocabulary in the order a capability lists it.
 // The client's declared-slots capability and anything that validates a slot
 // name read this one declaration, so the three can never drift apart.
-var DeclaredSlots = []string{SlotHeader, SlotFooterLeft, SlotFooterRight, SlotWidgetsAbove}
+var DeclaredSlots = []string{SlotHeader, SlotFooterLeft, SlotFooterRight, SlotWidgetsAbove, SlotPanel}
 
 // ViewCapability is what a client declares to ask for the view surface.
 //

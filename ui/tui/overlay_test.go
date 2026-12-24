@@ -10,6 +10,48 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+func TestPluginPanel(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, sess := openTestModel(t, server, nil)
+	size(t, m, 80, 16)
+	m.host = true
+	lines := []protocol.Line{overlayText("first child", "")}
+	for range 20 {
+		lines = append(lines, overlayText("another child", ""))
+	}
+	m.view.slots = map[string]protocol.Slot{protocol.SlotPanel: {Lines: lines}}
+	press(t, m, "x")
+	m.local("local.open_palette")
+	m.palette.filter = "plugin panel"
+	press(t, m, "enter")
+	shown := func(s string) bool { return strings.Contains(strings.Join(m.overlayLines(), "\n"), s) }
+	if !shown("first child") {
+		t.Fatal(m.overlayLines())
+	}
+	press(t, m, "down")
+	if shown("first child") || !shown("another child") {
+		t.Fatal(m.overlayLines())
+	}
+	m.view.slots[protocol.SlotPanel] = protocol.Slot{Lines: []protocol.Line{overlayText("remaining child", "")}}
+	if !shown("remaining child") {
+		t.Fatal(m.overlayLines())
+	}
+	server.ask("srv-1", protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash", Class: "side_effecting", Summary: "inspect files"})
+	takeAsk(t, m, sess)
+	if !shown("inspect files") {
+		t.Fatal(m.overlayLines())
+	}
+	press(t, m, "y")
+	if !shown("remaining child") {
+		t.Fatal(m.overlayLines())
+	}
+	press(t, m, "z")
+	press(t, m, "esc")
+	if shown("remaining child") || m.editor.text() != "x" {
+		t.Fatal(m.editor.text(), m.overlayLines())
+	}
+}
+
 // takeAsk hands the model the next permission ask the connection read.
 func takeAsk(t *testing.T, m *model, sess *session) {
 	t.Helper()

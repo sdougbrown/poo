@@ -384,7 +384,7 @@ func TestTheHandshakeDeclaresTheContracts(t *testing.T) {
 	if capabilities.View.Version != protocol.ViewVersion {
 		t.Errorf("the view version is %d, want %d", capabilities.View.Version, protocol.ViewVersion)
 	}
-	if !slices.Equal(capabilities.View.Slots, []string{"header", "footer.left", "footer.right", "widgets.above_editor"}) {
+	if !slices.Equal(capabilities.View.Slots, []string{"header", "footer.left", "footer.right", "widgets.above_editor", "panel"}) {
 		t.Errorf("the declared slots are %v, want the view surface's v1 vocabulary", capabilities.View.Slots)
 	}
 	// The view capability is sent beside live_state, which it requires: the
