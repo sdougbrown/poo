@@ -1214,6 +1214,12 @@ func cliError(status int, code, errType, terminalReason, message string, fallbac
 		perr.PromptTokens = 0
 		return perr
 	}
+	if strings.EqualFold(message, "Failed to authenticate: OAuth session expired and could not be refreshed") {
+		perr.Kind = core.ProviderKindAuthFailed
+		perr.Code = "claude_oauth_expired"
+		perr.Message = "Claude Code session expired; run claude auth login in another terminal, then retry here"
+		return perr
+	}
 	if perr.Kind == fallback || perr.Kind == core.ProviderKindInvalidRequest {
 		lower := strings.ToLower(message)
 		switch {
