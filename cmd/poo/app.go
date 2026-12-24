@@ -96,21 +96,21 @@ const modelsLong = `The command lists the effective catalog: the models the sett
 the models the binary knows about, and what the endpoints report.
 --explain names one model and prints the layer that set each field.`
 
-// loginLong is the help body of `poo login`.
+// loginLong uses the command path in each provider example.
 const loginLong = `The command writes the credential to the file auth_file names, or to poo's default auth.json.
 On macOS, the default is ~/Library/Application Support/poo/auth.json. If that file is absent,
 poo uses an existing ~/.config/poo/auth.json instead.
 
-A bare poo login offers the list; a name picks one:
+A bare %[1]s offers the list; a name picks one:
 
-  poo login codex         OpenAI Codex, through a browser
-  poo login ollama-cloud  Ollama Cloud, with a key
-  poo login deepseek      DeepSeek, with a key
-  poo login baseten       Baseten, with a key
-  poo login opencode      OpenCode, with a key
-  poo login typesafe      TypeSafe, with a key
-  poo login subq          SubQ, with a key
-  poo login zai           Z.ai, with a key
+  %[1]s codex         OpenAI Codex, through a browser
+  %[1]s ollama-cloud  Ollama Cloud, with a key
+  %[1]s deepseek      DeepSeek, with a key
+  %[1]s baseten       Baseten, with a key
+  %[1]s opencode      OpenCode, with a key
+  %[1]s typesafe      TypeSafe, with a key
+  %[1]s subq          SubQ, with a key
+  %[1]s zai           Z.ai, with a key
 
 The Codex sign-in is the legacy flow: it names the Codex CLI's public client, not poo's own, and
 the credential records it so a refresh keeps working. A future first-party sign-in is another
@@ -189,11 +189,11 @@ func replCommand(stdout io.Writer) *clicontract.Command {
 	}
 }
 
-func loginCommand(stdout io.Writer) *clicontract.Command {
+func loginCommand(stdout io.Writer, path string) *clicontract.Command {
 	return &clicontract.Command{
 		Name:        "login",
 		Short:       "Sign in to a provider and store the credential",
-		Long:        loginLong,
+		Long:        fmt.Sprintf(loginLong, path),
 		Positionals: []clicontract.Positional{{Name: "provider"}},
 		Flags: []clicontract.Flag{
 			{Name: "force", Kind: clicontract.Bool, Usage: "Replace a credential the file already holds, without asking"},
@@ -266,7 +266,7 @@ func pooApp(stdout io.Writer) *clicontract.App {
 					return handleModels(inv, stdout, cmdStderr), nil
 				},
 			},
-			loginCommand(stdout),
+			loginCommand(stdout, "poo login"),
 			{
 				Name:  "roles",
 				Short: "Resolve each role to its model, provider and credential source",
@@ -287,7 +287,7 @@ func pooApp(stdout io.Writer) *clicontract.App {
 			{
 				Name:        "auth",
 				Short:       "Sign in or manage stored credentials",
-				Subcommands: []*clicontract.Command{loginCommand(stdout), authStatusCommand(stdout), authRefreshCommand(), authImportCommand(stdout)},
+				Subcommands: []*clicontract.Command{loginCommand(stdout, "poo auth login"), authStatusCommand(stdout), authRefreshCommand(), authImportCommand(stdout)},
 			},
 			{
 				Name:        "sessions",

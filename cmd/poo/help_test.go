@@ -41,6 +41,16 @@ func commandHelps(app *clicontract.App) []commandHelp {
 	return helps
 }
 
+func TestLoginHelpExamplesUseInvokedCommand(t *testing.T) {
+	for _, path := range [][]string{{"login"}, {"auth", "login"}} {
+		code, _, help := runCLIWithStdout(t, append(path, "--help")...)
+		want := "poo " + strings.Join(path, " ") + " codex"
+		if code != 0 || !strings.Contains(help, want) {
+			t.Errorf("%v --help exited %d, want example %q", path, code, want)
+		}
+	}
+}
+
 // TestEachCommandHelpPrintsItsOwnSection covers the help every command
 // owns: `poo <command> --help` prints the command's own usage and flags,
 // not the root block.
