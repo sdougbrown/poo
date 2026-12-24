@@ -344,3 +344,24 @@ func TestTheDraftMarksANameARowStarts(t *testing.T) {
 		t.Errorf("a name a row merely contains marks %q, want nothing:\n%q", got, rows[kept])
 	}
 }
+
+// TestTheSlashPopupOffersWholeWordSkillsBeforeCompounds covers the order of
+// typed matches: a skill named by one word comes before the dashed names that
+// share its stem, which the listing's name order alone would put first.
+func TestTheSlashPopupOffersWholeWordSkillsBeforeCompounds(t *testing.T) {
+	for _, draft := range []string{"/princ", "apply /princ"} {
+		server := &fakeServer{t: t, state: baseState("s1"), skills: []protocol.SkillInfo{
+			{Name: "principle-boundaries-hold"},
+			{Name: "principle-one-path-per-concern"},
+			{Name: "principles"},
+		}}
+		m, _ := openTestModel(t, server, nil)
+		size(t, m, 80, 24)
+		typeText(t, m, draft)
+		press(t, m, "tab")
+		want := strings.TrimSuffix(draft, "/princ") + "/principles"
+		if got := m.editor.text(); got != want {
+			t.Errorf("tab on %q wrote %q, want %q", draft, got, want)
+		}
+	}
+}

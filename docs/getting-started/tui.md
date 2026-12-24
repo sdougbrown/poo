@@ -82,9 +82,9 @@ The palette's **Toggle experimental drag receive** entry also lets tssh start an
 
 Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL. A [UI plugin](/capabilities/ui-plugins#slash-commands) can add its own slash commands, which appear in completion and in `/help` beside the built-in ones.
 
-A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments, and so does `Tab`. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`.
+A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. Once you type past the `/`, skills without a `-` in their name come before the rest, so `/principles` precedes `/principle-…` skills. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments, and so does `Tab`. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`.
 
-Elsewhere in the draft, type `/` followed by at least two characters of a skill name, such as `/co` for `/code-review`. The popup lists matching skills and their help, not commands. Ordinary prose never opens it.
+Elsewhere in the draft, type `/` followed by at least two characters of a skill name, such as `/co` for `/code-review`. The popup lists matching skills and their help, not commands, in the same order. Ordinary prose never opens it.
 
 Use `↑` and `↓` to choose a skill and `Tab` to insert its full name with the slash. `Esc` closes the popup without changing the draft. `Enter` still sends the draft without completing the name.
 
