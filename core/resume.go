@@ -55,6 +55,12 @@ type ContinuationPlan struct {
 	// as its last record, and that the continuation discards it and
 	// decides again at the next request.
 	CompactionDiscarded bool `json:"compaction_discarded,omitempty"`
+	// WaitDeadline is the wall-clock deadline of an active timed wait,
+	// and the zero time when the wait has none.
+	WaitDeadline time.Time `json:"wait_deadline,omitempty"`
+	// WaitDuration is the original duration string of an active timed wait,
+	// used for the timeout wake message.
+	WaitDuration string `json:"wait_duration,omitempty"`
 }
 
 // PlannedCall is a call the continuation runs again.

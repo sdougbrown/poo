@@ -470,6 +470,10 @@ type callOwner struct {
 	finalizing bool
 	// committed reports that the outcome is fixed.
 	committed bool
+	// batchYielded and batchYieldTimeout hold a yield or auto-wait result
+	// observed during the owner's current turn batch. Protected by s.mu.
+	batchYielded      bool
+	batchYieldTimeout time.Duration
 }
 
 type runState struct {
@@ -581,6 +585,14 @@ type runState struct {
 	finalizeErr  error
 	// wake is signalled when the run leaves the waiting state.
 	wake chan struct{}
+	// waitDeadline and waitDuration hold the next wait's optional
+	// wall-clock wake deadline and original duration label. Protected by s.mu.
+	waitDeadline time.Time
+	waitDuration string
+	// waitPolls counts consecutive lone wait-refusal calls while bounded
+	// jobs are running. Reset on any real call, job state/output change, or
+	// entering waiting. Protected by s.mu.
+	waitPolls int
 }
 
 // issuedCall is a call that was issued but has no result yet.

@@ -653,6 +653,9 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 	}
 	s.jobs[jobID] = job
 	s.jobOrder = append(s.jobOrder, jobID)
+	if !plan.service && s.run != nil && s.run.id == run.id {
+		s.run.waitPolls = 0
+	}
 	// The acceptance record is tracked work: the finalization waits for
 	// it, because a job that is accepted must have its record before
 	// the run settles.
@@ -1214,6 +1217,9 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	ending := s.feedsEndingWithLocked(job.id)
 	jobOutcome := jobOutcomeOf(outcome)
 	job.status = string(jobOutcome)
+	if s.run != nil && s.run.id == job.runID {
+		s.run.waitPolls = 0
+	}
 	s.jobCompletions++
 	var inputSeq int
 	var inputID string
@@ -2338,20 +2344,32 @@ func (s *Session) runHasRunningJob(run *runState) bool {
 
 // enterWaiting moves the run into the waiting state.
 //
+// When timeout is positive, the wall-clock deadline is written durably as a
+// run.waiting record before entering StateWaiting so a crash/restart resumes
+// with the remaining deadline instead of losing the wake.
+//
 // The check is made under the session lock: if the steer or the job
 // queue is non-empty, the queues are drained, the messages are
 // appended, and the run goes to the gate instead of waiting.
 //
 // The call reports whether the run is waiting, and whether a queued
 // message was drained instead, in which case the run goes to the gate.
-func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
+func (s *Session) enterWaiting(run *runState, turn int, timeout time.Duration) (waiting, drained bool) {
 	// The seam the race is tested at: the drain has happened, and the
 	// run has not waited yet.
 	s.raceHook("waiting")
 
+	var deadline time.Time
+	var label string
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout).UTC()
+		label = timeout.String()
+	}
+
 	s.mu.Lock()
 	s.lastJobsPollKey = ""
 	s.lastJobsInspectKey = ""
+	run.waitPolls = 0
 	if s.run != run {
 		s.mu.Unlock()
 		// The run is no longer the session's: it is winding down, and
@@ -2368,9 +2386,53 @@ func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
 		s.drainInputs(run, false)
 		return false, true
 	}
+	if timeout > 0 {
+		s.mu.Unlock()
+		if err := s.writeRun(run, &RunWaitingRecord{
+			RecordMeta: NewRecordMetaFrom("run.waiting", OriginSystem),
+			RunID:      run.id,
+			Turn:       turn,
+			Deadline:   deadline.Format(time.RFC3339Nano),
+			Duration:   label,
+		}); err != nil {
+			s.noteStoreError(&run.callOwner, err)
+			return false, true
+		}
+		return s.finishEnterWaiting(run, deadline, label)
+	}
+	return s.enterWaitingLocked(run, deadline, label)
+}
+
+// resumeWaiting re-enters StateWaiting after crash recovery with a deadline
+// that is already persisted on the log.
+func (s *Session) resumeWaiting(run *runState, deadline time.Time, label string) (waiting, drained bool) {
+	s.raceHook("waiting")
+	return s.finishEnterWaiting(run, deadline, label)
+}
+
+func (s *Session) finishEnterWaiting(run *runState, deadline time.Time, label string) (waiting, drained bool) {
+	s.mu.Lock()
+	s.lastJobsPollKey = ""
+	s.lastJobsInspectKey = ""
+	run.waitPolls = 0
+	if s.run != run {
+		s.mu.Unlock()
+		return false, true
+	}
+	if s.hasDrainableSteerLocked() || s.hasDeliverableJobLocked() {
+		s.mu.Unlock()
+		s.drainInputs(run, false)
+		return false, true
+	}
+	return s.enterWaitingLocked(run, deadline, label)
+}
+
+func (s *Session) enterWaitingLocked(run *runState, deadline time.Time, label string) (waiting, drained bool) {
 	// The transition and the check are one step, so a result that
 	// arrives at the same time either finds the run waiting and wakes
 	// it, or is seen here and drained.
+	run.waitDeadline = deadline
+	run.waitDuration = label
 	s.transitionLocked(nil, StateWaiting)
 	// A wake that arrived before the run waited is stale, and it is
 	// dropped here: the run must wait for something new.
@@ -2385,12 +2447,16 @@ func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
 // waitWhileWaiting blocks while the run is waiting.
 //
 // A waiting run has nothing to do: no request, no tool and no hook. It
-// wakes when a job result arrives, when the client sends a message, or
-// when the run is cancelled. The call blocks until one of those, and
-// leaves the run in the requesting state when it is still the session's
-// waiting run.
+// wakes when a job result arrives, when the client sends a message, when
+// an optional yield deadline expires, or when the run is cancelled. The
+// call blocks until one of those, and leaves the run in the requesting
+// state when it is still the session's waiting run.
 func (s *Session) waitWhileWaiting(run *runState) {
 	s.mu.Lock()
+	deadline := run.waitDeadline
+	label := run.waitDuration
+	run.waitDeadline = time.Time{}
+	run.waitDuration = ""
 	if s.state != StateWaiting || s.run != run {
 		s.mu.Unlock()
 		return
@@ -2398,9 +2464,25 @@ func (s *Session) waitWhileWaiting(run *runState) {
 	wake := run.wake
 	s.mu.Unlock()
 
-	select {
-	case <-wake:
-	case <-run.ctx.Done():
+	if !deadline.IsZero() {
+		d := time.Until(deadline)
+		if d <= 0 {
+			s.fireYieldTimeout(run, wake, time.Now(), label)
+		} else {
+			tick, stop := newTimer(d)
+			defer stop()
+			select {
+			case <-wake:
+			case <-run.ctx.Done():
+			case at := <-tick:
+				s.fireYieldTimeout(run, wake, at, label)
+			}
+		}
+	} else {
+		select {
+		case <-wake:
+		case <-run.ctx.Done():
+		}
 	}
 	s.mu.Lock()
 	if s.run == run && s.state == StateWaiting {
@@ -2408,6 +2490,33 @@ func (s *Session) waitWhileWaiting(run *runState) {
 		s.transitionLocked(nil, StateRequesting)
 	}
 	s.mu.Unlock()
+}
+
+// fireYieldTimeout queues one timeout wake for the current wait unless
+// another input or wake already won the race.
+func (s *Session) fireYieldTimeout(run *runState, wake <-chan struct{}, at time.Time, label string) {
+	if label == "" {
+		label = "timeout"
+	}
+	var pending bool
+	_ = s.queueFeedInput(feedInput{
+		instance: feedInstanceName(TimerFeedName, "yield"),
+		text:     timerText(at, label),
+		onIdle:   OnIdleHold,
+		admit: func() bool {
+			pending = len(wake) > 0 || len(run.delivering) > 0 || len(run.deliveringJobs) > 0 ||
+				s.hasDrainableSteerLocked() || s.hasDeliverableJobLocked()
+			return !pending && s.run == run && !run.finalizing && !run.sealed && run.ctx.Err() == nil
+		},
+	})
+	// An input that won the race may still be writing its delivery.
+	// Only its wake guarantees the next request can see it.
+	if pending {
+		select {
+		case <-wake:
+		case <-run.ctx.Done():
+		}
+	}
 }
 
 // signalWake wakes a waiting run.
@@ -2851,12 +2960,13 @@ func (t *JobTool) Spec() ToolSpec {
 	canDetach := t.canDetach()
 	actions, _ := json.Marshal(jobspec.AllowedActions(canDetach))
 	return ToolSpec{Name: JobsToolName, Class: JobsToolClass(canDetach),
-		Description: "List jobs and feeds, inspect one for progress and recent output, or cancel it. End your turn to wait for results.",
+		Description: "List jobs and feeds, inspect one for new output, yield until a job result or optional timeout arrives, or cancel a job. Do not poll repeatedly to wait.",
 		Schema: json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "properties": {
     "action": {"type":"string", "enum":%s, "description":"Defaults to list."},
-    "job": {"type":"string", "description":"Required except for list, for example j3."}
+    "job": {"type":"string", "description":"Required for inspect, cancel and detach, for example j3."},
+    "timeout": {"type":"string", "description":"Optional positive Go duration for yield, such as 5m. The wait ends at the timeout when no job result, feed input, or user message arrives first."}
   },
   "additionalProperties":false
 }`, actions))}
@@ -2865,8 +2975,9 @@ func (t *JobTool) Spec() ToolSpec {
 // Prepare decodes the call's arguments.
 func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 	var a struct {
-		Action *string `json:"action"`
-		Job    *string `json:"job"`
+		Action  *string         `json:"action"`
+		Job     *string         `json:"job"`
+		Timeout json.RawMessage `json:"timeout"`
 	}
 	if len(raw) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(raw))
@@ -2878,9 +2989,17 @@ func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 			return nil, InvalidArgsf("jobs: trailing data")
 		}
 	}
-	action, job, err := jobspec.Validate(a.Action, a.Job, t.canDetach())
+	hasTimeout := len(bytes.TrimSpace(a.Timeout)) > 0
+	action, job, err := jobspec.ValidateWithTimeout(a.Action, a.Job, hasTimeout, t.canDetach())
 	if err != nil {
 		return nil, InvalidArgsf("jobs: %v", err)
+	}
+	if action == "yield" {
+		timeout, err := parseYieldTimeout(a.Timeout, JobsToolName)
+		if err != nil {
+			return nil, err
+		}
+		return &jobYieldPrepared{timeout: timeout}, nil
 	}
 	class := ClassReadOnly
 	if jobspec.ActionIsSideEffecting(action) {
@@ -2891,6 +3010,16 @@ func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 
 // Call runs the tool.
 func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error) {
+	if y, ok := in.(*jobYieldPrepared); ok {
+		running := t.session.blockingJobsRunningFor(env.RunID)
+		if len(running) == 0 {
+			return ToolResult{}, InvalidArgsf("jobs: no bounded jobs are running; end your turn instead")
+		}
+		if y.timeout > 0 {
+			return ToolResult{Text: fmt.Sprintf("Yielded; waiting for %s (timeout %s).", strings.Join(running, ", "), y.timeout)}, nil
+		}
+		return ToolResult{Text: fmt.Sprintf("Yielded; waiting for %s.", strings.Join(running, ", "))}, nil
+	}
 	p, ok := in.(*jobPrepared)
 	if !ok {
 		return ToolResult{}, InvalidArgsf("jobs: the call was not prepared")
@@ -2907,10 +3036,10 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		receipt, err := t.session.detachJob(ctx, p.job)
 		return ToolResult{Text: receipt}, err
 	}
-	var refusal string
+	var refusal error
 	p.poll.check(func() { refusal = t.session.checkJobsPoll(env.RunID) })
-	if refusal != "" {
-		return ToolResult{}, InvalidArgsf("%s", refusal)
+	if refusal != nil {
+		return ToolResult{}, refusal
 	}
 	summaries := t.session.jobSummaries()
 	if len(summaries) == 0 {
@@ -2941,12 +3070,12 @@ func JobWaitAdvice(runningJobs []string) string {
 	if len(runningJobs) == 1 {
 		id := runningJobs[0]
 		return fmt.Sprintf(
-			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have feeds and need a timed check-in before %s finishes, use feeds (action: \"subscribe\") for the timer feed with once: true and until_job: %q and end your turn",
-			EndTurnWaitsText, id, id, id,
+			"%s: call jobs with {\"action\":\"yield\"} (or reply with no tool calls) and %s's result wakes your next turn automatically. To stop a job, use jobs with action: \"cancel\".",
+			EndTurnWaitsText, id,
 		)
 	}
 	return fmt.Sprintf(
-		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. To stop a job, use jobs with action: \"cancel\". If you have feeds and need a timed check-in before a job finishes, use feeds (action: \"subscribe\") for the timer feed with once: true and until_job and end your turn",
+		"%s: call jobs with {\"action\":\"yield\"} (or reply with no tool calls) and each job's result wakes your next turn automatically. To stop a job, use jobs with action: \"cancel\".",
 		EndTurnWaitsText,
 	)
 }
@@ -2955,35 +3084,55 @@ func (s *Session) clearJobsPollKey() {
 	s.mu.Lock()
 	s.lastJobsPollKey = ""
 	s.lastJobsInspectKey = ""
+	if s.run != nil {
+		s.run.waitPolls = 0
+	}
 	s.mu.Unlock()
 }
 
 // checkJobsPoll refuses consecutive jobs() calls when the run's running
 // job set has not changed and no other tool call or turn-end wait intervened.
-func (s *Session) checkJobsPoll(runID string) string {
+func (s *Session) checkJobsPoll(runID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	running := s.blockingJobsRunningForLocked(runID)
 	if len(running) == 0 {
 		s.lastJobsPollKey = ""
-		return ""
+		if s.run != nil && s.run.id == runID {
+			s.run.waitPolls = 0
+		}
+		return nil
 	}
 	key := runID + ":" + strings.Join(running, ",")
 	if s.lastJobsPollKey != key {
 		s.lastJobsPollKey = key
-		return ""
+		if s.run != nil && s.run.id == runID {
+			s.run.waitPolls = 0
+		}
+		return nil
 	}
 	if len(running) == 1 {
-		return fmt.Sprintf(
+		return WaitRefusalf(
 			"jobs: refused repeated poll while background job %s is still running; nothing has changed since your last jobs call. %s",
 			running[0], JobWaitAdvice(running),
 		)
 	}
-	return fmt.Sprintf(
+	return WaitRefusalf(
 		"jobs: refused repeated poll while background jobs %s are still running; nothing has changed since your last jobs call. %s",
 		strings.Join(running, ", "), JobWaitAdvice(running),
 	)
 }
+
+// jobYieldPrepared is a validated jobs(action:"yield") call.
+// Kept distinct from jobPrepared so only yield implements YieldResult.
+type jobYieldPrepared struct {
+	timeout time.Duration
+}
+
+func (*jobYieldPrepared) CallClass() ToolKind         { return ClassReadOnly }
+func (*jobYieldPrepared) CallAction() string          { return "yield" }
+func (*jobYieldPrepared) Summary() string             { return "yield" }
+func (p *jobYieldPrepared) YieldTimeout() time.Duration { return p.timeout }
 
 // jobPrepared is a prepared job-tool call.
 type jobPrepared struct {

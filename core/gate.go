@@ -160,8 +160,12 @@ func (s *Session) resumeGate(run *runState, plan *ContinuationPlan) []candidate 
 	if plan.Phase == StateWaiting {
 		// The transition and the drain are one step: a queue that already
 		// holds the job's result sends the run to the gate, and one that
-		// does not leaves it waiting for the result to arrive.
-		s.enterWaiting(run)
+		// does not leaves it waiting for the result or deadline to arrive.
+		if !plan.WaitDeadline.IsZero() {
+			s.resumeWaiting(run, plan.WaitDeadline, plan.WaitDuration)
+		} else {
+			s.enterWaiting(run, plan.Turn, 0)
+		}
 		return s.loop(run)
 	}
 	// A stream the crash cut short is the one phase the gate resumes from

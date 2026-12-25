@@ -26,6 +26,9 @@ func AllowedActions(canDetach bool) []string {
 	if avail.Detach.Enabled {
 		actions = append(actions, "detach")
 	}
+	if avail.Yield.Enabled {
+		actions = append(actions, "yield")
+	}
 	return actions
 }
 
@@ -41,6 +44,11 @@ func HasSideEffects(canDetach bool) bool {
 
 // Validate defaults an omitted action to list. Explicit empty arguments are not defaults.
 func Validate(action *string, job *string, canDetach bool) (resolvedAction string, resolvedJob string, err error) {
+	return ValidateWithTimeout(action, job, false, canDetach)
+}
+
+// ValidateWithTimeout validates action, job, and whether a timeout argument was supplied.
+func ValidateWithTimeout(action *string, job *string, hasTimeout bool, canDetach bool) (resolvedAction string, resolvedJob string, err error) {
 	resolvedAction = "list"
 	if action != nil {
 		resolvedAction = *action
@@ -55,12 +63,18 @@ func Validate(action *string, job *string, canDetach bool) (resolvedAction strin
 		fields.Cancel, fields.JobTarget = new(true), new(true)
 	case "detach":
 		fields.Detach, fields.JobTarget = new(true), new(true)
+	case "yield":
+		fields.Yield = new(true)
 	default:
 		return "", "", fmt.Errorf("jobs action must be one of: %s", strings.Join(AllowedActions(canDetach), ", "))
 	}
 	// The generated present test checks the pointer, not the string.
 	if job != nil && *job != "" {
 		fields.Job, resolvedJob = job, *job
+	}
+	if hasTimeout {
+		t := "set"
+		fields.Timeout = &t
 	}
 	conditions := JobsConditions{CanDetach: canDetach, AllowSideEffects: true}
 	avail := Check(fields, conditions, JobsFields{})
@@ -70,6 +84,8 @@ func Validate(action *string, job *string, canDetach bool) (resolvedAction strin
 		failed = "detach"
 	case job != nil && !avail.Job.Enabled:
 		failed = "job"
+	case hasTimeout && !avail.Timeout.Enabled:
+		failed = "timeout"
 	case fields.JobTarget != nil && !avail.JobTarget.Enabled:
 		failed = "job_target"
 	default:

@@ -113,6 +113,7 @@ var recordTypes = map[string]func() core.Record{
 	"feed.ended":             func() core.Record { return &core.FeedEndedRecord{} },
 	"tool.started":           func() core.Record { return &core.ToolStartedRecord{} },
 	"run.resumed":            func() core.Record { return &core.RunResumedRecord{} },
+	"run.waiting":            func() core.Record { return &core.RunWaitingRecord{} },
 	"turn.hook":              func() core.Record { return &core.TurnHookRecord{} },
 	"feed.subscribed":        func() core.Record { return &core.FeedSubscribedRecord{} },
 	"feed.unsubscribed":      func() core.Record { return &core.FeedUnsubscribedRecord{} },

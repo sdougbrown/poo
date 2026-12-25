@@ -57,7 +57,7 @@ func TestJobsInspectBoundedProgressAndPollGuard(t *testing.T) {
 	if strings.Count(tail, "step") != 40 || strings.Contains(tail, "old") {
 		t.Fatalf("line cap: %q", tail)
 	}
-	if results[1].Outcome != core.OutcomeError || !strings.Contains(results[1].Text, "end your turn") {
+	if results[1].Outcome != core.OutcomeError || !strings.Contains(results[1].Text, `{"action":"yield"}`) || !strings.Contains(results[1].Text, core.EndTurnWaitsText) {
 		t.Fatalf("repeated inspect: %s", results[1].Text)
 	}
 	for _, i := range []int{2, 3} {
@@ -277,17 +277,17 @@ func TestJobsPollGuardBlocksListAndInspectAlternation(t *testing.T) {
 				{CallID: "start-b", Name: "bounded", Arguments: []byte(`{"background":true}`)},
 				jobCall("service", false),
 			}},
-			// First list and first inspect(j1) both succeed; alternating back to list or inspect(j1) fails.
+			// First list and first inspect(j1) both succeed; alternating back to list is refused.
 			{calls: []core.ToolCall{listCall("l1")}},
 			{calls: []core.ToolCall{inspectCall("i1", "j1")}},
 			{calls: []core.ToolCall{listCall("l2")}},
-			{calls: []core.ToolCall{inspectCall("i2", "j1")}},
-			// Inspecting a service does not reset either the list or bounded-inspect poll guard.
+			// Inspecting a service does not reset either poll guard, though it resets waitPolls.
 			{calls: []core.ToolCall{inspectCall("svc1", "j2")}},
 			{calls: []core.ToolCall{listCall("l3")}},
-			{calls: []core.ToolCall{inspectCall("i3", "j1")}},
-			// Clean up both jobs so the run settles.
-			{calls: []core.ToolCall{cancelCall("c1", "j1"), cancelCall("c2", "j2")}},
+			// Second consecutive lone wait-refusal triggers [auto-wait] and enters waiting.
+			{calls: []core.ToolCall{inspectCall("i2", "j1")}},
+			// After j1 finishes and wakes the next turn, clean up service j2.
+			{calls: []core.ToolCall{cancelCall("c2", "j2")}},
 			{text: "done"},
 		}),
 		beforeTurn: func(turn int) {
@@ -302,11 +302,21 @@ func TestJobsPollGuardBlocksListAndInspectAlternation(t *testing.T) {
 	opts := jobOptions(t, tr, svc, sink)
 	opts.Tools["bounded"] = bounded
 	opts.ToolOrder = append(opts.ToolOrder, "bounded")
-	runSession(t, newTestSession(t, opts), "poll")
+	s := newTestSession(t, opts)
+	if _, err := s.Prompt(context.Background(), "poll"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	waitFor(t, "auto-wait enters waiting", func() bool {
+		return s.State() == core.StateWaiting
+	})
+	close(bounded.release)
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
 
 	results := toolResults(sink, "jobs")
-	if len(results) != 9 {
-		t.Fatalf("got %d jobs results, want 9: %+v", len(results), results)
+	if len(results) != 7 {
+		t.Fatalf("got %d jobs results, want 7: %+v", len(results), results)
 	}
 	if results[0].IsError || results[1].IsError {
 		t.Fatalf("initial list and inspect should succeed: l1=%+v i1=%+v", results[0], results[1])
@@ -314,16 +324,13 @@ func TestJobsPollGuardBlocksListAndInspectAlternation(t *testing.T) {
 	if !results[2].IsError || !strings.Contains(results[2].Text, "refused repeated poll") {
 		t.Fatalf("l2 after inspect(j1) should be refused: %+v", results[2])
 	}
-	if !results[3].IsError || !strings.Contains(results[3].Text, "unchanged") {
-		t.Fatalf("i2 after list should be refused: %+v", results[3])
+	if results[3].IsError || !strings.Contains(results[3].Text, "ready") {
+		t.Fatalf("service inspect should remain free: %+v", results[3])
 	}
-	if results[4].IsError || !strings.Contains(results[4].Text, "ready") {
-		t.Fatalf("service inspect should remain free: %+v", results[4])
+	if !results[4].IsError || !strings.Contains(results[4].Text, "refused repeated poll") {
+		t.Fatalf("l3 after service inspect should still be refused: %+v", results[4])
 	}
-	if !results[5].IsError || !strings.Contains(results[5].Text, "refused repeated poll") {
-		t.Fatalf("l3 after service inspect should still be refused: %+v", results[5])
-	}
-	if !results[6].IsError || !strings.Contains(results[6].Text, "unchanged") {
-		t.Fatalf("i3 after service inspect should still be refused: %+v", results[6])
+	if results[5].IsError || results[5].Outcome != core.OutcomeOK || !strings.Contains(results[5].Text, "[auto-wait]") {
+		t.Fatalf("i2 should trigger visible [auto-wait] after second consecutive wait-refusal: %+v", results[5])
 	}
 }

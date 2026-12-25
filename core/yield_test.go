@@ -1,0 +1,541 @@
+package core_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
+)
+
+func jobsCall(id, args string) core.ToolCall {
+	return core.ToolCall{CallID: id, Name: core.JobsToolName, Arguments: []byte(args)}
+}
+
+func feedsCall(id, args string) core.ToolCall {
+	return core.ToolCall{CallID: id, Name: core.FeedsToolName, Arguments: []byte(args)}
+}
+
+func TestJobsYieldWaitsForRunningJob(t *testing.T) {
+	tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+	tool.SetResult("job finished")
+
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{jobCall("work", true)}},
+		{calls: []core.ToolCall{jobsCall("y1", `{"action":"yield"}`)}},
+		{text: "handled result"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, jobOptions(t, tr, tool, sink))
+	if _, err := s.Prompt(context.Background(), "start"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	waitFor(t, "run enters waiting after jobs yield", func() bool {
+		return s.State() == core.StateWaiting
+	})
+	if got := len(tr.Requests()); got != 2 {
+		t.Fatalf("requests while waiting = %d, want 2 (no extra turn after yield)", got)
+	}
+	results := toolResults(sink, core.JobsToolName)
+	if len(results) != 1 || results[0].Outcome != core.OutcomeOK || results[0].IsError {
+		t.Fatalf("yield result = %+v, want visible OK result", results)
+	}
+	if !strings.Contains(results[0].Text, "j1") {
+		t.Errorf("yield result %q does not name j1", results[0].Text)
+	}
+	tool.Release()
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 3 {
+		t.Fatalf("settled %s after %d requests, want end_turn after 3", res.Reason, len(tr.Requests()))
+	}
+}
+
+func TestJobsYieldRefusesInvalidCallsAndMissingBoundedJobs(t *testing.T) {
+	svc := newServiceTool()
+
+	// No bounded job (only a service job) refuses both plain and timed yield.
+	tr := &hookedScriptedTransport{
+		ChatTransport: scripted([]fakeResponse{
+			{calls: []core.ToolCall{jobCall("server", false)}},
+			{calls: []core.ToolCall{jobsCall("y-none", `{"action":"yield"}`)}},
+			{calls: []core.ToolCall{jobsCall("y-timed-none", `{"action":"yield","timeout":"5m"}`)}},
+			{calls: []core.ToolCall{jobsCall("y-bad-job", `{"action":"yield","job":"j1"}`)}},
+			{calls: []core.ToolCall{jobsCall("y-bad-dur", `{"action":"yield","timeout":"oops"}`)}},
+			{calls: []core.ToolCall{jobsCall("y-zero", `{"action":"yield","timeout":"0s"}`)}},
+			{calls: []core.ToolCall{jobsCall("y-neg", `{"action":"yield","timeout":"-1m"}`)}},
+			{calls: []core.ToolCall{jobsCall("y-num", `{"action":"yield","timeout":5}`)}},
+			{calls: []core.ToolCall{jobsCall("y-null", `{"action":"yield","timeout":null}`)}},
+			{calls: []core.ToolCall{jobsCall("y-list-timeout", `{"action":"list","timeout":"5m"}`)}},
+			{calls: []core.ToolCall{jobsCall("cancel-svc", `{"action":"cancel","job":"j1"}`)}},
+			{text: "done"},
+		}),
+		beforeTurn: func(turn int) {
+			if turn == 2 {
+				<-svc.started
+			}
+		},
+	}
+	sink := &recordingSink{}
+	runSession(t, newTestSession(t, jobOptions(t, tr, svc, sink)), "check")
+
+	results := toolResults(sink, core.JobsToolName)
+	if len(results) != 10 {
+		t.Fatalf("got %d jobs results, want 10", len(results))
+	}
+	for i := 0; i < 9; i++ {
+		if results[i].Outcome != core.OutcomeError || !results[i].IsError {
+			t.Errorf("result %d (%s) = %+v, want error", i, results[i].CallID, results[i])
+		}
+	}
+	if !strings.Contains(results[0].Text, "no bounded jobs") {
+		t.Errorf("service-only yield error = %q, want 'no bounded jobs'", results[0].Text)
+	}
+	if !strings.Contains(results[1].Text, "no bounded jobs") {
+		t.Errorf("service-only timed yield error = %q, want 'no bounded jobs'", results[1].Text)
+	}
+	if !strings.Contains(results[9].Text, "cancelled") {
+		t.Errorf("cancel result = %q", results[9].Text)
+	}
+}
+
+func TestJobsYieldDoesNotClearPollGuardsOnRefusal(t *testing.T) {
+	tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{jobCall("work", true)}},
+		{calls: []core.ToolCall{jobsCall("list1", `{}`)}},
+		{calls: []core.ToolCall{
+			jobsCall("y1", `{"action":"yield"}`),
+			jobsCall("y2", `{"action":"yield"}`),
+		}},
+		{calls: []core.ToolCall{jobsCall("list2", `{}`)}},
+		{calls: []core.ToolCall{jobsCall("cancel", `{"action":"cancel","job":"j1"}`)}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	runSession(t, newTestSession(t, jobOptions(t, tr, tool, sink)), "check")
+	results := toolResults(sink, core.JobsToolName)
+	if len(results) != 5 {
+		t.Fatalf("got %d results, want 5: %+v", len(results), results)
+	}
+	if results[0].Outcome != core.OutcomeOK {
+		t.Errorf("list1 = %+v, want ok", results[0])
+	}
+	for i := 1; i <= 2; i++ {
+		if !results[i].IsError || !strings.Contains(results[i].Text, "call yield alone") {
+			t.Errorf("y%d = %+v, want lone-call error", i, results[i])
+		}
+	}
+	if !results[3].IsError || !strings.Contains(results[3].Text, "refused repeated poll") {
+		t.Errorf("list2 after failed yield batch = %+v, want refused repeated poll (guard intact)", results[3])
+	}
+}
+
+func TestJobsYieldWithTimeoutPersistsRecordAndWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+		tool.SetResult("done")
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{jobCall("work", true)}},
+			{calls: []core.ToolCall{jobsCall("y1", `{"action":"yield","timeout":"2m"}`)}},
+			{text: "checked in"},
+			{text: "done"},
+		})
+		sink := &recordingSink{}
+		s := newTestSession(t, jobOptions(t, tr, tool, sink))
+		if _, err := s.Prompt(context.Background(), "start"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if s.State() != core.StateWaiting {
+			t.Fatalf("state = %s, want waiting", s.State())
+		}
+		var waitingRecs []*core.RunWaitingRecord
+		for _, rec := range sink.allRecords() {
+			if wr, ok := rec.(*core.RunWaitingRecord); ok {
+				waitingRecs = append(waitingRecs, wr)
+			}
+		}
+		if len(waitingRecs) != 1 || waitingRecs[0].Duration != "2m0s" || waitingRecs[0].Deadline == "" {
+			t.Fatalf("run.waiting records = %+v, want one record with duration 2m0s and deadline", waitingRecs)
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if s.State() != core.StateWaiting || len(tr.Requests()) != 3 {
+			t.Fatalf("after timeout wake: state=%s requests=%d, want waiting and 3", s.State(), len(tr.Requests()))
+		}
+		text, _, ok := deliveredMessage(sink)
+		if !ok || !strings.Contains(text, "timer fired") || !strings.Contains(text, "2m0s") {
+			t.Fatalf("missing timeout wake message: %q", text)
+		}
+		tool.Release()
+		synctest.Wait()
+		if s.State() != core.StateSettled || len(tr.Requests()) != 4 {
+			t.Fatalf("after job completes: state=%s requests=%d, want settled and 4", s.State(), len(tr.Requests()))
+		}
+	})
+}
+
+func TestFeedsYieldWaitsForNewInputAndTimeoutZeroSettles(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{feedsCall("y1", `{"action":"yield"}`)}},
+		{text: "awake"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
+	if res := runSession(t, s, "wait"); res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 1 {
+		t.Fatalf("feeds yield settled %s after %d requests, want end_turn after 1", res.Reason, len(tr.Requests()))
+	}
+	results := toolResults(sink, core.FeedsToolName)
+	if len(results) != 1 || results[0].Outcome != core.OutcomeOK || results[0].IsError {
+		t.Fatalf("feeds yield result = %+v, want visible OK", results)
+	}
+	runSession(t, s, "continue")
+	if len(tr.Requests()) != 2 {
+		t.Fatalf("requests = %d, want 2 after follow-up prompt", len(tr.Requests()))
+	}
+}
+
+func TestFeedsYieldDoesNotSwallowErrorsOrMultiToolBatch(t *testing.T) {
+	for _, calls := range [][]core.ToolCall{
+		{feedsCall("bad", `{"action":"yield","timeout":"oops"}`)},
+		{feedsCall("one", `{"action":"yield"}`), feedsCall("two", `{"action":"list"}`)},
+		{feedsCall("one", `{"action":"yield"}`), feedsCall("two", `{"action":"yield"}`)},
+	} {
+		tr := scripted([]fakeResponse{{calls: calls}, {text: "corrected"}})
+		s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}), core.WithFeeds(core.TimerFeed()))
+		runSession(t, s, "wait")
+		if len(tr.Requests()) != 2 {
+			t.Errorf("%v: requests = %d, want 2", calls, len(tr.Requests()))
+		}
+	}
+}
+
+func TestYieldRefusedAsNestedAndProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		entry string
+	}{
+		{name: "jobs yield", entry: `jobs {"action":"yield"}`},
+		{name: "feeds yield", entry: `feeds {"action":"yield"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nest := &nestedTool{script: []string{tc.entry}}
+			s := nestedSession(t, nest, nil, &recordingSink{})
+			runSession(t, s, "hello")
+			_, err := nest.returned()
+			if err == nil || !strings.Contains(err.Error(), "cannot run as a nested call") {
+				t.Fatalf("nested error = %v, want cannot run as a nested call", err)
+			}
+		})
+	}
+}
+
+type renamedYieldTool struct{}
+
+func (renamedYieldTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:   "pause",
+		Class:  core.ClassReadOnly,
+		Schema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+	}
+}
+
+func (renamedYieldTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
+	return renamedYieldPrepared{}, nil
+}
+
+func (renamedYieldTool) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{}, nil
+}
+
+type renamedYieldPrepared struct{}
+
+func (renamedYieldPrepared) Summary() string             { return "pause" }
+func (renamedYieldPrepared) YieldTimeout() time.Duration { return 0 }
+
+func TestYieldResultRefusedAsReadOnlyProbe(t *testing.T) {
+	var probeErr error
+	hook := afterToolFunc(func(ctx core.HookContext, _ core.ToolCallInfo, _ core.ToolResult) (core.ResultDecision, error) {
+		_, probeErr = ctx.ReadOnlyTools.CallReadOnly(ctx, "pause", json.RawMessage(`{}`))
+		return core.Keep(), nil
+	})
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "e1", Name: "echo", Arguments: []byte(`{"text":"hi"}`)}}},
+		{text: "done"},
+	})
+	opts := testOptions(t, tr, &echoTool{}, &recordingSink{})
+	opts.Tools["pause"] = renamedYieldTool{}
+	opts.ToolOrder = append(opts.ToolOrder, "pause")
+	opts.AfterTool = []core.AfterToolHook{hook}
+	runSession(t, newTestSession(t, opts), "go")
+	var invalid *core.ErrInvalidArgs
+	if !errors.As(probeErr, &invalid) || !strings.Contains(probeErr.Error(), "cannot run as a read-only probe") {
+		t.Fatalf("probe error = %v, want read-only probe refusal", probeErr)
+	}
+}
+
+type yieldDeliverySink struct {
+	recordingSink
+	release chan struct{}
+}
+
+func (s *yieldDeliverySink) Append(ctx context.Context, rec core.Record) error {
+	if rec.Meta().Record == "input.delivered" {
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s.recordingSink.Append(ctx, rec)
+}
+
+func TestFeedsYieldWaitsForDeliveryAcrossDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{feedsCall("pause", `{"action":"yield","timeout":"1s"}`)}},
+			{text: "awake"},
+		})
+		sink := &yieldDeliverySink{release: make(chan struct{})}
+		s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
+		if _, err := s.Prompt(context.Background(), "wait"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		go func() {
+			if _, err := s.Send("continue", core.Steer); err != nil {
+				t.Error(err)
+			}
+		}()
+		synctest.Wait()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if s.State() != core.StateWaiting || len(tr.Requests()) != 1 {
+			t.Error("timeout bypassed the input still being delivered")
+		}
+		close(sink.release)
+		synctest.Wait()
+		if len(tr.Requests()) != 2 || sink.count("input.delivered") != 1 {
+			t.Error("expected one delivery and one new request")
+		}
+	})
+}
+
+func TestFeedsYieldWakesOnce(t *testing.T) {
+	for _, wake := range []string{"timeout", "steer", "timer"} {
+		t.Run(wake, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				turns := []fakeResponse{
+					{calls: []core.ToolCall{feedsCall("pause", `{"action":"yield","timeout":"10m"}`)}},
+					{text: "awake"},
+				}
+				if wake == "timer" {
+					call := subscribeCall("watch", core.TimerFeedName, map[string]string{"schedule": "6m"})
+					turns = append([]fakeResponse{{calls: []core.ToolCall{call}}}, turns...)
+					turns = append(turns, fakeResponse{text: "second tick"})
+				}
+				tr := scripted(turns)
+				sink := &recordingSink{}
+				s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
+				if _, err := s.Prompt(context.Background(), "wait"); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if s.State() != core.StateWaiting {
+					t.Fatalf("expected waiting, got %s", s.State())
+				}
+				if wake == "steer" {
+					if _, err := s.Send("continue", core.Steer); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+				}
+				time.Sleep(11 * time.Minute)
+				synctest.Wait()
+				if s.State() != core.StateSettled {
+					t.Fatalf("expected settled, got %s", s.State())
+				}
+				if wake == "timeout" {
+					text, _, ok := deliveredMessage(sink)
+					if !ok || !strings.Contains(text, "timer fired") {
+						t.Fatalf("missing timer input: %q", text)
+					}
+				}
+				if wake == "timer" {
+					if got := len(tr.Requests()); got != 3 {
+						t.Fatalf("before second tick: %d requests, want 3", got)
+					}
+					time.Sleep(2 * time.Minute)
+					synctest.Wait()
+				}
+				if got := len(tr.Requests()); got != len(turns) {
+					t.Fatalf("%d requests, want %d", got, len(turns))
+				}
+			})
+		})
+	}
+}
+
+func TestResumeWaitingHonorsPersistedDeadline(t *testing.T) {
+	t.Run("unexpired waits remaining duration", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			deadline := time.Now().Add(5 * time.Minute).UTC()
+			recs := []core.Record{
+				header("s1"),
+				&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started"), RunID: "r1"},
+				&core.MessageRecord{
+					RecordMeta: core.NewRecordMetaFrom("message", core.OriginUser),
+					RunID:      "r1",
+					Turn:       0,
+					Role:       core.RoleUser,
+					Content:    []core.ContentBlock{{Kind: core.ContentText, Text: "wait"}},
+				},
+				&core.RunWaitingRecord{
+					RecordMeta: core.NewRecordMetaFrom("run.waiting", core.OriginSystem),
+					RunID:      "r1",
+					Turn:       1,
+					Deadline:   deadline.Format(time.RFC3339Nano),
+					Duration:   "10m0s",
+				},
+			}
+			plan := &core.ContinuationPlan{
+				SessionID:    "s1",
+				RunID:        "r1",
+				Turn:         1,
+				Phase:        core.StateWaiting,
+				WaitDeadline: deadline,
+				WaitDuration: "10m0s",
+			}
+			tr := scripted([]fakeResponse{{text: "woke after remaining time"}})
+			sink := &recordingSink{}
+			opts := restoreOptions(t, tr, sink)
+			opts.SessionID = "s1"
+			s, _, err := core.Restore(opts, recs, core.WithContinuation(plan))
+			if err != nil {
+				t.Fatalf("Restore: %v", err)
+			}
+			defer s.Close()
+			if _, err := s.ResumeRun(context.Background()); err != nil {
+				t.Fatalf("ResumeRun: %v", err)
+			}
+			synctest.Wait()
+			if s.State() != core.StateWaiting || len(tr.Requests()) != 0 {
+				t.Fatalf("state=%s requests=%d immediately after resume, want waiting and 0", s.State(), len(tr.Requests()))
+			}
+			time.Sleep(4 * time.Minute)
+			synctest.Wait()
+			if s.State() != core.StateWaiting || len(tr.Requests()) != 0 {
+				t.Fatalf("state=%s requests=%d before deadline, want waiting and 0", s.State(), len(tr.Requests()))
+			}
+			time.Sleep(1 * time.Minute)
+			synctest.Wait()
+			if s.State() != core.StateSettled || len(tr.Requests()) != 1 {
+				t.Fatalf("state=%s requests=%d after deadline, want settled and 1", s.State(), len(tr.Requests()))
+			}
+			text, _, ok := deliveredMessage(sink)
+			if !ok || !strings.Contains(text, "timer fired") || !strings.Contains(text, "10m0s") {
+				t.Fatalf("missing timeout wake message: %q", text)
+			}
+		})
+	})
+
+	t.Run("expired wakes immediately", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			deadline := time.Now().Add(-30 * time.Second).UTC()
+			recs := []core.Record{
+				header("s1"),
+				&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started"), RunID: "r1"},
+				&core.MessageRecord{
+					RecordMeta: core.NewRecordMetaFrom("message", core.OriginUser),
+					RunID:      "r1",
+					Turn:       0,
+					Role:       core.RoleUser,
+					Content:    []core.ContentBlock{{Kind: core.ContentText, Text: "wait"}},
+				},
+				&core.RunWaitingRecord{
+					RecordMeta: core.NewRecordMetaFrom("run.waiting", core.OriginSystem),
+					RunID:      "r1",
+					Turn:       1,
+					Deadline:   deadline.Format(time.RFC3339Nano),
+					Duration:   "5m0s",
+				},
+			}
+			plan := &core.ContinuationPlan{
+				SessionID:    "s1",
+				RunID:        "r1",
+				Turn:         1,
+				Phase:        core.StateWaiting,
+				WaitDeadline: deadline,
+				WaitDuration: "5m0s",
+			}
+			tr := scripted([]fakeResponse{{text: "woke immediately"}})
+			sink := &recordingSink{}
+			opts := restoreOptions(t, tr, sink)
+			opts.SessionID = "s1"
+			s, _, err := core.Restore(opts, recs, core.WithContinuation(plan))
+			if err != nil {
+				t.Fatalf("Restore: %v", err)
+			}
+			defer s.Close()
+			if _, err := s.ResumeRun(context.Background()); err != nil {
+				t.Fatalf("ResumeRun: %v", err)
+			}
+			synctest.Wait()
+			if s.State() != core.StateSettled || len(tr.Requests()) != 1 {
+				t.Fatalf("state=%s requests=%d, want settled and 1 immediately", s.State(), len(tr.Requests()))
+			}
+			text, _, ok := deliveredMessage(sink)
+			if !ok || !strings.Contains(text, "timer fired") || !strings.Contains(text, "5m0s") {
+				t.Fatalf("missing immediate timeout wake message: %q", text)
+			}
+		})
+	})
+
+	t.Run("timeout zero with interrupted job wakes immediately", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			recs := []core.Record{
+				header("s1"),
+				&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started"), RunID: "r1"},
+				&core.MessageRecord{
+					RecordMeta: core.NewRecordMetaFrom("message", core.OriginUser),
+					RunID:      "r1",
+					Turn:       0,
+					Role:       core.RoleUser,
+					Content:    []core.ContentBlock{{Kind: core.ContentText, Text: "start"}},
+				},
+				&core.JobStartedRecord{RecordMeta: core.NewRecordMeta("job.started"), SessionID: "s1", RunID: "r1", JobID: "j1", Handle: "h1", Tool: "bash"},
+				&core.JobEndedRecord{RecordMeta: core.NewRecordMeta("job.ended"), SessionID: "s1", RunID: "r1", JobID: "j1", Handle: "h1", Tool: "bash", InputID: "s1-ji1", Outcome: core.OutcomeInterrupted, Text: "outcome unknown"},
+			}
+			plan := &core.ContinuationPlan{
+				SessionID: "s1",
+				RunID:     "r1",
+				Turn:      1,
+				Phase:     core.StateWaiting,
+			}
+			tr := scripted([]fakeResponse{{text: "saw interrupted job"}})
+			sink := &recordingSink{}
+			opts := restoreOptions(t, tr, sink)
+			opts.SessionID = "s1"
+			s, _, err := core.Restore(opts, recs, core.WithContinuation(plan))
+			if err != nil {
+				t.Fatalf("Restore: %v", err)
+			}
+			defer s.Close()
+			if _, err := s.ResumeRun(context.Background()); err != nil {
+				t.Fatalf("ResumeRun: %v", err)
+			}
+			synctest.Wait()
+			if s.State() != core.StateSettled || len(tr.Requests()) != 1 {
+				t.Fatalf("state=%s requests=%d, want settled and 1", s.State(), len(tr.Requests()))
+			}
+		})
+	})
+}

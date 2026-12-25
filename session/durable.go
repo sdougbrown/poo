@@ -354,6 +354,10 @@ func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pe
 	phase := derivePhase(run, plan, pend)
 	run.Phase = phase
 	plan.Phase = phase
+	if phase == core.StateWaiting && !run.WaitDeadline.IsZero() {
+		plan.WaitDeadline = run.WaitDeadline
+		plan.WaitDuration = run.WaitDuration
+	}
 	if run.HookPhase != nil {
 		plan.Hook = &HookResume{
 			Phase:       run.HookPhase.Phase,
@@ -494,7 +498,7 @@ func derivePhase(run *PendingRun, plan *ContinuationPlan, pend *Pending) core.St
 		}
 		return core.StateExecuting
 	}
-	if len(plan.ReplayCalls) == 0 && len(plan.LiveAsks) == 0 && openJob(pend, run.RunID) {
+	if len(plan.ReplayCalls) == 0 && len(plan.LiveAsks) == 0 && (openJob(pend, run.RunID) || !run.WaitDeadline.IsZero()) {
 		return core.StateWaiting
 	}
 	if len(plan.ReplayCalls) > 0 || len(plan.LiveAsks) > 0 {

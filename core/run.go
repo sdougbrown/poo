@@ -868,9 +868,9 @@ func (s *Session) loop(run *runState) []candidate {
 		truncated := resp.truncated()
 
 		// The turn's calls run before the turn ends.
-		processed := false
+		var batch batchOutcome
 		if len(resp.calls) > 0 {
-			processed = s.executeBatch(run, turn, resp.calls, truncated)
+			batch = s.executeBatch(run, turn, resp.calls, truncated)
 			// The turn's messages are all in the view now, so the
 			// turn's span is complete.
 			s.growSpan(run.globalTurn)
@@ -896,7 +896,7 @@ func (s *Session) loop(run *runState) []candidate {
 		// model the run could not use calls it just ran.
 		empty := emptyToolCallTurn(resp)
 		thinkingOnly := thinkingOnlyTurn(resp)
-		noCompleteCall := truncated && !processed
+		noCompleteCall := truncated && !batch.processed
 		if usableTurn(resp) && !(noCompleteCall && s.opts.TruncationRetries > 0) {
 			s.resetUnusableTurns(run)
 		}
@@ -936,7 +936,7 @@ func (s *Session) loop(run *runState) []candidate {
 
 		// The turn ended. The turn-end algorithm decides what happens
 		// next: it may settle the run, or it may go to the gate.
-		outcome := s.turnEnd(run, turn, processed, resp, note)
+		outcome := s.turnEnd(run, turn, batch, resp, note)
 		if len(outcome.candidates) > 0 {
 			return outcome.candidates
 		}
@@ -1019,7 +1019,7 @@ func (s *Session) turnEndStepsFrom(run *runState, turn int, note turnNote, from 
 // AfterTurn hooks. Then evaluate the stop conditions, and either settle or go
 // to the next-request gate. The first steps are the ones every turn end runs,
 // so a turn that produced no response runs them through turnEndSteps.
-func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *response, note turnNote) turnOutcome {
+func (s *Session) turnEnd(run *runState, turn int, batch batchOutcome, resp *response, note turnNote) turnOutcome {
 	// Steps 1 to 5: the end, the queues, the hooks and every stop condition.
 	appended, cands, interrupted := s.turnEndSteps(run, turn, note)
 	if interrupted || len(cands) > 0 {
@@ -1029,8 +1029,15 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 	// Step 6: the turn processed a call, or something was appended, so
 	// the run goes to the gate. A call skipped as truncated is not
 	// processed.
-	if processed || appended {
+	if appended {
 		return turnOutcome{}
+	}
+	var timeout time.Duration
+	if batch.processed {
+		if !batch.yielded || resp.truncated() {
+			return turnOutcome{}
+		}
+		timeout = batch.yieldTimeout
 	}
 
 	// Step 7: the response ended without a call the run could use.
@@ -1053,11 +1060,11 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 		settleDetail = resp.truncation
 	}
 
-	// A job started by this run that is still running holds the run
-	// open: the run goes to the waiting state, and the settle hooks do
-	// not run, because the run is not ending.
-	if s.runHasRunningJob(run) {
-		waiting, drained := s.enterWaiting(run)
+	// A job started by this run that is still running (or an explicit
+	// timed yield) holds the run open: the run goes to the waiting state,
+	// and the settle hooks do not run, because the run is not ending.
+	if timeout > 0 || s.runHasRunningJob(run) {
+		waiting, drained := s.enterWaiting(run, turn, timeout)
 		if waiting || drained {
 			// Waiting holds the run; a drained message goes to the
 			// gate, so the model answers it with another request.

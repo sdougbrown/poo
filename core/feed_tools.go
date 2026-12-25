@@ -101,11 +101,11 @@ func (t *FeedsTool) canSubscribe() bool {
 
 // Spec describes the tool.
 func (t *FeedsTool) Spec() ToolSpec {
-	actions := `["list","inspect","cancel"]`
-	description := "List, inspect or cancel feed instances."
+	actions := `["list","inspect","cancel","yield"]`
+	description := "List, inspect or cancel feed instances, or yield until the next feed input, job result, user message, or optional timeout."
 	if t.canSubscribe() {
-		actions = `["list","inspect","subscribe","cancel"]`
-		description += " Use subscribe to start a feed; list shows the available sources and their scope fields."
+		actions = `["list","inspect","subscribe","cancel","yield"]`
+		description = "List, inspect, subscribe or cancel feed instances, or yield until the next feed input, job result, user message, or optional timeout. List shows the available sources and their scope fields."
 	}
 	return ToolSpec{
 		Name:        FeedsToolName,
@@ -113,8 +113,9 @@ func (t *FeedsTool) Spec() ToolSpec {
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "action": {"type":"string", "enum":` + actions + `, "description":"Defaults to list. Only subscribe takes source, filter and end conditions."},
+    "action": {"type":"string", "enum":` + actions + `, "description":"Defaults to list. Only subscribe takes source, filter and end conditions. Only yield takes timeout."},
     "id": {"type":"string", "description":"Feed instance ID from list, such as feed:inbox. Required for inspect and cancel only."},
+    "timeout": {"type":"string", "description":"Optional positive Go duration for yield, such as 5m. The wait ends at the timeout when no input arrives first."},
     "feed": {"type": "string", "description": "The feed's name, as the section that lists the optional feeds spells it."},
     "scope": {"type": "object", "description": "The values the feed watches, keyed by the scope fields the feed declares.", "additionalProperties": true},
     "prompt": {"type": "string", "description": "The question to ask the decision model about each message, replacing the feed's own question while it is set. Phrase it so yes means deliver. An empty string clears it, and the feed's own question applies again."},
@@ -173,6 +174,20 @@ func (t *FeedsTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, erro
 			return nil, InvalidArgsf("feeds: %s does not accept %q", action, key)
 		}
 		return p, nil
+	case "yield":
+		var rawTimeout json.RawMessage
+		if v, ok := fields["timeout"]; ok {
+			rawTimeout = v
+			delete(fields, "timeout")
+		}
+		for key := range fields {
+			return nil, InvalidArgsf("feeds: yield does not accept %q", key)
+		}
+		timeout, err := parseYieldTimeout(rawTimeout, FeedsToolName)
+		if err != nil {
+			return nil, err
+		}
+		return &feedsYieldPrepared{timeout: timeout}, nil
 	case "subscribe":
 		if !t.canSubscribe() {
 			return nil, InvalidArgsf("feeds: subscribe is unavailable; this session offers no optional or ad-hoc feeds")
@@ -283,6 +298,12 @@ func prepareFeedSubscription(raw json.RawMessage, env PrepareEnv) (Prepared, err
 
 // Call manages a feed without polling jobs or draining pending inputs.
 func (t *FeedsTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error) {
+	if y, ok := in.(*feedsYieldPrepared); ok {
+		if y.timeout > 0 {
+			return ToolResult{Text: fmt.Sprintf("Yielded until the next feed input, job result, user message, or %s timeout.", y.timeout)}, nil
+		}
+		return ToolResult{Text: "Yielded until the next feed input, job result, or user message."}, nil
+	}
 	p, ok := in.(*feedsPrepared)
 	if !ok {
 		return ToolResult{}, InvalidArgsf("%s: the call was not prepared", FeedsToolName)
@@ -370,6 +391,17 @@ type feedsPrepared struct {
 }
 
 func (p *feedsPrepared) CallAction() string { return p.action }
+
+// feedsYieldPrepared is a validated feeds(action:"yield") call.
+// Kept distinct from feedsPrepared so only yield implements YieldResult.
+type feedsYieldPrepared struct {
+	timeout time.Duration
+}
+
+func (*feedsYieldPrepared) CallAction() string          { return "yield" }
+func (*feedsYieldPrepared) CallClass() ToolKind         { return ClassReadOnly }
+func (*feedsYieldPrepared) Summary() string             { return "yield" }
+func (p *feedsYieldPrepared) YieldTimeout() time.Duration { return p.timeout }
 
 // Summary describes the call.
 func (p *feedsPrepared) Summary() string {

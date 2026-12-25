@@ -723,11 +723,11 @@ func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
 	switch r := rec.(type) {
 	case *core.RunStartedRecord, *core.RunSettledRecord:
 		return true
-	case *core.ToolStartedRecord, *core.RunResumedRecord:
+	case *core.ToolStartedRecord, *core.RunResumedRecord, *core.RunWaitingRecord:
 		// A tool's start is written before the tool can act, so it is on
 		// disk before the effect it marks may happen. A resumption's
-		// record says where the run picked up, and a crash must not lose
-		// it either.
+		// record says where the run picked up, and a waiting record
+		// persists a timed yield's wake deadline before the run waits.
 		return true
 	case *core.JobEndedRecord:
 		return r.Cause == core.CauseDetached

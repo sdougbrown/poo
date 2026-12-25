@@ -10,8 +10,10 @@
     "cancel": { "isEmpty": "boolean" },
     "detach": { "isEmpty": "boolean" },
     "detach_effect": { "isEmpty": "boolean" },
+    "yield": { "isEmpty": "boolean" },
     "job": { "isEmpty": "string" },
-    "job_target": { "isEmpty": "boolean" }
+    "job_target": { "isEmpty": "boolean" },
+    "timeout": { "isEmpty": "string" }
   },
   "rules": [
     {
@@ -28,9 +30,21 @@
     },
     {
       "type": "disables",
-      "when": { "op": "present", "field": "list" },
+      "when": {
+        "op": "or",
+        "exprs": [
+          { "op": "present", "field": "list" },
+          { "op": "present", "field": "yield" }
+        ]
+      },
       "targets": ["job"],
-      "reason": "jobs action \"list\" does not accept a job identifier"
+      "reason": "jobs action \"list\" or \"yield\" does not accept a job identifier"
+    },
+    {
+      "type": "enabledWhen",
+      "field": "timeout",
+      "when": { "op": "present", "field": "yield" },
+      "reason": "only jobs action \"yield\" accepts a timeout"
     },
     {
       "type": "requires",

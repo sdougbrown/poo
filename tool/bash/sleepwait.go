@@ -28,24 +28,24 @@ func checkSleepWait(command string, runningJobs []string) error {
 	if dur, ok := stmtLeadingSleep(file.Stmts[0]); ok && dur >= SleepWaitThreshold {
 		shown := dur.Round(100 * time.Millisecond)
 		if len(runningJobs) == 1 {
-			return core.InvalidArgsf(
+			return core.WaitRefusalf(
 				"bash: refused leading sleep (%s) while background job %s is running; do not sleep or poll for it. %s",
 				shown, runningJobs[0], core.JobWaitAdvice(runningJobs),
 			)
 		}
-		return core.InvalidArgsf(
+		return core.WaitRefusalf(
 			"bash: refused leading sleep (%s) while background jobs %s are running; do not sleep or poll for them. %s",
 			shown, strings.Join(runningJobs, ", "), core.JobWaitAdvice(runningJobs),
 		)
 	}
 	if isStandaloneNoop(file) {
 		if len(runningJobs) == 1 {
-			return core.InvalidArgsf(
+			return core.WaitRefusalf(
 				"bash: refused no-op command while background job %s is running; do not stall or poll for it. %s",
 				runningJobs[0], core.JobWaitAdvice(runningJobs),
 			)
 		}
-		return core.InvalidArgsf(
+		return core.WaitRefusalf(
 			"bash: refused no-op command while background jobs %s are running; do not stall or poll for them. %s",
 			strings.Join(runningJobs, ", "), core.JobWaitAdvice(runningJobs),
 		)

@@ -27,6 +27,13 @@ func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
 			FromPhase:         core.StateExecuting,
 			Turn:              2,
 		},
+		&core.RunWaitingRecord{
+			RecordMeta: core.NewRecordMetaFrom("run.waiting", core.OriginSystem),
+			RunID:      "r1",
+			Turn:       2,
+			Deadline:   "2026-01-01T00:10:00.000000001Z",
+			Duration:   "10m0s",
+		},
 		&core.TurnHookRecord{
 			RecordMeta:  core.NewRecordMeta("turn.hook"),
 			RunID:       "r1",

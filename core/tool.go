@@ -504,10 +504,19 @@ type JobTimeouter interface {
 // ErrInvalidArgs marks a validation failure. It is recoverable: the model
 // sees the message and may correct the call.
 type ErrInvalidArgs struct {
-	Message string
+	Message     string
+	waitRefusal bool
 }
 
 func (e *ErrInvalidArgs) Error() string { return e.Message }
+
+// Unwrap exposes ErrWaitRefusal when the error was produced by WaitRefusalf.
+func (e *ErrInvalidArgs) Unwrap() error {
+	if e.waitRefusal {
+		return ErrWaitRefusal
+	}
+	return nil
+}
 
 // InvalidArgsf builds an ErrInvalidArgs with a formatted message.
 func InvalidArgsf(format string, args ...any) *ErrInvalidArgs {

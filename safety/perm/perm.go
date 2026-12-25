@@ -399,7 +399,7 @@ func (p *Policy) BeforeTool(ctx core.HookContext, info core.ToolCallInfo) (core.
 	case ActionDeny:
 		if reason == core.AskReasonDoomLoop {
 			p.answer(ctx, decisionDeny, reason)
-			return core.Deny(fmt.Sprintf(DoomLoopDeniedText, doomLoopCount(counts))), nil
+			return core.Deny(doomLoopDeniedText(info, counts)), nil
 		}
 		return core.Deny(DeniedText), nil
 	}
@@ -532,6 +532,22 @@ func doomLoopCount(counts *core.RepeatCounts) int {
 		return counts.Exact
 	}
 	return counts.Near
+}
+
+func doomLoopDeniedText(info core.ToolCallInfo, counts *core.RepeatCounts) string {
+	count := doomLoopCount(counts)
+	if len(info.RunningJobs) > 0 {
+		jobs := strings.Join(info.RunningJobs, ", ")
+		verb := "is"
+		if len(info.RunningJobs) > 1 {
+			verb = "are"
+		}
+		return fmt.Sprintf(
+			"Blocked: this exact %s call was repeated %d times while %s %s running. %s",
+			info.Spec.Name, count, jobs, verb, core.JobWaitAdvice(info.RunningJobs),
+		)
+	}
+	return fmt.Sprintf(DoomLoopDeniedText, count)
 }
 
 // match returns the first rule that matches the call.
@@ -732,7 +748,7 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 	// A refused ask about a loop is the loop's refusal, whatever refused
 	// it: the model is told what it repeated, not who said no.
 	if reason == core.AskReasonDoomLoop {
-		return core.Deny(fmt.Sprintf(DoomLoopDeniedText, doomLoopCount(counts))), nil
+		return core.Deny(doomLoopDeniedText(info, counts)), nil
 	}
 	denied := fmt.Sprintf(AskDeniedText, resolution.answeredBy)
 	if resolution.message != "" {
