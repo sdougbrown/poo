@@ -310,9 +310,7 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 		if policy := s.opts.Policy; policy != nil && p.complete && (p.prepared != nil || p.invalid) {
 			info := s.toolCallInfo(turn, p.handle, p.call.Name, p.prepared, *p)
 			info.PrepareFailed = p.invalid
-			if owner.run != nil && p.parent == "" && isWaitClassCall(*p) {
-				info.RunningJobs = s.blockingJobsRunningFor(owner.id)
-			}
+			info.RunningJobs = s.waitClassRunningJobs(owner, *p)
 			decision, p.policyErr = s.callPolicy(s.activityContext(owner), owner, policy, turn, info)
 		}
 	}
@@ -1899,12 +1897,30 @@ type YieldResult interface {
 	YieldTimeout() time.Duration
 }
 
-func isWaitClassCall(p callPlan) bool {
+// waitClassRunningJobs returns the run's active bounded jobs only for
+// wait-class calls: jobs list, jobs inspect targeting a running bounded
+// job (never a service or ended job), and bash wait refusals.
+func (s *Session) waitClassRunningJobs(owner *callOwner, p callPlan) []string {
+	if owner.run == nil || p.parent != "" {
+		return nil
+	}
 	if p.invalid && isWaitRefusal(p.prepareErr) {
-		return true
+		return s.blockingJobsRunningFor(owner.id)
 	}
 	jp, ok := p.prepared.(*jobPrepared)
-	return ok && (jp.action == "list" || jp.action == "inspect")
+	if !ok {
+		return nil
+	}
+	switch jp.action {
+	case "list":
+		return s.blockingJobsRunningFor(owner.id)
+	case "inspect":
+		running := s.blockingJobsRunningFor(owner.id)
+		if slices.Contains(running, jp.job) {
+			return running
+		}
+	}
+	return nil
 }
 
 func (s *Session) resetWaitPolls(owner *callOwner) {

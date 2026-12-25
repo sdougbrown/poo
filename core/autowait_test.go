@@ -426,6 +426,7 @@ func TestAutoWaitAntiFalsePositives(t *testing.T) {
 
 func TestDoomLoopWaitAwareDenialOnlyForWaitClassCalls(t *testing.T) {
 	tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+	svc := newServiceTool()
 	policy, err := perm.New(perm.Options{
 		Unmatched: perm.ActionAllow,
 		DoomLoop:  perm.DoomLoop{Threshold: 3, NearThreshold: 5, Action: perm.ActionDeny},
@@ -433,28 +434,46 @@ func TestDoomLoopWaitAwareDenialOnlyForWaitClassCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr := scripted([]fakeResponse{
-		{calls: []core.ToolCall{jobCall("work", true)}},
-		// Multi-call batches bypass auto-wait and hit doom-loop at threshold 3.
-		{calls: []core.ToolCall{jobsCall("l1", `{}`), jobsCall("l2", `{}`), jobsCall("l3", `{}`)}},
-		{calls: []core.ToolCall{
-			{CallID: "b1", Name: "bash", Arguments: []byte(`{"command":"sleep 60"}`)},
-			{CallID: "b2", Name: "bash", Arguments: []byte(`{"command":"sleep 60"}`)},
-			{CallID: "b3", Name: "bash", Arguments: []byte(`{"command":"sleep 60"}`)},
-		}},
-		// Non-wait-class call keeps standard DoomLoopDeniedText.
-		{calls: []core.ToolCall{
-			{CallID: "e1", Name: "echo", Arguments: []byte(`{"text":"hi"}`)},
-			{CallID: "e2", Name: "echo", Arguments: []byte(`{"text":"hi"}`)},
-			{CallID: "e3", Name: "echo", Arguments: []byte(`{"text":"hi"}`)},
-		}},
-		{text: "done"},
-	})
+	tr := &hookedScriptedTransport{
+		ChatTransport: scripted([]fakeResponse{
+			{calls: []core.ToolCall{
+				jobCall("work", true),
+				{CallID: "srv", Name: "svc", Arguments: []byte(`{"text":"server"}`)},
+			}},
+			// Multi-call batches bypass auto-wait and hit doom-loop at threshold 3.
+			{calls: []core.ToolCall{jobsCall("l1", `{}`), jobsCall("l2", `{}`), jobsCall("l3", `{}`)}},
+			// Inspecting running bounded job j1 gets wait-aware doom-loop denial.
+			{calls: []core.ToolCall{inspectTurn("ib1", "j1").calls[0], inspectTurn("ib2", "j1").calls[0], inspectTurn("ib3", "j1").calls[0]}},
+			// Inspecting service job j2 while j1 runs keeps standard DoomLoopDeniedText.
+			{calls: []core.ToolCall{inspectTurn("is1", "j2").calls[0], inspectTurn("is2", "j2").calls[0], inspectTurn("is3", "j2").calls[0]}},
+			{calls: []core.ToolCall{
+				{CallID: "b1", Name: "bash", Arguments: []byte(`{"command":"sleep 60"}`)},
+				{CallID: "b2", Name: "bash", Arguments: []byte(`{"command":"sleep 60"}`)},
+				{CallID: "b3", Name: "bash", Arguments: []byte(`{"command":"sleep 60"}`)},
+			}},
+			// Non-wait-class call keeps standard DoomLoopDeniedText.
+			{calls: []core.ToolCall{
+				{CallID: "e1", Name: "echo", Arguments: []byte(`{"text":"hi"}`)},
+				{CallID: "e2", Name: "echo", Arguments: []byte(`{"text":"hi"}`)},
+				{CallID: "e3", Name: "echo", Arguments: []byte(`{"text":"hi"}`)},
+			}},
+			{calls: []core.ToolCall{jobsCall("cancel-srv", `{"action":"cancel","job":"j2"}`)}},
+			{text: "done"},
+		}),
+		beforeTurn: func(turn int) {
+			if turn == 2 {
+				<-tool.Started()
+				env := <-svc.started
+				env.SetInspect("svc.log", func(int) (string, int64) { return "starting", 8 })
+			}
+		},
+	}
 	sink := &recordingSink{}
 	opts := jobOptions(t, tr, tool, sink)
+	opts.Tools["svc"] = svc
 	opts.Tools["bash"] = bash.New()
 	opts.Tools["echo"] = &echoTool{result: "ok"}
-	opts.ToolOrder = append(opts.ToolOrder, "bash", "echo")
+	opts.ToolOrder = append(opts.ToolOrder, "svc", "bash", "echo")
 	s := newTestSession(t, opts, core.WithPolicy(policy))
 	if _, err := s.Prompt(context.Background(), "start"); err != nil {
 		t.Fatal(err)
@@ -478,17 +497,27 @@ func TestDoomLoopWaitAwareDenialOnlyForWaitClassCalls(t *testing.T) {
 	}
 
 	jobRes := toolResults(sink, core.JobsToolName)
-	l3 := findCall(jobRes, "l3")
-	if l3.Outcome != core.OutcomeDenied {
-		t.Fatalf("l3 = %+v, want denied", l3)
-	}
-	for _, want := range []string{"jobs", "j1", `{"action":"yield"}`} {
-		if !strings.Contains(l3.Text, want) {
-			t.Errorf("jobs denial %q missing %q", l3.Text, want)
+	for _, id := range []string{"l3", "ib3"} {
+		r := findCall(jobRes, id)
+		if r.Outcome != core.OutcomeDenied {
+			t.Fatalf("%s = %+v, want denied", id, r)
+		}
+		for _, want := range []string{"jobs", "j1", `{"action":"yield"}`} {
+			if !strings.Contains(r.Text, want) {
+				t.Errorf("%s denial %q missing %q", id, r.Text, want)
+			}
+		}
+		if strings.Contains(r.Text, "Try a different approach") {
+			t.Errorf("%s denial should not say 'Try a different approach': %q", id, r.Text)
 		}
 	}
-	if strings.Contains(l3.Text, "Try a different approach") {
-		t.Errorf("jobs denial should not say 'Try a different approach': %q", l3.Text)
+
+	is3 := findCall(jobRes, "is3")
+	if is3.Outcome != core.OutcomeDenied {
+		t.Fatalf("is3 = %+v, want denied", is3)
+	}
+	if !strings.Contains(is3.Text, "Try a different approach") || strings.Contains(is3.Text, `{"action":"yield"}`) {
+		t.Errorf("service inspect denial = %q, want default DoomLoopDeniedText", is3.Text)
 	}
 
 	bashRes := toolResults(sink, "bash")
