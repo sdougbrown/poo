@@ -3164,6 +3164,20 @@ context:
 	}
 }
 
+func TestStrategyNoneLeavesCompactorForNil(t *testing.T) {
+	settings, err := config.Parse([]byte(theModelSettings+"\ncontext:\n  strategy: none\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	if runtime.Options.Compactor != nil {
+		t.Fatalf("Compactor = %T, want nil for strategy none", runtime.Options.Compactor)
+	}
+	if runtime.Options.CompactorFor != nil {
+		t.Fatal("CompactorFor should be nil when compaction is disabled")
+	}
+}
+
 // TestAModelTheModelsFileDeclaresSendsTheEndpointsKey covers the credential of a
 // model no settings entry names. The provider is the model's own, as the catalog
 // resolved it, and the key is that endpoint's: the environment variable it names,

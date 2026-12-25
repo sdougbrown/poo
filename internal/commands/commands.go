@@ -424,6 +424,9 @@ func FormatCompactResult(res protocol.CompactResult) string {
 	}
 	switch res.Form {
 	case "end":
+		if strategy == "handoff" {
+			return fmt.Sprintf("wrote handoff (%d tokens)", res.BeforeTokens)
+		}
 		return fmt.Sprintf("wrote %s handoff (%d tokens)", strategy, res.BeforeTokens)
 	case "window":
 		return fmt.Sprintf("compacted window with %s (%d → %d tokens)", strategy, res.BeforeTokens, res.AfterTokens)

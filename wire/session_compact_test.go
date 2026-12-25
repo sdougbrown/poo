@@ -173,6 +173,58 @@ func TestSessionCompactBusyRefusal(t *testing.T) {
 	}
 }
 
+func TestSessionCompactIfIdleCloseReturnsBusyImmediately(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	tr := pootest.NewTransport(
+		pootest.Turn{Text: "turn one " + strings.Repeat("alpha ", 30)},
+		pootest.Turn{Text: "turn two"},
+	)
+	factory := newTestFactory(t, func() core.ChatTransport { return tr })
+	factory.compactor = wireTestCompactor{
+		fn: func(ctx context.Context, env core.CompactionEnv) (core.Compaction, error) {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return core.Compaction{}, ctx.Err()
+			}
+			return core.Compaction{
+				Strategy: "pointer",
+				Replace: &core.RangeReplacement{
+					Cut:      core.TurnRange{First: 1, Last: 1},
+					Messages: []core.Message{core.NewTextMessage(core.RoleUser, "[Context compacted: turns 1-1 reconstructed below]\n\nok")},
+				},
+			}, nil
+		},
+	}
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+	sessionID := createSession(t, h)
+	runPromptAndWait(t, h, sessionID, "first")
+	runPromptAndWait(t, h, sessionID, "second")
+
+	compactDone := make(chan *protocol.Error, 1)
+	go func() {
+		_, rerr := h.call(protocol.MethodSessionCompact, protocol.CompactParams{SessionID: sessionID})
+		compactDone <- rerr
+	}()
+	<-entered
+
+	// Must fail fast with session_busy (running=true) before release is closed.
+	_, closeErr := h.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: sessionID, IfIdle: true})
+	close(release)
+	if closeErr == nil || closeErr.Data == nil || closeErr.Data.Code != protocol.DataSessionBusy {
+		t.Fatalf("if_idle close during compact = %+v, want session_busy", closeErr)
+	}
+	if closeErr.Data.Running == nil || !*closeErr.Data.Running {
+		t.Errorf("if_idle close running = %v, want true", closeErr.Data.Running)
+	}
+	if rerr := <-compactDone; rerr != nil {
+		t.Fatalf("session/compact failed: %v", rerr)
+	}
+}
+
 func TestSessionCompactPointerRefusedForkFallback(t *testing.T) {
 	tr := pootest.NewTransport(
 		pootest.Turn{Text: "turn one " + strings.Repeat("alpha ", 30)},

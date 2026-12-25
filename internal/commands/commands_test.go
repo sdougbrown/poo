@@ -122,7 +122,7 @@ func TestFormatCompactResult(t *testing.T) {
 		{protocol.CompactResult{Compacted: true, Strategy: "pointer", Form: "replace", ReplacedTurns: 3, BeforeTokens: 1000, AfterTokens: 200}, "compacted 3 turns with pointer (1000 → 200 tokens)"},
 		{protocol.CompactResult{Compacted: true, Strategy: "summary", Form: "replace", ReplacedTurns: 1, BeforeTokens: 500, AfterTokens: 100}, "compacted 1 turn with summary (500 → 100 tokens)"},
 		{protocol.CompactResult{Compacted: true, Strategy: "native", Form: "window", BeforeTokens: 2000, AfterTokens: 400}, "compacted window with native (2000 → 400 tokens)"},
-		{protocol.CompactResult{Compacted: true, Strategy: "handoff", Form: "end", BeforeTokens: 900}, "wrote handoff handoff (900 tokens)"},
+		{protocol.CompactResult{Compacted: true, Strategy: "handoff", Form: "end", BeforeTokens: 900}, "wrote handoff (900 tokens)"},
 	}
 	for _, tc := range cases {
 		if got := FormatCompactResult(tc.res); got != tc.want {

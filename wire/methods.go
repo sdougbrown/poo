@@ -538,11 +538,18 @@ func (s *server) sessionCompact(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr := entry.beginAdmission(); rerr != nil {
 		return nil, rerr
 	}
-	defer entry.admission.RUnlock()
-	rec, err := entry.sess.Compact(s.lookupCtx, core.CompactOptions{
+	runCompact, err := entry.sess.BeginCompact(s.lookupCtx, core.CompactOptions{
 		Instructions: params.Instructions,
 		Strategy:     params.Strategy,
 	})
+	// Release admission before running provider I/O so conditional close
+	// (if_idle) fails fast with session_busy instead of blocking until
+	// compaction finishes.
+	entry.admission.RUnlock()
+	var rec *core.CompactionRecord
+	if err == nil {
+		rec, err = runCompact()
+	}
 	if err != nil {
 		if errors.Is(err, core.ErrNothingToCompact) {
 			return protocol.CompactResult{

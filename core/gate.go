@@ -325,6 +325,18 @@ func (s *Session) offersHistoryTool() bool {
 // live-state updates, and compaction.started/compaction.ended events as
 // automatic in-run compaction.
 func (s *Session) Compact(ctx context.Context, opts CompactOptions) (*CompactionRecord, error) {
+	run, err := s.BeginCompact(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return run()
+}
+
+// BeginCompact checks admission, reserves the session, and resolves the
+// compactor for an explicit idle-session compaction. When err is nil, the
+// caller must invoke the returned function once to run the compaction and
+// release the reservation.
+func (s *Session) BeginCompact(ctx context.Context, opts CompactOptions) (func() (*CompactionRecord, error), error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -339,7 +351,7 @@ func (s *Session) Compact(ctx context.Context, opts CompactOptions) (*Compaction
 	compactCtx, cancel := context.WithCancelCause(ctx)
 	s.compactCancel = cancel
 	s.mu.Unlock()
-	defer func() {
+	release := func() {
 		cancel(nil)
 		s.mu.Lock()
 		s.compactCancel = nil
@@ -348,27 +360,34 @@ func (s *Session) Compact(ctx context.Context, opts CompactOptions) (*Compaction
 		// A job result queued while compacting was held off by the
 		// reservation; let the idle pump act on it now.
 		s.handleIdleJobResults()
-	}()
+	}
 
 	compactor := defaultCompactor
 	if opts.Strategy != "" {
 		if opts.Strategy == "none" {
+			release()
 			return nil, fmt.Errorf("%w: strategy %q disables compaction", ErrCompactionUnavailable, opts.Strategy)
 		}
 		if compactorFor == nil {
+			release()
 			return nil, fmt.Errorf("%w: strategy override %q is not supported by this session", ErrCompactionUnavailable, opts.Strategy)
 		}
 		var err error
 		compactor, err = compactorFor(opts.Strategy)
 		if err != nil {
+			release()
 			return nil, err
 		}
 	}
 	if compactor == nil {
+		release()
 		return nil, fmt.Errorf("%w: no compactor is configured", ErrCompactionUnavailable)
 	}
-	rec, _, err := s.runCompaction(compactCtx, nil, compactor, opts, true)
-	return rec, err
+	return func() (*CompactionRecord, error) {
+		defer release()
+		rec, _, err := s.runCompaction(compactCtx, nil, compactor, opts, true)
+		return rec, err
+	}, nil
 }
 
 func (s *Session) compact(run *runState) (compactionOutcome, error) {

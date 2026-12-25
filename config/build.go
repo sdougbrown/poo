@@ -4435,7 +4435,9 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 		strategy = *settings.Context.Strategy
 	}
 	r.Options.Compactor = CompactorOf(settings)
-	r.Options.CompactorFor = r.compactorFor
+	if r.Options.Compactor != nil {
+		r.Options.CompactorFor = r.compactorFor
+	}
 	if strategy == native.Strategy {
 		return r.checkNativeCompaction()
 	}

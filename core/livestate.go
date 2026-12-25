@@ -896,7 +896,7 @@ type ActiveWork struct {
 func (s *Session) ActiveWork() ActiveWork {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	a := ActiveWork{Running: s.run != nil, ActiveJobs: s.runningJobCountLocked()}
+	a := ActiveWork{Running: s.run != nil || s.reserved || s.compactCancel != nil, ActiveJobs: s.runningJobCountLocked()}
 	for _, f := range s.feedOrder {
 		if f.status == feedRunning || f.status == feedRestarting {
 			a.ActiveFeeds++
