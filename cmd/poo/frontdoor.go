@@ -30,6 +30,23 @@ var frontDoors = map[string]func(io.Writer) *clicontract.Command{
 	"tui":  tuiCommand,
 }
 
+// frontDoorNames returns the linked interfaces in display order: tui first
+// when linked, followed by the remaining linked doors sorted by name.
+func frontDoorNames() []string {
+	names := make([]string, 0, len(frontDoors))
+	if _, ok := frontDoors["tui"]; ok {
+		names = append(names, "tui")
+	}
+	var rest []string
+	for name := range frontDoors {
+		if name != "tui" {
+			rest = append(rest, name)
+		}
+	}
+	sort.Strings(rest)
+	return append(names, rest...)
+}
+
 // runUI executes a bare `poo`.
 //
 // The settings resolve the way every command's do: the explicit file, the
@@ -89,13 +106,19 @@ func runUIWith(extra []string) int {
 		// that do the same work on their own. A repl that starts and
 		// fails a moment later is no answer.
 		if !interactive() {
-			fmt.Fprintln(os.Stderr, "poo: nothing is configured yet: run `poo` from a terminal to set a sign-in and a chat model up, or `poo login` and a settings file on their own")
+			fmt.Fprintln(os.Stderr, "poo: nothing is configured yet: run `poo` from a terminal to set it up, or `poo login` and then `poo init --yes`")
 			return operationalExitCode
 		}
 		var ok bool
 		written, ok = runWelcome(settings, os.Stdout, os.Stderr)
 		if !ok {
 			return operationalExitCode
+		}
+		// The interface is the one the new file names, not the one the
+		// settings resolved before it existed.
+		if settings, err = config.LoadMerged([]string{written}, o.strictSettings); err != nil {
+			fmt.Fprintf(os.Stderr, "poo: %v\n", err)
+			return usageExitCode
 		}
 	}
 	name, err := pickUI(settings, defaultUI, frontDoors)

@@ -36,6 +36,12 @@ var settingsFileNames = []string{
 	"settings.toml",
 }
 
+// SettingsFileNames returns the settings filenames discovery checks in each
+// directory, in precedence order.
+func SettingsFileNames() []string {
+	return append([]string(nil), settingsFileNames...)
+}
+
 // FindSettings returns the path of the highest-precedence settings file.
 // Commands load what FindSettingsFiles returns.
 //
