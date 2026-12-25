@@ -418,3 +418,66 @@ func TestTheGoGatewayModelCarriesItsQuirks(t *testing.T) {
 		t.Errorf("the transport does not ship the quirk the record names: %v", model.Quirks)
 	}
 }
+
+type opencodeModelListGateway struct {
+	opencodeGateway
+}
+
+func (g *opencodeModelListGateway) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(req.URL.Path, "/models") {
+		var body string
+		switch req.URL.Path {
+		case "/inference/openai/v1/models":
+			body = `{"data":[{"id":"claude-opus-5-5","limit":{"context":1000000}}]}`
+		case "/inference/anthropic/v1/models":
+			body = `{"data":[{"id":"claude-opus-5-5"}]}`
+		default:
+			body = `{"data":[{"id":"glm-5.3"}]}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	}
+	return g.opencodeGateway.RoundTrip(req)
+}
+
+// TestOpencodeAnthropicInheritsContextLimitFromSibling covers issue #782:
+// when opencode-anthropic's model list omits limits for a model whose
+// sibling opencode list reports one, the catalog inherits that window.
+func TestOpencodeAnthropicInheritsContextLimitFromSibling(t *testing.T) {
+	t.Setenv("OPENCODE_API_KEY", "")
+
+	dir := t.TempDir()
+	writeOpencodeAuth(t, dir, map[string]string{"opencode": "oc_sk_test"})
+	path := writeCodexSettings(t, dir, `version: 1
+auth_file: auth.json
+session:
+  mode: ephemeral
+roles:
+  chat: opencode-anthropic/claude-haiku-5-5
+`)
+	settings, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("loading the settings: %v", err)
+	}
+	runtime, err := buildCodex(t, settings, &http.Client{Transport: &opencodeModelListGateway{}})
+	if err != nil {
+		t.Fatalf("building the runtime: %v", err)
+	}
+	if err := runtime.Catalog.Reprobe(context.Background()); err != nil {
+		t.Fatalf("reprobing the catalog: %v", err)
+	}
+	model, err := runtime.Catalog.Resolve("opencode-anthropic/claude-opus-5-5")
+	if err != nil {
+		t.Fatalf("resolving opencode-anthropic/claude-opus-5-5: %v", err)
+	}
+	if model.ContextLimit != 1000000 {
+		t.Errorf("opencode-anthropic/claude-opus-5-5 context_limit = %d, want 1000000 from sibling opencode", model.ContextLimit)
+	}
+	if model.Source["context_limit"] != "discovery" {
+		t.Errorf("source[context_limit] = %q, want discovery", model.Source["context_limit"])
+	}
+}

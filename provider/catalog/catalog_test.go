@@ -1130,3 +1130,195 @@ func TestEveryProviderServingADeepSeekModelInheritsTheQuirk(t *testing.T) {
 		}
 	}
 }
+
+func TestSiblingContextLimitInheritance(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/inference/openai/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5", "limit": map[string]any{"context": 1000000}},
+				{"id": "claude-sonnet-5-5", "limit": map[string]any{"context": 200000}},
+			},
+		})
+	})
+	mux.HandleFunc("/inference/anthropic/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5"},
+				{"id": "claude-sonnet-5-5", "limit": map[string]any{"context": 500000}},
+			},
+		})
+	})
+	mux.HandleFunc("/inference/go/openai/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5", "limit": map[string]any{"context": 400000}},
+			},
+		})
+	})
+	mux.HandleFunc("/inference/go/anthropic/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5"},
+				{"id": "claude-sonnet-5-5"},
+			},
+		})
+	})
+	mux.HandleFunc("/unrelated/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5"},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	stateDir := t.TempDir()
+	opts := catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"opencode":              {Endpoint: srv.URL + "/inference/openai/v1", APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-anthropic":    {Endpoint: srv.URL + "/inference/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-go":           {Endpoint: srv.URL + "/inference/go/openai/v1", APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-go-anthropic": {Endpoint: srv.URL + "/inference/go/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+				"other":                 {Endpoint: srv.URL + "/unrelated/v1", APIKeyEnv: "OTHER_API_KEY"},
+			},
+		},
+		StateDir: stateDir,
+	}
+	c := catalog.New(opts)
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+
+	checks := []struct {
+		name      string
+		wantLimit int
+		wantSrc   string
+	}{
+		// Exact API-segment sibling fills missing context limit.
+		{"opencode-anthropic/claude-opus-5-5", 1000000, catalog.LayerDiscovery},
+		// Model's own reported context limit wins over its sibling.
+		{"opencode-anthropic/claude-sonnet-5-5", 500000, catalog.LayerDiscovery},
+		// Exact API-segment sibling wins over broader same-origin+credential match.
+		{"opencode-go-anthropic/claude-opus-5-5", 400000, catalog.LayerDiscovery},
+		// Same-origin+credential fallback fills when exact sibling does not list the model.
+		{"opencode-go-anthropic/claude-sonnet-5-5", 200000, catalog.LayerDiscovery},
+		// Unrelated endpoint with a different path and credential does not inherit.
+		{"other/claude-opus-5-5", 0, ""},
+	}
+	for _, tc := range checks {
+		info, err := c.Resolve(tc.name)
+		if err != nil {
+			t.Fatalf("resolve %q: %v", tc.name, err)
+		}
+		if info.ContextLimit != tc.wantLimit {
+			t.Errorf("%q context_limit = %d, want %d", tc.name, info.ContextLimit, tc.wantLimit)
+		}
+		if gotSrc := info.Source["context_limit"]; gotSrc != tc.wantSrc {
+			t.Errorf("%q source[context_limit] = %q, want %q", tc.name, gotSrc, tc.wantSrc)
+		}
+	}
+
+	// Rebuilding from the cached discovery.json resolves the same sibling limits offline.
+	opts.Cached = true
+	cached := catalog.New(opts)
+	for _, tc := range checks {
+		info, err := cached.Resolve(tc.name)
+		if err != nil {
+			t.Fatalf("cached resolve %q: %v", tc.name, err)
+		}
+		if info.ContextLimit != tc.wantLimit {
+			t.Errorf("cached %q context_limit = %d, want %d", tc.name, info.ContextLimit, tc.wantLimit)
+		}
+	}
+}
+
+func TestSiblingContextLimitIgnoresUnrelatedHostsAndEmptyCreds(t *testing.T) {
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model", "limit": map[string]any{"context": 128000}},
+			},
+		})
+	}))
+	t.Cleanup(srvA.Close)
+
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model"},
+			},
+		})
+	}))
+	t.Cleanup(srvB.Close)
+
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"a": {Endpoint: srvA.URL + "/v1", APIKeyEnv: "SHARED_KEY"},
+				"b": {Endpoint: srvB.URL + "/v1", APIKeyEnv: "SHARED_KEY"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	info, err := c.Resolve("b/shared-model")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if info.ContextLimit != 0 {
+		t.Errorf("different origin b/shared-model inherited context_limit %d, want 0", info.ContextLimit)
+	}
+
+	// Same origin with no credential and distinct non-API paths must not inherit either.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/alpha/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model", "limit": map[string]any{"context": 128000}},
+			},
+		})
+	})
+	mux.HandleFunc("/beta/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model"},
+			},
+		})
+	})
+	srvSame := httptest.NewServer(mux)
+	t.Cleanup(srvSame.Close)
+
+	cSame := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"alpha": {Endpoint: srvSame.URL + "/alpha/v1"},
+				"beta":  {Endpoint: srvSame.URL + "/beta/v1"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := cSame.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	info, err = cSame.Resolve("beta/shared-model")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if info.ContextLimit != 0 {
+		t.Errorf("unauthenticated distinct path beta/shared-model inherited context_limit %d, want 0", info.ContextLimit)
+	}
+}
