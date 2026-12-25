@@ -1438,7 +1438,11 @@ func TestTheBrowserLaunchAnswersOneQuestion(t *testing.T) {
 	})
 	t.Run("a browser is expected", func(t *testing.T) {
 		launcher := browserLauncher
-		browserLauncher = func() ([]string, bool) { return []string{"echo"}, true }
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		browserLauncher = func() ([]string, bool) { return []string{exe, "-test.run=^$"}, true }
 		t.Cleanup(func() { browserLauncher = launcher })
 
 		if err := openBrowser("https://example.com"); err != nil {
