@@ -125,6 +125,10 @@ poo login codex --no-browser
 
 Open the printed URL on a machine with a browser, then paste the full final redirect URL back into the terminal (including its `state` query parameter; a bare authorization code is rejected).
 
+**Device sign-in (headless):**
+
+`poo login codex-device` signs in without a browser on the same Codex provider and client. `poo` prints a code, the operator enters it at auth.openai.com/codex/device, and `poo` polls for the grant on a bounded wait. On a machine with no browser (an SSH session or no display), `poo login codex` defaults to the device sign-in. Typing `codex-device` (or `OpenAI Codex (device)`) uses it explicitly. `OpenAI Codex (legacy)` forces the browser sign-in.
+
 **When Codex rejects a token early:**
 
 Codex can return HTTP 401 with `token_expired` before the expiry recorded in the credential file. If the request has another attempt left, `poo` checks the file again under lock.

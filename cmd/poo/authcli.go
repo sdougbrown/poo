@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"strings"
 
 	"github.com/sdougbrown/poo/internal/term"
@@ -60,6 +61,24 @@ func replace(credentials auth.Credentials, provider auth.Provider, force bool, c
 // The var is the tests' seam: their input is a pipe.
 var interactive = func() bool {
 	return term.IsTerminal(os.Stdin)
+}
+
+// browserAvailable reports whether this machine can open a browser.
+//
+// An SSH session never opens one, whatever a tty suggests: the browser would open on the
+// far side of the wire. Past that, a desktop machine has one — darwin and windows always
+// do, and elsewhere the display's environment says so. Redirected output says nothing
+// about a browser, so it is not asked about.
+var browserAvailable = func() bool {
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_CLIENT") != "" || os.Getenv("SSH_TTY") != "" {
+		return false
+	}
+	switch runtime.GOOS {
+	case "darwin", "windows":
+		return true
+	default:
+		return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	}
 }
 
 // confirmed reads one answer, and reads anything but yes as no.

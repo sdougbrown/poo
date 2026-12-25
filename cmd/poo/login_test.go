@@ -62,6 +62,41 @@ func TestChooseAnswersToEveryNameTheFlowCarries(t *testing.T) {
 	})
 }
 
+// TestALoginOnAMachineWithNoBrowserTakesTheDeviceSignIn covers the preference: a machine
+// with no browser has none to open, so a provider named on the command line takes the
+// device sign-in when one is declared for it. An explicit name, or a flag that asks for
+// the browser sign-in with its paste fallback, wins over it.
+func TestALoginOnAMachineWithNoBrowserTakesTheDeviceSignIn(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		provider  string
+		noBrowser bool
+		waitSet   bool
+		browser   bool
+		wantName  string
+	}{
+		{name: "no browser, provider named, no flags", provider: "codex", browser: false, wantName: "OpenAI Codex (device)"},
+		{name: "no browser, provider named, --no-browser", provider: "codex", noBrowser: true, browser: false, wantName: "OpenAI Codex (legacy)"},
+		{name: "no browser, provider named, --wait", provider: "codex", waitSet: true, browser: false, wantName: "OpenAI Codex (legacy)"},
+		{name: "no browser, the device sign-in named", provider: "codex-device", browser: false, wantName: "OpenAI Codex (device)"},
+		{name: "a browser, provider named", provider: "codex", browser: true, wantName: "OpenAI Codex (legacy)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			available := browserAvailable
+			browserAvailable = func() bool { return c.browser }
+			t.Cleanup(func() { browserAvailable = available })
+			o := loginOptions{provider: c.provider, noBrowser: c.noBrowser, waitSet: c.waitSet}
+			flow, ok := o.choose(bufio.NewScanner(strings.NewReader("")), io.Discard)
+			if !ok {
+				t.Fatalf("choose did not answer to %q", c.provider)
+			}
+			if flow.Name != c.wantName {
+				t.Errorf("choose answered %q with %q, want %q", c.provider, flow.Name, c.wantName)
+			}
+		})
+	}
+}
+
 // TestALoginWithNoProviderNamesTheOnesItOffers covers the bare command with no terminal to ask
 // on: it says what to type instead of guessing.
 func TestALoginWithNoProviderNamesTheOnesItOffers(t *testing.T) {
@@ -1052,17 +1087,19 @@ func TestTheCallbackPageReportsTheAnswer(t *testing.T) {
 // names its sign-in, in the order the list shows them.
 func TestThePickerTakesTheNumberOfASignIn(t *testing.T) {
 	for _, c := range []struct {
-		input string
-		want  string
+		input    string
+		want     string
+		wantName bool
 	}{
-		{"1\n", auth.CodexLogin.Provider.ID},
-		{"2\n", ollamaCloud.Provider.ID},
-		{"3\n", deepseek.Provider.ID},
-		{"4\n", baseten.Provider.ID},
-		{"5\n", opencode.Provider.ID},
-		{"6\n", typesafe.Provider.ID},
-		{"7\n", subq.Provider.ID},
-		{"8\n", zai.Provider.ID},
+		{"1\n", auth.CodexLogin.Provider.ID, false},
+		{"2\n", "OpenAI Codex (device)", true},
+		{"3\n", ollamaCloud.Provider.ID, false},
+		{"4\n", deepseek.Provider.ID, false},
+		{"5\n", baseten.Provider.ID, false},
+		{"6\n", opencode.Provider.ID, false},
+		{"7\n", typesafe.Provider.ID, false},
+		{"8\n", subq.Provider.ID, false},
+		{"9\n", zai.Provider.ID, false},
 	} {
 		t.Run(c.want, func(t *testing.T) {
 			var o loginOptions
@@ -1071,7 +1108,11 @@ func TestThePickerTakesTheNumberOfASignIn(t *testing.T) {
 			if !ok {
 				t.Fatalf("the picker refused %q: %s", c.input, stderr.String())
 			}
-			if flow.Provider.ID != c.want {
+			if c.wantName {
+				if flow.Name != c.want {
+					t.Errorf("the picker answered %q with %q, want %q", c.input, flow.Name, c.want)
+				}
+			} else if flow.Provider.ID != c.want {
 				t.Errorf("the picker answered %q with %q, want %q", c.input, flow.Provider.ID, c.want)
 			}
 		})
@@ -1085,7 +1126,7 @@ func TestThePickerRefusesWhatIsNotASignIn(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"9\n", "that is not one of the sign-ins"},
+		{"10\n", "that is not one of the sign-ins"},
 		{"0\n", "that is not one of the sign-ins"},
 		{"abc\n", "that is not one of the sign-ins"},
 		{"", "nothing was chosen"},

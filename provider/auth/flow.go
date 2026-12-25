@@ -21,6 +21,9 @@ const (
 	MethodBrowser Method = "browser"
 	// MethodKey is a key the person pastes. There is no redirect and no token to trade.
 	MethodKey Method = "key"
+	// MethodDevice is a device code the operator enters on the provider's page, while this
+	// process polls for the grant. There is no redirect and no browser.
+	MethodDevice Method = "device"
 )
 
 // Flow is how one provider signs a person in: what the operator picks, where the authorization
@@ -216,17 +219,31 @@ func (a Attempt) Exchange(ctx context.Context, client *http.Client, callback Cal
 	if callback.State != a.State {
 		return Credential{}, fmt.Errorf("%w: the callback's state is not this sign-in's", ErrSignIn)
 	}
-	flow := a.Flow
-	endpoint := endpointFor(flow.TokenURL, flow.Provider, DefaultTokenURL)
-	clientID := clientFor(flow.ClientID, flow.Provider, DefaultClientID)
+	return a.Flow.exchange(ctx, client, callback.Code, a.Verifier)
+}
+
+// exchange trades an authorization code for a credential.
+//
+// The trade is the one the code was made for: the flow's client and redirect, and the
+// verifier the code was challenged with. A code that is not this flow's, or a verifier that
+// does not match the challenge, is refused by the endpoint.
+//
+// A nil client is the package's own, with its bound on the answer and its refusal of a
+// redirect.
+//
+// The credential records the client and the endpoint it was granted by, so a refresh names
+// them (#219) instead of a default.
+func (f Flow) exchange(ctx context.Context, client *http.Client, code, verifier string) (Credential, error) {
+	endpoint := endpointFor(f.TokenURL, f.Provider, DefaultTokenURL)
+	clientID := clientFor(f.ClientID, f.Provider, DefaultClientID)
 	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
 	defer cancel()
 	answer, err := postForm(ctx, ErrSignIn, client, endpoint, url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {clientID},
-		"code":          {callback.Code},
-		"code_verifier": {a.Verifier},
-		"redirect_uri":  {flow.RedirectURI},
+		"code":          {code},
+		"code_verifier": {verifier},
+		"redirect_uri":  {f.RedirectURI},
 	})
 	if err != nil {
 		return Credential{}, err
@@ -239,11 +256,11 @@ func (a Attempt) Exchange(ctx context.Context, client *http.Client, callback Cal
 		Access:    answer.AccessToken,
 		Refresh:   answer.RefreshToken,
 		Expires:   time.Now().Add(time.Duration(answer.ExpiresIn * float64(time.Second))),
-		AccountID: flow.Provider.account(answer.AccessToken, ""),
+		AccountID: f.Provider.account(answer.AccessToken, ""),
 		ClientID:  clientID,
 		TokenURL:  endpoint,
 	}
-	if err := validate(credential, flow.Provider); err != nil {
+	if err := validate(credential, f.Provider); err != nil {
 		return Credential{}, fmt.Errorf("%w: %s: %v", ErrSignIn, endpoint, err)
 	}
 	return credential, nil

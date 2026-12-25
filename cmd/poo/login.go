@@ -80,6 +80,10 @@ var zai = auth.Flow{
 	Method:   auth.MethodKey,
 }
 
+// codexDevice is the Codex sign-in for a machine with no browser: a device code the operator
+// enters on OpenAI's page while poo polls for the grant.
+var codexDevice = auth.CodexDeviceLogin
+
 // probeClient is the client a sign-in's probe uses. The binary leaves it nil, and
 // the catalog makes its own; a test stands a fixture in its place, the way listenOn
 // stands in for a listener, because a probe reaches a provider and no test does.
@@ -87,7 +91,7 @@ var probeClient *http.Client
 
 // logins are the sign-ins this command offers, in the order the picker shows them.
 func logins() []auth.Flow {
-	return []auth.Flow{auth.CodexLogin, ollamaCloud, deepseek, baseten, opencode, typesafe, subq, zai}
+	return []auth.Flow{auth.CodexLogin, codexDevice, ollamaCloud, deepseek, baseten, opencode, typesafe, subq, zai}
 }
 
 // loginOptions are the flags of `poo login`.
@@ -275,18 +279,22 @@ func (o *loginOptions) reloadSettings(settingsPath string) (*config.Settings, er
 
 // refuseBrowserFlags refuses the flags a browser sign-in takes when the chosen sign-in is not one.
 //
-// --no-browser and --wait are the browser flow's: a key flow opens no browser, so there is
-// nothing to suppress and nothing to wait for. A flag accepted and ignored tells the operator it
-// did something, so it is refused where it is read.
+// --no-browser and --wait are the browser flow's: a key or a device sign-in opens no browser,
+// so there is nothing to suppress and nothing to wait for. A flag accepted and ignored tells
+// the operator it did something, so it is refused where it is read.
 func (o *loginOptions) refuseBrowserFlags(flow auth.Flow) error {
-	if flow.Method != auth.MethodKey {
+	if flow.Method == auth.MethodBrowser {
 		return nil
 	}
+	takes := "a key"
+	if flow.Method == auth.MethodDevice {
+		takes = "a device code"
+	}
 	if o.noBrowser {
-		return fmt.Errorf("--no-browser does not apply to the %s sign-in: it takes a key, and no browser opens", flow.Name)
+		return fmt.Errorf("--no-browser does not apply to the %s sign-in: it takes %s, and no browser opens", flow.Name, takes)
 	}
 	if o.waitSet {
-		return fmt.Errorf("--wait does not apply to the %s sign-in: it takes a key, and it is not waiting for a browser to come back", flow.Name)
+		return fmt.Errorf("--wait does not apply to the %s sign-in: it takes %s, and it is not waiting for a browser to come back", flow.Name, takes)
 	}
 	return nil
 }
@@ -296,8 +304,27 @@ func (o *loginOptions) refuseBrowserFlags(flow auth.Flow) error {
 // questions feeds every answer through one scan of its input.
 func (o *loginOptions) choose(in *bufio.Scanner, stderr io.Writer) (auth.Flow, bool) {
 	if o.provider != "" {
+		// An exact flow-name match is the operator's explicit choice, and it wins over the
+		// provider's default.
 		for _, flow := range logins() {
-			if slices.Contains(providerNames(flow), o.provider) || flow.Name == o.provider {
+			if flow.Name == o.provider {
+				return flow, true
+			}
+		}
+		for _, flow := range logins() {
+			if slices.Contains(providerNames(flow), o.provider) {
+				// A machine with no browser has none to open, so a provider named on the command
+				// line takes the device sign-in when one is declared for it: an SSH session never
+				// opens one, whatever a tty suggests, and a machine with no display has none. An
+				// operator who typed --no-browser or --wait asked for the browser sign-in with the
+				// paste fallback, so the device preference does not fire for them.
+				if !browserAvailable() && !o.noBrowser && !o.waitSet {
+					for _, candidate := range logins() {
+						if candidate.Provider.ID == flow.Provider.ID && candidate.Method == auth.MethodDevice {
+							return candidate, true
+						}
+					}
+				}
 				return flow, true
 			}
 		}
@@ -326,6 +353,9 @@ func (o *loginOptions) choose(in *bufio.Scanner, stderr io.Writer) (auth.Flow, b
 func (o *loginOptions) signIn(ctx context.Context, flow auth.Flow, in *bufio.Scanner, stdout, stderr io.Writer) (auth.Credential, bool) {
 	if flow.Method == auth.MethodKey {
 		return keyCredential(flow, o.command, os.Stdin, in, stderr)
+	}
+	if flow.Method == auth.MethodDevice {
+		return deviceCredential(o.command, flow, ctx, stderr)
 	}
 	attempt, err := flow.Authorize()
 	if err != nil {
@@ -387,6 +417,19 @@ func keyCredential(flow auth.Flow, command string, stdin *os.File, in *bufio.Sca
 		return auth.Credential{}, true
 	}
 	return auth.Credential{Kind: auth.KindAPIKey, Key: key}, false
+}
+
+// deviceCredential runs the device sign-in: the operator enters the code on the provider's
+// page, and this process polls for the grant.
+func deviceCredential(command string, flow auth.Flow, ctx context.Context, stderr io.Writer) (auth.Credential, bool) {
+	credential, err := auth.DeviceSignIn(ctx, flow, nil, func(code string) {
+		fmt.Fprintf(stderr, "Visit https://auth.openai.com/codex/device and enter %s. Do not share this code.\n", code)
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", command, err)
+		return auth.Credential{}, true
+	}
+	return credential, false
 }
 
 // waitDuration is how long a browser sign-in waits for its callback.
@@ -529,6 +572,9 @@ func openBrowser(target string) error {
 // providerNames are the words a sign-in answers to on the command line: the provider's id, and
 // for a flow whose id is long, the short name an operator types.
 func providerNames(flow auth.Flow) []string {
+	if flow.Method == auth.MethodDevice {
+		return []string{"codex-device"}
+	}
 	short := flow.Provider.ID
 	if at := strings.LastIndex(short, "-"); at >= 0 && short[at+1:] == "codex" {
 		short = "codex"

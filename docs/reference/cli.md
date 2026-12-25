@@ -310,6 +310,7 @@ Sign in to a provider and store the credential in `auth_file` (or poo's default 
 **Positional arguments:** `[provider]` (optional). Supported providers:
 
 - `codex` — OpenAI Codex (browser OAuth sign-in with loopback callback or URL paste fallback)
+- `codex-device` — OpenAI Codex (device-code sign-in for a headless machine: poo prints a code, the operator enters it at auth.openai.com/codex/device)
 - `ollama-cloud` — Ollama Cloud (API key)
 - `deepseek` — DeepSeek (API key)
 - `baseten` — Baseten (API key)
@@ -318,15 +319,15 @@ Sign in to a provider and store the credential in `auth_file` (or poo's default 
 - `subq` — SubQ (API key)
 - `zai` — Z.ai (API key)
 
-A bare `poo login` presents the provider list interactively.
+A bare `poo login` presents the provider list interactively. On a machine with no browser (an SSH session or no display), `poo login codex` uses the device sign-in; otherwise it uses the browser sign-in. Typing `codex-device` (or `OpenAI Codex (device)`) always uses the device sign-in.
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--force` | bool | `false` | Replace an existing credential without asking. |
-| `--no-browser` | bool | `false` | Print the sign-in URL instead of opening a browser. |
-| `--wait` | int | `300` | Seconds to wait for a browser sign-in callback. |
+| `--no-browser` | bool | `false` | Print the sign-in URL instead of opening a browser. Not applicable to `codex-device`. |
+| `--wait` | int | `300` | Seconds to wait for a browser sign-in callback. Not applicable to `codex-device`. |
 
 ```bash
 poo login codex
