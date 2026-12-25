@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -767,25 +768,52 @@ func (c *Catalog) siblingContextLimit(e *entry) int {
 	return fallback
 }
 
-// endpointOrigin returns the lowercase scheme://host[:port] of rawURL, or empty
-// when the URL cannot be parsed or lacks a scheme or host.
-func endpointOrigin(rawURL string) string {
+// canonicalEndpointURL returns the normalized scheme://host[:port] and path
+// of rawURL, or empty strings when rawURL lacks an http(s) scheme or host.
+//
+// Like internal/urlnorm.Canonical (which depcheck keeps out of provider/catalog),
+// it case-folds scheme and host, trims a trailing host dot, and omits the
+// scheme's default port so equivalent spellings of one gateway match.
+func canonicalEndpointURL(rawURL string) (origin, path string) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return ""
+	if err != nil || u.Host == "" {
+		return "", ""
 	}
-	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err == nil {
+			norm := strconv.Itoa(n)
+			if (scheme == "https" && norm != "443") || (scheme == "http" && norm != "80") {
+				host += ":" + norm
+			}
+		}
+	}
+	return scheme + "://" + host, strings.TrimRight(u.Path, "/")
 }
 
-// siblingBase returns an endpoint's normalized base URL with any version
+// endpointOrigin returns the canonical scheme://host[:port] of rawURL, or empty
+// when the URL cannot be parsed or lacks an http(s) scheme or host.
+func endpointOrigin(rawURL string) string {
+	origin, _ := canonicalEndpointURL(rawURL)
+	return origin
+}
+
+// siblingBase returns an endpoint's canonical base URL with any version
 // segment and trailing wire-API path segment removed, so endpoints such as
 // /inference/openai/v1 and /inference/anthropic/v1 share one key.
 func siblingBase(rawURL string) string {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	origin, p := canonicalEndpointURL(rawURL)
+	if origin == "" {
 		return ""
 	}
-	root, _ := core.SplitEndpointBase(strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + strings.TrimRight(u.Path, "/"))
+	root, _ := core.SplitEndpointBase(origin + p)
 	root = strings.TrimRight(root, "/")
 	for _, seg := range []string{"/openai", "/anthropic", "/responses"} {
 		if strings.HasSuffix(root, seg) {

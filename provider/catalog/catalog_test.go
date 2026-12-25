@@ -1206,7 +1206,7 @@ func TestSiblingContextLimitInheritance(t *testing.T) {
 		{"opencode-anthropic/claude-opus-5-5", 1000000, catalog.LayerDefault},
 		// Model's own reported context limit wins over its sibling.
 		{"opencode-anthropic/claude-sonnet-5-5", 500000, catalog.LayerDiscovery},
-		// Exact API-segment sibling wins over broader same-origin+credential match.
+		// Shared-base match returns the exact sibling's limit (precedence is exercised by the first case).
 		{"opencode-go-anthropic/claude-opus-5-5", 400000, catalog.LayerDefault},
 		// Same-origin+credential fallback picks the smallest reported limit when exact sibling omits the model.
 		{"opencode-go-anthropic/claude-sonnet-5-5", 200000, catalog.LayerDefault},
@@ -1342,5 +1342,58 @@ func TestSiblingContextLimitIgnoresUnrelatedHostsAndEmptyCreds(t *testing.T) {
 	}
 	if info.ContextLimit != 0 {
 		t.Errorf("unauthenticated distinct path beta/shared-model inherited context_limit %d, want 0", info.ContextLimit)
+	}
+}
+
+func TestSiblingContextLimitNormalizesDefaultPortAndTrailingDot(t *testing.T) {
+	stateDir := t.TempDir()
+	cacheDir := filepath.Join(stateDir, "poo")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatalf("mkdir cache: %v", err)
+	}
+	cached := `{
+		"version": 1,
+		"fetched_at": "2026-12-25T00:00:00Z",
+		"endpoints": {
+			"https-donor": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"claude-opus-5-5": {"model_id": "claude-opus-5-5", "context_limit": 1000000}}},
+			"https-target": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"claude-opus-5-5": {"model_id": "claude-opus-5-5"}}},
+			"http-donor": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m", "context_limit": 65536}}},
+			"http-target": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m"}}},
+			"ipv6-donor": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m", "context_limit": 32768}}},
+			"ipv6-target": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m"}}}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(cached), 0o600); err != nil {
+		t.Fatalf("write cache: %v", err)
+	}
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"https-donor":  {Endpoint: "https://gw.example.com:443/inference/openai/v1"},
+				"https-target": {Endpoint: "https://gw.example.com./inference/anthropic/v1", API: core.APIAnthropicMessages},
+				"http-donor":   {Endpoint: "http://plain.example.com:80/a/v1", APIKeyEnv: "SHARED_KEY"},
+				"http-target":  {Endpoint: "http://plain.example.com./b/v1", APIKeyEnv: "SHARED_KEY"},
+				"ipv6-donor":   {Endpoint: "http://[::1]:8080/inference/openai/v1"},
+				"ipv6-target":  {Endpoint: "http://[::1]:08080/inference/anthropic/v1", API: core.APIAnthropicMessages},
+			},
+		},
+		StateDir: stateDir,
+		Cached:   true,
+	})
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"https-target/claude-opus-5-5", 1000000},
+		{"http-target/m", 65536},
+		{"ipv6-target/m", 32768},
+	} {
+		info, err := c.Resolve(tc.name)
+		if err != nil {
+			t.Fatalf("resolve %q: %v", tc.name, err)
+		}
+		if info.ContextLimit != tc.want || info.Source["context_limit"] != catalog.LayerDefault {
+			t.Errorf("%q = %d (%q), want %d (default)", tc.name, info.ContextLimit, info.Source["context_limit"], tc.want)
+		}
 	}
 }
