@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -1412,5 +1413,78 @@ func TestTheCodexDeviceSignInStoresTheCredential(t *testing.T) {
 	}
 	if entry.AccountID != "the-device-account" {
 		t.Errorf("the credential names the account %q, want the one its token claims", entry.AccountID)
+	}
+}
+
+// TestTheBrowserLaunchAnswersOneQuestion covers the seam: the launch and the
+// availability ask the same question, so they cannot disagree. A session with no
+// browser expected is refused without execing anything, and a session with one
+// expected launches it.
+func TestTheBrowserLaunchAnswersOneQuestion(t *testing.T) {
+	t.Run("no browser is expected", func(t *testing.T) {
+		launcher := browserLauncher
+		// The words are a path that does not exist: if the launch execed them, the
+		// failure would name the missing executable, not the session.
+		browserLauncher = func() ([]string, bool) { return []string{"/no/such/browser"}, false }
+		t.Cleanup(func() { browserLauncher = launcher })
+
+		err := openBrowser("https://example.com")
+		if err == nil {
+			t.Fatal("the launch came back with no error when no browser is expected")
+		}
+		if !strings.Contains(err.Error(), "no browser is declared for this session") {
+			t.Errorf("the failure is %v, want it to say no browser is declared for this session", err)
+		}
+	})
+	t.Run("a browser is expected", func(t *testing.T) {
+		launcher := browserLauncher
+		browserLauncher = func() ([]string, bool) { return []string{"echo"}, true }
+		t.Cleanup(func() { browserLauncher = launcher })
+
+		if err := openBrowser("https://example.com"); err != nil {
+			t.Errorf("the launch is %v, want nil", err)
+		}
+	})
+	for _, want := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the availability is the launcher's %v", want), func(t *testing.T) {
+			// The SSH check reads the real environment, so the cases are not SSH sessions.
+			t.Setenv("SSH_CONNECTION", "")
+			t.Setenv("SSH_CLIENT", "")
+			t.Setenv("SSH_TTY", "")
+			launcher := browserLauncher
+			browserLauncher = func() ([]string, bool) { return []string{"echo"}, want }
+			t.Cleanup(func() { browserLauncher = launcher })
+
+			if got := browserAvailable(); got != want {
+				t.Errorf("the availability is %v, want the launcher's %v", got, want)
+			}
+		})
+	}
+}
+
+// TestTheBrowserLaunchFollowsTheDisplayEnv covers the launcher's own answer: a
+// session with no display in the environment has no browser, and one with a
+// display does. It is deterministic on any host: the property that holds
+// everywhere is that an expected browser names a command to open one.
+func TestTheBrowserLaunchFollowsTheDisplayEnv(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_CLIENT", "")
+	t.Setenv("SSH_TTY", "")
+
+	words, expected := browserLauncher()
+	if expected && len(words) == 0 {
+		t.Error("the launcher expects a browser but names no command to open one")
+	}
+
+	if runtime.GOOS == "linux" {
+		t.Setenv("DISPLAY", "")
+		t.Setenv("WAYLAND_DISPLAY", "")
+		if _, expected := browserLauncher(); expected {
+			t.Error("the launcher expects a browser with no display in the environment")
+		}
+		t.Setenv("DISPLAY", ":0")
+		if _, expected := browserLauncher(); !expected {
+			t.Error("the launcher does not expect a browser with a display in the environment")
+		}
 	}
 }

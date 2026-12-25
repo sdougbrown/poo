@@ -63,22 +63,33 @@ var interactive = func() bool {
 	return term.IsTerminal(os.Stdin)
 }
 
+// browserLauncher is how a URL is opened in a browser on this platform: the words the command
+// takes before the URL, and whether this session is expected to have a browser at all —
+// darwin and windows always do, and elsewhere the display's environment says so. The one
+// answer serves both the choice of sign-in and the launch, so the two cannot disagree.
+var browserLauncher = func() (words []string, expected bool) {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{"open"}, true
+	case "windows":
+		return []string{"rundll32", "url.dll,FileProtocolHandler"}, true
+	default:
+		return []string{"xdg-open"}, os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	}
+}
+
 // browserAvailable reports whether this machine can open a browser.
 //
 // An SSH session never opens one, whatever a tty suggests: the browser would open on the
-// far side of the wire. Past that, a desktop machine has one — darwin and windows always
-// do, and elsewhere the display's environment says so. Redirected output says nothing
-// about a browser, so it is not asked about.
+// far side of the wire. Past that, the answer is the launcher's: a desktop machine has
+// one — darwin and windows always do, and elsewhere the display's environment says so.
+// Redirected output says nothing about a browser, so it is not asked about.
 var browserAvailable = func() bool {
 	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_CLIENT") != "" || os.Getenv("SSH_TTY") != "" {
 		return false
 	}
-	switch runtime.GOOS {
-	case "darwin", "windows":
-		return true
-	default:
-		return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
-	}
+	_, expected := browserLauncher()
+	return expected
 }
 
 // confirmed reads one answer, and reads anything but yes as no.

@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -553,16 +552,16 @@ func writeCallbackPage(w http.ResponseWriter, callback auth.Callback) {
 }
 
 // openBrowser opens a URL in the operator's browser.
+//
+// The words and the expectation are the launcher's, so the launch and the choice of
+// sign-in answer the same question. A session with no browser expected is refused
+// without execing anything: the URL was printed above, and the paste is the fallback.
 func openBrowser(target string) error {
-	var command *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		command = exec.Command("open", target)
-	case "windows":
-		command = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
-	default:
-		command = exec.Command("xdg-open", target)
+	words, expected := browserLauncher()
+	if !expected {
+		return fmt.Errorf("the browser did not open: open the URL above yourself (no browser is declared for this session)")
 	}
+	command := exec.Command(words[0], append(words[1:], target)...)
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("the browser did not open: open the URL above yourself (%w)", err)
 	}
