@@ -1208,7 +1208,7 @@ func TestSiblingContextLimitInheritance(t *testing.T) {
 		{"opencode-anthropic/claude-sonnet-5-5", 500000, catalog.LayerDiscovery},
 		// Exact API-segment sibling wins over broader same-origin+credential match.
 		{"opencode-go-anthropic/claude-opus-5-5", 400000, catalog.LayerDefault},
-		// Same-origin+credential fallback fills when exact sibling does not list the model.
+		// Same-origin+credential fallback picks the smallest reported limit when exact sibling omits the model.
 		{"opencode-go-anthropic/claude-sonnet-5-5", 200000, catalog.LayerDefault},
 		// Unrelated endpoint with a different path and credential does not inherit.
 		{"other/claude-opus-5-5", 0, ""},
@@ -1237,6 +1237,28 @@ func TestSiblingContextLimitInheritance(t *testing.T) {
 		if info.ContextLimit != tc.wantLimit {
 			t.Errorf("cached %q context_limit = %d, want %d", tc.name, info.ContextLimit, tc.wantLimit)
 		}
+	}
+
+	// Endpoint naming does not change which fallback limit wins: the smallest limit wins even when its endpoint sorts last.
+	renamed := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"z-opencode":            {Endpoint: srv.URL + "/inference/openai/v1", APIKeyEnv: "OPENCODE_API_KEY"},
+				"a-opencode-anthropic":  {Endpoint: srv.URL + "/inference/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-go-anthropic": {Endpoint: srv.URL + "/inference/go/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := renamed.Refresh(context.Background()); err != nil {
+		t.Fatalf("renamed refresh: %v", err)
+	}
+	info, err := renamed.Resolve("opencode-go-anthropic/claude-sonnet-5-5")
+	if err != nil {
+		t.Fatalf("renamed resolve: %v", err)
+	}
+	if info.ContextLimit != 200000 || info.Source["context_limit"] != catalog.LayerDefault {
+		t.Errorf("renamed opencode-go-anthropic/claude-sonnet-5-5 = %d (%q), want 200000 (default)", info.ContextLimit, info.Source["context_limit"])
 	}
 }
 

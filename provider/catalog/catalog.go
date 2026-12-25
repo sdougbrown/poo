@@ -729,7 +729,9 @@ func (c *Catalog) merge(e *entry) (core.ModelInfo, map[string]string) {
 //
 // An exact API-segment sibling (for example /inference/openai/v1 and
 // /inference/anthropic/v1 on the same origin) wins over a broader match on the
-// same origin and named credential environment variable.
+// same origin and named credential environment variable. When multiple siblings
+// match within the chosen tier, the smallest positive limit wins so the result
+// never depends on endpoint naming and never exceeds a sibling's reported cap.
 func (c *Catalog) siblingContextLimit(e *entry) int {
 	self, ok := c.endpoints[e.endpoint]
 	if !ok || e.modelID == "" {
@@ -737,7 +739,7 @@ func (c *Catalog) siblingContextLimit(e *entry) int {
 	}
 	selfBase := siblingBase(self.Endpoint)
 	selfOrigin := endpointOrigin(self.Endpoint)
-	var exact, fallback []string
+	exact, fallback := 0, 0
 	for name, other := range c.endpoints {
 		if name == e.endpoint {
 			continue
@@ -746,23 +748,23 @@ func (c *Catalog) siblingContextLimit(e *entry) int {
 		if sibling == nil || sibling.discovery.ContextLimit <= 0 {
 			continue
 		}
+		limit := sibling.discovery.ContextLimit
 		if selfBase != "" && siblingBase(other.Endpoint) == selfBase {
-			exact = append(exact, name)
+			if exact == 0 || limit < exact {
+				exact = limit
+			}
 		} else if selfOrigin != "" && endpointOrigin(other.Endpoint) == selfOrigin &&
 			self.Credential.Source == CredentialEnv && self.Credential.Env != "" &&
 			other.Credential == self.Credential {
-			fallback = append(fallback, name)
+			if fallback == 0 || limit < fallback {
+				fallback = limit
+			}
 		}
 	}
-	if len(exact) > 0 {
-		sort.Strings(exact)
-		return c.modelIndex[modelRef{endpoint: exact[0], modelID: e.modelID}].discovery.ContextLimit
+	if exact > 0 {
+		return exact
 	}
-	if len(fallback) > 0 {
-		sort.Strings(fallback)
-		return c.modelIndex[modelRef{endpoint: fallback[0], modelID: e.modelID}].discovery.ContextLimit
-	}
-	return 0
+	return fallback
 }
 
 // endpointOrigin returns the lowercase scheme://host[:port] of rawURL, or empty
