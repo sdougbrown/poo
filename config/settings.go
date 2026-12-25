@@ -442,6 +442,15 @@ type ProfileSettings struct {
 	// RegistryDefaults says the same of the default cli-registry
 	// directory, against the settings' cli_registry.defaults.
 	RegistryDefaults *bool `json:"cli_registry_defaults,omitempty"`
+	// CLIRegistryPaths are extra cli-registry manifest paths for this
+	// profile. They add to the base chain's paths and the settings'
+	// cli_registry.paths, kept once each in order of first appearance, and
+	// resolve like cli_registry.paths (~/ under home, relative paths
+	// against the working directory).
+	CLIRegistryPaths []string `json:"cli_registry_paths,omitempty"`
+	// FeedsPaths are extra feed manifest paths for this profile, inherited
+	// and resolved like cli_registry_paths.
+	FeedsPaths []string `json:"feeds_paths,omitempty"`
 	// CLIRegistryCommands are the commands whose standard output is this
 	// profile's cli-registry manifests. An omitted key inherits the
 	// nearest base's list, then the settings' cli_registry.commands; an

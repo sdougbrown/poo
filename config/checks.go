@@ -161,6 +161,9 @@ func (s *Settings) checkValues() error {
 	if err := s.checkProfilePermissions(); err != nil {
 		return err
 	}
+	if err := s.checkManifestPaths(); err != nil {
+		return err
+	}
 	if err := s.checkManifestCommands(); err != nil {
 		return err
 	}
@@ -382,6 +385,38 @@ func (s *Settings) checkProfilePermissions() error {
 		}
 		if err := checkPermissionRules(field+".rules", definition.Permission.Rules); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkManifestPaths checks the manifest paths a named profile adds.
+//
+// An empty path names nothing to load and is refused under the key the
+// operator wrote.
+func (s *Settings) checkManifestPaths() error {
+	for _, name := range slices.Sorted(maps.Keys(s.Profiles)) {
+		definition := s.Profiles[name]
+		field := "profiles." + name
+		if err := checkPaths(field+".cli_registry_paths", definition.CLIRegistryPaths); err != nil {
+			return err
+		}
+		if err := checkPaths(field+".feeds_paths", definition.FeedsPaths); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPaths checks one manifest path list under the field it came from.
+func checkPaths(field string, paths []string) error {
+	for i, path := range paths {
+		if strings.TrimSpace(path) == "" {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   fmt.Sprintf("%s[%d]", field, i),
+				Message: "a manifest path cannot be empty",
+			}
 		}
 	}
 	return nil

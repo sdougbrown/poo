@@ -70,7 +70,7 @@ Separate-value flag bindings (`style: "space"`) reject values that start with `-
 `poo` loads manifests from three sources, in order:
 
 1. **Default user directory**: `$XDG_CONFIG_HOME/poo/cli-registry/` (typically `~/.config/poo/cli-registry/`). A missing directory is ignored.
-2. **Configured paths**: `cli_registry.paths` in settings, plus any paths added by `POO_CLI_REGISTRY_PATH` (OS path-list separated) or repeatable `--cli-registry-path` flags on `poo run`, `poo serve`, and `poo prompt`.
+2. **Configured paths**: `cli_registry.paths` in settings, followed by `profiles.<name>.cli_registry_paths` (in base-chain order, deduplicated), plus `POO_CLI_REGISTRY_PATH` (OS path-list separated) or repeatable `--cli-registry-path` flags on `poo run`, `poo serve`, and `poo prompt`.
 3. **Commands**: `cli_registry.commands`, one bare argv per entry. Each command prints a registry manifest in JSON when the session is built. A non-zero exit, or a manifest that does not load, fails the build and names the command.
 
 Relative paths in `cli_registry.paths` resolve against the working directory; paths starting with `~/` resolve under the home directory. Duplicate tool names across two manifests fail the load and name both files.
@@ -85,7 +85,7 @@ cli_registry:
   defaults: true   # default; set false to ignore ~/.config/poo/cli-registry/
 ```
 
-A profile's own `cli_registry_commands` replaces the list. An omitted key inherits the base chain's list, then `cli_registry.commands`; `[]` runs none. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
+To give one group of profiles extra manifests without exposing them to every profile, set `cli_registry_paths` on a profile. Those paths append to the base chain and `cli_registry.paths` (deduplicated) and resolve like `cli_registry.paths`. By contrast, a profile's own `cli_registry_commands` replaces the command list. An omitted key inherits the base chain's list, then `cli_registry.commands`; `[]` runs none. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
 
 To isolate a project, binary, or test from ambient user manifests, set `cli_registry.defaults: false`. A profile can override that setting with `cli_registry_defaults`:
 
@@ -173,15 +173,19 @@ Disabling `call_cli` suppresses both direct-tool promotion and `call_cli` itself
 
 Without availability rules, `poo` offers the registry only to side-effecting profiles (such as `code`, not `search`). This default protects read-only profiles because arbitrary CLI commands can modify state.
 
-Manifests can declare an Umpire `availability` block to gate entries per profile. `poo` supplies one boolean condition:
+Each manifest can declare its own Umpire `availability` block to gate entries per profile. `poo` supplies one boolean condition:
 
 - `profile_side_effecting` (`boolean`): `true` when the profile offers any side-effecting tool, `false` for read-only profiles.
 
-Once manifests declare `availability` conditions:
+Multiple manifests may each declare an `availability` block without conflict:
 
-- Read-only profiles (such as `search`) earn the registry and receive only the entries whose rules leave them available.
+- Conflicting condition types for the same condition name across manifests fail the load.
+- Declaring any condition other than `profile_side_effecting`, or declaring it as a type other than `boolean`, fails the build.
+- Entries from manifests that declare no `availability` block stay side-effecting-only unless another manifest's rule targets them. Adding `availability` to one manifest never leaks ungated tools into read-only profiles.
+- A manifest with only read-only tools can declare a conditions-only block (`"availability": {"conditions": {"profile_side_effecting": {"type": "boolean"}}}`) with no `rules`. Read-only profiles then receive its entries without affecting other manifests.
+- Rules naming tools not loaded in the session (such as dynamic or supervisor-injected tools) are validated for syntax and condition declarations, then skipped.
+- A rule in one manifest may target a loaded tool from another manifest. That target becomes gated, and multiple matching rules combine by logical AND.
 - Profiles with no tools at all still receive no registry entries.
-- Declaring any condition other than `profile_side_effecting`, or declaring `profile_side_effecting` as a type other than `boolean`, fails the build.
 
 ## Execution, environment, and permissions
 
