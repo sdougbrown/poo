@@ -51,6 +51,19 @@ type Flow struct {
 	// against the client's registration, so it is the flow's own: the Codex client's is on
 	// localhost and a first-party flow's is on 127.0.0.1.
 	RedirectURI string
+	// DeviceUsercodeURL is where a device code is requested. Empty for a flow that is not a
+	// device sign-in.
+	DeviceUsercodeURL string
+	// DevicePollURL is where the grant is polled while the operator enters the code. Empty
+	// for a flow that is not a device sign-in.
+	DevicePollURL string
+	// DeviceCallbackURL is the callback the device grant is traded with. The provider checks
+	// it against the client's registration, so it is the flow's own. Empty for a flow that
+	// is not a device sign-in.
+	DeviceCallbackURL string
+	// DeviceVerifyURL is the page the operator enters the code on. Empty for a flow that is
+	// not a device sign-in.
+	DeviceVerifyURL string
 	// Scopes are what the sign-in asks for.
 	Scopes []string
 	// Params are what a provider's own flow adds to the authorization request.

@@ -422,8 +422,8 @@ func keyCredential(flow auth.Flow, command string, stdin *os.File, in *bufio.Sca
 // deviceCredential runs the device sign-in: the operator enters the code on the provider's
 // page, and this process polls for the grant.
 func deviceCredential(command string, flow auth.Flow, ctx context.Context, stderr io.Writer) (auth.Credential, bool) {
-	credential, err := auth.DeviceSignIn(ctx, flow, nil, func(code string) {
-		fmt.Fprintf(stderr, "Visit https://auth.openai.com/codex/device and enter %s. Do not share this code.\n", code)
+	credential, err := auth.DeviceSignIn(ctx, flow, nil, func(page, code string) {
+		fmt.Fprintf(stderr, "Visit %s and enter %s. Do not share this code.\n", page, code)
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", command, err)

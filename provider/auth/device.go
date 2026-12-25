@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 )
 
@@ -16,13 +15,17 @@ import (
 // enters the code on the provider's page, and this process polls for the grant. It is the
 // Codex provider and the Codex CLI's client, with no loopback and no redirect.
 var CodexDeviceLogin = Flow{
-	Name:       "OpenAI Codex (device)",
-	Provider:   Codex,
-	Method:     MethodDevice,
-	TokenURL:   DefaultTokenURL,
-	ClientID:   DefaultClientID,
-	Scopes:     []string{"openid", "profile", "email", "offline_access"},
-	Originator: "poo",
+	Name:              "OpenAI Codex (device)",
+	Provider:          Codex,
+	Method:            MethodDevice,
+	TokenURL:          DefaultTokenURL,
+	ClientID:          DefaultClientID,
+	DeviceUsercodeURL: "https://auth.openai.com/api/accounts/deviceauth/usercode",
+	DevicePollURL:     "https://auth.openai.com/api/accounts/deviceauth/token",
+	DeviceCallbackURL: "https://auth.openai.com/deviceauth/callback",
+	DeviceVerifyURL:   "https://auth.openai.com/codex/device",
+	Scopes:            []string{"openid", "profile", "email", "offline_access"},
+	Originator:        "poo",
 }
 
 // deviceCode is the shape of a device code the operator enters on the provider's page.
@@ -33,28 +36,33 @@ var deviceCode = regexp.MustCompile(`^[A-Za-z0-9-]{4,32}$`)
 //
 // The wait is bounded: a device code the operator never enters ends the sign-in when the
 // bound is reached, not when the operator gives up.
-func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func(code string)) (Credential, error) {
+func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func(page, code string)) (Credential, error) {
 	if flow.Method != MethodDevice {
 		return Credential{}, fmt.Errorf("%w: %s does not sign in through a device code", ErrSignIn, flow.Name)
 	}
-	base := strings.TrimSuffix(flow.TokenURL, "/oauth/token")
-	if base == flow.TokenURL {
-		return Credential{}, fmt.Errorf("%w: %s names no token endpoint", ErrSignIn, flow.Name)
+	if flow.DeviceUsercodeURL == "" {
+		return Credential{}, fmt.Errorf("%w: %s names no device usercode endpoint", ErrSignIn, flow.Name)
 	}
-	usercodeURL := base + "/api/accounts/deviceauth/usercode"
-	tokenURL := base + "/api/accounts/deviceauth/token"
-	callback := base + "/deviceauth/callback"
+	if flow.DevicePollURL == "" {
+		return Credential{}, fmt.Errorf("%w: %s names no device poll endpoint", ErrSignIn, flow.Name)
+	}
+	if flow.DeviceCallbackURL == "" {
+		return Credential{}, fmt.Errorf("%w: %s names no device callback", ErrSignIn, flow.Name)
+	}
+	if flow.DeviceVerifyURL == "" {
+		return Credential{}, fmt.Errorf("%w: %s names no verification page", ErrSignIn, flow.Name)
+	}
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	httpClient := refusingClient(client)
 
-	answer, err := postJSON(ctx, ErrSignIn, httpClient, usercodeURL, map[string]string{"client_id": flow.ClientID})
+	answer, err := postJSON(ctx, ErrSignIn, httpClient, flow.DeviceUsercodeURL, map[string]string{"client_id": flow.ClientID})
 	if err != nil {
 		return Credential{}, err
 	}
 	if answer.status < 200 || answer.status > 299 {
-		return Credential{}, fmt.Errorf("%w: %s: status %d", ErrSignIn, usercodeURL, answer.status)
+		return Credential{}, fmt.Errorf("%w: %s: status %d", ErrSignIn, flow.DeviceUsercodeURL, answer.status)
 	}
 	var usercode struct {
 		DeviceAuthID string      `json:"device_auth_id"`
@@ -63,19 +71,19 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 		Interval     json.Number `json:"interval"`
 	}
 	if err := json.Unmarshal(answer.body, &usercode); err != nil {
-		return Credential{}, fmt.Errorf("%w: %s: %w", ErrSignIn, usercodeURL, err)
+		return Credential{}, fmt.Errorf("%w: %s: %w", ErrSignIn, flow.DeviceUsercodeURL, err)
 	}
 	if usercode.DeviceAuthID == "" {
-		return Credential{}, fmt.Errorf("%w: %s: the answer carries no device id", ErrSignIn, usercodeURL)
+		return Credential{}, fmt.Errorf("%w: %s: the answer carries no device id", ErrSignIn, flow.DeviceUsercodeURL)
 	}
 	code := usercode.UserCode
 	if code == "" {
 		code = usercode.LegacyCode
 	}
 	if !deviceCode.MatchString(code) {
-		return Credential{}, fmt.Errorf("%w: %s: invalid device response", ErrSignIn, usercodeURL)
+		return Credential{}, fmt.Errorf("%w: %s: invalid device response", ErrSignIn, flow.DeviceUsercodeURL)
 	}
-	show(code)
+	show(flow.DeviceVerifyURL, code)
 
 	interval := 5
 	if n, err := usercode.Interval.Int64(); err == nil {
@@ -89,7 +97,7 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 	}
 
 	for {
-		poll, err := postJSON(ctx, ErrSignIn, httpClient, tokenURL, map[string]string{
+		poll, err := postJSON(ctx, ErrSignIn, httpClient, flow.DevicePollURL, map[string]string{
 			"device_auth_id": usercode.DeviceAuthID,
 			"user_code":      code,
 		})
@@ -100,20 +108,20 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 		case poll.status == http.StatusForbidden || poll.status == http.StatusNotFound:
 			// The grant is not ready: the operator has not entered the code yet.
 		case poll.status < 200 || poll.status > 299:
-			return Credential{}, fmt.Errorf("%w: %s: status %d", ErrSignIn, tokenURL, poll.status)
+			return Credential{}, fmt.Errorf("%w: %s: status %d", ErrSignIn, flow.DevicePollURL, poll.status)
 		default:
 			var grant struct {
 				AuthorizationCode string `json:"authorization_code"`
 				CodeVerifier      string `json:"code_verifier"`
 			}
 			if err := json.Unmarshal(poll.body, &grant); err != nil {
-				return Credential{}, fmt.Errorf("%w: %s: %w", ErrSignIn, tokenURL, err)
+				return Credential{}, fmt.Errorf("%w: %s: %w", ErrSignIn, flow.DevicePollURL, err)
 			}
 			if grant.AuthorizationCode == "" || grant.CodeVerifier == "" {
-				return Credential{}, fmt.Errorf("%w: %s: missing grant", ErrSignIn, tokenURL)
+				return Credential{}, fmt.Errorf("%w: %s: missing grant", ErrSignIn, flow.DevicePollURL)
 			}
 			signIn := flow
-			signIn.RedirectURI = callback
+			signIn.RedirectURI = flow.DeviceCallbackURL
 			return signIn.exchange(ctx, client, grant.AuthorizationCode, grant.CodeVerifier)
 		}
 		select {

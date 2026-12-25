@@ -84,6 +84,10 @@ func (s *deviceServer) pollsCount() int {
 func flowForDevice(server *deviceServer) auth.Flow {
 	flow := auth.CodexDeviceLogin
 	flow.TokenURL = server.URL + "/oauth/token"
+	flow.DeviceUsercodeURL = server.URL + "/api/accounts/deviceauth/usercode"
+	flow.DevicePollURL = server.URL + "/api/accounts/deviceauth/token"
+	flow.DeviceCallbackURL = server.URL + "/deviceauth/callback"
+	flow.DeviceVerifyURL = "https://auth.openai.com/codex/device"
 	return flow
 }
 
@@ -94,13 +98,18 @@ func TestTheDeviceSignInCoversTheWholeRound(t *testing.T) {
 	server := newDeviceServer(t)
 	flow := flowForDevice(server)
 
-	var shown string
-	credential, err := auth.DeviceSignIn(context.Background(), flow, nil, func(code string) { shown = code })
+	var shownPage, shownCode string
+	credential, err := auth.DeviceSignIn(context.Background(), flow, nil, func(page, code string) {
+		shownPage, shownCode = page, code
+	})
 	if err != nil {
 		t.Fatalf("the device sign-in: %v", err)
 	}
-	if shown != "TEST-1234" {
-		t.Errorf("the shown code is %q, want TEST-1234", shown)
+	if shownCode != "TEST-1234" {
+		t.Errorf("the shown code is %q, want TEST-1234", shownCode)
+	}
+	if shownPage != "https://auth.openai.com/codex/device" {
+		t.Errorf("the shown page is %q, want the flow's declared verification page", shownPage)
 	}
 	if credential.AccountID != "acct_device" {
 		t.Errorf("the credential names the account %q, want the token's", credential.AccountID)
@@ -112,7 +121,7 @@ func TestTheDeviceSignInCoversTheWholeRound(t *testing.T) {
 		t.Errorf("the trade sent code_verifier=%q, want v", got)
 	}
 	if got := server.exchangeForm().Get("redirect_uri"); got != server.URL+"/deviceauth/callback" {
-		t.Errorf("the trade sent redirect_uri=%q, want the derived callback", got)
+		t.Errorf("the trade sent redirect_uri=%q, want the flow's declared callback", got)
 	}
 	if got := server.exchangeForm().Get("code"); got != "abc" {
 		t.Errorf("the trade sent code=%q, want abc", got)
@@ -125,9 +134,27 @@ func TestTheDeviceSignInCoversTheWholeRound(t *testing.T) {
 // TestDeviceSignInRefusesABrowserFlow covers the guard that refuses a flow that is not a
 // device sign-in: a browser flow is a misuse, not a device sign-in.
 func TestDeviceSignInRefusesABrowserFlow(t *testing.T) {
-	_, err := auth.DeviceSignIn(context.Background(), auth.CodexLogin, nil, func(string) {})
+	_, err := auth.DeviceSignIn(context.Background(), auth.CodexLogin, nil, func(string, string) {})
 	if err == nil || !errors.Is(err, auth.ErrSignIn) {
 		t.Fatalf("a browser flow was %v, want a sign-in refusal", err)
+	}
+}
+
+// TestDeviceSignInRefusesAFlowWithNoDeviceEndpoints covers the guard that refuses a device
+// flow that names no endpoints: a flow that cannot say where the code is requested has
+// nowhere to send the request, and no endpoint to poll or trade with.
+func TestDeviceSignInRefusesAFlowWithNoDeviceEndpoints(t *testing.T) {
+	flow := auth.CodexDeviceLogin
+	flow.DeviceUsercodeURL = ""
+	flow.DevicePollURL = ""
+	flow.DeviceCallbackURL = ""
+	flow.DeviceVerifyURL = ""
+	_, err := auth.DeviceSignIn(context.Background(), flow, nil, func(string, string) {})
+	if err == nil || !errors.Is(err, auth.ErrSignIn) {
+		t.Fatalf("a flow with no device endpoints was %v, want a sign-in refusal", err)
+	}
+	if !strings.Contains(err.Error(), "names no device usercode endpoint") {
+		t.Errorf("the refusal is %v, want it to name the missing usercode endpoint", err)
 	}
 }
 
@@ -146,7 +173,11 @@ func TestDeviceSignInRefusesABadCode(t *testing.T) {
 	t.Cleanup(server.Close)
 	flow := auth.CodexDeviceLogin
 	flow.TokenURL = server.URL + "/oauth/token"
-	_, err := auth.DeviceSignIn(context.Background(), flow, nil, func(string) {})
+	flow.DeviceUsercodeURL = server.URL + "/api/accounts/deviceauth/usercode"
+	flow.DevicePollURL = server.URL + "/api/accounts/deviceauth/token"
+	flow.DeviceCallbackURL = server.URL + "/deviceauth/callback"
+	flow.DeviceVerifyURL = "https://auth.openai.com/codex/device"
+	_, err := auth.DeviceSignIn(context.Background(), flow, nil, func(string, string) {})
 	if err == nil || !errors.Is(err, auth.ErrSignIn) {
 		t.Fatalf("a bad code was %v, want a sign-in refusal", err)
 	}
@@ -173,6 +204,10 @@ func TestTheDeviceSignInGivesUpWhenTheContextCancels(t *testing.T) {
 	t.Cleanup(server.Close)
 	flow := auth.CodexDeviceLogin
 	flow.TokenURL = server.URL + "/oauth/token"
+	flow.DeviceUsercodeURL = server.URL + "/api/accounts/deviceauth/usercode"
+	flow.DevicePollURL = server.URL + "/api/accounts/deviceauth/token"
+	flow.DeviceCallbackURL = server.URL + "/deviceauth/callback"
+	flow.DeviceVerifyURL = "https://auth.openai.com/codex/device"
 
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -180,7 +215,7 @@ func TestTheDeviceSignInGivesUpWhenTheContextCancels(t *testing.T) {
 		cancel()
 	}()
 	started := time.Now()
-	_, err := auth.DeviceSignIn(ctx, flow, nil, func(string) {})
+	_, err := auth.DeviceSignIn(ctx, flow, nil, func(string, string) {})
 	elapsed := time.Since(started)
 	if err == nil || !errors.Is(err, auth.ErrSignIn) {
 		t.Fatalf("the device sign-in was %v, want a sign-in refusal", err)
