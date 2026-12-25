@@ -29,6 +29,23 @@ var CodexDeviceLogin = Flow{
 // deviceCode is the shape of a device code the operator enters on the provider's page.
 var deviceCode = regexp.MustCompile(`^[A-Za-z0-9-]{4,32}$`)
 
+// pollInterval is the seconds between device polls, from the answer's interval: the
+// five-second default when the value is absent or unparseable, floored at five when
+// the answer is below five, and clamped at nine hundred when it is above.
+func pollInterval(answer json.Number) int {
+	n, err := answer.Int64()
+	if err != nil {
+		return 5
+	}
+	if n < 5 {
+		return 5
+	}
+	if n > 900 {
+		return 900
+	}
+	return int(n)
+}
+
 // DeviceSignIn signs in through a device code: the operator enters the code on the provider's
 // page, and this process polls for the grant. There is no redirect and no browser.
 //
@@ -86,16 +103,7 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 	}
 	show(flow.DeviceVerifyURL, code)
 
-	interval := 5
-	if n, err := usercode.Interval.Int64(); err == nil {
-		interval = int(n)
-	}
-	if interval < 1 {
-		interval = 1
-	}
-	if interval > 900 {
-		interval = 900
-	}
+	interval := pollInterval(usercode.Interval)
 
 	for {
 		poll, err := postJSON(ctx, ErrSignIn, client, flow.DevicePollURL, map[string]string{
