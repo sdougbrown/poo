@@ -380,9 +380,90 @@ func TestATimedOutCLIReportsItsPartialOutput(t *testing.T) {
 	if stderr, _ := obs[bash.EnvelopeStderr].(string); stderr != "partial-stderr" {
 		t.Errorf("the observation lost the partial stderr: %q", stderr)
 	}
+	if hint, _ := obs[bash.EnvelopeHint].(string); !strings.Contains(hint, "timed out after 200ms") {
+		t.Errorf("the timeout hint lacks the duration: %q", hint)
+	}
 	if took > 10*time.Second {
 		t.Errorf("the call took %v after a 200ms timeout", took)
 	}
+}
+
+// TestCLICancelCauseDeadlineReportsTimedOutAndDuration covers the context shape
+// used by session job timers: context.WithCancelCause cancelled with
+// context.DeadlineExceeded, plus context.WithDeadlineCause jobs and plain
+// cancellation.
+func TestCLICancelCauseDeadlineReportsTimedOutAndDuration(t *testing.T) {
+	tool := execTool(t, []string{"/bin/sh", "-c", "exec sleep 30"}, nil)
+	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
+	if err != nil {
+		t.Fatalf("preparing the call: %v", err)
+	}
+
+	t.Run("mid-run cancel-cause deadline", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		timer := time.AfterFunc(150*time.Millisecond, func() { cancel(context.DeadlineExceeded) })
+		defer timer.Stop()
+
+		res, err := tool.Call(ctx, prepared, core.ToolEnv{JobID: "j1"})
+		if err != nil {
+			t.Fatalf("running the tool: %v", err)
+		}
+		obs := observation(t, res)
+		if !res.IsError || obs[bash.EnvelopeTimedOut] != true {
+			t.Fatalf("want timed_out error, got %s", res.Text)
+		}
+		if hint, _ := obs[bash.EnvelopeHint].(string); !strings.Contains(hint, "timed out after ") {
+			t.Errorf("hint = %q, want duration", hint)
+		}
+	})
+
+	t.Run("pre-cancelled cancel-cause deadline", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(context.DeadlineExceeded)
+
+		res, err := tool.Call(ctx, prepared, core.ToolEnv{JobID: "j1"})
+		if err != nil {
+			t.Fatalf("running the tool: %v", err)
+		}
+		obs := observation(t, res)
+		if !res.IsError || obs[bash.EnvelopeTimedOut] != true {
+			t.Fatalf("want timed_out error, got %s", res.Text)
+		}
+	})
+
+	t.Run("mid-run deadline-cause job", func(t *testing.T) {
+		ctx, cancel := context.WithDeadlineCause(context.Background(), time.Now().Add(150*time.Millisecond), context.DeadlineExceeded)
+		defer cancel()
+
+		res, err := tool.Call(ctx, prepared, core.ToolEnv{JobID: "j1"})
+		if err != nil {
+			t.Fatalf("running the tool: %v", err)
+		}
+		obs := observation(t, res)
+		if !res.IsError || obs[bash.EnvelopeTimedOut] != true {
+			t.Fatalf("want timed_out error, got %s", res.Text)
+		}
+		if hint, _ := obs[bash.EnvelopeHint].(string); !strings.Contains(hint, "timed out after ") {
+			t.Errorf("hint = %q, want duration", hint)
+		}
+	})
+
+	t.Run("plain cancel stays not timed out", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		timer := time.AfterFunc(150*time.Millisecond, func() { cancel(context.Canceled) })
+		defer timer.Stop()
+
+		res, err := tool.Call(ctx, prepared, core.ToolEnv{JobID: "j1"})
+		if err != nil {
+			t.Fatalf("running the tool: %v", err)
+		}
+		obs := observation(t, res)
+		if !res.IsError || obs[bash.EnvelopeTimedOut] != false {
+			t.Fatalf("want cancelled non-timeout error, got %s", res.Text)
+		}
+	})
 }
 
 // TestASpaceArrayBindingIsOneFlagPerElement covers the repeated flag: an

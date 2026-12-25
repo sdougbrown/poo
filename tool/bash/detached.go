@@ -19,7 +19,7 @@ func launchDetached(ctx context.Context, c exec.Command, detacher exec.Detacher)
 	detached, err := detacher.LaunchDetached(ctx, c, opts)
 	if err != nil {
 		if ctx.Err() != nil {
-			return stopped(ctx.Err()), nil
+			return stopped(ctx), nil
 		}
 		return result{}, err
 	}
