@@ -221,6 +221,43 @@ func TestTextRendersBashEnvelopesWithSavedFilesAndElapsedTime(t *testing.T) {
 	}
 }
 
+func TestTextRendersBashEnvelopesWithStdinIncomplete(t *testing.T) {
+	code := 2
+	recorded, payload := bash.Envelope(bash.Observation{
+		ExitCode:        &code,
+		Output:          "early exit",
+		StdinIncomplete: true,
+	})
+	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+		Script: `await tools.bash({}).then(text);`,
+		Tools:  []core.ToolInfo{{Name: "bash"}},
+		Nested: nested(func(_ context.Context, _ []core.NestedCall) ([]core.NestedResult, error) {
+			return []core.NestedResult{{
+				Handle:     "r1",
+				Tool:       "bash",
+				Outcome:    core.OutcomeOK,
+				Text:       core.HandleLine("r1", "bash") + "\n" + recorded,
+				Structured: payload,
+			}}, nil
+		}),
+	})
+	if err != nil || len(res.Output) != 1 {
+		t.Fatalf("run = %+v, %v", res, err)
+	}
+	if len(res.FailureSamples) != 1 || !strings.Contains(res.FailureSamples[0], "exit 2") {
+		t.Fatalf("failure samples = %v, want exit 2", res.FailureSamples)
+	}
+	got := res.Output[0]
+	for _, want := range []string{"[bash exit 2]", bash.StdinIncompleteHint, "early exit"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, `"returncode"`) || strings.Contains(got, `"stdin_incomplete"`) {
+		t.Errorf("bash envelope leaked into output: %q", got)
+	}
+}
+
 func TestRegisteredCommandCanSucceedWithNonzeroExit(t *testing.T) {
 	code := 3
 	recorded, payload := bash.Envelope(bash.Observation{ExitCode: &code, Output: "accepted"})
