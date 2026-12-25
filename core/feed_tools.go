@@ -398,9 +398,9 @@ type feedsYieldPrepared struct {
 	timeout time.Duration
 }
 
-func (*feedsYieldPrepared) CallAction() string          { return "yield" }
-func (*feedsYieldPrepared) CallClass() ToolKind         { return ClassReadOnly }
-func (*feedsYieldPrepared) Summary() string             { return "yield" }
+func (*feedsYieldPrepared) CallAction() string            { return "yield" }
+func (*feedsYieldPrepared) CallClass() ToolKind           { return ClassReadOnly }
+func (*feedsYieldPrepared) Summary() string               { return "yield" }
 func (p *feedsYieldPrepared) YieldTimeout() time.Duration { return p.timeout }
 
 // Summary describes the call.

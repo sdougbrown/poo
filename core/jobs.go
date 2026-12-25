@@ -3129,9 +3129,9 @@ type jobYieldPrepared struct {
 	timeout time.Duration
 }
 
-func (*jobYieldPrepared) CallClass() ToolKind         { return ClassReadOnly }
-func (*jobYieldPrepared) CallAction() string          { return "yield" }
-func (*jobYieldPrepared) Summary() string             { return "yield" }
+func (*jobYieldPrepared) CallClass() ToolKind           { return ClassReadOnly }
+func (*jobYieldPrepared) CallAction() string            { return "yield" }
+func (*jobYieldPrepared) Summary() string               { return "yield" }
 func (p *jobYieldPrepared) YieldTimeout() time.Duration { return p.timeout }
 
 // jobPrepared is a prepared job-tool call.
