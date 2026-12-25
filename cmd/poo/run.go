@@ -22,6 +22,7 @@ import (
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // runOptions are the flags of `poo run`.
@@ -679,8 +680,7 @@ func (s *sink) Close() error {
 // when present; provider reasons omit raw text to avoid leaking response data.
 func settleSummary(res core.Result) string {
 	base := fmt.Sprintf("poo: settled %s after %d turn(s)", res.Reason, res.Turns)
-	switch res.Reason {
-	case core.ReasonStoreError, core.ReasonHookError, core.ReasonToolFatal, core.ReasonOutputTruncated:
+	if protocol.SettleReasonCarriesText(string(res.Reason)) {
 		if text := strings.TrimSpace(sanitize.Text(res.Detail.Text)); text != "" {
 			return base + ": " + text
 		}

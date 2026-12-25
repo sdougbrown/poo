@@ -52,4 +52,32 @@ func TestTheProtocolSettleReasonMatchesTheCore(t *testing.T) {
 				pair.core, pair.protocol)
 		}
 	}
+
+	for _, tc := range []struct {
+		reason core.Reason
+		want   bool
+	}{
+		{core.ReasonCancelled, false},
+		{core.ReasonStoreError, true},
+		{core.ReasonHookError, true},
+		{core.ReasonToolFatal, true},
+		{core.ReasonProviderLimit, false},
+		{core.ReasonProviderError, false},
+		{core.ReasonContextExhausted, false},
+		{core.ReasonHookContinueLimit, false},
+		{core.ReasonMaxTurns, false},
+		{core.ReasonBudgetExhausted, false},
+		{core.ReasonInvalidTurns, false},
+		{core.ReasonRefusal, false},
+		{core.ReasonFinished, false},
+		{core.ReasonStopRequested, false},
+		{core.ReasonOutputTruncated, true},
+		{core.ReasonEndTurn, false},
+		{core.ReasonInterrupted, false},
+		{core.ReasonBacklog, false},
+	} {
+		if got := protocol.SettleReasonCarriesText(string(tc.reason)); got != tc.want {
+			t.Errorf("SettleReasonCarriesText(%q) = %v, want %v", tc.reason, got, tc.want)
+		}
+	}
 }

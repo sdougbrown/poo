@@ -174,15 +174,13 @@ func (t *transcript) notice(format string, args ...any) {
 // codes can contain credentials. Local failure and truncation reasons
 // include their sanitized detail text when present.
 func settleNotice(reason string, detail protocol.SettleDetail) string {
-	switch reason {
-	case protocol.ReasonStoreError, protocol.ReasonHookError, protocol.ReasonToolFatal, protocol.ReasonOutputTruncated:
+	if protocol.SettleReasonCarriesText(reason) {
 		if text := strings.TrimSpace(sanitize.Text(detail.Text)); text != "" {
 			return reason + " — " + text
 		}
 		return reason
-	default:
-		return settleReason(reason, detail.Provider)
 	}
+	return settleReason(reason, detail.Provider)
 }
 
 // settleReason uses only local descriptions: provider text and codes can

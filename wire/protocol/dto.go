@@ -1284,6 +1284,18 @@ const ReasonHookError = "hook_error"
 // ReasonToolFatal is the settle reason of a run stopped by a fatal tool error.
 const ReasonToolFatal = "tool_fatal"
 
+// SettleReasonCarriesText reports whether a settle reason's detail text is
+// locally composed and safe for clients to display directly. Provider reasons
+// return false because their raw text can contain response data or credentials.
+func SettleReasonCarriesText(reason string) bool {
+	switch reason {
+	case ReasonOutputTruncated, ReasonStoreError, ReasonHookError, ReasonToolFatal:
+		return true
+	default:
+		return false
+	}
+}
+
 // SettleDetail explains how a run settled.
 //
 // It is the detail object of the settle reasons: the source says what

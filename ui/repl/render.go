@@ -935,20 +935,8 @@ func (r *renderer) settle(reason string, turns int, input, output int, text stri
 	line := ansiDim + fmt.Sprintf("✓ %s · %d turn(s) · %s in · %s out",
 		reason, turns, client.Tokens(input), client.Tokens(output)) + ansiReset
 	r.write(line + "\n")
-	if showsSettleText(reason) && strings.TrimSpace(sanitize.Text(text)) != "" {
+	if protocol.SettleReasonCarriesText(reason) && strings.TrimSpace(sanitize.Text(text)) != "" {
 		r.warning(text)
-	}
-}
-
-func showsSettleText(reason string) bool {
-	switch reason {
-	case protocol.ReasonOutputTruncated,
-		protocol.ReasonStoreError,
-		protocol.ReasonHookError,
-		protocol.ReasonToolFatal:
-		return true
-	default:
-		return false
 	}
 }
 
