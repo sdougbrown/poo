@@ -72,6 +72,48 @@ func TestAResetLaterTodayOmitsTheDate(t *testing.T) {
 	}
 }
 
+func TestLocalFailureAndTruncationShowDetailText(t *testing.T) {
+	const cause = "write /tmp/session.jsonl: no space left on device"
+	for _, tc := range []struct {
+		name   string
+		reason string
+		text   string
+		want   string
+	}{
+		{"store_error with cause", "store_error", cause, "store_error — " + cause},
+		{"store_error empty", "store_error", "", "store_error"},
+		{"store_error whitespace", "store_error", "  \n\t ", "store_error"},
+		{"store_error escape only", "store_error", "\x1b[31m\x1b[0m", "store_error"},
+		{"store_error sanitized", "store_error", "write \x1b[31mdisk\x1b]52;c;YQ==\a full", "store_error — write disk full"},
+		{"hook_error with cause", "hook_error", "before_tool exited 1", "hook_error — before_tool exited 1"},
+		{"tool_fatal with cause", "tool_fatal", "sandbox unavailable", "tool_fatal — sandbox unavailable"},
+		{"output_truncated with cause", "output_truncated", "stopped at max_tokens 8192", "output_truncated — stopped at max_tokens 8192"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+			size(t, m, 80, 24)
+			feed(m, eventMsg{event: protocol.Event{Type: "run.settled", Payload: map[string]any{
+				"reason": tc.reason,
+				"detail": protocol.SettleDetail{Source: "store", Text: tc.text},
+			}}})
+			raw := m.render()
+			frame := ansi.Strip(raw)
+			_, rest, found := strings.Cut(frame, "the run settled: ")
+			if !found {
+				t.Fatalf("no settle notice in frame:\n%s", frame)
+			}
+			beforePrompt, _, _ := strings.Cut(rest, "❯")
+			got := strings.Join(strings.Fields(beforePrompt), " ")
+			if got != tc.want {
+				t.Errorf("settle notice = %q, want %q\n%s", got, tc.want, frame)
+			}
+			if strings.Contains(raw, "\x1b]52;") {
+				t.Errorf("unsafe OSC sequence leaked into transcript:\n%q", raw)
+			}
+		})
+	}
+}
+
 func TestCancelStopsASessionThatWouldContinue(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
 	size(t, m, 80, 24)

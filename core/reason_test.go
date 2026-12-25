@@ -38,8 +38,18 @@ func TestExitCodeMapsTheV1Table(t *testing.T) {
 // the core to, so the two literals are kept apart and this test is what
 // keeps them together.
 func TestTheProtocolSettleReasonMatchesTheCore(t *testing.T) {
-	if core.ReasonOutputTruncated != protocol.ReasonOutputTruncated {
-		t.Errorf("the core's reason is %q, the protocol's is %q",
-			core.ReasonOutputTruncated, protocol.ReasonOutputTruncated)
+	for _, pair := range []struct {
+		core     core.Reason
+		protocol string
+	}{
+		{core.ReasonOutputTruncated, protocol.ReasonOutputTruncated},
+		{core.ReasonStoreError, protocol.ReasonStoreError},
+		{core.ReasonHookError, protocol.ReasonHookError},
+		{core.ReasonToolFatal, protocol.ReasonToolFatal},
+	} {
+		if string(pair.core) != pair.protocol {
+			t.Errorf("the core's reason is %q, the protocol's is %q",
+				pair.core, pair.protocol)
+		}
 	}
 }

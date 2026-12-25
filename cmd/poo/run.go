@@ -19,6 +19,7 @@ import (
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/session"
 )
@@ -264,7 +265,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 		return exit{operationalExitCode}
 	}
 
-	fmt.Fprintf(stderr, "poo: settled %s after %d turn(s)\n", res.Reason, res.Turns)
+	fmt.Fprintln(stderr, settleSummary(res))
 
 	// The one-shot waits for the jobs, so the work the model put in the
 	// background is done before the process goes. The answer is selected
@@ -671,6 +672,20 @@ func (s *sink) Close() error {
 	default:
 		return nil
 	}
+}
+
+// settleSummary formats the settle line printed to stderr by `poo run`.
+// Local failure and truncation reasons append their sanitized detail text
+// when present; provider reasons omit raw text to avoid leaking response data.
+func settleSummary(res core.Result) string {
+	base := fmt.Sprintf("poo: settled %s after %d turn(s)", res.Reason, res.Turns)
+	switch res.Reason {
+	case core.ReasonStoreError, core.ReasonHookError, core.ReasonToolFatal, core.ReasonOutputTruncated:
+		if text := strings.TrimSpace(sanitize.Text(res.Detail.Text)); text != "" {
+			return base + ": " + text
+		}
+	}
+	return base
 }
 
 // finalAnswer returns the run's answer, as the client asked for it.

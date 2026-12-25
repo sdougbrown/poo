@@ -1275,6 +1275,15 @@ type SettleUsage struct {
 // on the output-token limit.
 const ReasonOutputTruncated = "output_truncated"
 
+// ReasonStoreError is the settle reason of a run whose session store failed.
+const ReasonStoreError = "store_error"
+
+// ReasonHookError is the settle reason of a run stopped by a failing hook.
+const ReasonHookError = "hook_error"
+
+// ReasonToolFatal is the settle reason of a run stopped by a fatal tool error.
+const ReasonToolFatal = "tool_fatal"
+
 // SettleDetail explains how a run settled.
 //
 // It is the detail object of the settle reasons: the source says what

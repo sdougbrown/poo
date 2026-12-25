@@ -928,14 +928,27 @@ func (r *renderer) previewContentWidth() int {
 
 // settle renders a run's outcome and what it cost.
 //
-// A run that stopped on the output limit writes the settle's text as a
-// warning under the line, because the line alone reads as a stall.
+// A run that stopped on the output limit or a local failure writes the
+// settle's text as a warning under the line, because the line alone
+// omits the cause.
 func (r *renderer) settle(reason string, turns int, input, output int, text string) {
 	line := ansiDim + fmt.Sprintf("✓ %s · %d turn(s) · %s in · %s out",
 		reason, turns, client.Tokens(input), client.Tokens(output)) + ansiReset
 	r.write(line + "\n")
-	if reason == protocol.ReasonOutputTruncated && text != "" {
+	if showsSettleText(reason) && strings.TrimSpace(sanitize.Text(text)) != "" {
 		r.warning(text)
+	}
+}
+
+func showsSettleText(reason string) bool {
+	switch reason {
+	case protocol.ReasonOutputTruncated,
+		protocol.ReasonStoreError,
+		protocol.ReasonHookError,
+		protocol.ReasonToolFatal:
+		return true
+	default:
+		return false
 	}
 }
 

@@ -158,6 +158,51 @@ func TestATruncatedSettleCarriesItsExplanationAsANotice(t *testing.T) {
 	}
 }
 
+func TestLocalFailureSettleCarriesItsCauseAsAWarning(t *testing.T) {
+	const cause = "write /tmp/session.jsonl: no space left on device"
+	for _, tc := range []struct {
+		name   string
+		reason string
+		text   string
+		want   string
+	}{
+		{"store_error with cause", "store_error", cause, "⚠ " + cause},
+		{"store_error empty", "store_error", "", ""},
+		{"store_error whitespace", "store_error", " \t\n", ""},
+		{"store_error escape only", "store_error", "\x1b[31m\x1b[0m", ""},
+		{"store_error sanitized", "store_error", "write \x1b[31mdisk\x1b]0;title\x07 full", "⚠ write disk full"},
+		{"hook_error with cause", "hook_error", "hook exited 2", "⚠ hook exited 2"},
+		{"tool_fatal with cause", "tool_fatal", "sandbox unavailable", "⚠ sandbox unavailable"},
+		{"provider_error hides raw text", "provider_error", "sk-secret", ""},
+		{"provider_limit hides raw text", "provider_limit", "sk-secret", ""},
+		{"cancelled hides raw text", "cancelled", "sk-secret", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			r := newRenderer(&out)
+			r.settle(tc.reason, 1, 100, 20, tc.text)
+
+			lines := strings.Split(strings.TrimRight(ansi.Strip(out.String()), "\n"), "\n")
+			if tc.want == "" {
+				if len(lines) != 1 {
+					t.Fatalf("got %d lines, want only settle line:\n%s", len(lines), out.String())
+				}
+				return
+			}
+			if len(lines) != 2 {
+				t.Fatalf("got %d lines, want settle line and warning:\n%s", len(lines), out.String())
+			}
+			if lines[1] != tc.want {
+				t.Errorf("warning line = %q, want %q", lines[1], tc.want)
+			}
+			written := strings.NewReplacer(ansiDim, "", ansiYellow, "", ansiReset, "").Replace(out.String())
+			if strings.ContainsAny(written, "\x1b\x07") {
+				t.Errorf("escape sequence leaked:\n%q", out.String())
+			}
+		})
+	}
+}
+
 // TestTheTranscriptMirrorsWhatWasWritten covers the pager's source:
 // everything the renderer wrote is in the transcript, ANSI included.
 func TestTheTranscriptMirrorsWhatWasWritten(t *testing.T) {
