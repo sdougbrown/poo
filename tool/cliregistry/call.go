@@ -417,7 +417,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// its own keeps its own outcome, however long the teardown of what
 	// it left behind takes.
 	if proc.Stopped() {
-		timeout := stopTimeout(ctx, runCtx, p.plan.Timeout, start, out.Duration)
+		timeout := bash.StopTimeout(ctx, p.plan.Timeout, start, out.Duration, errors.Is(context.Cause(runCtx), context.DeadlineExceeded))
 		if res, ok := stoppedResult(runCtx, timeout, out, cap, tails); ok {
 			return res, nil
 		}
@@ -618,21 +618,6 @@ func decodedTruncationHint(tails streamTails, remaining int) string {
 // Whatever the command wrote before it was stopped is kept: it is the
 // output the model needs to see why the call did not finish. A deadline
 // is a timeout; a cancellation is a failure without one.
-func stopTimeout(ctx, runCtx context.Context, planTimeout time.Duration, start time.Time, elapsed time.Duration) time.Duration {
-	if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-		if deadline, ok := ctx.Deadline(); ok {
-			if d := deadline.Sub(start).Round(time.Millisecond); d > 0 {
-				return d
-			}
-		}
-		return elapsed.Round(time.Millisecond)
-	}
-	if planTimeout > 0 && errors.Is(context.Cause(runCtx), context.DeadlineExceeded) {
-		return planTimeout
-	}
-	return 0
-}
-
 func stoppedResult(ctx context.Context, timeout time.Duration, out registry.Output, cap int, tails streamTails) (core.ToolResult, bool) {
 	switch {
 	case errors.Is(context.Cause(ctx), context.DeadlineExceeded):

@@ -617,16 +617,11 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 
 	elapsed := time.Since(started)
-	if deadline, ok := ctx.Deadline(); ok && (env.JobID != "" || deadline.Sub(started) < timeout) {
-		// A job or shorter enclosing deadline overrides the foreground timeout.
-		if d := deadline.Sub(started).Round(time.Millisecond); d > 0 {
-			timeout = d
-		} else {
-			timeout = elapsed.Round(time.Millisecond)
-		}
-	} else if env.JobID != "" || (res.timedOut && errors.Is(context.Cause(ctx), context.DeadlineExceeded) && !errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-		timeout = elapsed.Round(time.Millisecond)
+	localTimeout := timeout
+	if env.JobID != "" {
+		localTimeout = 0
 	}
+	timeout = StopTimeout(ctx, localTimeout, started, elapsed, res.timedOut)
 	text, structured, saved := renderObservation(Observation{
 		ExitCode:         res.exitCode,
 		TimedOut:         res.timedOut,

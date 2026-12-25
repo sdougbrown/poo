@@ -67,6 +67,27 @@ func TestAJobHonorsTheCallsTimeoutAsk(t *testing.T) {
 	}
 }
 
+func assertTimeoutDurationInRange(t *testing.T, hint string, minD, maxD time.Duration) {
+	t.Helper()
+	const prefix = "Command timed out after "
+	i := strings.Index(hint, prefix)
+	if i < 0 {
+		t.Fatalf("hint=%q, want %q prefix", hint, prefix)
+	}
+	rest := hint[i+len(prefix):]
+	end := strings.Index(rest, ". ")
+	if end < 0 {
+		t.Fatalf("hint=%q, want duration terminated by '. '", hint)
+	}
+	d, err := time.ParseDuration(rest[:end])
+	if err != nil {
+		t.Fatalf("parsing timeout duration from hint %q: %v", hint, err)
+	}
+	if d < minD || d > maxD {
+		t.Errorf("timeout duration = %v, want [%v, %v] (hint=%q)", d, minD, maxD, hint)
+	}
+}
+
 func assertTimedOutJobPayload(t *testing.T, sink *recordingSink, toolName string) {
 	t.Helper()
 	var ended *core.JobEndedRecord
@@ -88,9 +109,8 @@ func assertTimedOutJobPayload(t *testing.T, sink *recordingSink, toolName string
 	if obs["timed_out"] != true {
 		t.Errorf("job.ended payload timed_out=%v, want true: %s", obs["timed_out"], ended.Text)
 	}
-	if hint, _ := obs["hint"].(string); !strings.Contains(hint, "timed out after ") {
-		t.Errorf("job.ended payload hint=%q, want timeout duration: %s", hint, ended.Text)
-	}
+	hint, _ := obs["hint"].(string)
+	assertTimeoutDurationInRange(t, hint, 150*time.Millisecond, 10*time.Second)
 	var delivered string
 	for _, m := range sink.messages() {
 		if m.Origin == core.OriginJob && len(m.Content) > 0 && strings.Contains(m.Content[0].Text, `tool="`+toolName+`"`) {

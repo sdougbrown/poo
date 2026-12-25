@@ -73,9 +73,8 @@ func TestAMovedCallTimesOutUnderTheJobTimeout(t *testing.T) {
 	if obs["timed_out"] != true {
 		t.Errorf("delivered payload timed_out=%v, want true: %s", obs["timed_out"], ended.Text)
 	}
-	if hint, _ := obs["hint"].(string); !strings.Contains(hint, "timed out after ") {
-		t.Errorf("delivered payload hint=%q, want timeout duration: %s", hint, ended.Text)
-	}
+	hint, _ := obs["hint"].(string)
+	assertTimeoutDurationInRange(t, hint, 250*time.Millisecond, 10*time.Second)
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

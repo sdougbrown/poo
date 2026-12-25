@@ -883,14 +883,11 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 		return
 	}
 
-	var ctx context.Context
-	var cancel context.CancelFunc
+	ctx, cancel := context.WithCancelCause(job.ctx)
+	defer cancel(nil)
 	if !job.service {
-		ctx, cancel = context.WithDeadlineCause(job.ctx, time.Now().Add(job.timeout), context.DeadlineExceeded)
-	} else {
-		ctx, cancel = context.WithCancel(job.ctx)
+		defer s.armTimeout(job.timeout, cancel)()
 	}
-	defer cancel()
 
 	// A side-effecting job's call is on the log before the tool runs, on
 	// the job's own goroutine: the record is durable before the job's
