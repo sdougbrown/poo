@@ -165,11 +165,11 @@ func (s *Session) checkAdHocSubscription(ctx context.Context, sub feedSubscripti
 	if sub.prompt != nil {
 		return fmt.Errorf("an ad-hoc feed takes no filter prompt")
 	}
-	if s.opts.AdHoc.Runner == nil {
-		return fmt.Errorf("this binary runs no ad-hoc feed command")
-	}
 	if _, ok := s.opts.Tools[ScriptEngineBash]; !ok {
 		return fmt.Errorf("ad-hoc feeds need the bash tool, and this session does not offer it")
+	}
+	if s.opts.AdHoc.Runner == nil {
+		return fmt.Errorf("this binary runs no ad-hoc feed command")
 	}
 	arguments, _ := json.Marshal(struct {
 		Command string   `json:"command"`
