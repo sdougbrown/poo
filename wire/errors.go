@@ -25,6 +25,10 @@ func codeOf(err error) string {
 	switch {
 	case errors.Is(err, core.ErrBusy):
 		return protocol.DataBusy
+	case errors.Is(err, core.ErrCompactionUnavailable):
+		return protocol.DataCompactionUnavailable
+	case errors.Is(err, core.ErrInvalidCompaction):
+		return protocol.DataCompactionFailed
 	case errors.Is(err, core.ErrNotRunning):
 		return protocol.DataNotRunning
 	case errors.Is(err, core.ErrCallNotBackgroundable):

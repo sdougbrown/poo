@@ -61,6 +61,10 @@ type fakeServer struct {
 	// focusRoots are the roots the session has written to, as its focus
 	// tracker reports them: what a bare /cd lists.
 	focusRoots []string
+	// compacts records session/compact requests.
+	compacts      []protocol.CompactParams
+	compactResult protocol.CompactResult
+	compactErr    string
 	// history is what session/history pages, oldest first.
 	history []protocol.HistoryItem
 	// historyBeforeSeq is the bound a load reports.
@@ -561,6 +565,20 @@ func (s *fakeServer) line(line string) {
 			result.Roots = []string{params.Dir}
 		}
 		s.reply(request.ID, result)
+	case protocol.MethodSessionCompact:
+		var params protocol.CompactParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.compacts = append(s.compacts, params)
+		result := s.compactResult
+		compactErr := s.compactErr
+		s.mu.Unlock()
+		s.signal()
+		if compactErr != "" {
+			s.fail(request.ID, protocol.DataCompactionUnavailable, compactErr)
+			return
+		}
+		s.reply(request.ID, result)
 	case protocol.MethodSessionDetach:
 		s.mu.Lock()
 		s.exits = append(s.exits, "detach")
@@ -827,4 +845,11 @@ func (s *fakeServer) focusRequests() []protocol.FocusParams {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]protocol.FocusParams(nil), s.focuses...)
+}
+
+// compactRequests returns the session/compact requests the client made.
+func (s *fakeServer) compactRequests() []protocol.CompactParams {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]protocol.CompactParams(nil), s.compacts...)
 }

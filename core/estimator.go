@@ -96,3 +96,14 @@ func estimateHistoryChars(history []Message) int {
 func EstimateHistoryChars(messages []Message) int {
 	return estimateHistoryChars(messages)
 }
+
+func nonSystemMessages(history []Message) []Message {
+	out := make([]Message, 0, len(history))
+	for _, m := range history {
+		if m.Role == RoleSystem {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}

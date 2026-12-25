@@ -100,6 +100,8 @@ func (m *model) command(line string) tea.Cmd {
 		return m.cd(arg)
 	case commands.Copy:
 		return m.copyReply()
+	case commands.Compact:
+		return m.compact(arg)
 	}
 	return nil
 }
@@ -346,6 +348,30 @@ func (m *model) modelEntries() []protocol.PaletteEntry {
 type focusMsg struct {
 	result protocol.FocusResult
 	err    error
+}
+
+// compactMsg is a session/compact answer, for the model's own update loop.
+type compactMsg struct {
+	result protocol.CompactResult
+	err    error
+}
+
+func (m *model) compact(focus string) tea.Cmd {
+	if m.state.Run != nil && m.state.Run.Phase != "pending" {
+		m.fail("cannot compact while a run is active")
+		return nil
+	}
+	m.transcript.notice("compacting context…")
+	m.refreshViewport()
+	conn, session := m.conn, m.sessionID
+	return func() tea.Msg {
+		var result protocol.CompactResult
+		err := conn.Call(protocol.MethodSessionCompact, protocol.CompactParams{
+			SessionID:    session,
+			Instructions: focus,
+		}, &result)
+		return compactMsg{result: result, err: err}
+	}
 }
 
 // cd shows where the session is working, or points it at a directory.

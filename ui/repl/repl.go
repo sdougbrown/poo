@@ -918,6 +918,9 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 	case commands.Copy:
 		m.r.copyLastReply()
 		return 0, false
+	case commands.Compact:
+		m.compact(arg)
+		return 0, false
 	}
 	if err := m.startRun(line); err != nil {
 		m.r.failure(err.Error())
@@ -997,6 +1000,24 @@ func (m *machine) failureNoPick(n int) {
 // and marks the one the footer draws; a directory pins the focus there,
 // and "-" clears the pin so the derivation follows the session's calls
 // again.
+func (m *machine) compact(focus string) {
+	m.r.notice("compacting context…")
+	var result protocol.CompactResult
+	if err := m.conn.Call(protocol.MethodSessionCompact, protocol.CompactParams{
+		SessionID:    m.sessionID,
+		Instructions: focus,
+	}, &result); err != nil {
+		m.r.failure(err.Error())
+		return
+	}
+	if result.Compacted {
+		m.live.pull(m.ctx, m.conn, m.sessionID)
+		m.announceLimitWait()
+		m.repaintFooter()
+	}
+	m.r.notice("%s", commands.FormatCompactResult(result))
+}
+
 func (m *machine) cd(arg string) {
 	params := protocol.FocusParams{SessionID: m.sessionID}
 	switch arg {

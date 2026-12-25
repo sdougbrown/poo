@@ -584,6 +584,40 @@ type ConfigureResult struct {
 	Reasoning string `json:"reasoning,omitempty"`
 }
 
+// CompactParams are the params of session/compact.
+type CompactParams struct {
+	// SessionID identifies the session.
+	SessionID string `json:"session_id"`
+	// Instructions is an optional focus hint passed to strategies that
+	// compose a replacement.
+	Instructions string `json:"instructions,omitempty"`
+	// Strategy optionally overrides the session's configured compaction
+	// strategy for this call.
+	Strategy string `json:"strategy,omitempty"`
+}
+
+// CompactResult is the result of session/compact.
+type CompactResult struct {
+	// Compacted reports whether the session was compacted.
+	Compacted bool `json:"compacted"`
+	// Strategy is the strategy that ran, when known.
+	Strategy string `json:"strategy,omitempty"`
+	// Form is the compaction's form (replace, rewrite, window, or end),
+	// when compacted.
+	Form string `json:"form,omitempty"`
+	// Reason explains why no compaction occurred when Compacted is false.
+	Reason string `json:"reason,omitempty"`
+	// ReplacedTurns is the number of turns covered by a replacement cut.
+	ReplacedTurns int `json:"replaced_turns,omitempty"`
+	// BeforeTokens is the estimated input token count before compaction.
+	BeforeTokens int `json:"before_tokens,omitempty"`
+	// AfterTokens is the estimated input token count after compaction.
+	AfterTokens int `json:"after_tokens,omitempty"`
+	// Replacement is the installed replacement/pointer text (or handoff note)
+	// for non-opaque strategies. Omitted for native provider windows.
+	Replacement string `json:"replacement,omitempty"`
+}
+
 // ModelsChangedParams carries no catalog data. Read models/list for the latest snapshot.
 type ModelsChangedParams struct{}
 

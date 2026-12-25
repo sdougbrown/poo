@@ -415,6 +415,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// hostless client from its own pull: the answer carries no state,
 		// so the row is asked for again.
 		return m, m.pullCmd()
+	case compactMsg:
+		if msg.err != nil {
+			m.fail(msg.err.Error())
+			return m, nil
+		}
+		m.transcript.notice("%s", commands.FormatCompactResult(msg.result))
+		m.refreshViewport()
+		if msg.result.Compacted {
+			return m, m.pullCmd()
+		}
+		return m, nil
 	case catalogMsg:
 		if msg.err != nil {
 			m.fail("the endpoints could not be asked what they serve: " + msg.err.Error())

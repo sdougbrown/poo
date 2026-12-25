@@ -168,6 +168,8 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 		s.compactedReportPending = false
 	}
 	s.opts.Model = info
+	s.lastRendered = Rendered{}
+	s.hasRendered = false
 	// The level the session runs at is the new model's to take: a level
 	// it refuses would be a configuration error on every request.
 	s.resetReasoningLocked()

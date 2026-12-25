@@ -27,7 +27,7 @@ import (
 // The conversation is text inside the request, not the request itself,
 // so the model reads a transcript to summarize rather than a
 // conversation to answer.
-func summarizationRequest(covered []core.Message, previous string) []core.Message {
+func summarizationRequest(covered []core.Message, previous, instructions string) []core.Message {
 	var b strings.Builder
 	b.WriteString("<conversation>\n")
 	b.WriteString(cut.Serialize(covered))
@@ -39,8 +39,10 @@ func summarizationRequest(covered []core.Message, previous string) []core.Messag
 		b.WriteString("<previous-summary>\n")
 		b.WriteString(cut.EscapeTags(previous))
 		b.WriteString("\n</previous-summary>\n\n")
+		b.WriteString(cut.FocusBlock(instructions))
 		b.WriteString(updatePrompt)
 	} else {
+		b.WriteString(cut.FocusBlock(instructions))
 		b.WriteString(summarizePrompt)
 	}
 	return []core.Message{

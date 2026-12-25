@@ -204,6 +204,18 @@ roles:
 - **What moves to `roles.compaction`:** The summarization request (`summary`), the mining request (`mine`), and the compose and reformat requests (`pointer`). The model must serve the `chat` operation and is built through the same catalog and transport machinery as other roles.
 - **Why the fork stays on `roles.chat`:** The pointer pass (`mine`, `pointer`) and handoff pass (`handoff`) fork the last main request byte-for-byte with appended instructions. Only the chat model's transport can reuse that cached prefix and see the exact window the chat model just worked in. Forks therefore always run on `roles.chat`.
 
+## On-demand compaction (`session/compact` and `/compact`)
+
+Run `/compact [focus]` in the [REPL](/getting-started/repl#slash-commands) or [TUI](/getting-started/tui#slash-commands), or call [`session/compact`](/extending/wire-protocol#session-methods) on the wire protocol, to compact an open, idle session.
+
+- **Idle only.** Active runs and concurrent compactions are refused with `busy`. Closed sessions are refused with `session_closed`. Sessions without compaction enabled (or with `strategy: none`) return `compaction_unavailable`.
+- **Optional focus hint.** Text after `/compact` (or `instructions` in `session/compact`) is passed to `pointer`, `mine`, `summary`, and `handoff` inside an escaped `<focus>` block.
+- **Optional strategy override.** `session/compact` accepts `strategy` (`pointer`, `mine`, `summary`, `handoff`, or `native`) to run another strategy for that call.
+- **Short sessions.** Automatic compaction waits for `keep_recent_tokens` to overflow. Manual compaction still requires at least two live turns, returning `compacted: false` with a `reason` below two turns. With two or more live turns, manual compaction replaces older turns even when the whole session fits inside `keep_recent_tokens`, keeping the newest turn verbatim.
+- **Same pipeline and events.** On-demand compaction writes the same compaction record and emits `compaction.started` and `compaction.ended` (with `run_id: ""`). It updates live state and the token gauge, and replays identically on restore.
+- **RPC response.** Returns `compacted`, `strategy`, `form`, `replaced_turns`, `before_tokens`, `after_tokens`, and `replacement` (the installed replacement or handoff text). `native` omits `replacement`.
+- **Fork refusals.** A `cli_agent` model (`claude-agent`) refuses `Fork` on manual compaction too. `pointer` and `mine` record the refusal and fall back to their ask pass (`pointer` still escalates to `mine` if compose fails).
+
 ## Related pages
 
 - [Settings Reference](/reference/settings) — complete schema for `context.*` and `roles.compaction`

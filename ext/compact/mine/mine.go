@@ -39,6 +39,7 @@ package mine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/sdougbrown/poo/core"
@@ -194,16 +195,20 @@ func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Co
 		return core.Compaction{}, errors.New("mine: there is no request to make")
 	}
 	messages := in.View.Messages()
-	r, ok := cut.Select(messages, in.View.Turns(), in.Budget, c.keepRecent)
+	selectRange := cut.Select
+	if in.Manual {
+		selectRange = cut.SelectManual
+	}
+	r, ok := selectRange(messages, in.View.Turns(), in.Budget, c.keepRecent)
 	if !ok {
-		return core.Compaction{}, errors.New("mine: the newest history fills the tail, so there is nothing older to reconstruct")
+		return core.Compaction{}, fmt.Errorf("%w: mine: the newest history fills the tail, so there is nothing older to reconstruct", core.ErrNothingToCompact)
 	}
 	covered := messages[r.Start:r.End]
 
 	pointers := ""
 	var fork *core.ForkSide
 	if in.Fork != nil {
-		reply, err := in.Fork(ctx, pointerRequest(), c.forkNeed(in.Budget), core.ForkOptions{})
+		reply, err := in.Fork(ctx, pointerRequest(in.Instructions), c.forkNeed(in.Budget), core.ForkOptions{})
 		// The pass is advisory, so a fork that fails mines without it.
 		// A tool call is not pointers either: a model that answers with
 		// one has not read the ask, and the transcript holds what its
@@ -224,7 +229,7 @@ func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Co
 		}
 	}
 
-	request := miningRequest(covered, pointers, cut.PreviousSummary(messages[:r.Start]))
+	request := miningRequest(covered, pointers, cut.PreviousSummary(messages[:r.Start]), in.Instructions)
 	reply, err := in.Ask(ctx, request, c.maxTokens)
 	if err != nil {
 		return core.Compaction{}, err

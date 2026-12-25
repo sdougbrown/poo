@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
@@ -37,6 +38,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionList(req.Params)
 	case protocol.MethodSessionConfigure:
 		return s.sessionConfigure(req.Params)
+	case protocol.MethodSessionCompact:
+		return s.sessionCompact(req.Params)
 	case protocol.MethodSessionFocus:
 		return s.sessionFocus(req.Params)
 	case protocol.MethodSessionClose:
@@ -517,6 +520,64 @@ func (s *server) sessionConfigure(raw json.RawMessage) (any, *protocol.Error) {
 		s.host.Configured(entry.id, configured)
 	}
 	return configured, nil
+}
+
+// sessionCompact compacts an idle session on demand.
+func (s *server) sessionCompact(raw json.RawMessage) (any, *protocol.Error) {
+	var params protocol.CompactParams
+	if err := protocol.DecodeParams(raw, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	if params.SessionID == "" {
+		return nil, invalidParams("the session id is required")
+	}
+	entry, rerr := s.lookup(params.SessionID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if rerr := entry.beginAdmission(); rerr != nil {
+		return nil, rerr
+	}
+	defer entry.admission.RUnlock()
+	rec, err := entry.sess.Compact(s.lookupCtx, core.CompactOptions{
+		Instructions: params.Instructions,
+		Strategy:     params.Strategy,
+	})
+	if err != nil {
+		if errors.Is(err, core.ErrNothingToCompact) {
+			return protocol.CompactResult{
+				Compacted: false,
+				Strategy:  params.Strategy,
+				Reason:    err.Error(),
+			}, nil
+		}
+		return nil, failure(err)
+	}
+	result := protocol.CompactResult{
+		Compacted:    true,
+		Strategy:     rec.Strategy,
+		Form:         rec.Form,
+		BeforeTokens: rec.TokensBefore,
+		AfterTokens:  rec.TokensAfter,
+	}
+	if rec.Cut != nil {
+		result.ReplacedTurns = rec.Cut.Last - rec.Cut.First + 1
+	}
+	switch rec.Form {
+	case "replace":
+		var parts []string
+		for _, m := range rec.Replacement {
+			if text := m.Text(); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		result.Replacement = strings.Join(parts, "\n\n")
+	case "end":
+		if rec.Compaction.End != nil {
+			result.Replacement = rec.Compaction.End.Handoff
+		}
+	}
+	return result, nil
 }
 
 // sessionFocus sets the repository the session works in, or clears the

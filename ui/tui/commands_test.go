@@ -368,3 +368,64 @@ func TestCDWritesWhatTheAnswerMeans(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactCommandSendsRPCAndShowsResult(t *testing.T) {
+	server := &fakeServer{
+		t:     t,
+		state: baseState("s1"),
+		compactResult: protocol.CompactResult{
+			Compacted:     true,
+			Strategy:      "pointer",
+			Form:          "replace",
+			ReplacedTurns: 2,
+			BeforeTokens:  4000,
+			AfterTokens:   800,
+		},
+	}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 100, 30)
+
+	typeText(t, m, "/compact keep decisions")
+	cmd := press(t, m, "enter")
+	if !strings.Contains(screenText(m), "compacting context…") {
+		t.Errorf("expected progress notice before RPC completes:\n%s", screenText(m))
+	}
+	runCmd(t, m, cmd)
+
+	reqs := server.compactRequests()
+	if len(reqs) != 1 || reqs[0].Instructions != "keep decisions" {
+		t.Fatalf("compact requests = %+v, want instructions 'keep decisions'", reqs)
+	}
+	if !strings.Contains(screenText(m), "compacted 2 turns with pointer (4000 → 800 tokens)") {
+		t.Errorf("frame missing compact summary:\n%s", screenText(m))
+	}
+
+	server.mu.Lock()
+	server.compactErr = "poo: compaction is unavailable"
+	server.mu.Unlock()
+	typeText(t, m, "/compact")
+	runCmd(t, m, press(t, m, "enter"))
+	if !strings.Contains(screenText(m), "compaction is unavailable") {
+		t.Errorf("frame missing refusal error:\n%s", screenText(m))
+	}
+}
+
+func TestCompactCommandRefusesWhileBusy(t *testing.T) {
+	state := baseState("s1")
+	state.Run = &protocol.LiveRun{ID: "r1", Phase: "active"}
+	server := &fakeServer{t: t, state: state}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 100, 30)
+
+	typeText(t, m, "/compact")
+	if cmd := press(t, m, "enter"); cmd != nil {
+		t.Fatalf("expected no command while busy, got %v", cmd)
+	}
+
+	if reqs := server.compactRequests(); len(reqs) != 0 {
+		t.Fatalf("expected no RPC while busy, got %+v", reqs)
+	}
+	if !strings.Contains(screenText(m), "cannot compact while a run is active") {
+		t.Errorf("frame missing busy refusal:\n%s", screenText(m))
+	}
+}

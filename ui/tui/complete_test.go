@@ -80,6 +80,16 @@ func TestTheSlashPopupListsAndFiltersTheCommandsAndSkills(t *testing.T) {
 	if !strings.Contains(frame, "❯ /model [model]") || !strings.Contains(frame, "/models [model]") || strings.Contains(frame, "/quit") {
 		t.Errorf("/mo does not list the model commands alone, the first selected:\n%s", frame)
 	}
+	press(t, m, "backspace")
+	press(t, m, "backspace")
+	typeText(t, m, "com")
+	if frame := screenText(m); !strings.Contains(frame, "❯ /compact [focus]") || !strings.Contains(frame, "compact the session's context") {
+		t.Errorf("/com does not list /compact [focus]:\n%s", frame)
+	}
+	press(t, m, "backspace")
+	press(t, m, "backspace")
+	press(t, m, "backspace")
+	typeText(t, m, "mo")
 	press(t, m, "down")
 	if frame := screenText(m); !strings.Contains(frame, "❯ /models") {
 		t.Errorf("down did not select the next entry:\n%s", frame)

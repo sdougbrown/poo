@@ -1861,3 +1861,36 @@ func TestAReadCarriesTheChoiceItWasChosenWith(t *testing.T) {
 		t.Error("a cleared focus still matches the request the read was chosen with")
 	}
 }
+
+func TestCompactCommandInREPL(t *testing.T) {
+	server := &fakeServer{
+		t: t,
+		compactResult: protocol.CompactResult{
+			Compacted:     true,
+			Strategy:      "pointer",
+			Form:          "replace",
+			ReplacedTurns: 3,
+			BeforeTokens:  9000,
+			AfterTokens:   1500,
+		},
+	}
+	out, _ := startReplServer(t, "/compact preserve errors\n/quit\n", server)
+	if !strings.Contains(out, "compacting context…") {
+		t.Errorf("REPL output missing progress notice:\n%s", out)
+	}
+	if !strings.Contains(out, "compacted 3 turns with pointer (9000 → 1500 tokens)") {
+		t.Errorf("REPL output missing compact result:\n%s", out)
+	}
+	server.mu.Lock()
+	reqs := append([]protocol.CompactParams(nil), server.compacts...)
+	server.mu.Unlock()
+	if len(reqs) != 1 || reqs[0].Instructions != "preserve errors" {
+		t.Fatalf("compact requests = %+v, want instructions 'preserve errors'", reqs)
+	}
+
+	refused := &fakeServer{t: t, compactErr: "poo: compaction is unavailable"}
+	outRefused, _ := startReplServer(t, "/compact\n/quit\n", refused)
+	if !strings.Contains(outRefused, "compaction is unavailable") {
+		t.Errorf("REPL output missing refusal:\n%s", outRefused)
+	}
+}

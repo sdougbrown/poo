@@ -12,6 +12,7 @@ package native
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/sdougbrown/poo/core"
 )
@@ -73,5 +74,8 @@ func (c *Compactor) ShouldCompact(view core.View, budget core.ContextBudget) boo
 // the session's transport can produce one. The empty window is the request:
 // the core asks the transport and installs what it returns.
 func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Compaction, error) {
+	if in.Manual && len(in.View.Messages()) == 0 {
+		return core.Compaction{}, fmt.Errorf("%w: native: there are no messages to compact", core.ErrNothingToCompact)
+	}
 	return core.Compaction{Strategy: Strategy, Window: &core.ProviderWindow{}}, nil
 }

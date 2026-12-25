@@ -240,7 +240,11 @@ func (s *Session) buildCompactionView(c Compaction) (compactionView, error) {
 func (s *Session) commitCompactionView(run *runState, view compactionView, rec *CompactionRecord) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if run.sealed {
+	if run != nil {
+		if run.sealed {
+			return false
+		}
+	} else if s.closed || s.broken {
 		return false
 	}
 	s.history = view.history
@@ -248,7 +252,9 @@ func (s *Session) commitCompactionView(run *runState, view compactionView, rec *
 	for handle, result := range view.results {
 		s.results[handle] = result
 	}
-	s.est.rebase(view.history)
+	s.est.rebase(s.modelMessagesLocked())
+	s.lastRendered = Rendered{}
+	s.hasRendered = false
 	// A provider window can drop the saved-script notice.
 	if rec != nil && rec.Form == "window" {
 		s.scriptsNoticeQueued = true

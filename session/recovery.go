@@ -715,6 +715,9 @@ func PendingOf(id string, recs []core.Record) *Pending {
 			state.factsOf(r.RunID).retries++
 			state.factsOf(r.RunID).note(r.Turn)
 		case *core.CompactionRecord:
+			if r.RunID == "" {
+				continue
+			}
 			state.run(r.RunID)
 			state.factsOf(r.RunID).compacted = true
 		case *core.FeedSubscribedRecord:

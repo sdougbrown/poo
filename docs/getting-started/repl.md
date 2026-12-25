@@ -85,6 +85,7 @@ At a terminal, a tool call draws one line once its result lands: the tool, its s
 | `/cd -` | Drop that choice, so the footer follows the session's own writes again. |
 | `/less` | Open the session transcript in `less -R`. |
 | `/copy` | Copy the last reply to the system clipboard as its Markdown source, through OSC 52. |
+| `/compact [focus]` | Run [on-demand compaction](/capabilities/compaction#on-demand-compaction-session-compact-and-compact) while idle. Optional focus text guides what the replacement keeps. |
 | `/help` | Show the command list (aliases: `/h`, `?`). |
 | `/cancel` | Cancel the active run. |
 | `/detach` | Exit the REPL without closing the shared session. |

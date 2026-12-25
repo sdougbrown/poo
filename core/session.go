@@ -56,6 +56,14 @@ type Session struct {
 	// any strategy. The count lives here, not on the shared strategy
 	// instance, so the pacing a strategy reads is this session's own.
 	compactions int
+	// lastRendered is the snapshot of the last main request sent by this
+	// session, so an idle manual compaction can fork it.
+	lastRendered Rendered
+	// hasRendered reports that lastRendered holds a snapshot.
+	hasRendered bool
+	// compactCancel cancels an in-flight idle manual compaction when the
+	// session closes.
+	compactCancel context.CancelCauseFunc
 
 	// history is the model's view: what has been said so far.
 	history []Message
@@ -845,6 +853,9 @@ type Options struct {
 	// Compactor is the strategy that compacts the view. A session
 	// without one never enters the compacting state.
 	Compactor Compactor
+	// CompactorFor optionally constructs a compactor for a named strategy
+	// when Session.Compact overrides the session's default Compactor.
+	CompactorFor func(strategy string) (Compactor, error)
 	// HookTimeout bounds one hook call. It defaults to 30 seconds.
 	HookTimeout time.Duration
 	// FinishSchema is the JSON schema a finish tool validates its

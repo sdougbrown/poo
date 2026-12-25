@@ -147,6 +147,36 @@ func Select(messages []core.Message, turns []core.TurnSummary, budget core.Conte
 	}, true
 }
 
+// SelectManual selects the turns an explicit idle-session compaction covers.
+// It honors keepTokens when older turns exist, and otherwise replaces every
+// live turn except the newest one so short sessions with at least two live
+// turns can still compact on demand.
+func SelectManual(messages []core.Message, turns []core.TurnSummary, budget core.ContextBudget, keepTokens int) (Range, bool) {
+	if r, ok := Select(messages, turns, budget, keepTokens); ok {
+		return r, true
+	}
+	live := LiveTurns(turns)
+	if len(live) < 2 {
+		return Range{}, false
+	}
+	last := len(live) - 2
+	return Range{
+		Cut:   core.TurnRange{First: live[0].TurnIndex, Last: live[last].TurnIndex},
+		Start: live[0].Start,
+		End:   live[last].End,
+	}, true
+}
+
+// FocusBlock formats an optional caller-supplied compaction focus hint.
+// Tags in instructions are escaped so the hint cannot break out of its block.
+func FocusBlock(instructions string) string {
+	text := strings.TrimSpace(instructions)
+	if text == "" {
+		return ""
+	}
+	return "<focus>\n" + EscapeTags(text) + "\n</focus>\n\n"
+}
+
 // FileOp reports the file a tool call names.
 //
 // path is the file the call names, and changed reports whether the call

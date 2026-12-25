@@ -38,6 +38,7 @@ const (
 	Attach   Name = "/attach"
 	CD       Name = "/cd"
 	Copy     Name = "/copy"
+	Compact  Name = "/compact"
 )
 
 type Command struct {
@@ -63,6 +64,7 @@ var table = []Command{
 	{Name: Attach, arg: "note", Help: "upload files through tssh", doors: TUI},
 	{Name: CD, arg: "dir", Help: "show or set the directory the session is working in", doors: both},
 	{Name: Copy, Help: "copy the last reply's markdown to the clipboard", doors: both},
+	{Name: Compact, arg: "focus", Help: "compact the session's context", doors: both},
 	{Name: HelpList, Help: "show this list", doors: both, aliases: []string{"/h", "?"}},
 }
 
@@ -405,6 +407,34 @@ func Exit(conn *client.Conn, id string, action Name) (string, error) {
 		return "", err
 	default:
 		return "", fmt.Errorf("unknown exit action %q", action)
+	}
+}
+
+// FormatCompactResult renders a session/compact answer for terminal UIs.
+func FormatCompactResult(res protocol.CompactResult) string {
+	if !res.Compacted {
+		if res.Reason != "" {
+			return "nothing to compact: " + res.Reason
+		}
+		return "nothing to compact"
+	}
+	strategy := res.Strategy
+	if strategy == "" {
+		strategy = "compaction"
+	}
+	switch res.Form {
+	case "end":
+		return fmt.Sprintf("wrote %s handoff (%d tokens)", strategy, res.BeforeTokens)
+	case "window":
+		return fmt.Sprintf("compacted window with %s (%d → %d tokens)", strategy, res.BeforeTokens, res.AfterTokens)
+	default:
+		if res.ReplacedTurns == 1 {
+			return fmt.Sprintf("compacted 1 turn with %s (%d → %d tokens)", strategy, res.BeforeTokens, res.AfterTokens)
+		}
+		if res.ReplacedTurns > 1 {
+			return fmt.Sprintf("compacted %d turns with %s (%d → %d tokens)", res.ReplacedTurns, strategy, res.BeforeTokens, res.AfterTokens)
+		}
+		return fmt.Sprintf("compacted with %s (%d → %d tokens)", strategy, res.BeforeTokens, res.AfterTokens)
 	}
 }
 

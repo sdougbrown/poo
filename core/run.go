@@ -750,6 +750,8 @@ func (s *Session) loop(run *runState) []candidate {
 			s.mu.Lock()
 			run.lastRendered = rendered
 			run.hasRendered = true
+			s.lastRendered = rendered
+			s.hasRendered = true
 			s.mu.Unlock()
 		}
 		if err != nil {
@@ -2358,7 +2360,7 @@ func (s *Session) writeUsage(run *runState, turn int, usage *UsageReport, reques
 		tx.commitLocked()
 	}
 	s.mu.Unlock()
-	return s.recordUsage(run, NewRecordMeta("usage"), turn, run.requests, usage, requestChars)
+	return s.recordUsage(run.ctx, run, NewRecordMeta("usage"), turn, run.requests, usage, requestChars)
 }
 
 // writeCompactionUsage writes the usage of a request a compaction made.
@@ -2377,9 +2379,9 @@ func (s *Session) writeUsage(run *runState, turn int, usage *UsageReport, reques
 // before it commits, so the charge stops at the seal, and the record
 // written after it is one the sink still takes: the seal refuses a record
 // a run's in-flight work claims, not the append itself.
-func (s *Session) writeCompactionUsage(run *runState, turn int, usage *UsageReport, requestChars int) bool {
+func (s *Session) writeCompactionUsage(ctx context.Context, run *runState, turn int, usage *UsageReport, requestChars int) bool {
 	s.mu.Lock()
-	if !run.committed && !run.sealed {
+	if run != nil && !run.committed && !run.sealed {
 		s.chargeUsageLocked(run, usage)
 	}
 	if hasReportedUsage(usage) {
@@ -2388,7 +2390,15 @@ func (s *Session) writeCompactionUsage(run *runState, turn int, usage *UsageRepo
 		tx.commitLocked()
 	}
 	s.mu.Unlock()
-	return s.recordUsage(run, NewRecordMetaFrom("usage", OriginCompaction), turn, 0, usage, requestChars)
+	wctx := ctx
+	if run != nil {
+		wctx = run.ctx
+	} else {
+		var cancel context.CancelFunc
+		wctx, cancel = s.recordContext(ctx)
+		defer cancel()
+	}
+	return s.recordUsage(wctx, run, NewRecordMetaFrom("usage", OriginCompaction), turn, 0, usage, requestChars)
 }
 
 // accountNativeCompaction charges the request a native compaction made.
@@ -2402,7 +2412,7 @@ func (s *Session) writeCompactionUsage(run *runState, turn int, usage *UsageRepo
 // the answer whatever became of it. A window the transport refused, or a
 // request an interrupt cut off, is a request the run made. Only a request the
 // endpoint never answered costs nothing, and the transport is what says so.
-func (s *Session) accountNativeCompaction(run *runState, result NativeCompactionResult, requestChars int) {
+func (s *Session) accountNativeCompaction(ctx context.Context, run *runState, result NativeCompactionResult, requestChars int) {
 	if !result.Billed {
 		return
 	}
@@ -2410,7 +2420,7 @@ func (s *Session) accountNativeCompaction(run *runState, result NativeCompaction
 	// so the estimate is the request's own size. That is what an interrupted
 	// turn is charged when the endpoint reports nothing.
 	produced := Message{Role: RoleAssistant, Content: result.Window.Items}
-	s.chargeSideRequest(run, result.Usage, produced, requestChars)
+	s.chargeSideRequest(ctx, run, result.Usage, produced, requestChars)
 }
 
 // chargeSideRequest charges a request the run did not make as a turn.
@@ -2422,12 +2432,18 @@ func (s *Session) accountNativeCompaction(run *runState, result NativeCompaction
 // A request that finishes after the run settled does not add to the settled
 // run's token counter. Each path enforces that under the same lock that
 // charges, so a settle between the check and the charge cannot slip through.
-func (s *Session) chargeSideRequest(run *runState, usage *UsageReport, produced Message, requestChars int) {
-	s.mu.Lock()
-	turn := run.turn
-	s.mu.Unlock()
+func (s *Session) chargeSideRequest(ctx context.Context, run *runState, usage *UsageReport, produced Message, requestChars int) {
+	turn := 0
+	if run != nil {
+		s.mu.Lock()
+		turn = run.turn
+		s.mu.Unlock()
+	}
 	if usage != nil {
-		s.writeCompactionUsage(run, turn, usage, requestChars)
+		s.writeCompactionUsage(ctx, run, turn, usage, requestChars)
+		return
+	}
+	if run == nil {
 		return
 	}
 	s.mu.Lock()
@@ -2459,12 +2475,16 @@ func (s *Session) chargeUsageLocked(run *runState, usage *UsageReport) {
 // The charge has already landed; this is what a reader and a subscriber
 // see. A turn's request says nothing about its origin, so the event keeps
 // the shape it had, and a request a compaction made says what it was for.
-func (s *Session) recordUsage(run *runState, meta RecordMeta, turn, request int, usage *UsageReport, requestChars int) bool {
+func (s *Session) recordUsage(ctx context.Context, run *runState, meta RecordMeta, turn, request int, usage *UsageReport, requestChars int) bool {
 	s.observeUsage(usage, requestChars)
 	s.noteCompactedInput(meta, usage)
-	if err := s.write(run.ctx, &UsageRecord{
+	runID := ""
+	if run != nil {
+		runID = run.id
+	}
+	if err := s.write(ctx, &UsageRecord{
 		RecordMeta:      meta,
-		RunID:           run.id,
+		RunID:           runID,
 		Turn:            turn,
 		Request:         request,
 		InputTokens:     usage.InputTokens,
@@ -2472,11 +2492,13 @@ func (s *Session) recordUsage(run *runState, meta RecordMeta, turn, request int,
 		CacheReadTokens: usage.CacheReadTokens,
 		TTFTMS:          usage.TTFTMS,
 	}); err != nil {
-		s.noteStoreError(&run.callOwner, err)
+		if run != nil {
+			s.noteStoreError(&run.callOwner, err)
+		}
 		return false
 	}
 	payload := map[string]any{
-		"run_id":            run.id,
+		"run_id":            runID,
 		"turn":              turn,
 		"request":           request,
 		"input_tokens":      usage.InputTokens,

@@ -98,6 +98,8 @@ var escapeTags = strings.NewReplacer(
 	"</conversation>", `<\/conversation>`,
 	"<previous-summary>", `\<previous-summary>`,
 	"</previous-summary>", `<\/previous-summary>`,
+	"<focus>", `\<focus>`,
+	"</focus>", `<\/focus>`,
 )
 
 // EscapeTags escapes the tags a strategy's request delimits its parts
