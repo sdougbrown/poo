@@ -570,6 +570,44 @@ func TestIgnoreCaseAfterContextAndLimit(t *testing.T) {
 	}
 }
 
+// TestAfterContextDoesNotConsumeLimit covers the interaction between
+// after_context and limit: context lines do not starve match slots, and an
+// elided match emits no trailing context.
+func TestAfterContextDoesNotConsumeLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "MATCH 1\nctx 1a\nctx 1b\nMATCH 2\nctx 2a\nMATCH 3\nafter 3\n")
+
+	// limit: 1 with after_context: 2 keeps the first match and both trailing
+	// context lines while eliding MATCH 2 and MATCH 3.
+	res1 := call(t, grep.New(), map[string]any{"pattern": "MATCH", "path": "a.txt", "after_context": 2, "limit": 1}, dir)
+	if res1.IsError {
+		t.Fatalf("after_context+limit=1 failed: %s", res1.Text)
+	}
+	for _, want := range []string{"a.txt:1:MATCH 1", "a.txt-2-ctx 1a", "a.txt-3-ctx 1b", "3 matches in 1 files", "2 more matches elided"} {
+		if !strings.Contains(res1.Text, want) {
+			t.Errorf("limit=1 output %q missing %q", res1.Text, want)
+		}
+	}
+	if strings.Contains(res1.Text, "MATCH 2") || strings.Contains(res1.Text, "MATCH 3") || strings.Contains(res1.Text, "after 3") {
+		t.Errorf("limit=1 output %q leaked elided match or its context", res1.Text)
+	}
+
+	// limit: 2 with after_context: 2 shows both matches and their context, and
+	// stops context cleanly before the elided MATCH 3 (no orphan "after 3").
+	res2 := call(t, grep.New(), map[string]any{"pattern": "MATCH", "path": "a.txt", "after_context": 2, "limit": 2}, dir)
+	if res2.IsError {
+		t.Fatalf("after_context+limit=2 failed: %s", res2.Text)
+	}
+	for _, want := range []string{"a.txt:1:MATCH 1", "a.txt-2-ctx 1a", "a.txt-3-ctx 1b", "a.txt:4:MATCH 2", "a.txt-5-ctx 2a", "1 more matches elided"} {
+		if !strings.Contains(res2.Text, want) {
+			t.Errorf("limit=2 output %q missing %q", res2.Text, want)
+		}
+	}
+	if strings.Contains(res2.Text, "MATCH 3") || strings.Contains(res2.Text, "after 3") {
+		t.Errorf("limit=2 output %q leaked elided match or orphan context", res2.Text)
+	}
+}
+
 // TestNoMatchesIsAnEmptyResult covers the search that finds nothing.
 func TestNoMatchesIsAnEmptyResult(t *testing.T) {
 	dir := t.TempDir()

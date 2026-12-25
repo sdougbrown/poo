@@ -77,7 +77,7 @@ func (t *Tool) Spec() core.ToolSpec {
   "type": "object",
   "properties": {
     "pattern": {"type": "string", "description": "The RE2 regular expression to search for."},
-    "path": {"type": "string", "description": "The file or directory to search; the working directory by default."},
+    "path": {"type": "string", "description": "The file or directory to search; the working directory by default. Leading ~/ expands to the home directory."},
     "glob": {"type": "string", "description": "A filter, matched against the path relative to the search root (or the file name when path is a file), for example *.go"},
     "mode": {"type": "string", "description": "content (default), files_with_matches or count"},
     "ignore_case": {"type": "boolean", "description": "Match case-insensitively."},
@@ -293,7 +293,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		cap = caps.ObservationMax
 	}
 
-	s := &search{mode: p.mode, max: maxMatches, after: p.afterContext}
+	s := &search{mode: p.mode, max: maxMatches, after: p.afterContext, charCap: cap}
 	for _, rel := range files {
 		if err := ctx.Err(); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
@@ -350,10 +350,17 @@ type entry struct {
 type search struct {
 	// mode is the mode the search ran in.
 	mode string
-	// max is the number of results that are shown.
+	// max is the number of match results that are shown.
 	max int
+	// shown is the number of match results appended to entries.
+	shown int
 	// after is the number of trailing context lines shown after each match.
 	after int
+	// charCap bounds trailing context accumulation so large after_context
+	// values cannot allocate without limit before render enforces cap.
+	charCap int
+	// chars tracks the approximate rune size of entries accumulated so far.
+	chars int
 	// entries are the lines the model sees.
 	entries []entry
 	// matches is the number of results that were found.
@@ -366,24 +373,29 @@ type search struct {
 	protected int
 }
 
-// add records a result.
+// add records a match result and reports whether it was shown.
 //
 // A result that does not fit under the cap on the results is counted and
 // left out, so the elision line can say how many were left out.
-func (s *search) add(line string) {
+func (s *search) add(line string) bool {
 	s.matches++
-	if len(s.entries) >= s.max {
+	if s.shown >= s.max {
 		s.elided++
-		return
+		return false
 	}
+	s.shown++
+	s.chars += utf8.RuneCountInString(line) + 1
 	s.entries = append(s.entries, entry{text: line, isMatch: true})
+	return true
 }
 
-// addContext records a trailing context line when space remains under max.
+// addContext records a trailing context line without consuming match limit
+// slots, stopping once accumulated entries already exceed charCap.
 func (s *search) addContext(line string) {
-	if len(s.entries) >= s.max {
+	if s.charCap > 0 && s.chars >= s.charCap {
 		return
 	}
+	s.chars += utf8.RuneCountInString(line) + 1
 	s.entries = append(s.entries, entry{text: line, isMatch: false})
 }
 
@@ -413,8 +425,11 @@ func (s *search) scan(ctx context.Context, abs, rel string, re *regexp.Regexp) (
 			if re.MatchString(line) {
 				matches++
 				if s.mode == ModeContent {
-					s.add(fmt.Sprintf("%s:%d:%s", rel, number, line))
-					afterRemaining = s.after
+					if s.add(fmt.Sprintf("%s:%d:%s", rel, number, line)) {
+						afterRemaining = s.after
+					} else {
+						afterRemaining = 0
+					}
 				}
 			} else if s.mode == ModeContent && afterRemaining > 0 {
 				s.addContext(fmt.Sprintf("%s-%d-%s", rel, number, line))
