@@ -15,7 +15,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `read` | `read_only` | `path` | No | Read text line ranges, images, or audio |
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
-| `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
+| `grep` | `read_only` | `pattern` | No | RE2 regex search across a file or directory tree |
 | `codegraph` | `read_only` | `symbol` | No | Find declarations, references or callers, or list a file's declarations. Uses a configured language server when available. |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
@@ -67,7 +67,7 @@ Reads text files by line range, or returns image and audio files as native model
 
 **Arguments:**
 
-- `path` (string, required): File path (relative to working directory or absolute).
+- `path` (string, required): File path (relative to working directory, absolute, or under `~/`).
 - `offset` (integer, optional): 1-indexed starting line (default `1`).
 - `limit` (integer, optional): Number of lines to return (default `2000`).
 
@@ -146,20 +146,24 @@ Creates a new file or overwrites an existing file with the given content, creati
 
 ## `grep`
 
-Searches files in a directory tree using Go's RE2 regular expression engine — no external `ripgrep` binary required.
+Searches a single file or files in a directory tree using Go's RE2 regular expression engine — no external `ripgrep` binary required.
 
 **Arguments:**
 
 - `pattern` (string, required): RE2 regular expression. May be empty only when `mode` is `files_with_matches` (lists files).
-- `path` (string, optional): Directory to search (defaults to working directory).
-- `glob` (string, optional): Path filter matched against paths relative to the search root (e.g., `*.go`).
+- `path` (string, optional): File or directory to search (defaults to working directory; leading `~/` expands to the home directory).
+- `glob` (string, optional): Path filter matched against paths relative to the search root, or the file name when `path` is a file (e.g., `*.go`).
 - `mode` (string, optional): `content` (default, matching lines), `files_with_matches`, or `count`.
+- `ignore_case` (boolean, optional): Match case-insensitively (alias `-i`).
+- `after_context` (integer, optional): Trailing lines to show after each match in `content` mode (alias `-A`).
+- `limit` (integer, optional): Maximum results to show, capped at `250` (alias `head_limit`).
 
 **File selection & limits:**
 
-- Inside a git work tree, `grep` asks `git ls-files --cached --others --exclude-standard` so `.gitignore` rules apply. The `git` invocation isolates config and disables hooks/fsmonitor (`core.fsmonitor=false`, `core.hooksPath=/dev/null`, scrubbed environment).
-- Outside a git work tree, `grep` walks the directory and skips dot-directories.
-- Symlinks, binary files (NUL byte in first 8 KiB), and `tools.protected_paths` are skipped (the footer reports how many protected files were skipped).
+- When `path` names a single file, `grep` searches that file directly even if `.gitignore` would hide it.
+- For a directory inside a git work tree, `grep` asks `git ls-files --cached --others --exclude-standard` so `.gitignore` rules apply. The `git` invocation isolates config and disables hooks/fsmonitor (`core.fsmonitor=false`, `core.hooksPath=/dev/null`, scrubbed environment).
+- For a directory outside a git work tree, `grep` walks the directory and skips dot-directories.
+- Symlinks inside directory trees, binary files (NUL byte in first 8 KiB), and `tools.protected_paths` are skipped (the footer reports how many protected files were skipped).
 - Defaults to `250` results, `2000` characters per line, and the session's observation cap.
 - Honors `tools.grep.restrict_to_working_dir` and `tools.grep.ask_outside_working_dir`.
 

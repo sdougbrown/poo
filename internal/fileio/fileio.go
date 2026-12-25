@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // Defaults for the tools that write files.
@@ -37,13 +39,18 @@ func Release(path string) {
 	reservations.Delete(path)
 }
 
-// Resolve returns the path a call works on. A relative path is taken
-// from the working directory of the run.
-func Resolve(path, workingDir string) string {
-	if filepath.IsAbs(path) {
-		return filepath.Clean(path)
+// Resolve returns the path a call works on. A leading "~" or "~/" is expanded
+// to the user's home directory, and a relative path is taken from the working
+// directory of the run.
+func Resolve(path, workingDir string) (string, error) {
+	expanded, err := protect.ExpandHome(path)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(workingDir, path)
+	if filepath.IsAbs(expanded) {
+		return filepath.Clean(expanded), nil
+	}
+	return filepath.Join(workingDir, expanded), nil
 }
 
 // Write creates a new file with content, making the directories the

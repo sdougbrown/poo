@@ -61,9 +61,9 @@ func Compile(globs []string) (*Set, error) {
 		if trimmed == "" {
 			continue
 		}
-		expanded, err := expandHome(trimmed)
+		expanded, err := ExpandHome(trimmed)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("protect: the glob %q needs a home directory: %w", glob, err)
 		}
 		expanded = filepath.Clean(expanded)
 		if !filepath.IsAbs(expanded) {
@@ -97,19 +97,21 @@ func Compile(globs []string) (*Set, error) {
 	return s, nil
 }
 
-// expandHome replaces a leading "~" with the user's home directory.
-func expandHome(glob string) (string, error) {
-	if glob != "~" && !strings.HasPrefix(glob, "~/") {
-		return glob, nil
+// ExpandHome replaces a leading "~" or "~/" with the user's home directory.
+// Paths that do not start with "~" or "~/" (including "~user") are returned
+// unchanged.
+func ExpandHome(p string) (string, error) {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("protect: the glob %q needs a home directory: %w", glob, err)
+		return "", err
 	}
-	if glob == "~" {
+	if p == "~" {
 		return home, nil
 	}
-	return filepath.Join(home, glob[2:]), nil
+	return filepath.Join(home, p[2:]), nil
 }
 
 // Match reports whether a path is protected.

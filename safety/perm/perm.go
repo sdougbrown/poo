@@ -464,10 +464,8 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 			if path == "" {
 				continue
 			}
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(dir, path)
-			}
-			if !protect.Within(protect.Resolve(dir), protect.Resolve(path)) {
+			outside, err := isOutsideDir(path, dir)
+			if err != nil || outside {
 				return true
 			}
 		}
@@ -476,12 +474,23 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 	// A call that names no paths of its own is judged by the
 	// configured path argument.
 	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
-		if !filepath.IsAbs(value) {
-			value = filepath.Join(dir, value)
-		}
-		return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
+		outside, err := isOutsideDir(value, dir)
+		return err != nil || outside
 	}
 	return false
+}
+
+// isOutsideDir reports whether path resolves outside dir after expanding a
+// leading "~" or "~/".
+func isOutsideDir(path, dir string) (bool, error) {
+	expanded, err := protect.ExpandHome(path)
+	if err != nil {
+		return false, err
+	}
+	if !filepath.IsAbs(expanded) {
+		expanded = filepath.Join(dir, expanded)
+	}
+	return !protect.Within(protect.Resolve(dir), protect.Resolve(expanded)), nil
 }
 
 // workingDirOf is the working directory the policy judges the call

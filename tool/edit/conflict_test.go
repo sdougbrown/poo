@@ -19,7 +19,11 @@ import (
 // still inside Call.
 func reserve(t *testing.T, dir, path string) {
 	t.Helper()
-	key := protect.Resolve(fileio.Resolve(path, dir))
+	resolved, err := fileio.Resolve(path, dir)
+	if err != nil {
+		t.Fatalf("resolving %s: %v", path, err)
+	}
+	key := protect.Resolve(resolved)
 	if !fileio.Reserve(key) {
 		t.Fatalf("reserving %s: the path is already held", path)
 	}
@@ -30,7 +34,11 @@ func reserve(t *testing.T, dir, path string) {
 // finishing would.
 func release(t *testing.T, dir, path string) {
 	t.Helper()
-	fileio.Release(protect.Resolve(fileio.Resolve(path, dir)))
+	resolved, err := fileio.Resolve(path, dir)
+	if err != nil {
+		t.Fatalf("resolving %s: %v", path, err)
+	}
+	fileio.Release(protect.Resolve(resolved))
 }
 
 // runCall prepares and runs an edit through the tool.

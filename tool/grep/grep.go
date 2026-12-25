@@ -26,6 +26,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/caps"
+	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/safety/protect"
 )
@@ -71,14 +72,17 @@ func New() *Tool { return &Tool{} }
 func (t *Tool) Spec() core.ToolSpec {
 	return core.ToolSpec{
 		Name:        "grep",
-		Description: "Search the files of a tree for a regular expression.",
+		Description: "Search a file or the files of a tree for a regular expression.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
     "pattern": {"type": "string", "description": "The RE2 regular expression to search for."},
-    "path": {"type": "string", "description": "The directory to search; the working directory by default."},
-    "glob": {"type": "string", "description": "A filter, matched against the path relative to the search root, for example *.go"},
-    "mode": {"type": "string", "description": "content (default), files_with_matches or count"}
+    "path": {"type": "string", "description": "The file or directory to search; the working directory by default."},
+    "glob": {"type": "string", "description": "A filter, matched against the path relative to the search root (or the file name when path is a file), for example *.go"},
+    "mode": {"type": "string", "description": "content (default), files_with_matches or count"},
+    "ignore_case": {"type": "boolean", "description": "Match case-insensitively."},
+    "after_context": {"type": "integer", "description": "Lines of trailing context to show after each match in content mode."},
+    "limit": {"type": "integer", "description": "Maximum number of results to show; capped at the tool's maximum."}
   },
   "required": ["pattern"]
 ,"additionalProperties":false}`),
@@ -89,16 +93,27 @@ func (t *Tool) Spec() core.ToolSpec {
 
 // args are the tool's arguments.
 type args struct {
-	Pattern string `json:"pattern"`
-	Path    string `json:"path,omitempty"`
-	Glob    string `json:"glob,omitempty"`
-	Mode    string `json:"mode,omitempty"`
+	Pattern      string `json:"pattern"`
+	Path         string `json:"path,omitempty"`
+	Glob         string `json:"glob,omitempty"`
+	Mode         string `json:"mode,omitempty"`
+	IgnoreCase   bool   `json:"ignore_case,omitempty"`
+	AfterContext int    `json:"after_context,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
 }
 
-// NormalizeArgs rewrites common cross-harness path aliases to grep's canonical
-// path key when path is absent.
+// argAliases maps cross-harness path and grep flag spellings to grep's
+// canonical schema keys.
+var argAliases = jsonutil.WithPathAliases(map[string]string{
+	"-i":         "ignore_case",
+	"-A":         "after_context",
+	"head_limit": "limit",
+})
+
+// NormalizeArgs rewrites common cross-harness path and flag aliases to grep's
+// canonical keys when the canonical key is absent.
 func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
-	return jsonutil.RewriteAliases(raw, jsonutil.PathAliases)
+	return jsonutil.RewriteAliases(raw, argAliases)
 }
 
 // prepared is a validated grep call.
@@ -107,15 +122,22 @@ type prepared struct {
 	pattern *regexp.Regexp
 	// source is the pattern as it was written.
 	source string
-	// root is the directory the search covers, resolved, and spelling
-	// the root as the call named it; the protected globs match both.
+	// root is the file or directory the search covers, resolved, and
+	// spelling the root as the call named it; the protected globs match
+	// both.
 	root     string
 	spelling string
 	// glob filters the paths, matched against the path relative to the
-	// root.
+	// root (or the file name when root is a file).
 	glob string
 	// mode is the mode the search runs in.
 	mode string
+	// ignoreCase reports whether the pattern matches case-insensitively.
+	ignoreCase bool
+	// afterContext is how many trailing lines follow each match in content mode.
+	afterContext int
+	// limit caps the results shown, when positive.
+	limit int
 }
 
 // Summary describes the call for a human reader.
@@ -129,11 +151,14 @@ func (p *prepared) Summary() string {
 // CanonicalKey returns the call's prepared input.
 func (p *prepared) CanonicalKey() json.RawMessage {
 	key, _ := json.Marshal(struct {
-		Pattern string `json:"pattern"`
-		Root    string `json:"root"`
-		Glob    string `json:"glob"`
-		Mode    string `json:"mode"`
-	}{p.source, p.root, p.glob, p.mode})
+		Pattern      string `json:"pattern"`
+		Root         string `json:"root"`
+		Glob         string `json:"glob"`
+		Mode         string `json:"mode"`
+		IgnoreCase   bool   `json:"ignore_case,omitempty"`
+		AfterContext int    `json:"after_context,omitempty"`
+		Limit        int    `json:"limit,omitempty"`
+	}{p.source, p.root, p.glob, p.mode, p.ignoreCase, p.afterContext, p.limit})
 	return key
 }
 
@@ -163,6 +188,12 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("grep: mode must be %s, %s or %s, not %q",
 			ModeContent, ModeFilesWithMatches, ModeCount, a.Mode)
 	}
+	if a.AfterContext < 0 {
+		return nil, core.InvalidArgsf("grep: after_context must not be negative")
+	}
+	if a.Limit < 0 {
+		return nil, core.InvalidArgsf("grep: limit must not be negative")
+	}
 	// An empty pattern lists the files, which is the one thing the
 	// files mode does with it.
 	if a.Pattern == "" && mode != ModeFilesWithMatches {
@@ -170,7 +201,11 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	}
 	var re *regexp.Regexp
 	if a.Pattern != "" {
-		compiled, err := regexp.Compile(a.Pattern)
+		expr := a.Pattern
+		if a.IgnoreCase {
+			expr = "(?i)" + expr
+		}
+		compiled, err := regexp.Compile(expr)
 		if err != nil {
 			return nil, core.InvalidArgsf("grep: %v", err)
 		}
@@ -188,16 +223,19 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if root == "" {
 		root = "."
 	}
-	// A relative root is taken from the working directory of the run.
-	if !filepath.IsAbs(root) && env.WorkingDir != "" {
-		root = filepath.Join(env.WorkingDir, root)
+	// Leading ~ is expanded and a relative root is taken from the working
+	// directory of the run.
+	root, err := fileio.Resolve(root, env.WorkingDir)
+	if err != nil {
+		return nil, core.InvalidArgsf("grep: %v", err)
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, core.InvalidArgsf("grep: %v", err)
 	}
-	// The root is resolved once, so a symlinked root is the directory
-	// it points at and the git and walk paths see the same files.
+	// The root is resolved once, so a symlinked root is the file or
+	// directory it points at and the git and walk paths see the same
+	// files.
 	resolved := protect.Resolve(abs)
 	if env.RestrictGrep && env.WorkingDir != "" {
 		workingDir := protect.Resolve(env.WorkingDir)
@@ -206,12 +244,15 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		}
 	}
 	return &prepared{
-		pattern:  re,
-		source:   a.Pattern,
-		root:     resolved,
-		spelling: abs,
-		glob:     a.Glob,
-		mode:     mode,
+		pattern:      re,
+		source:       a.Pattern,
+		root:         resolved,
+		spelling:     abs,
+		glob:         a.Glob,
+		mode:         mode,
+		ignoreCase:   a.IgnoreCase,
+		afterContext: a.AfterContext,
+		limit:        a.Limit,
 	}, nil
 }
 
@@ -232,7 +273,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 	}
 
-	files, err := selectFiles(p.root)
+	base, files, err := selectFiles(p.root)
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 	}
@@ -240,6 +281,9 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	maxMatches := t.MaxMatches
 	if maxMatches <= 0 {
 		maxMatches = DefaultMaxMatches
+	}
+	if p.limit > 0 && p.limit < maxMatches {
+		maxMatches = p.limit
 	}
 	cap := t.ObservationCap
 	if cap <= 0 {
@@ -249,12 +293,12 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		cap = caps.ObservationMax
 	}
 
-	s := &search{mode: p.mode, max: maxMatches}
+	s := &search{mode: p.mode, max: maxMatches, after: p.afterContext}
 	for _, rel := range files {
 		if err := ctx.Err(); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 		}
-		abs := filepath.Join(p.root, filepath.FromSlash(rel))
+		abs := filepath.Join(base, filepath.FromSlash(rel))
 		// The glob filter narrows the search before anything is read.
 		if p.glob != "" {
 			ok, err := path.Match(p.glob, rel)
@@ -295,14 +339,23 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	return core.ToolResult{Text: s.render(cap)}, nil
 }
 
+// entry is one rendered output line, flagged when it represents a match rather
+// than trailing context.
+type entry struct {
+	text    string
+	isMatch bool
+}
+
 // search holds what a search found.
 type search struct {
 	// mode is the mode the search ran in.
 	mode string
 	// max is the number of results that are shown.
 	max int
+	// after is the number of trailing context lines shown after each match.
+	after int
 	// entries are the lines the model sees.
-	entries []string
+	entries []entry
 	// matches is the number of results that were found.
 	matches int
 	// files is the number of files that hold a result.
@@ -323,7 +376,15 @@ func (s *search) add(line string) {
 		s.elided++
 		return
 	}
-	s.entries = append(s.entries, line)
+	s.entries = append(s.entries, entry{text: line, isMatch: true})
+}
+
+// addContext records a trailing context line when space remains under max.
+func (s *search) addContext(line string) {
+	if len(s.entries) >= s.max {
+		return
+	}
+	s.entries = append(s.entries, entry{text: line, isMatch: false})
 }
 
 // scan reads a file and records what the mode shows.
@@ -338,6 +399,7 @@ func (s *search) scan(ctx context.Context, abs, rel string, re *regexp.Regexp) (
 	br := bufio.NewReader(f)
 	number := 0
 	matches := 0
+	afterRemaining := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return matches > 0, err
@@ -352,7 +414,11 @@ func (s *search) scan(ctx context.Context, abs, rel string, re *regexp.Regexp) (
 				matches++
 				if s.mode == ModeContent {
 					s.add(fmt.Sprintf("%s:%d:%s", rel, number, line))
+					afterRemaining = s.after
 				}
+			} else if s.mode == ModeContent && afterRemaining > 0 {
+				s.addContext(fmt.Sprintf("%s-%d-%s", rel, number, line))
+				afterRemaining--
 			}
 		}
 		if eof {
@@ -383,10 +449,13 @@ func (s *search) render(cap int) string {
 		if utf8.RuneCountInString(text) <= cap || len(s.entries) == 0 {
 			return text
 		}
-		// The output does not fit under the cap: the last result goes,
-		// and the elision count grows.
+		// The output does not fit under the cap: the last entry goes,
+		// and the elision count grows when it was a match.
+		last := s.entries[len(s.entries)-1]
 		s.entries = s.entries[:len(s.entries)-1]
-		s.elided++
+		if last.isMatch {
+			s.elided++
+		}
 	}
 }
 
@@ -394,7 +463,9 @@ func (s *search) render(cap int) string {
 func (s *search) lines() []string {
 	lines := make([]string, 0, len(s.entries)+2)
 	lines = append(lines, s.header())
-	lines = append(lines, s.entries...)
+	for _, e := range s.entries {
+		lines = append(lines, e.text)
+	}
 	if line := s.elision(); line != "" {
 		lines = append(lines, line)
 	}
@@ -436,27 +507,40 @@ func (s *search) elision() string {
 	return "[grep · " + strings.Join(parts, " · ") + "]"
 }
 
-// selectFiles returns the files under root that the search covers.
+// selectFiles returns the base directory and files under root that the search
+// covers.
 //
-// Inside a git work tree the files come from git, so the ignore rules
-// hold, the nested ones included. Outside one the tree is walked, and
-// the dot-directories are skipped.
+// When root is a regular file, it returns the file's directory and base name
+// directly so an explicitly named file is searched regardless of gitignore.
+// Inside a git work tree the files come from git, so the ignore rules hold,
+// the nested ones included. Outside one the tree is walked, and the
+// dot-directories are skipped.
 //
-// The paths come back sorted, and relative to the root, in slash form.
-func selectFiles(root string) ([]string, error) {
+// The paths come back sorted, and relative to base, in slash form.
+func selectFiles(root string) (string, []string, error) {
+	info, err := os.Stat(root)
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.IsDir() {
+		if !info.Mode().IsRegular() {
+			return "", nil, fmt.Errorf("%s is not a regular file or directory", root)
+		}
+		return filepath.Dir(root), []string{filepath.Base(root)}, nil
+	}
 	if inWorkTree(root) {
 		files, err := gitFiles(root)
 		if err == nil {
 			slices.Sort(files)
-			return files, nil
+			return root, files, nil
 		}
 	}
 	files, err := walkFiles(root)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	slices.Sort(files)
-	return files, nil
+	return root, files, nil
 }
 
 // inWorkTree reports whether a directory is inside a git work tree.

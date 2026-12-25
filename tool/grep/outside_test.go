@@ -45,3 +45,50 @@ func TestASearchRootOutsideTheWorkingDirectoryIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestGrepExpandsLeadingTilde covers ~ and ~/ expansion, leaves ~user alone,
+// enforces RestrictGrep against the expanded home directory, and errors when
+// HOME is unset.
+func TestGrepExpandsLeadingTilde(t *testing.T) {
+	work := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "note.txt"), []byte("the needle\n"), 0o644); err != nil {
+		t.Fatalf("writing: %v", err)
+	}
+
+	got := reviewGrep(t, map[string]any{"pattern": "needle", "path": "~/note.txt"}, work)
+	if !strings.Contains(got, "note.txt:1:the needle") {
+		t.Errorf("grep ~/note.txt = %q, want match", got)
+	}
+
+	gotDir := reviewGrep(t, map[string]any{"pattern": "needle", "path": "~"}, work)
+	if !strings.Contains(gotDir, "note.txt:1:the needle") {
+		t.Errorf("grep ~ = %q, want match", gotDir)
+	}
+
+	// ~user is not expanded.
+	userDir := filepath.Join(work, "~nobody")
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "u.txt"), []byte("the needle\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gotUser := reviewGrep(t, map[string]any{"pattern": "needle", "path": "~nobody/u.txt"}, work)
+	if !strings.Contains(gotUser, "u.txt:1:the needle") {
+		t.Errorf("grep ~nobody/u.txt = %q, want relative match", gotUser)
+	}
+
+	// RestrictGrep refuses ~/note.txt when HOME is outside work.
+	raw, _ := json.Marshal(map[string]any{"pattern": "needle", "path": "~/note.txt"})
+	if _, err := grep.New().Prepare(raw, core.PrepareEnv{WorkingDir: work, RestrictGrep: true}); err == nil || !strings.Contains(err.Error(), "outside the working directory") {
+		t.Errorf("restricted grep ~/note.txt err = %v, want outside the working directory", err)
+	}
+
+	// Unset HOME fails closed for ~/note.txt.
+	t.Setenv("HOME", "")
+	if _, err := grep.New().Prepare(raw, core.PrepareEnv{WorkingDir: work}); err == nil {
+		t.Error("grep ~/note.txt succeeded with unset HOME, want error")
+	}
+}

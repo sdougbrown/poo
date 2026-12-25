@@ -1,6 +1,7 @@
 package read_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -77,5 +78,62 @@ func TestAPathInAReadRootIsAccepted(t *testing.T) {
 	}
 	if _, err := read.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir, RestrictRead: true, ReadRoots: []string{root}}); err == nil {
 		t.Errorf("the path %q beside the root was accepted", sibling)
+	}
+}
+
+// TestReadExpandsLeadingTilde covers ~/ expansion, leaves ~user alone, honors
+// RestrictRead and ProtectedPaths, and errors when HOME is unset.
+func TestReadExpandsLeadingTilde(t *testing.T) {
+	work := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	target := filepath.Join(home, "note.txt")
+	if err := os.WriteFile(target, []byte("from home\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tool := read.New()
+	raw, _ := json.Marshal(map[string]any{"path": "~/note.txt"})
+	prep, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work})
+	if err != nil {
+		t.Fatalf("Prepare ~/note.txt: %v", err)
+	}
+	res, err := tool.Call(context.Background(), prep, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: work}})
+	if err != nil || res.IsError || !strings.Contains(res.Text, "from home") {
+		t.Fatalf("Call ~/note.txt = %q (err=%v, isErr=%v), want from home", res.Text, err, res.IsError)
+	}
+
+	// ~user is not expanded.
+	userDir := filepath.Join(work, "~nobody")
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "u.txt"), []byte("literal\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	userRaw, _ := json.Marshal(map[string]any{"path": "~nobody/u.txt"})
+	userPrep, err := tool.Prepare(userRaw, core.PrepareEnv{WorkingDir: work})
+	if err != nil {
+		t.Fatalf("Prepare ~nobody/u.txt: %v", err)
+	}
+	userRes, err := tool.Call(context.Background(), userPrep, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: work}})
+	if err != nil || userRes.IsError || !strings.Contains(userRes.Text, "literal") {
+		t.Fatalf("Call ~nobody/u.txt = %q (err=%v, isErr=%v), want literal", userRes.Text, err, userRes.IsError)
+	}
+
+	// RestrictRead refuses ~/note.txt when HOME is outside work.
+	if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work, RestrictRead: true}); err == nil || !strings.Contains(err.Error(), "outside the working directory") {
+		t.Errorf("restricted read ~/note.txt err = %v, want outside the working directory", err)
+	}
+
+	// ProtectedPaths matches ~/note.txt.
+	if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work, ProtectedPaths: []string{"~/note.txt"}}); err == nil || !strings.Contains(err.Error(), "protected") {
+		t.Errorf("protected read ~/note.txt err = %v, want protected", err)
+	}
+
+	// Unset HOME fails closed.
+	t.Setenv("HOME", "")
+	if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work}); err == nil {
+		t.Error("read ~/note.txt succeeded with unset HOME, want error")
 	}
 }

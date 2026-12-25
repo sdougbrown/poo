@@ -258,3 +258,41 @@ func TestARuleMatchesBeforeTheOutsideAsk(t *testing.T) {
 		t.Fatalf("the matched rule asked the chain %d time(s), want 0", asker.asked)
 	}
 }
+
+func TestATildePathOutsideTheWorkingDirectoryIsAsked(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	asker := &fakeAsker{decision: perm.DecisionAllow, available: true}
+	policy, err := perm.New(perm.Options{
+		AskOutside: map[string]string{"read": "path"},
+		WorkingDir: dir,
+		Askers:     []perm.Asker{asker},
+	})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	args, _ := json.Marshal(map[string]string{"path": "~/secret.txt"})
+	if _, err := policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+		Spec:      core.ToolSpec{Name: "read", Class: core.ClassReadOnly},
+		Arguments: args,
+	}); err != nil {
+		t.Fatalf("asking the policy: %v", err)
+	}
+	if asker.asked != 1 {
+		t.Fatalf("the ~/outside call was asked %d time(s), want 1", asker.asked)
+	}
+
+	// Unset HOME fails closed and asks.
+	t.Setenv("HOME", "")
+	asker.asked = 0
+	if _, err := policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+		Spec:      core.ToolSpec{Name: "read", Class: core.ClassReadOnly},
+		Arguments: args,
+	}); err != nil {
+		t.Fatalf("asking the policy: %v", err)
+	}
+	if asker.asked != 1 {
+		t.Fatalf("the ~/outside call with unset HOME was asked %d time(s), want 1", asker.asked)
+	}
+}

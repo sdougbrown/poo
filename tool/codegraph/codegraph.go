@@ -190,7 +190,11 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 	}
 	root := env.WorkingDir
 	if a.Path != "" {
-		root = fileio.Resolve(a.Path, env.WorkingDir)
+		var err error
+		root, err = fileio.Resolve(a.Path, env.WorkingDir)
+		if err != nil {
+			return prepared{}, core.InvalidArgsf("%s: %v", Name, err)
+		}
 	}
 	// The check sees the given spelling and the resolved target: a link
 	// named by a glob is protected whatever its target is called.
