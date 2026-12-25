@@ -247,33 +247,57 @@ func toolOnlySource(unit manifestUnit) (cliregistry.Source, error) {
 }
 
 // resolveToolCWDRoots resolves relative string entries in cwd.roots against
-// base. Malformed cwd shapes are left intact so cli-registry reports its own
+// base using json.RawMessage containers so all other JSON tokens (including
+// integers beyond 2^53 and decimal formatting) remain byte-identical.
+// Malformed cwd shapes are left intact so cli-registry reports its own
 // DefinitionError.
 func resolveToolCWDRoots(raw json.RawMessage, base string) (json.RawMessage, error) {
-	var body map[string]any
+	var body map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return raw, nil
 	}
-	cwd, ok := body["cwd"].(map[string]any)
+	cwdRaw, ok := body["cwd"]
 	if !ok {
 		return raw, nil
 	}
-	roots, ok := cwd["roots"].([]any)
+	var cwd map[string]json.RawMessage
+	if err := json.Unmarshal(cwdRaw, &cwd); err != nil {
+		return raw, nil
+	}
+	rootsRaw, ok := cwd["roots"]
 	if !ok {
+		return raw, nil
+	}
+	var roots []json.RawMessage
+	if err := json.Unmarshal(rootsRaw, &roots); err != nil {
 		return raw, nil
 	}
 	changed := false
 	for i, item := range roots {
-		root, ok := item.(string)
-		if !ok || root == "" || filepath.IsAbs(root) {
+		var root string
+		if err := json.Unmarshal(item, &root); err != nil || root == "" || filepath.IsAbs(root) {
 			continue
 		}
-		roots[i] = filepath.Join(base, root)
+		encoded, err := json.Marshal(filepath.Join(base, root))
+		if err != nil {
+			return nil, err
+		}
+		roots[i] = encoded
 		changed = true
 	}
 	if !changed {
 		return raw, nil
 	}
+	newRoots, err := json.Marshal(roots)
+	if err != nil {
+		return nil, err
+	}
+	cwd["roots"] = newRoots
+	newCWD, err := json.Marshal(cwd)
+	if err != nil {
+		return nil, err
+	}
+	body["cwd"] = newCWD
 	return json.Marshal(body)
 }
 

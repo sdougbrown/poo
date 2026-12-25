@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	cliregistry "github.com/sdougbrown/cli-registry"
+	"github.com/sdougbrown/cli-registry/manifest"
 
 	"github.com/sdougbrown/poo/ext/cli"
 )
@@ -364,5 +366,109 @@ func TestInMemoryYAMLWithNonYAMLSuffixAndDuplicateReasons(t *testing.T) {
 	wantReasons := []string{"blocked by yaml", "blocked by extra"}
 	if !reflect.DeepEqual(got.Reasons, wantReasons) {
 		t.Errorf("Reasons = %v, want %v", got.Reasons, wantReasons)
+	}
+}
+
+func TestLoadSourcesParityWithCLIRegistry(t *testing.T) {
+	dir := t.TempDir()
+	gated := writeManifestFile(t, dir, "gated.json", map[string]any{
+		"version": 1,
+		"tools": map[string]any{
+			"read-it":  simpleTool("Read it"),
+			"write-it": simpleTool("Write it"),
+		},
+		"availability": map[string]any{
+			"conditions": map[string]any{"profile_side_effecting": map[string]any{"type": "boolean"}},
+			"rules": []any{map[string]any{
+				"type": "enabledWhen", "field": "write-it",
+				"when":   map[string]any{"op": "cond", "condition": "profile_side_effecting"},
+				"reason": "read-only profile",
+			}},
+		},
+	})
+	plain := writeManifestFile(t, dir, "plain.json", map[string]any{
+		"version": 1,
+		"tools":   map[string]any{"plain-it": simpleTool("Plain it")},
+	})
+	dupDir := t.TempDir()
+	dup := writeManifestFile(t, dupDir, "dup.json", map[string]any{
+		"version": 1,
+		"tools":   map[string]any{"plain-it": simpleTool("Duplicate plain")},
+	})
+	badVerDir := t.TempDir()
+	badVer := writeManifestFile(t, badVerDir, "v2.json", map[string]any{
+		"version": 2,
+		"tools":   map[string]any{"v2-it": simpleTool("V2")},
+	})
+	inMem := cliregistry.Source{
+		Name:   "command: gen",
+		Format: cliregistry.FormatJSON,
+		Data:   []byte(`{"version":1,"tools":{"mem-it":{"description":"Mem","command":["true"],"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}}}`),
+	}
+	malformed := cliregistry.Source{
+		Name:   "command: bad",
+		Format: cliregistry.FormatJSON,
+		Data:   []byte(`{"version":1,"tools":{},"unknown_key":true}`),
+	}
+
+	// Valid multi-source load including dedup of repeated path and in-memory source.
+	validSources := []cliregistry.Source{
+		{Path: gated},
+		{Path: plain},
+		{Path: plain},
+		inMem,
+	}
+	wantReg, err := cliregistry.LoadSources(validSources...)
+	if err != nil {
+		t.Fatalf("cliregistry.LoadSources: %v", err)
+	}
+	gotCat, err := cli.LoadSources(validSources...)
+	if err != nil {
+		t.Fatalf("cli.LoadSources: %v", err)
+	}
+	var wantNames []string
+	for _, tool := range wantReg.Tools() {
+		wantNames = append(wantNames, tool.Name)
+	}
+	if !reflect.DeepEqual(gotCat.Names(), wantNames) {
+		t.Errorf("tool names = %v, want %v", gotCat.Names(), wantNames)
+	}
+	if !reflect.DeepEqual(gotCat.AvailabilityInputs(), wantReg.AvailabilityInputs()) {
+		t.Errorf("AvailabilityInputs = %v, want %v", gotCat.AvailabilityInputs(), wantReg.AvailabilityInputs())
+	}
+	wantAvail, err := wantReg.Availability(map[string]any{"profile_side_effecting": false})
+	if err != nil {
+		t.Fatalf("wantReg.Availability: %v", err)
+	}
+	gotAvail, err := gotCat.Availability(map[string]any{"profile_side_effecting": false})
+	if err != nil {
+		t.Fatalf("gotCat.Availability: %v", err)
+	}
+	if !reflect.DeepEqual(gotAvail, wantAvail) {
+		t.Errorf("Availability = %v, want %v", gotAvail, wantAvail)
+	}
+
+	// Error parity: duplicate tool, unsupported version, unknown top-level field.
+	for _, tc := range []struct {
+		name    string
+		sources []cliregistry.Source
+		wantErr error
+	}{
+		{name: "duplicate tool", sources: []cliregistry.Source{{Path: plain}, {Path: dup}}, wantErr: manifest.ErrDuplicateTool},
+		{name: "unsupported version", sources: []cliregistry.Source{{Path: badVer}}, wantErr: manifest.ErrUnsupportedVersion},
+		{name: "unknown top-level key", sources: []cliregistry.Source{malformed}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, want := cliregistry.LoadSources(tc.sources...)
+			_, got := cli.LoadSources(tc.sources...)
+			if want == nil || got == nil {
+				t.Fatalf("expected both loaders to fail: cliregistry=%v cli=%v", want, got)
+			}
+			if tc.wantErr != nil {
+				if !errors.Is(want, tc.wantErr) || !errors.Is(got, tc.wantErr) {
+					t.Errorf("expected %v: cliregistry=%v cli=%v", tc.wantErr, want, got)
+				}
+			}
+		})
 	}
 }
