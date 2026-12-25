@@ -195,7 +195,7 @@ func TestInitWithALocalEndpoint(t *testing.T) {
 			return
 		}
 		authorization = r.Header.Get("Authorization")
-		_, _ = w.Write([]byte(`{"data":[{"id":"qwen3:8b"},{"id":"org/gemma:latest"}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"qwen3:8b","max_model_len":8192},{"id":"org/gemma:latest"}]}`))
 	}))
 	defer server.Close()
 	previous := localClient
@@ -206,7 +206,8 @@ func TestInitWithALocalEndpoint(t *testing.T) {
 		name, base, keyEnv, answers, chat, header string
 		limit                                     int
 	}{
-		{name: "picked from the list", base: server.URL + "/v1/", keyEnv: "LOCAL_KEY", answers: "2\n\n", chat: "local/org/gemma:latest", header: "Bearer secret", limit: 131072},
+		{name: "picked without advertised window", base: server.URL + "/v1/", keyEnv: "LOCAL_KEY", answers: "1\n\n", chat: "local/org/gemma:latest", header: "Bearer secret", limit: 131072},
+		{name: "picked with advertised max_model_len", base: server.URL + "/v1/", keyEnv: "LOCAL_KEY", answers: "2\n\n", chat: "local/qwen3:8b", header: "Bearer secret", limit: 8192},
 		{name: "typed when the list is unreadable", base: server.URL + "/nothing", answers: "my-model\n4096\n", chat: "local/my-model", limit: 4096},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

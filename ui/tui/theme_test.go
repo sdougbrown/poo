@@ -263,8 +263,8 @@ func TestTheBuiltinFooterDrawsThePlaceAboveTheModel(t *testing.T) {
 				t.Errorf("the row above the model is %q, want %q", above, tc.place)
 			}
 			// The welcome takes the header's position in a fresh session's
-			// frame, and its welcomeRows come off the body.
-			wantBody := 24 - 3 - 2 - welcomeRows
+			// frame, and its rendered rows come off the body.
+			wantBody := 24 - 3 - 2 - renderedWelcomeRows(t, rows)
 			if tc.place == "" {
 				wantBody++
 			}

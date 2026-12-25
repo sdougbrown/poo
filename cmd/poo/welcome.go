@@ -3,9 +3,9 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -404,20 +404,23 @@ func (w *wizard) localModel(s *starter) error {
 		return fmt.Errorf("that is not an environment variable name: give the name, not the key")
 	}
 
-	models, err := probeLocal(w.ctx, local.baseURL, local.apiKeyEnv)
+	models, err := w.probeLocal(local.baseURL, local.apiKeyEnv)
 	if err != nil {
 		fmt.Fprintf(w.stderr, "Could not list the server's models: %v\n", err)
 	}
 	if len(models) > 0 {
 		fmt.Fprintln(w.stderr, "The server's models:")
-		for i, name := range models {
-			fmt.Fprintf(w.stderr, "  %d. %s\n", i+1, name)
+		for i, model := range models {
+			fmt.Fprintf(w.stderr, "  %d. %s\n", i+1, model.id)
 		}
-		i, err := w.pick(fmt.Sprintf("Chat model? [1-%d, empty for %s] ", len(models), models[0]), len(models), "model")
+		i, err := w.pick(fmt.Sprintf("Chat model? [1-%d, empty for %s] ", len(models), models[0].id), len(models), "model")
 		if err != nil {
 			return err
 		}
-		local.modelID = models[i]
+		local.modelID = models[i].id
+		if models[i].contextLimit > 0 {
+			local.contextLimit = models[i].contextLimit
+		}
 	} else {
 		fmt.Fprint(w.stderr, "Model ID? ")
 		if local.modelID, err = w.line(); err != nil {
@@ -428,7 +431,7 @@ func (w *wizard) localModel(s *starter) error {
 		}
 	}
 
-	fmt.Fprintf(w.stderr, "Context limit in tokens? [empty for %d] ", defaultContextLimit)
+	fmt.Fprintf(w.stderr, "Context limit in tokens? [empty for %d] ", local.contextLimit)
 	if line, err = w.line(); err != nil {
 		return err
 	}
@@ -450,41 +453,78 @@ func envName(name string) bool {
 	return true
 }
 
-// probeLocal lists the models an OpenAI-compatible server serves.
-func probeLocal(ctx context.Context, baseURL, apiKeyEnv string) ([]string, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/models", nil)
+type localProbedModel struct {
+	id           string
+	contextLimit int
+}
+
+// probeErrorHandler captures the first error attribute logged by a catalog
+// probe so the wizard can report why a local endpoint could not be listed.
+type probeErrorHandler struct {
+	onErr func(error)
+}
+
+func (*probeErrorHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *probeErrorHandler) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(a slog.Attr) bool {
+		if err, ok := a.Value.Any().(error); ok && err != nil {
+			h.onErr(err)
+			return false
+		}
+		return true
+	})
+	return nil
+}
+
+func (h *probeErrorHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *probeErrorHandler) WithGroup(string) slog.Handler      { return h }
+
+// probeLocal asks the catalog's endpoint probe what models a local server
+// serves, reusing its OpenAI, llama.cpp, and Ollama discovery logic.
+func (w *wizard) probeLocal(baseURL, apiKeyEnv string) ([]localProbedModel, error) {
+	options := w.settings.CatalogOptions()
+	options.Settings.Endpoints["local"] = catalog.EndpointSettings{
+		Endpoint:  baseURL,
+		APIKeyEnv: apiKeyEnv,
+	}
+	options.UserAgent = userAgent()
+	options.HTTPClient = localClient
+	options.Cached = false
+	tmp, err := os.MkdirTemp("", "poo-init-probe-*")
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("User-Agent", userAgent())
-	if key := os.Getenv(apiKeyEnv); apiKeyEnv != "" && key != "" {
-		request.Header.Set("Authorization", "Bearer "+key)
-	}
-	response, err := localClient.Do(request)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s/models answered %s", baseURL, response.Status)
-	}
-	var list struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&list); err != nil {
-		return nil, err
-	}
-	var models []string
-	for _, model := range list.Data {
+	defer os.RemoveAll(tmp)
+	options.StateDir = tmp
+	var probeErr error
+	options.Logger = slog.New(&probeErrorHandler{onErr: func(err error) {
+		if probeErr == nil {
+			probeErr = err
+		}
+	}})
+	cat := catalog.New(options)
+	_ = cat.ReprobeEndpoint(w.ctx, "local")
+	var models []localProbedModel
+	for _, info := range cat.List() {
+		if info.Provider != "local" || info.ModelID == "" {
+			continue
+		}
 		// The ids are a server's words: one that could redraw the terminal
 		// is not offered.
-		if model.ID != "" && !strings.ContainsFunc(model.ID, func(r rune) bool { return r < ' ' || r == 0x7f }) {
-			models = append(models, model.ID)
+		if strings.ContainsFunc(info.ModelID, func(r rune) bool { return r < ' ' || r == 0x7f }) {
+			continue
 		}
+		var discoveredLimit int
+		if info.Source["context_limit"] == catalog.LayerDiscovery {
+			discoveredLimit = info.ContextLimit
+		}
+		models = append(models, localProbedModel{
+			id:           info.ModelID,
+			contextLimit: discoveredLimit,
+		})
 	}
-	return models, nil
+	return models, probeErr
 }
 
 // finish writes the files, or prints them for a dry run.

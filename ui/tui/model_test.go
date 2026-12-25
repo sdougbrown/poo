@@ -322,9 +322,18 @@ func screenText(m *model) string {
 	return ansi.Strip(strings.Join(screen(m), "\n"))
 }
 
-// welcomeRows is the rows a fresh session's welcome draws: the brand, the
-// facts line, a blank, and the two keys lines.
-const welcomeRows = 5
+// renderedWelcomeRows measures how many rows the welcome occupies at the top
+// of a fresh session's rendered frame by locating its final shortcuts line.
+func renderedWelcomeRows(t *testing.T, rows []string) int {
+	t.Helper()
+	for i, row := range rows {
+		if strings.Contains(ansi.Strip(row), "Ctrl-P palette") {
+			return i + 1
+		}
+	}
+	t.Fatalf("the frame has no welcome shortcuts row:\n%s", ansi.Strip(strings.Join(rows, "\n")))
+	return 0
+}
 
 // baseState is a live state with the collections a rendering state carries.
 func baseState(sessionID string) protocol.LiveState {
@@ -433,6 +442,9 @@ func TestTheWelcomeOpensTheSession(t *testing.T) {
 	}
 	if !strings.Contains(screenText(m), "Type a prompt") {
 		t.Error("the welcome carries no line of keys")
+	}
+	if !strings.Contains(screenText(m), "Ctrl-P palette · Shift-Tab reasoning · /help commands") {
+		t.Error("the welcome carries no shortcuts line")
 	}
 	if _, owned := m.view.slots[slotHeader]; owned {
 		t.Error("a hostless session holds a header slot")
@@ -873,8 +885,9 @@ func TestTheJobsPanelKeepsTheEditorAnchored(t *testing.T) {
 		t.Errorf("the editor moved from row %d to row %d with the panel open:\n%s", closed, open, screenText(m))
 	}
 	// The welcome takes the header's position in a fresh session's frame,
-	// so the panel starts under welcomeRows rows, not at the top.
-	if !strings.Contains(rows[welcomeRows], "jobs and feeds") || !strings.Contains(rows[welcomeRows+1], "bash") {
+	// so the panel starts directly below the rendered welcome.
+	panelTop := renderedWelcomeRows(t, rows)
+	if panelTop+1 >= len(rows) || !strings.Contains(rows[panelTop], "jobs and feeds") || !strings.Contains(rows[panelTop+1], "bash") {
 		t.Errorf("the panel does not take the body from the top:\n%s", screenText(m))
 	}
 	if !strings.Contains(rows[23], "gemma4") {
