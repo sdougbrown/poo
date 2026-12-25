@@ -4445,17 +4445,17 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 }
 
 func (r *Runtime) compactorFor(strategy string) (poo.Compactor, error) {
-	switch strategy {
-	case "pointer", "mine", "summary", "handoff", "native":
-		copied := *r.Settings
-		name := strategy
-		copied.Context.Strategy = &name
-		return CompactorOf(&copied), nil
-	case "none":
+	if strategy == "none" {
 		return nil, fmt.Errorf("%w: strategy %q disables compaction", poo.ErrCompactionUnavailable, strategy)
-	default:
+	}
+	copied := *r.Settings
+	name := strategy
+	copied.Context.Strategy = &name
+	compactor := CompactorOf(&copied)
+	if compactor == nil {
 		return nil, &poo.ErrInvalidInput{Message: fmt.Sprintf("poo: unknown compaction strategy %q", strategy)}
 	}
+	return compactor, nil
 }
 
 // checkNativeCompaction reports that the resolved model and transport cannot

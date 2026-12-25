@@ -552,10 +552,14 @@ func (s *server) sessionCompact(raw json.RawMessage) (any, *protocol.Error) {
 	}
 	if err != nil {
 		if errors.Is(err, core.ErrNothingToCompact) {
+			reason := strings.TrimPrefix(err.Error(), core.ErrNothingToCompact.Error()+": ")
+			if reason == core.ErrNothingToCompact.Error() {
+				reason = ""
+			}
 			return protocol.CompactResult{
 				Compacted: false,
 				Strategy:  params.Strategy,
-				Reason:    err.Error(),
+				Reason:    reason,
 			}, nil
 		}
 		return nil, failure(err)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -90,9 +91,14 @@ func TestSessionCompactRPC(t *testing.T) {
 
 func TestSessionCompactNothingToCompactAndNativeOmitsReplacement(t *testing.T) {
 	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	var mu sync.Mutex
+	var compactErr error = fmt.Errorf("%w: pointer: the newest history fills the tail", core.ErrNothingToCompact)
 	factory.compactor = wireTestCompactor{
 		fn: func(ctx context.Context, env core.CompactionEnv) (core.Compaction, error) {
-			return core.Compaction{}, core.ErrNothingToCompact
+			mu.Lock()
+			err := compactErr
+			mu.Unlock()
+			return core.Compaction{}, err
 		},
 	}
 	h := newHarness(t, factory, wire.Bounds{})
@@ -107,8 +113,23 @@ func TestSessionCompactNothingToCompactAndNativeOmitsReplacement(t *testing.T) {
 	if err := json.Unmarshal(raw, &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.Compacted || res.Reason == "" {
-		t.Fatalf("got %+v, want compacted=false with reason", res)
+	if res.Compacted || res.Reason != "pointer: the newest history fills the tail" {
+		t.Fatalf("got %+v, want compacted=false with stripped reason", res)
+	}
+
+	mu.Lock()
+	compactErr = core.ErrNothingToCompact
+	mu.Unlock()
+	raw, rerr = h.call(protocol.MethodSessionCompact, protocol.CompactParams{SessionID: sessionID})
+	if rerr != nil {
+		t.Fatalf("bare ErrNothingToCompact should not error: %v", rerr)
+	}
+	res = protocol.CompactResult{}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Compacted || res.Reason != "" {
+		t.Fatalf("got %+v, want compacted=false with empty reason for bare sentinel", res)
 	}
 
 	// Verify native window omits replacement field on wire.
