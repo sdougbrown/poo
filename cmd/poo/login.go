@@ -570,14 +570,15 @@ func openBrowser(target string) error {
 }
 
 // providerNames are the words a sign-in answers to on the command line: the provider's id, and
-// for a flow whose id is long, the short name an operator types.
+// for a flow whose id is long, the short name an operator types. A device sign-in answers to
+// the same names with a -device suffix, so any device flow answers to its own provider's names.
 func providerNames(flow auth.Flow) []string {
-	if flow.Method == auth.MethodDevice {
-		return []string{"codex-device"}
-	}
 	short := flow.Provider.ID
 	if at := strings.LastIndex(short, "-"); at >= 0 && short[at+1:] == "codex" {
 		short = "codex"
+	}
+	if flow.Method == auth.MethodDevice {
+		return []string{short + "-device", flow.Provider.ID + "-device"}
 	}
 	return []string{short, flow.Provider.ID}
 }

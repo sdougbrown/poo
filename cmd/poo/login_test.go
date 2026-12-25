@@ -1257,3 +1257,160 @@ session:
 		t.Error("the refused sign-in wrote a credential file")
 	}
 }
+
+// TestADeviceSignInRefusesTheBrowsersFlags covers the flags only a browser sign-in takes: a
+// device sign-in opens no browser and waits for nothing, so a flag that says otherwise is
+// refused instead of accepted and ignored.
+func TestADeviceSignInRefusesTheBrowsersFlags(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"no-browser", []string{"--no-browser"}, "--no-browser"},
+		{"wait", []string{"--wait", "5"}, "--wait"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			settings := loginSettings(t, dir)
+			withoutATerminal(t)
+
+			code, stderr := runCLI(t, append([]string{"login", "codex-device", "--settings", settings}, c.args...)...)
+			if code != usageExitCode {
+				t.Errorf("the exit code is %d, want %d", code, usageExitCode)
+			}
+			for _, want := range []string{c.want, "OpenAI Codex (device)", "takes a device code"} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("the refusal is %q, want it to name %q", stderr, want)
+				}
+			}
+			// The refusal comes before the sign-in, so nothing was read and nothing was written.
+			if _, err := os.Stat(filepath.Join(dir, "auth.json")); err == nil {
+				t.Error("the refused sign-in stored a credential")
+			}
+		})
+	}
+}
+
+// deviceFake is a fake device-auth server for a CLI sign-in: it hands out a code, holds the
+// grant pending for one poll — a 403 — and trades the code for a credential.
+type deviceFake struct {
+	*httptest.Server
+	// mu guards the fields below.
+	mu sync.Mutex
+	// polls counts the token polls.
+	polls int
+	// usercodeBody is the body the usercode request was posted.
+	usercodeBody []byte
+	// form is the exchange's form.
+	form url.Values
+}
+
+// newDeviceFake starts a fake device-auth server that grants the access token it is given.
+func newDeviceFake(t *testing.T, access string) *deviceFake {
+	t.Helper()
+	fake := &deviceFake{}
+	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/accounts/deviceauth/usercode":
+			body, _ := io.ReadAll(r.Body)
+			fake.mu.Lock()
+			fake.usercodeBody = body
+			fake.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"device_auth_id":"id","user_code":"TEST-1234","interval":"1"}`))
+		case "/api/accounts/deviceauth/token":
+			fake.mu.Lock()
+			fake.polls++
+			poll := fake.polls
+			fake.mu.Unlock()
+			if poll == 1 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"authorization_code":"abc","code_verifier":"v"}`))
+		case "/oauth/token":
+			_ = r.ParseForm()
+			fake.mu.Lock()
+			fake.form = r.PostForm
+			fake.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"access_token":%q,"refresh_token":"the-device-refresh","expires_in":3600}`, access)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(fake.Close)
+	return fake
+}
+
+// TestTheCodexDeviceSignInStoresTheCredential covers the whole device sign-in: the command
+// names the code the operator enters on the provider's page, the process polls for the grant,
+// the code is traded at the flow's token endpoint, and the credential it answers with is
+// written to the file.
+func TestTheCodexDeviceSignInStoresTheCredential(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg"))
+	dir := t.TempDir()
+	settings := loginSettings(t, dir)
+	withoutATerminal(t)
+
+	// The endpoints are the test's: the Codex ones are OpenAI's.
+	access := codexAccessToken(t, "the-device-account")
+	fake := newDeviceFake(t, access)
+
+	// The flow is the sign-in's, on endpoints of the test's.
+	old := codexDevice
+	defer func() { codexDevice = old }()
+	flow := auth.CodexDeviceLogin
+	flow.TokenURL = fake.URL + "/oauth/token"
+	flow.DeviceUsercodeURL = fake.URL + "/api/accounts/deviceauth/usercode"
+	flow.DevicePollURL = fake.URL + "/api/accounts/deviceauth/token"
+	flow.DeviceCallbackURL = fake.URL + "/deviceauth/callback"
+	flow.DeviceVerifyURL = fake.URL + "/codex/device"
+	codexDevice = flow
+
+	code, stderr := runCLI(t, "login", "codex-device", "--settings", settings)
+	if code != 0 {
+		t.Fatalf("poo login exited with %d; its stderr is\n%s", code, stderr)
+	}
+	for _, want := range []string{"Visit", "TEST-1234"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("the report is %q, want it to name the code the operator enters", stderr)
+		}
+	}
+	// The grant was traded with the code the poll carried, at the flow's declared callback.
+	if got := fake.form.Get("code"); got != "abc" {
+		t.Errorf("the trade sent code=%q, want abc", got)
+	}
+	if got := fake.form.Get("code_verifier"); got != "v" {
+		t.Errorf("the trade sent code_verifier=%q, want v", got)
+	}
+	if got := fake.form.Get("redirect_uri"); got != fake.URL+"/deviceauth/callback" {
+		t.Errorf("the trade sent redirect_uri=%q, want the flow's declared callback", got)
+	}
+	// The usercode request names the client and the originator the flow declares.
+	var usercodeRequest map[string]string
+	if err := json.Unmarshal(fake.usercodeBody, &usercodeRequest); err != nil {
+		t.Fatalf("reading the usercode request's body: %v", err)
+	}
+	if got := usercodeRequest["originator"]; got != "poo" {
+		t.Errorf("the usercode request sent originator=%q, want the flow's declared originator", got)
+	}
+
+	credentials := auth.Credentials{Path: filepath.Join(dir, "auth.json")}
+	entry, err := credentials.Read(auth.Codex)
+	if err != nil {
+		t.Fatalf("reading the credential back: %v", err)
+	}
+	if entry.Kind != auth.KindOAuth {
+		t.Errorf("the credential is kind %q, want an oauth credential", entry.Kind)
+	}
+	if entry.Access != access || entry.Refresh != "the-device-refresh" {
+		t.Errorf("the credential is %+v, want the token the endpoint answered", entry)
+	}
+	if entry.AccountID != "the-device-account" {
+		t.Errorf("the credential names the account %q, want the one its token claims", entry.AccountID)
+	}
+}

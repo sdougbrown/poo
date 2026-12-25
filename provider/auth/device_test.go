@@ -2,7 +2,9 @@ package auth_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,6 +27,8 @@ type deviceServer struct {
 	polls int
 	// form is the exchange's form.
 	form url.Values
+	// usercodeBody is the body the usercode request was posted.
+	usercodeBody []byte
 }
 
 // newDeviceServer starts a fake device-auth server.
@@ -34,6 +38,10 @@ func newDeviceServer(t *testing.T) *deviceServer {
 	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/accounts/deviceauth/usercode":
+			usercodeBody, _ := io.ReadAll(r.Body)
+			fake.mu.Lock()
+			fake.usercodeBody = usercodeBody
+			fake.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"device_auth_id":"id","user_code":"TEST-1234","interval":"1"}`))
 		case "/api/accounts/deviceauth/token":
@@ -70,6 +78,13 @@ func (s *deviceServer) exchangeForm() url.Values {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.form
+}
+
+// usercodeBodyBytes is the body the usercode request was posted.
+func (s *deviceServer) usercodeBodyBytes() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.usercodeBody
 }
 
 // pollsCount is how many times the token endpoint was polled.
@@ -128,6 +143,18 @@ func TestTheDeviceSignInCoversTheWholeRound(t *testing.T) {
 	}
 	if got := server.pollsCount(); got != 3 {
 		t.Errorf("the token was polled %d times, want 3", got)
+	}
+	// The usercode request names the client and the originator the flow declares: the
+	// originator is a label the endpoint records, and the flow says it is poo.
+	var usercodeRequest map[string]string
+	if err := json.Unmarshal(server.usercodeBodyBytes(), &usercodeRequest); err != nil {
+		t.Fatalf("reading the usercode request's body: %v", err)
+	}
+	if got := usercodeRequest["client_id"]; got != auth.DefaultClientID {
+		t.Errorf("the usercode request sent client_id=%q, want the flow's client", got)
+	}
+	if got := usercodeRequest["originator"]; got != "poo" {
+		t.Errorf("the usercode request sent originator=%q, want the flow's declared originator", got)
 	}
 }
 

@@ -1,11 +1,9 @@
 package auth
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
 	"time"
@@ -55,14 +53,17 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	httpClient := refusingClient(client)
 
-	answer, err := postJSON(ctx, ErrSignIn, httpClient, flow.DeviceUsercodeURL, map[string]string{"client_id": flow.ClientID})
+	body := map[string]string{"client_id": flow.ClientID}
+	if flow.Originator != "" {
+		body["originator"] = flow.Originator
+	}
+	answer, err := postJSON(ctx, ErrSignIn, client, flow.DeviceUsercodeURL, body)
 	if err != nil {
 		return Credential{}, err
 	}
 	if answer.status < 200 || answer.status > 299 {
-		return Credential{}, fmt.Errorf("%w: %s: status %d", ErrSignIn, flow.DeviceUsercodeURL, answer.status)
+		return Credential{}, fmt.Errorf("%w: %s: status %d%s", ErrSignIn, flow.DeviceUsercodeURL, answer.status, errorCode(answer.body))
 	}
 	var usercode struct {
 		DeviceAuthID string      `json:"device_auth_id"`
@@ -97,7 +98,7 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 	}
 
 	for {
-		poll, err := postJSON(ctx, ErrSignIn, httpClient, flow.DevicePollURL, map[string]string{
+		poll, err := postJSON(ctx, ErrSignIn, client, flow.DevicePollURL, map[string]string{
 			"device_auth_id": usercode.DeviceAuthID,
 			"user_code":      code,
 		})
@@ -108,7 +109,7 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 		case poll.status == http.StatusForbidden || poll.status == http.StatusNotFound:
 			// The grant is not ready: the operator has not entered the code yet.
 		case poll.status < 200 || poll.status > 299:
-			return Credential{}, fmt.Errorf("%w: %s: status %d", ErrSignIn, flow.DevicePollURL, poll.status)
+			return Credential{}, fmt.Errorf("%w: %s: status %d%s", ErrSignIn, flow.DevicePollURL, poll.status, errorCode(poll.body))
 		default:
 			var grant struct {
 				AuthorizationCode string `json:"authorization_code"`
@@ -130,39 +131,4 @@ func DeviceSignIn(ctx context.Context, flow Flow, client *http.Client, show func
 		case <-time.After(time.Duration(interval) * time.Second):
 		}
 	}
-}
-
-// postJSON posts a JSON body to an endpoint and reads its answer.
-//
-// The answer is bounded, and a non-200 is reported with the endpoint's status and nothing
-// else from the answer: an answer is untrusted, and a caller's log is no place for its words.
-func postJSON(ctx context.Context, refused error, client *http.Client, endpoint string, body any) (jsonAnswer, error) {
-	encoded, err := json.Marshal(body)
-	if err != nil {
-		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
-	if err != nil {
-		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
-	}
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Accept", "application/json")
-	response, err := client.Do(request)
-	if err != nil {
-		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
-	}
-	defer response.Body.Close()
-	bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, 65536))
-	if err != nil {
-		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
-	}
-	return jsonAnswer{status: response.StatusCode, body: bodyBytes}, nil
-}
-
-// jsonAnswer is an endpoint's answer: its status and its bounded body.
-type jsonAnswer struct {
-	// status is the endpoint's status.
-	status int
-	// body is the endpoint's answer, bounded.
-	body []byte
 }
