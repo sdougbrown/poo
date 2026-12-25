@@ -1203,13 +1203,13 @@ func TestSiblingContextLimitInheritance(t *testing.T) {
 		wantSrc   string
 	}{
 		// Exact API-segment sibling fills missing context limit.
-		{"opencode-anthropic/claude-opus-5-5", 1000000, catalog.LayerDiscovery},
+		{"opencode-anthropic/claude-opus-5-5", 1000000, catalog.LayerDefault},
 		// Model's own reported context limit wins over its sibling.
 		{"opencode-anthropic/claude-sonnet-5-5", 500000, catalog.LayerDiscovery},
 		// Exact API-segment sibling wins over broader same-origin+credential match.
-		{"opencode-go-anthropic/claude-opus-5-5", 400000, catalog.LayerDiscovery},
+		{"opencode-go-anthropic/claude-opus-5-5", 400000, catalog.LayerDefault},
 		// Same-origin+credential fallback fills when exact sibling does not list the model.
-		{"opencode-go-anthropic/claude-sonnet-5-5", 200000, catalog.LayerDiscovery},
+		{"opencode-go-anthropic/claude-sonnet-5-5", 200000, catalog.LayerDefault},
 		// Unrelated endpoint with a different path and credential does not inherit.
 		{"other/claude-opus-5-5", 0, ""},
 	}

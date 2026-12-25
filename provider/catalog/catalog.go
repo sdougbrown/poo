@@ -651,7 +651,7 @@ func (c *Catalog) merge(e *entry) (core.ModelInfo, map[string]string) {
 	if out.ContextLimit == 0 {
 		if limit := c.siblingContextLimit(e); limit > 0 {
 			out.ContextLimit = limit
-			source[fieldContextLimit] = LayerDiscovery
+			source[fieldContextLimit] = LayerDefault
 		}
 	}
 	if out.API == "" {

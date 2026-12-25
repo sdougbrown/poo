@@ -477,7 +477,7 @@ roles:
 	if model.ContextLimit != 1000000 {
 		t.Errorf("opencode-anthropic/claude-opus-5-5 context_limit = %d, want 1000000 from sibling opencode", model.ContextLimit)
 	}
-	if model.Source["context_limit"] != "discovery" {
-		t.Errorf("source[context_limit] = %q, want discovery", model.Source["context_limit"])
+	if model.Source["context_limit"] != "default" {
+		t.Errorf("source[context_limit] = %q, want default", model.Source["context_limit"])
 	}
 }
