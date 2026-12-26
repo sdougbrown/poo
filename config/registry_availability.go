@@ -71,11 +71,11 @@ func offeredView(catalog *cli.Catalog, elevated []core.ToolInfo, started []MCPRu
 // offeredRegistry returns the registry entries a profile offering tools may
 // see, or nil when it may see none.
 //
-// A registry whose manifests declare no conditions is offered to a profile
-// that already offers a side-effecting tool, as it always was: a registered tool
-// can change anything, so a registry that gates nothing offers everything. Once
-// the manifests declare conditions, the rules decide entry by entry, which is
-// how a read-only profile is offered the entries that only read.
+// Each manifest owns its own availability block. A side-effecting profile
+// receives ungated manifests plus every gated entry its rules leave available.
+// A read-only profile receives only entries from manifests that declare
+// availability (or entries targeted by an availability rule) whose rules leave
+// them available, so an unrelated ungated manifest never leaks write tools.
 //
 // A profile that offers no tools earns none of it.
 func offeredRegistry(loaded *cli.Catalog, tools []core.ToolInfo) (*cli.Catalog, error) {
@@ -88,7 +88,7 @@ func offeredRegistry(loaded *cli.Catalog, tools []core.ToolInfo) (*cli.Catalog, 
 		return nil, nil
 	}
 	inputs := map[string]any{ProfileSideEffectingCondition: sideEffecting}
-	offered, err := loaded.Filter(inputs)
+	offered, err := loaded.FilterWith(inputs, sideEffecting)
 	if err != nil {
 		return nil, &Error{
 			Code:    CodeInvalid,

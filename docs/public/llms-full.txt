@@ -1825,6 +1825,8 @@ profiles:
 | `skills_defaults` | bool | Overrides the settings' own skills catalog (`skills.default` / `skills.user_path`) for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. Omitting it keeps the top-level setting. |
 | `user_prompt` | bool | Overrides the operator's instructions (`session.user_prompt` / `session.user_prompt_file`) for sessions under this profile: `false` drops the prompt's `user` section, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` still wins. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
+| `cli_registry_paths` | list of strings | Extra [CLI registry](/capabilities/cli-registry) manifest paths for this profile. Adds to the base chain and `cli_registry.paths` (deduplicated, first-appearance order). Resolved like `cli_registry.paths` (`~/` under home, relative paths against the working directory). |
+| `feeds_paths` | list of strings | Extra [feed](/capabilities/feeds-and-daemon) manifest paths for this profile, inherited and resolved like `cli_registry_paths`. Trusted for view-targeted feeds like `feeds.paths`. |
 | `cli_registry_commands` | list of argv lists | Commands whose stdout is this profile's registry manifests. Omitting it inherits the base chain's list, then `cli_registry.commands`. An explicit `[]` runs none; a list replaces the inherited one whole. |
 | `feeds_commands` | list of argv lists | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
 | `mcp_defaults` | bool | Overrides `mcp.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
@@ -3180,7 +3182,7 @@ Separate-value flag bindings (`style: "space"`) reject values that start with `-
 `poo` loads manifests from three sources, in order:
 
 1. **Default user directory**: `$XDG_CONFIG_HOME/poo/cli-registry/` (typically `~/.config/poo/cli-registry/`). A missing directory is ignored.
-2. **Configured paths**: `cli_registry.paths` in settings, plus any paths added by `POO_CLI_REGISTRY_PATH` (OS path-list separated) or repeatable `--cli-registry-path` flags on `poo run`, `poo serve`, and `poo prompt`.
+2. **Configured paths**: `cli_registry.paths` in settings, followed by `profiles.<name>.cli_registry_paths` (in base-chain order, deduplicated), plus `POO_CLI_REGISTRY_PATH` (OS path-list separated) or repeatable `--cli-registry-path` flags on `poo run`, `poo serve`, and `poo prompt`.
 3. **Commands**: `cli_registry.commands`, one bare argv per entry. Each command prints a registry manifest in JSON when the session is built. A non-zero exit, or a manifest that does not load, fails the build and names the command.
 
 Relative paths in `cli_registry.paths` resolve against the working directory; paths starting with `~/` resolve under the home directory. Duplicate tool names across two manifests fail the load and name both files.
@@ -3195,7 +3197,7 @@ cli_registry:
   defaults: true   # default; set false to ignore ~/.config/poo/cli-registry/
 ```
 
-A profile's own `cli_registry_commands` replaces the list. An omitted key inherits the base chain's list, then `cli_registry.commands`; `[]` runs none. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
+To give one group of profiles extra manifests without exposing them to every profile, set `cli_registry_paths` on a profile. Those paths append to the base chain and `cli_registry.paths` (deduplicated) and resolve like `cli_registry.paths`. By contrast, a profile's own `cli_registry_commands` replaces the command list. An omitted key inherits the base chain's list, then `cli_registry.commands`; `[]` runs none. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
 
 To isolate a project, binary, or test from ambient user manifests, set `cli_registry.defaults: false`. A profile can override that setting with `cli_registry_defaults`:
 
@@ -3283,15 +3285,19 @@ Disabling `call_cli` suppresses both direct-tool promotion and `call_cli` itself
 
 Without availability rules, `poo` offers the registry only to side-effecting profiles (such as `code`, not `search`). This default protects read-only profiles because arbitrary CLI commands can modify state.
 
-Manifests can declare an Umpire `availability` block to gate entries per profile. `poo` supplies one boolean condition:
+Each manifest can declare its own Umpire `availability` block to gate entries per profile. `poo` supplies one boolean condition:
 
 - `profile_side_effecting` (`boolean`): `true` when the profile offers any side-effecting tool, `false` for read-only profiles.
 
-Once manifests declare `availability` conditions:
+Multiple manifests may each declare an `availability` block without conflict:
 
-- Read-only profiles (such as `search`) earn the registry and receive only the entries whose rules leave them available.
+- Conflicting condition types for the same condition name across manifests fail the load.
+- Declaring any condition other than `profile_side_effecting`, or declaring it as a type other than `boolean`, fails the build.
+- Entries from manifests that declare no `availability` block stay side-effecting-only unless another manifest's rule targets them. Adding `availability` to one manifest never leaks ungated tools into read-only profiles.
+- A manifest with only read-only tools can declare a conditions-only block (`"availability": {"conditions": {"profile_side_effecting": {"type": "boolean"}}}`) with no `rules`. Read-only profiles then receive its entries without affecting other manifests.
+- Rules naming tools not loaded in the session (such as dynamic or supervisor-injected tools) are validated for syntax and condition declarations, then skipped.
+- A rule in one manifest may target a loaded tool from another manifest. That target becomes gated, and multiple matching rules combine by logical AND.
 - Profiles with no tools at all still receive no registry entries.
-- Declaring any condition other than `profile_side_effecting`, or declaring `profile_side_effecting` as a type other than `boolean`, fails the build.
 
 ## Execution, environment, and permissions
 
@@ -7673,6 +7679,7 @@ Legacy alias: `cliregistry`.
 | `cli_registry.paths` | `string[]` | Empty | Registry directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
 | `cli_registry.commands` | `string[][]` | Empty | Commands whose stdout is a registry manifest in JSON, one bare argv per entry, run in order when the session is built. A non-zero exit or an unloadable manifest fails the build and names the command. |
 | `cli_registry.defaults` | `bool` | `true` | Load manifests from poo's default `cli-registry` directory under the user config directory. Set `false` to isolate. |
+| `profiles.<name>.cli_registry_paths` | `string[]` | Inherits base | Extra registry paths added to the base chain and `cli_registry.paths`, deduplicated in first-appearance order. Resolved like `cli_registry.paths`. |
 
 ```yaml
 cli_registry:
@@ -7687,6 +7694,7 @@ cli_registry:
 | `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. A path named here is trusted for view-targeted feeds, like the default user feeds directory. |
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
+| `profiles.<name>.feeds_paths` | `string[]` | Inherits base | Extra feed paths added to the base chain and `feeds.paths`, deduplicated in first-appearance order. Resolved and trusted for view feeds like `feeds.paths`. |
 | `feeds.max_instances` | `int` (`>= 0`) | `32` | Limits how many feed instances a session runs at once, excluding view feeds. `0` uses the default. |
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
 | `feeds.ad_hoc.enabled` | `bool` | `false` | Allow the model to subscribe to an agent-supplied Bash command. |
@@ -7931,7 +7939,7 @@ When `POO_BUILTIN_MODELS` is set, poo always reads and validates that file even 
 | **Duplicate names** | Load error (names both files) | Load error (names both files) | Load error (names both) | Load error (names both, or one extension twice) |
 | **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` | `$XDG_CONFIG_HOME/poo/lsp/` |
 | **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` | `lsp.paths`, `lsp.defaults` |
-| **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults`, `profiles.<name>.mcp_servers` | `profiles.<name>.lsp_servers` |
+| **Profile override** | `profiles.<name>.feeds_paths`, `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_paths`, `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults`, `profiles.<name>.mcp_servers` | `profiles.<name>.lsp_servers` |
 | **Skills catalog** | `profiles.<name>.skills_defaults: false` turns the settings' own skills catalog (`skills.default` / `skills.user_path`) off for the profile; the settings' global `skills.paths` still load | | | |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` | `POO_LSP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` | `--lsp-path` |
@@ -7945,7 +7953,7 @@ For each manifest kind, `poo` discovers files from:
    - `$XDG_CONFIG_HOME/poo/feeds/`
    - `$XDG_CONFIG_HOME/poo/cli-registry/`
    - `$XDG_CONFIG_HOME/poo/mcp/`
-2. Paths listed in `<kind>.paths` in settings.
+2. Paths listed in `<kind>.paths` in settings, plus `profiles.<name>.<kind>_paths` for `feeds` and `cli_registry` (appended in base-chain order and deduplicated).
 3. Paths from `POO_FEEDS_PATH`, `POO_CLI_REGISTRY_PATH`, or `POO_MCP_PATH` (OS path-list separated; scrubbed from child processes).
 4. Repeatable CLI flags: `--feeds-path`, `--cli-registry-path`, `--mcp-path`.
 5. Commands listed in `<kind>.commands` in settings. Only feeds and `cli_registry` take commands.
@@ -8076,7 +8084,7 @@ Validation rules:
 - Feed names must match `^[a-z0-9][a-z0-9_-]*$` and cannot collide with another feed manifest or an MCP resource feed.
 - Only `kind: "messages"` with `target: "model"` and `kind: "state"` with `target: "view"` are supported in v1; other combinations fail load with `"not supported yet"`.
 - A `state` to `view` entry accepts only `command`, `env`, `description`, `restart`, `kind`, and `target`. Setting `optional`, `scope`, `filter`, `on_idle`, or `max_pending` fails load.
-- View-targeted feeds load only from `$XDG_CONFIG_HOME/poo/feeds/`. View entries from other paths are skipped with a warning naming the file; model feeds in the same file still load.
+- View-targeted feeds load from `$XDG_CONFIG_HOME/poo/feeds/`, `feeds.paths`, and `profiles.<name>.feeds_paths`. View entries from commands or untrusted sources are skipped with a warning naming the source; model feeds still load.
 - A `scope` block on a non-optional feed fails load.
 - A `scope:NAME` reference in `env` must name a declared field in `scope`.
 
@@ -8137,7 +8145,7 @@ Top-level envelope:
 | `output` | `object` | No | `mode`: `"raw"`, `"json"`, or `"json-pointer"`. Optional `success_exit_codes` (`int[]`) treats listed exit codes as non-errors. |
 | `background` | `string` | No | Who decides whether a call becomes a background job. `"allowed"` (default) lets the model ask with `background: true`; `"always"` runs every call as a job; `"never"` runs in the turn and offers no `background` argument. Any other value fails the load. See [CLI Registry & Script Tools](/capabilities/cli-registry#declaring-a-background-mode). |
 
-An optional top-level `availability` block may declare Umpire v1 rules over load-time conditions to filter which entries a session offers.
+An optional top-level `availability` block may declare Umpire v1 rules over load-time conditions to filter which entries a session offers. Each manifest owns its own block, so multiple manifests may declare `availability` independently. Conflicting condition types across manifests fail the load. Entries from manifests without an `availability` block remain ungated unless another manifest's rule targets them. Rules targeting tools not loaded in the session are validated and then skipped.
 
 ### Non-CLI script (`fn`) tools
 

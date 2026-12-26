@@ -140,12 +140,16 @@ func FixedOfferings(entries []Offered) Offerings {
 // The catalog is immutable after Load, so every tool over it may be
 // called concurrently.
 type Catalog struct {
-	// registry is the compiled cli-registry registry.
-	registry *cliregistry.Registry
+	// registries maps each tool name to the compiled cli-registry registry
+	// that owns it.
+	registries map[string]*cliregistry.Registry
 	// tools are the compiled tool descriptors, by name.
 	tools map[string]cliregistry.Tool
 	// entries are the tools, in name order.
 	entries []Entry
+	// availability holds the compiled per-manifest availability rules, shared
+	// across filtered views.
+	availability *catalogAvailability
 }
 
 // Load reads the registries reachable from paths and compiles the
@@ -169,26 +173,50 @@ func Load(paths ...string) (*Catalog, error) {
 // LoadSources reads the registries reachable from sources — on-disk paths
 // or in-memory manifests — and compiles the catalog, applying the same
 // duplicate-name and schema checks across every source.
+//
+// Each manifest owns its own availability block: multiple manifests may
+// declare availability independently, entries from manifests without one stay
+// ungated (withheld from read-only profiles by config), and rules targeting
+// tools not loaded in the catalog are validated and skipped.
 func LoadSources(sources ...cliregistry.Source) (*Catalog, error) {
-	registry, err := cliregistry.LoadSources(sources...)
+	units, allLoaded, err := loadManifestUnits(sources...)
 	if err != nil {
 		return nil, err
 	}
 	c := &Catalog{
-		registry: registry,
-		tools:    map[string]cliregistry.Tool{},
+		registries: map[string]*cliregistry.Registry{},
+		tools:      map[string]cliregistry.Tool{},
 	}
-	for _, tool := range registry.Tools() {
-		c.tools[tool.Name] = tool
-		c.entries = append(c.entries, Entry{
-			Name:        tool.Name,
-			Description: tool.Description,
-			Schema:      tool.InputSchema,
-			Args:        argsHint(tool.InputSchema),
-			Background:  tool.Background,
-		})
+	for _, unit := range units {
+		src := unit.source
+		if unit.doc.Availability != nil {
+			src, err = toolOnlySource(unit)
+			if err != nil {
+				return nil, &cliregistry.LoadError{Err: err}
+			}
+		}
+		registry, err := cliregistry.LoadSources(src)
+		if err != nil {
+			return nil, err
+		}
+		for _, tool := range registry.Tools() {
+			c.registries[tool.Name] = registry
+			c.tools[tool.Name] = tool
+			c.entries = append(c.entries, Entry{
+				Name:        tool.Name,
+				Description: tool.Description,
+				Schema:      tool.InputSchema,
+				Args:        argsHint(tool.InputSchema),
+				Background:  tool.Background,
+			})
+		}
 	}
 	sort.Slice(c.entries, func(i, j int) bool { return c.entries[i].Name < c.entries[j].Name })
+	avail, err := compileCatalogAvailability(units, allLoaded)
+	if err != nil {
+		return nil, err
+	}
+	c.availability = avail
 	return c, nil
 }
 
@@ -256,7 +284,11 @@ func (c *Catalog) EnvBindings(name string) ([]cliregistry.EnvBinding, bool) {
 	if c == nil {
 		return nil, false
 	}
-	return c.registry.EnvBindings(name)
+	registry, ok := c.registries[name]
+	if !ok {
+		return nil, false
+	}
+	return registry.EnvBindings(name)
 }
 
 // Names returns the registered names, in order.
@@ -277,10 +309,24 @@ func (c *Catalog) Names() []string {
 // The consumer supplies one value per condition at load time, and a manifest
 // that declares none returns an empty map: every entry is available.
 func (c *Catalog) AvailabilityInputs() map[string]string {
-	if c == nil {
+	if c == nil || c.availability == nil {
 		return map[string]string{}
 	}
-	return c.registry.AvailabilityInputs()
+	out := make(map[string]string, len(c.availability.conditions))
+	for name, typ := range c.availability.conditions {
+		out[name] = typ
+	}
+	return out
+}
+
+// IsGated reports whether the named entry belongs to a manifest that declared
+// an availability block or is targeted by an availability rule from another
+// manifest.
+func (c *Catalog) IsGated(name string) bool {
+	if c == nil || c.availability == nil {
+		return false
+	}
+	return c.availability.gated[name]
 }
 
 // Availability reports which entries the manifests' rules leave available for
@@ -290,26 +336,80 @@ func (c *Catalog) AvailabilityInputs() map[string]string {
 // A missing condition is an error, never a default: offering a tool the
 // operator's rules withhold is worse than refusing to build.
 func (c *Catalog) Availability(inputs map[string]any) (map[string]cliregistry.ToolAvailability, error) {
+	out := map[string]cliregistry.ToolAvailability{}
 	if c == nil {
-		return map[string]cliregistry.ToolAvailability{}, nil
+		return out, nil
 	}
-	return c.registry.Availability(inputs)
+	for _, entry := range c.entries {
+		out[entry.Name] = cliregistry.ToolAvailability{Available: true, Reasons: []string{}}
+	}
+	if c.availability == nil {
+		return out, nil
+	}
+	for _, unit := range c.availability.units {
+		if unit.engine == nil {
+			if err := validateConditionInputs(unit.conditions, inputs); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		fieldStatus, err := unit.engine.Check(map[string]any{}, inputs, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range unit.scope {
+			cur, ok := out[name]
+			if !ok {
+				continue
+			}
+			status := fieldStatus[name]
+			if status.Enabled {
+				continue
+			}
+			cur.Available = false
+			if cur.Reason == "" {
+				cur.Reason = status.Reason
+			}
+			if len(status.Reasons) > 0 {
+				cur.Reasons = append(cur.Reasons, status.Reasons...)
+			} else if status.Reason != "" {
+				cur.Reasons = append(cur.Reasons, status.Reason)
+			}
+			out[name] = cur
+		}
+	}
+	return out, nil
 }
 
-// Filter returns the catalog with the unavailable entries removed.
+// Filter returns the catalog with the unavailable entries removed, keeping
+// entries from manifests that declare no availability block.
 //
-// The registry, and so the entry schemas, are shared with the catalog it came
-// from: the filter decides what is offered, never what an entry means.
+// The registries, and so the entry schemas, are shared with the catalog it
+// came from: the filter decides what is offered, never what an entry means.
 func (c *Catalog) Filter(inputs map[string]any) (*Catalog, error) {
+	return c.FilterWith(inputs, true)
+}
+
+// FilterWith returns the catalog with unavailable entries removed. When
+// includeUngated is false, entries from manifests that declare no availability
+// block (and are targeted by no availability rule) are also removed.
+func (c *Catalog) FilterWith(inputs map[string]any, includeUngated bool) (*Catalog, error) {
 	if c == nil {
 		return nil, nil
 	}
-	availability, err := c.registry.Availability(inputs)
+	availability, err := c.Availability(inputs)
 	if err != nil {
 		return nil, err
 	}
-	out := &Catalog{registry: c.registry, tools: map[string]cliregistry.Tool{}}
+	out := &Catalog{
+		registries:   c.registries,
+		tools:        map[string]cliregistry.Tool{},
+		availability: c.availability,
+	}
 	for _, entry := range c.entries {
+		if !includeUngated && !c.IsGated(entry.Name) {
+			continue
+		}
 		if !availability[entry.Name].Available {
 			continue
 		}
@@ -350,7 +450,11 @@ func (c *Catalog) Plan(name string, args map[string]any) (*cliregistry.Plan, err
 	if !ok {
 		return nil, fmt.Errorf("no tool named %q", name)
 	}
-	return c.registry.Plan(tool, args)
+	registry, ok := c.registries[name]
+	if !ok {
+		return nil, fmt.Errorf("no tool named %q", name)
+	}
+	return registry.Plan(tool, args)
 }
 
 // argsHint renders a schema's top-level arguments for a prompt line,

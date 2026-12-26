@@ -19,7 +19,7 @@ description: Side-by-side schema reference for feeds, cli_registry, mcp.json, an
 | **Duplicate names** | Load error (names both files) | Load error (names both files) | Load error (names both) | Load error (names both, or one extension twice) |
 | **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` | `$XDG_CONFIG_HOME/poo/lsp/` |
 | **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` | `lsp.paths`, `lsp.defaults` |
-| **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults`, `profiles.<name>.mcp_servers` | `profiles.<name>.lsp_servers` |
+| **Profile override** | `profiles.<name>.feeds_paths`, `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_paths`, `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults`, `profiles.<name>.mcp_servers` | `profiles.<name>.lsp_servers` |
 | **Skills catalog** | `profiles.<name>.skills_defaults: false` turns the settings' own skills catalog (`skills.default` / `skills.user_path`) off for the profile; the settings' global `skills.paths` still load | | | |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` | `POO_LSP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` | `--lsp-path` |
@@ -33,7 +33,7 @@ For each manifest kind, `poo` discovers files from:
    - `$XDG_CONFIG_HOME/poo/feeds/`
    - `$XDG_CONFIG_HOME/poo/cli-registry/`
    - `$XDG_CONFIG_HOME/poo/mcp/`
-2. Paths listed in `<kind>.paths` in settings.
+2. Paths listed in `<kind>.paths` in settings, plus `profiles.<name>.<kind>_paths` for `feeds` and `cli_registry` (appended in base-chain order and deduplicated).
 3. Paths from `POO_FEEDS_PATH`, `POO_CLI_REGISTRY_PATH`, or `POO_MCP_PATH` (OS path-list separated; scrubbed from child processes).
 4. Repeatable CLI flags: `--feeds-path`, `--cli-registry-path`, `--mcp-path`.
 5. Commands listed in `<kind>.commands` in settings. Only feeds and `cli_registry` take commands.
@@ -164,7 +164,7 @@ Validation rules:
 - Feed names must match `^[a-z0-9][a-z0-9_-]*$` and cannot collide with another feed manifest or an MCP resource feed.
 - Only `kind: "messages"` with `target: "model"` and `kind: "state"` with `target: "view"` are supported in v1; other combinations fail load with `"not supported yet"`.
 - A `state` to `view` entry accepts only `command`, `env`, `description`, `restart`, `kind`, and `target`. Setting `optional`, `scope`, `filter`, `on_idle`, or `max_pending` fails load.
-- View-targeted feeds load only from `$XDG_CONFIG_HOME/poo/feeds/`. View entries from other paths are skipped with a warning naming the file; model feeds in the same file still load.
+- View-targeted feeds load from `$XDG_CONFIG_HOME/poo/feeds/`, `feeds.paths`, and `profiles.<name>.feeds_paths`. View entries from commands or untrusted sources are skipped with a warning naming the source; model feeds still load.
 - A `scope` block on a non-optional feed fails load.
 - A `scope:NAME` reference in `env` must name a declared field in `scope`.
 
@@ -225,7 +225,7 @@ Top-level envelope:
 | `output` | `object` | No | `mode`: `"raw"`, `"json"`, or `"json-pointer"`. Optional `success_exit_codes` (`int[]`) treats listed exit codes as non-errors. |
 | `background` | `string` | No | Who decides whether a call becomes a background job. `"allowed"` (default) lets the model ask with `background: true`; `"always"` runs every call as a job; `"never"` runs in the turn and offers no `background` argument. Any other value fails the load. See [CLI Registry & Script Tools](/capabilities/cli-registry#declaring-a-background-mode). |
 
-An optional top-level `availability` block may declare Umpire v1 rules over load-time conditions to filter which entries a session offers.
+An optional top-level `availability` block may declare Umpire v1 rules over load-time conditions to filter which entries a session offers. Each manifest owns its own block, so multiple manifests may declare `availability` independently. Conflicting condition types across manifests fail the load. Entries from manifests without an `availability` block remain ungated unless another manifest's rule targets them. Rules targeting tools not loaded in the session are validated and then skipped.
 
 ### Non-CLI script (`fn`) tools
 

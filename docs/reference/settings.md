@@ -524,6 +524,7 @@ Legacy alias: `cliregistry`.
 | `cli_registry.paths` | `string[]` | Empty | Registry directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
 | `cli_registry.commands` | `string[][]` | Empty | Commands whose stdout is a registry manifest in JSON, one bare argv per entry, run in order when the session is built. A non-zero exit or an unloadable manifest fails the build and names the command. |
 | `cli_registry.defaults` | `bool` | `true` | Load manifests from poo's default `cli-registry` directory under the user config directory. Set `false` to isolate. |
+| `profiles.<name>.cli_registry_paths` | `string[]` | Inherits base | Extra registry paths added to the base chain and `cli_registry.paths`, deduplicated in first-appearance order. Resolved like `cli_registry.paths`. |
 
 ```yaml
 cli_registry:
@@ -538,6 +539,7 @@ cli_registry:
 | `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. A path named here is trusted for view-targeted feeds, like the default user feeds directory. |
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
+| `profiles.<name>.feeds_paths` | `string[]` | Inherits base | Extra feed paths added to the base chain and `feeds.paths`, deduplicated in first-appearance order. Resolved and trusted for view feeds like `feeds.paths`. |
 | `feeds.max_instances` | `int` (`>= 0`) | `32` | Limits how many feed instances a session runs at once, excluding view feeds. `0` uses the default. |
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
 | `feeds.ad_hoc.enabled` | `bool` | `false` | Allow the model to subscribe to an agent-supplied Bash command. |

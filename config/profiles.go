@@ -99,6 +99,13 @@ type resolvedProfile struct {
 	// permissionRulesField names the profile key the rules came from, so
 	// a rule the build refuses names the profile that declared it.
 	permissionRulesField string
+	// registryPaths are the extra cli-registry manifest paths the profile
+	// chain adds to cli_registry.paths, kept once each in order of first
+	// appearance.
+	registryPaths []string
+	// feedsPaths are the extra feed manifest paths the profile chain adds
+	// to feeds.paths, kept once each in order of first appearance.
+	feedsPaths []string
 	// registryCommands are the commands whose output is the profile's
 	// cli-registry manifests, or nil when no profile in the chain names
 	// any. A non-nil empty list is the explicit empty list that clears
@@ -155,6 +162,12 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			return nil, nil, err
 		}
 		if err := checkPermissionRules(field+".permission.rules", definition.Permission.Rules); err != nil {
+			return nil, nil, err
+		}
+		if err := checkPaths(field+".cli_registry_paths", definition.CLIRegistryPaths); err != nil {
+			return nil, nil, err
+		}
+		if err := checkPaths(field+".feeds_paths", definition.FeedsPaths); err != nil {
 			return nil, nil, err
 		}
 		if err := checkCommands(field+".cli_registry_commands", definition.CLIRegistryCommands); err != nil {
@@ -234,6 +247,8 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			permissionUnmatched:  cloneAction(parent.permissionUnmatched),
 			permissionRules:      cloneRules(parent.permissionRules),
 			permissionRulesField: parent.permissionRulesField,
+			registryPaths:        slices.Clone(parent.registryPaths),
+			feedsPaths:           slices.Clone(parent.feedsPaths),
 			registryCommands:     cloneCommands(parent.registryCommands),
 			feedsCommands:        cloneCommands(parent.feedsCommands),
 		}
@@ -268,6 +283,8 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			merged.permissionRules = cloneRules(definition.Permission.Rules)
 			merged.permissionRulesField = field + ".permission.rules"
 		}
+		merged.registryPaths = appendUniqueStrings(merged.registryPaths, definition.CLIRegistryPaths)
+		merged.feedsPaths = appendUniqueStrings(merged.feedsPaths, definition.FeedsPaths)
 		// The command lists replace the inherited ones whole, the way the
 		// permission rules do: an omitted list keeps the nearest
 		// ancestor's, and an explicit empty list runs no command.
@@ -401,6 +418,21 @@ func cloneRules(rules []Rule) []Rule {
 	for i, rule := range rules {
 		rule.CommandContains = slices.Clone(rule.CommandContains)
 		out[i] = rule
+	}
+	return out
+}
+
+// appendUniqueStrings returns base followed by the elements of extra not
+// already present, keeping first-appearance order without mutating base.
+func appendUniqueStrings(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := slices.Clone(base)
+	for _, item := range extra {
+		if !slices.Contains(out, item) {
+			out = append(out, item)
+		}
 	}
 	return out
 }
