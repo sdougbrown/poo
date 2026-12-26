@@ -58,9 +58,7 @@ func TestBatchShowsMergedFinalLines(t *testing.T) {
 	}
 }
 
-// TestAHugeEditTruncatesTheDiffCleanly covers the output cap: a large
-// replacement keeps the summary and a bounded, cleanly truncated diff.
-func TestAHugeEditTruncatesTheDiffCleanly(t *testing.T) {
+func TestAHugeEditTruncatesBothPreviews(t *testing.T) {
 	dir := t.TempDir()
 	var b strings.Builder
 	for i := 0; i < 100; i++ {
@@ -77,22 +75,19 @@ func TestAHugeEditTruncatesTheDiffCleanly(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("the edit failed: %s", res.Text)
 	}
-	first, diffPart, ok := strings.Cut(res.Text, "\n")
-	if !ok {
-		t.Fatalf("the result has no diff: %q", res.Text)
+	for _, tc := range []struct{ name, text, notice, changed string }{
+		{"source", res.Text, diff.SourceTruncatedNotice, "\nreplacement line\n"},
+		{"diff", res.EventText, diff.TruncatedNotice, "\n+replacement line\n"},
+	} {
+		first, preview, ok := strings.Cut(tc.text, "\n")
+		if !ok || first != "edited a.txt: 1 replacement" {
+			t.Errorf("%s summary: %q", tc.name, first)
+		}
+		if utf8.RuneCountInString(preview) > diff.DefaultMaxChars || !strings.HasSuffix(preview, tc.notice) || !strings.Contains(preview, tc.changed) {
+			t.Errorf("unexpected truncated %s: %q", tc.name, preview)
+		}
 	}
-	if first != "edited a.txt: 1 replacement" {
-		t.Errorf("the summary is %q, want the replacement count", first)
-	}
-	if n := utf8.RuneCountInString(diffPart); n > diff.DefaultMaxChars {
-		t.Errorf("the diff has %d runes, want at most %d", n, diff.DefaultMaxChars)
-	}
-	if !strings.HasSuffix(diffPart, diff.SourceTruncatedNotice) {
-		t.Errorf("the truncated diff does not end with the notice: %q", diffPart[len(diffPart)-80:])
-	}
-	if !strings.Contains(diffPart, "replacement line") {
-		t.Errorf("the truncated diff lost the changed lines:\n%s", diffPart)
-	}
+
 }
 
 // TestARestrictedReadWithholdsTheEditDiff covers the read-exposure

@@ -65,7 +65,8 @@ func UnifiedWithin(before, after string, maxChars int) (string, bool) {
 // SourceTruncatedNotice marks an incomplete excerpt.
 const SourceTruncatedNotice = "[... source truncated; read the file to see the rest]"
 
-// Edit returns final source and a unified diff from one edit script.
+// Edit returns excerpts of changed regions in the final file and a unified diff.
+// Each preview is capped at DefaultMaxChars runes.
 func Edit(before, after string) (source, unified string) {
 	buf := newLineBuffer(DefaultMaxChars)
 	unified, _ = render(before, after, DefaultMaxChars, buf)
