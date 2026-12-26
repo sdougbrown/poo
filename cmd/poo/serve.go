@@ -87,7 +87,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	observe := &observeSocket{fleet: fleet}
 	defer observe.Close()
 	options := pooOptions(settings, overrides, workDir)
-	options.ObserveSocket = observe.Open
+	options.ObserveSocket = observe.feedSocket("poo serve", stderr)
 	srv, err := server.New(options)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo serve: %v\n", err)
@@ -98,12 +98,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	}
 	// A profile the settings make observable opens the socket at once; a
 	// feed that asks for it opens it when the feed first starts.
-	if srv.ObservationEnabled() {
-		if _, err := observe.Open(); err != nil {
-			fmt.Fprintf(stderr, "poo serve: observe: %v\n", err)
-			return exit{operationalExitCode}
-		}
-	}
+	openObserveOrWarn(srv, observe, "poo serve", stderr)
 	err = wire.Serve(wire.Options{
 		Observe:   fleet,
 		In:        os.Stdin,

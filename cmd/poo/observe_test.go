@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 func observerHome(t *testing.T) string {
@@ -34,6 +38,148 @@ func observerHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// longObserverHome points the configuration directory deep enough that a
+// Unix socket under observe/ exceeds the platform's sun_path limit, so the
+// observer bind fails deterministically on Linux and macOS.
+func longObserverHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("/tmp", strings.Repeat("o", 80))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	root, err := config.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// TestServerObserveBindFailureDoesNotStopSessionCreate covers runServer's
+// warn-and-continue path when the observer bind fails: the warning is logged
+// and the server still answers session/create with no observer artifacts.
+func TestServerObserveBindFailureDoesNotStopSessionCreate(t *testing.T) {
+	root := longObserverHome(t)
+	dir := t.TempDir()
+	settings := theSettings(t, dir, newFakeEndpoint(t, "").URL+"/v1")
+	body, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, append(body, `
+profiles:
+  visible:
+    base: base
+    observe: {enabled: true}
+`...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path, _, logs := startTestServerWithSettings(t, dir, filepath.Join(socketDir(t), "s"), settings)
+	if joined := strings.Join(logs, "\n"); !strings.Contains(joined, "poo server: warning: observe disabled:") {
+		t.Fatalf("stderr did not report the disabled observer:\n%s", joined)
+	}
+	c, _ := dialTestServer(t, path)
+	var info protocol.SessionInfo
+	serverCall(t, c, protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: dir, Profile: "visible", Mode: "ephemeral"}, &info)
+	if info.SessionID == "" {
+		t.Fatal("session/create returned no session")
+	}
+	paths, err := filepath.Glob(filepath.Join(root, "observe", "*", "wire.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("unexpected observe sockets after a failed bind: %v", paths)
+	}
+	assertNoObserverTempDir(t, root)
+}
+
+// TestObserveBindFailureDoesNotHangSessionCreate covers a failed observer
+// socket bind: observation is best-effort, so serve logs the failure and
+// keeps serving sessions without a socket instead of leaving session/create
+// unanswered.
+func TestObserveBindFailureDoesNotHangSessionCreate(t *testing.T) {
+	root := longObserverHome(t)
+	dir := t.TempDir()
+	settings := theSettings(t, dir, newFakeEndpoint(t, "").URL+"/v1")
+	body, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, append(body, `
+profiles:
+  visible:
+    base: base
+    observe: {enabled: true}
+`...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := startServe(t, "--settings", settings, "--session-dir", dir)
+	c.out.SetReadDeadline(time.Now().Add(20 * time.Second))
+	result(t, c.call(t, "poo/initialize", map[string]any{"protocol_versions": []int{1}, "client": map[string]any{"name": "test", "version": "test"}}))
+	created := result(t, c.call(t, "session/create", map[string]any{"working_dir": dir, "profile": "visible", "mode": "ephemeral"}))
+	if created["session_id"] == "" {
+		t.Fatalf("session/create returned no session: %v", created)
+	}
+	paths, err := filepath.Glob(filepath.Join(root, "observe", "*", "wire.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("unexpected observe sockets after a failed bind: %v", paths)
+	}
+	assertNoObserverTempDir(t, root)
+}
+
+// assertNoObserverTempDir asserts observe/ is absent or empty, so no
+// per-process temp directory survives a failed bind while the shared parent
+// remains untouched.
+func assertNoObserverTempDir(t *testing.T, root string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, "observe"))
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("observer temp directories left behind after a failed bind: %v", entries)
+	}
+}
+
+// TestObserveFeedSocketDegradesToEmptyOnBindFailure covers a feed referencing
+// session:observe_socket after a failed observer bind: feedSocket logs a single
+// warning and returns ("", nil) so the feed runs without an observer socket
+// rather than failing on every attempt.
+func TestObserveFeedSocketDegradesToEmptyOnBindFailure(t *testing.T) {
+	root := longObserverHome(t)
+	o := &observeSocket{fleet: wire.NewFleet()}
+	defer o.Close()
+
+	var stderr bytes.Buffer
+	resolve := o.feedSocket("poo serve", &stderr)
+	for i := range 2 {
+		path, err := resolve()
+		if err != nil {
+			t.Fatalf("call %d returned error %v, want nil so the feed runs without the socket", i+1, err)
+		}
+		if path != "" {
+			t.Fatalf("call %d returned path %q, want empty", i+1, path)
+		}
+	}
+	got := stderr.String()
+	if !strings.Contains(got, "poo serve: warning: observe disabled:") {
+		t.Fatalf("stderr did not report the disabled observer: %q", got)
+	}
+	if n := strings.Count(got, "warning: observe disabled:"); n != 1 {
+		t.Fatalf("stderr logged %d warnings, want 1:\n%s", n, got)
+	}
+	assertNoObserverTempDir(t, root)
 }
 
 func TestServeDoesNotListenForObserversByDefault(t *testing.T) {

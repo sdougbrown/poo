@@ -136,11 +136,8 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	options.DiscoverPerWorkingDir = true
 	options.ExplicitSettingsPath = o.settingsFile
 	options.RootIndexPath = rootIndexPath
-	options.ObserveSocket = observe.Open
+	options.ObserveSocket = observe.feedSocket("poo server", stderr)
 	srv, err := server.New(options)
-	if err == nil && srv.ObservationEnabled() {
-		_, err = observe.Open()
-	}
 	if err != nil {
 		observe.Close()
 		return errors.Join(err, socket.release())
@@ -148,6 +145,7 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	if warning := srv.Warning(); warning != "" {
 		fmt.Fprintf(stderr, "poo server: warning: %s\n", warning)
 	}
+	openObserveOrWarn(srv, observe, "poo server", stderr)
 	hub := wire.NewHub()
 	version := buildVersion().String()
 	opts := wire.Options{Hub: hub, Observe: fleet, Factory: srv, View: linkedView(srv), Extension: linkedExtension(), Build: protocol.Build{Name: "poo", Version: version, PooVersion: version}}
