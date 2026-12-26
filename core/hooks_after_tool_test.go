@@ -95,6 +95,27 @@ func (h *recordingAfterTool) Seen() []core.ToolResult {
 	return append([]core.ToolResult(nil), h.seen...)
 }
 
+func TestEventTextStaysOutOfModelAndRecord(t *testing.T) {
+	tool := &echoTool{call: func(context.Context) (core.ToolResult, error) {
+		return core.ToolResult{Text: "source", EventText: "live diff"}, nil
+	}}
+	tr := scripted([]fakeResponse{{calls: []core.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}}, {text: "done"}})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, tool, sink))
+	runSession(t, s, "start")
+	for _, got := range []string{lastToolResult(t, tr), toolResultRecord(t, sink).Text} {
+		if !strings.HasSuffix(got, "\nsource") || strings.Contains(got, "live diff") {
+			t.Errorf("unexpected stored or model result: %q", got)
+		}
+	}
+	for _, ev := range s.Events() {
+		if ev.Name == core.EventToolResult && strings.HasSuffix(ev.Payload["text"].(string), "\nlive diff") {
+			return
+		}
+	}
+	t.Fatal("missing live diff")
+}
+
 // TestAnAnnotationKeepsTheOriginalInTheRecord covers the rule:
 // an annotation changes what the model reads, and the record keeps the
 // original.
