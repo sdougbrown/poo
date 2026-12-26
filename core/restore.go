@@ -828,7 +828,7 @@ func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, e
 		case *SessionNamedRecord:
 			// The latest record wins, and an empty name clears it.
 			s.name = r.Name
-		case *WorkspaceRecord:
+		case *WorkspaceSavedRecord, *WorkspaceRemovedRecord:
 			s.applyWorkspace(r)
 		case *ScriptSavedRecord:
 			s.applyScriptRecord(rec)

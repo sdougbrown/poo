@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/grep"
@@ -76,6 +77,36 @@ func TestWorkspaceSchemasFollowSession(t *testing.T) {
 		if found != enabled {
 			t.Errorf("workspaces offered=%v", found)
 		}
+	}
+}
+
+func TestWorkspaceRemovalSurvivesRestore(t *testing.T) {
+	codec := session.JSONLCodec{}
+	records := []core.Record{header("test")}
+	for _, rec := range []core.Record{&core.WorkspaceSavedRecord{RecordMeta: core.NewRecordMeta("workspace.saved"), Workspace: core.Workspace{Name: "api", Path: t.TempDir()}}, &core.WorkspaceRemovedRecord{RecordMeta: core.NewRecordMeta("workspace.removed"), Name: "api"}} {
+		data, err := codec.Encode(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := codec.Decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, decoded)
+	}
+	tr := scripted([]fakeResponse{{calls: []core.ToolCall{{CallID: "1", Name: "workspaces", Arguments: json.RawMessage(`{"action":"list"}`)}}}, {text: "done"}})
+	sink := &recordingSink{}
+	opts := restoreOptions(t, tr, sink)
+	opts.Workspaces = &core.WorkspaceOptions{Enabled: true}
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	runSession(t, s, "list")
+	got := toolResults(sink, "workspaces")
+	if len(got) != 1 || !strings.Contains(got[0].Text, "No saved workspaces") {
+		t.Fatal("removed workspace reappeared")
 	}
 }
 

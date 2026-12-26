@@ -33,8 +33,14 @@ type Workspace struct {
 	Description string `json:"description,omitempty"`
 }
 
-// WorkspaceRecord stores a complete binding or a removal by name.
-type WorkspaceRecord struct {
+// WorkspaceRemovedRecord releases a name.
+type WorkspaceRemovedRecord struct {
+	RecordMeta
+	Name string `json:"name"`
+}
+
+// WorkspaceSavedRecord binds a name to a local directory.
+type WorkspaceSavedRecord struct {
 	RecordMeta
 	Workspace
 }
@@ -141,7 +147,7 @@ func (s *Session) workspaceListLocked() string {
 	}
 	return b.String()
 }
-func (s *Session) applyWorkspace(r *WorkspaceRecord) {
+func (s *Session) applyWorkspace(record Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.opts.Workspaces == nil || !s.opts.Workspaces.Enabled {
@@ -150,9 +156,10 @@ func (s *Session) applyWorkspace(r *WorkspaceRecord) {
 	if s.workspaces == nil {
 		s.workspaces = make(map[string]Workspace)
 	}
-	if r.Record == "workspace.removed" {
+	switch r := record.(type) {
+	case *WorkspaceRemovedRecord:
 		delete(s.workspaces, r.Name)
-	} else {
+	case *WorkspaceSavedRecord:
 		s.workspaces[r.Name] = r.Workspace
 	}
 	s.workspaceNotice = true
@@ -188,19 +195,25 @@ func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolRe
 			return ToolResult{Text: w.summary()}, nil
 		}
 	}
-	kind := "workspace.saved"
+	var rec Record = &WorkspaceSavedRecord{RecordMeta: NewRecordMeta("workspace.saved"), Workspace: c.Workspace}
 	if c.Action == "remove" {
-		kind = "workspace.removed"
+		rec = &WorkspaceRemovedRecord{RecordMeta: NewRecordMeta("workspace.removed"), Name: c.Name}
 	}
-	rec := &WorkspaceRecord{RecordMeta: NewRecordMeta(kind), Workspace: c.Workspace}
 	if err := s.write(ctx, rec); err != nil {
 		return ToolResult{}, err
 	}
 	s.applyWorkspace(rec)
-	return ToolResult{Text: kind + ": " + c.summary()}, nil
+	return ToolResult{Text: rec.Meta().Record + ": " + c.summary()}, nil
 }
 
-func workspaceSchema(name string, raw json.RawMessage) json.RawMessage {
+type workspaceTarget struct {
+	pathKey     string
+	defaultRoot bool
+}
+
+var workspaceTargets = map[string]workspaceTarget{"bash": {}, "read": {pathKey: "path"}, "edit": {pathKey: "path"}, "write": {pathKey: "path"}, "grep": {pathKey: "path", defaultRoot: true}}
+
+func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 	var schema map[string]any
 	if json.Unmarshal(raw, &schema) != nil {
 		return raw
@@ -210,10 +223,10 @@ func workspaceSchema(name string, raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	description := "Saved workspace for this call only."
-	if name == "bash" {
+	if target.pathKey == "" {
 		description = "Start Bash in this workspace with its environment preset for this call only."
-	} else if path, ok := props["path"].(map[string]any); ok {
-		if name == "grep" {
+	} else if path, ok := props[target.pathKey].(map[string]any); ok {
+		if target.defaultRoot {
 			path["description"] = "File or directory to search. With a workspace, use a relative path or omit it to search the workspace root. Otherwise, the default is the working directory and ~/ expands to home."
 		} else {
 			base, _ := path["description"].(string)
@@ -224,14 +237,7 @@ func workspaceSchema(name string, raw json.RawMessage) json.RawMessage {
 	data, _ := json.Marshal(schema)
 	return data
 }
-func workspaceTarget(name string) bool {
-	switch name {
-	case "read", "write", "edit", "grep", "bash":
-		return true
-	}
-	return false
-}
-func (s *Session) workspaceArgs(tool string, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, error) {
+func (s *Session) workspaceArgs(tool string, target workspaceTarget, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return raw, nil
@@ -254,24 +260,24 @@ func (s *Session) workspaceArgs(tool string, raw json.RawMessage, env *PrepareEn
 		return nil, err
 	}
 	delete(fields, "workspace")
-	if tool == "bash" {
+	if target.pathKey == "" {
 		env.Workspace = &w
 		if w.Preset != "" {
 			env.WorkspaceEnv = maps.Clone(s.opts.Workspaces.Presets[w.Preset])
 		}
 	} else {
 		path := ""
-		if tool == "grep" {
+		if target.defaultRoot {
 			path = "."
 		}
-		if p, ok := fields["path"]; ok && json.Unmarshal(p, &path) != nil {
+		if p, ok := fields[target.pathKey]; ok && json.Unmarshal(p, &path) != nil {
 			return nil, InvalidArgsf("%s: invalid workspace path", tool)
 		}
 		if !filepath.IsLocal(path) {
 			return nil, InvalidArgsf("%s: use a relative path within the workspace", tool)
 		}
 		// Keep the original working directory for every permission and root check.
-		fields["path"], _ = json.Marshal(filepath.Join(w.Path, path))
+		fields[target.pathKey], _ = json.Marshal(filepath.Join(w.Path, path))
 	}
 	return json.Marshal(fields)
 }

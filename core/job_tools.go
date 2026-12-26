@@ -132,8 +132,8 @@ func (s *Session) toolSpecFor(name string) ToolSpec {
 		return ToolSpec{Name: name}
 	}
 	spec := shownSpec(tool)
-	if s.workspaceEnabled() && workspaceTarget(name) {
-		spec.Schema = workspaceSchema(name, spec.Schema)
+	if target, ok := workspaceTargets[name]; ok && s.workspaceEnabled() {
+		spec.Schema = target.schema(spec.Schema)
 	}
 	return spec
 }

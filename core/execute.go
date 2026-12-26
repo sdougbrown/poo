@@ -496,9 +496,9 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		return plan
 	}
 	prepEnv := s.prepareEnv()
-	if s.workspaceEnabled() && workspaceTarget(call.Name) {
+	if target, ok := workspaceTargets[call.Name]; ok && s.workspaceEnabled() {
 		var err error
-		plan.stripped, err = s.workspaceArgs(call.Name, plan.stripped, &prepEnv)
+		plan.stripped, err = s.workspaceArgs(call.Name, target, plan.stripped, &prepEnv)
 		if err != nil {
 			plan.invalid = true
 			plan.prepareErr = err
