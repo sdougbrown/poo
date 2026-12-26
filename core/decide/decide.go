@@ -651,6 +651,32 @@ type SinkFunc func(ctx context.Context, rec Decision) error
 // Record calls the function.
 func (f SinkFunc) Record(ctx context.Context, rec Decision) error { return f(ctx, rec) }
 
+// sinkContextKey is the context key under which a caller binds the sink
+// a recording decider writes to.
+type sinkContextKey struct{}
+
+// WithSink returns a context carrying the decision sink.
+//
+// A decider wrapped with RecordedContext writes its records to this
+// sink, so a shared asker or tool records each call to the session that
+// made it. A nil sink clears any sink the context carried.
+func WithSink(ctx context.Context, sink Sink) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, sinkContextKey{}, sink)
+}
+
+// SinkFrom returns the decision sink the context carries, or nil when
+// it carries none.
+func SinkFrom(ctx context.Context) Sink {
+	if ctx == nil {
+		return nil
+	}
+	sink, _ := ctx.Value(sinkContextKey{}).(Sink)
+	return sink
+}
+
 // Recorded wraps a decider and writes one record per logical call.
 //
 // A call that answers with a question set the answers do not match is
@@ -665,12 +691,29 @@ func Recorded(inner Decider, sink Sink, origin string) Decider {
 	return &recordedDecider{inner: inner, sink: sink, origin: origin}
 }
 
+// RecordedContext wraps a decider and writes one record per logical call
+// to the sink the call's context carries, falling back to fallback when
+// the context carries none.
+//
+// The wrapper is for a decider shared across sessions, such as the
+// permission asker: each call records to the session whose context
+// reached it, with no shared mutable sink on the wrapper.
+func RecordedContext(inner Decider, fallback Sink, origin string) Decider {
+	if inner == nil {
+		return nil
+	}
+	return &recordedDecider{inner: inner, sink: fallback, origin: origin, contextSink: true}
+}
+
 // recordedDecider is the recording wrapper.
 type recordedDecider struct {
 	inner Decider
 	sink  Sink
 	// origin says who asked the question.
 	origin string
+	// contextSink reports that the call's context supplies the sink
+	// when it carries one.
+	contextSink bool
 }
 
 // Decide asks the questions and records the outcome.
@@ -705,11 +748,17 @@ func (d *recordedDecider) Decide(ctx context.Context, state any, instructions st
 			rec.Error = verr.Error()
 		}
 	}
-	if d.sink != nil {
+	sink := d.sink
+	if d.contextSink {
+		if fromContext := SinkFrom(ctx); fromContext != nil {
+			sink = fromContext
+		}
+	}
+	if sink != nil {
 		// A sink that refuses the record does not fail the decision:
 		// the answer the caller gets matters more than the record of
 		// it.
-		_ = d.sink.Record(ctx, rec)
+		_ = sink.Record(ctx, rec)
 	}
 	return answers, err
 }

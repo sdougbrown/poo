@@ -54,7 +54,12 @@ func (s *Session) wrapDecider(decider decide.Decider) decide.Decider {
 	if decider == nil {
 		return nil
 	}
-	return decide.Recorded(decider, &decisionSink{session: s}, decisionOrigin)
+	return decide.Recorded(decider, s.decisionSink(), decisionOrigin)
+}
+
+// decisionSink returns the sink that writes decisions to the session.
+func (s *Session) decisionSink() decide.Sink {
+	return &decisionSink{session: s}
 }
 
 // decisionSink writes a decision's record to the session's store and
@@ -81,14 +86,21 @@ func (sink *decisionSink) Record(ctx context.Context, rec decide.Decision) error
 		Requests:   rec.Requests,
 		At:         rec.At,
 	})
+	// The event's payload is the wire contract's: latency is whole
+	// milliseconds and requests is a count. The record keeps the
+	// fractional latency and the unreported count the event flattens.
+	requests := 0
+	if rec.Requests != nil {
+		requests = *rec.Requests
+	}
 	sink.session.events.emit(EventDecision, map[string]any{
 		"origin":     rec.AskedBy,
 		"outcome":    rec.Outcome,
 		"questions":  len(rec.Questions),
 		"answers":    len(rec.Answers),
 		"state_hash": rec.StateHash,
-		"latency_ms": rec.LatencyMS,
-		"requests":   rec.Requests,
+		"latency_ms": int(rec.LatencyMS),
+		"requests":   requests,
 		"error":      rec.Error,
 	})
 	return err

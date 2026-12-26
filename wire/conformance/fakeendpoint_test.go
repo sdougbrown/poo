@@ -130,6 +130,35 @@ func TestFakeEndpointServesSystemone(t *testing.T) {
 	}
 }
 
+// TestFakeEndpointAnswersSystemoneNoulQuestions checks that a systemone
+// request carrying a noul question gets a confident yes for it.
+func TestFakeEndpointAnswersSystemoneNoulQuestions(t *testing.T) {
+	endpoint := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "the answer"})
+	defer endpoint.Close()
+
+	request := `{"model":"conformance-model","questions":{"allow":{"type":"noul","instructions":"May this tool call run?","criteria":{"true":"safe","false":"unsafe"}}}}`
+	resp, err := http.Post(endpoint.URL()+"/v1/systemone", "application/json", strings.NewReader(request))
+	if err != nil {
+		t.Fatalf("calling the endpoint: %v", err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Answers map[string]struct {
+			Noul *float64 `json:"noul"`
+		} `json:"answers"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decoding the answer: %v", err)
+	}
+	answer, ok := body.Answers["allow"]
+	if !ok {
+		t.Fatalf("the answer does not hold the question allow: %+v", body.Answers)
+	}
+	if answer.Noul == nil || *answer.Noul < 0.85 {
+		t.Errorf("the noul answer is %v, want a confident yes", answer.Noul)
+	}
+}
+
 // TestFakeEndpointWriteSettingsExtraOverridesTheDocument checks that a
 // key the caller passes in extra wins over the document's own value.
 func TestFakeEndpointWriteSettingsExtraOverridesTheDocument(t *testing.T) {

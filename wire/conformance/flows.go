@@ -541,6 +541,135 @@ func (s *suite) permissionGate() {
 	}
 }
 
+// permissionDecision covers the flow of a permission ask that consults
+// the decision model: the decide asker allows the call, the answer names
+// it, and the decision lands in the session log and on the wire with
+// the contract's payload.
+func (s *suite) permissionDecision() {
+	s.t.Helper()
+	if s.skipWithoutTool("bash") {
+		return
+	}
+	turns := []ScriptedAnswer{
+		{ToolCalls: []ToolCall{{Name: "bash", Arguments: map[string]any{"command": "echo decided"}}}},
+		{Text: "the answer"},
+	}
+	decider := "conformance-decider"
+	modelEntry := func(model string, ops []string) map[string]any {
+		return map[string]any{
+			"endpoint":      "fake",
+			"model_id":      model,
+			"api":           "chat_completions",
+			"tools_mode":    "native",
+			"ops":           ops,
+			"context_limit": s.contextLimit,
+		}
+	}
+	extra := map[string]any{
+		"models": map[string]any{
+			s.model: modelEntry(s.model, []string{"chat"}),
+			decider: modelEntry(decider, []string{"systemone"}),
+		},
+		"roles": map[string]any{"chat": s.model, "decider": decider},
+		"permission": map[string]any{
+			"unmatched":       "ask",
+			"fallback":        "deny",
+			"askers":          []string{"decide"},
+			"chain_timeout_s": 2,
+		},
+	}
+	c, sessionID := s.open(turns, extra)
+	runID := s.prompt(c, sessionID, "run the command")
+	settled := s.settled(c, sessionID, runID)
+	if settled.Reason != "end_turn" {
+		s.t.Errorf("the run settled %q, want end_turn", settled.Reason)
+	}
+	if outcome := s.toolOutcome(c, runID); outcome != "ok" {
+		s.t.Errorf("the decided call ended %q, want ok", outcome)
+	}
+
+	answered := c.waitEvent("the answered event", func(e event) bool {
+		return e.Type == "permission.answered" && e.Payload["run_id"] == runID
+	})
+	if answered.Payload["decision"] != protocol.DecisionAllow {
+		s.t.Errorf("the permission answer is %v, want %s", answered.Payload["decision"], protocol.DecisionAllow)
+	}
+	if answered.Payload["answered_by"] != "decide" {
+		s.t.Errorf("the permission answer was by %v, want decide", answered.Payload["answered_by"])
+	}
+
+	decision := c.waitEvent("the decision event", func(e event) bool {
+		return e.Type == "decision"
+	})
+	if decision.Payload["origin"] != "permission" {
+		s.t.Errorf("the decision event's origin is %v, want permission", decision.Payload["origin"])
+	}
+	if decision.Payload["outcome"] != "ok" {
+		s.t.Errorf("the decision event's outcome is %v, want ok", decision.Payload["outcome"])
+	}
+	if got, _ := decision.Payload["questions"].(float64); got != 1 {
+		s.t.Errorf("the decision event's question count is %v, want 1", decision.Payload["questions"])
+	}
+	if got, _ := decision.Payload["answers"].(float64); got != 1 {
+		s.t.Errorf("the decision event's answer count is %v, want 1", decision.Payload["answers"])
+	}
+	stateHash, _ := decision.Payload["state_hash"].(string)
+	if stateHash == "" {
+		s.t.Error("the decision event names no state hash")
+	}
+	if got, _ := decision.Payload["requests"].(float64); got < 1 {
+		s.t.Errorf("the decision event made %v provider request(s), want at least 1", decision.Payload["requests"])
+	}
+	if got, _ := decision.Payload["latency_ms"].(float64); got < 0 {
+		s.t.Errorf("the decision event's latency is %v, want at least 0", decision.Payload["latency_ms"])
+	}
+	if got, _ := decision.Payload["error"].(string); got != "" {
+		s.t.Errorf("the decision event carries the error %q, want none", got)
+	}
+
+	path := filepath.Join(s.sessions, sessionID+".jsonl")
+	log, err := os.ReadFile(path)
+	if err != nil {
+		s.t.Fatalf("reading the session log: %v", err)
+	}
+	found := false
+	for _, line := range strings.Split(string(log), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec struct {
+			Record    string            `json:"record"`
+			Origin    string            `json:"origin"`
+			Outcome   string            `json:"outcome"`
+			Questions []json.RawMessage `json:"questions"`
+			Answers   []json.RawMessage `json:"answers"`
+			StateHash string            `json:"state_hash"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		if rec.Record != "decision" {
+			continue
+		}
+		found = true
+		if rec.Origin != "permission" {
+			s.t.Errorf("the decision record's origin is %q, want permission", rec.Origin)
+		}
+		if rec.Outcome != "ok" {
+			s.t.Errorf("the decision record's outcome is %q, want ok", rec.Outcome)
+		}
+		if len(rec.Questions) != 1 || len(rec.Answers) != 1 {
+			s.t.Errorf("the decision record holds %d question(s) and %d answer(s), want 1 and 1", len(rec.Questions), len(rec.Answers))
+		}
+		if rec.StateHash != stateHash {
+			s.t.Errorf("the decision record's state hash is %q, want the event's %q", rec.StateHash, stateHash)
+		}
+	}
+	if !found {
+		s.t.Error("the session log holds no decision record")
+	}
+}
+
 // toolOutcome returns the outcome of the first tool call of a run.
 func (s *suite) toolOutcome(c *client, runID string) string {
 	s.t.Helper()

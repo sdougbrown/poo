@@ -1810,8 +1810,11 @@ func (s *Session) hookContextFor(ctx context.Context, runID, job string, turn in
 		runID = s.run.id
 	}
 	s.mu.Unlock()
+	// The context carries the session's decision sink, so a shared
+	// asker called through a hook records its decisions to this
+	// session's log and event bus.
 	return HookContext{
-		Context:       ctx,
+		Context:       decide.WithSink(ctx, s.decisionSink()),
 		SessionID:     s.opts.SessionID,
 		RunID:         runID,
 		JobID:         job,
