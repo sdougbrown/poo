@@ -567,6 +567,10 @@ A feed instance unsubscribed. The record marks an unsubscribe. Durable sessions 
 | `feed` | string | The feed's name, e.g. `"inbox"`. |
 | `instance` | string | The instance's identifier. |
 
+## Workspace records
+
+`workspace.saved` stores `name`, `path`, and optional `description` and `preset` names. `workspace.removed` stores the name. The last record for each name wins. Preset values stay in profile settings.
+
 ## `script.saved`
 
 A named script was saved or replaced in the session. The record carries the definition revision and the full source at that revision, including superseded and removed revisions. A session log shared outside the session shares that executable source; `sha256` identifies each revision. A saved definition survives compaction and restore when the session retains its history; ephemeral sessions keep it in memory.

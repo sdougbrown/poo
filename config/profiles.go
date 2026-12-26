@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/safety/exec"
 )
@@ -58,6 +59,7 @@ type profilePromptStep struct {
 }
 
 type resolvedProfile struct {
+	workspaces       *core.WorkspaceOptions
 	observe          *bool
 	FeedsDefaults    *bool
 	RegistryDefaults *bool
@@ -237,6 +239,7 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			FeedsDefaults:        parent.FeedsDefaults,
 			RegistryDefaults:     parent.RegistryDefaults,
 			ModelFamily:          parent.ModelFamily,
+			workspaces:           parent.workspaces,
 			skillsDefaults:       parent.skillsDefaults,
 			userPrompt:           parent.userPrompt,
 			DisabledTools:        slices.Clone(parent.DisabledTools),
@@ -263,6 +266,9 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		}
 		if definition.MCPDefaults != nil {
 			merged.mcpDefaults = definition.MCPDefaults
+		}
+		if definition.Workspaces != nil {
+			merged.workspaces = definition.Workspaces
 		}
 		if definition.SkillsDefaults != nil {
 			merged.skillsDefaults = definition.SkillsDefaults

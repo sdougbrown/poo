@@ -412,8 +412,9 @@ type ObserveSettings struct {
 // ProfileSettings defines a named variant of a linked profile or another
 // defined profile.
 type ProfileSettings struct {
-	Base    string          `json:"base"`
-	Observe ObserveSettings `json:"observe,omitzero"`
+	Workspaces *core.WorkspaceOptions `json:"workspaces,omitempty"`
+	Base       string                 `json:"base"`
+	Observe    ObserveSettings        `json:"observe,omitzero"`
 	// MCPDefaults says whether the default mcp.json directory loads for a
 	// session under this profile. The profile's word wins over the
 	// settings' mcp.defaults; a key the profile does not name leaves the

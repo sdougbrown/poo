@@ -365,9 +365,19 @@ func (d Script) descriptionSuffix() string {
 }
 
 // scriptLibraryNotice consumes a pending refresh and snapshots the library.
-func (s *Session) scriptLibraryNotice() (string, bool) {
+func (s *Session) scriptLibraryNotice() (text string, due bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.workspaceNotice {
+		s.workspaceNotice = false
+		defer func() {
+			if text != "" {
+				text += "\n"
+			}
+			text += s.workspaceListLocked()
+			due = true
+		}()
+	}
 	if !s.scriptsNoticeQueued {
 		return "", false
 	}

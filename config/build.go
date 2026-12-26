@@ -4337,6 +4337,7 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	r.Options.Profile = r.Profile.Name
 	r.Options.Profiles = r.Profiles
 	r.Options.Models = r.Models
+	r.Options.Workspaces = r.chosenProfile(opts).workspaces
 	r.Options.WorkingDir = workingDir
 	r.Options.Env = r.Env
 	r.Options.ProtectedPaths = r.ProtectedPaths

@@ -277,6 +277,27 @@ finish:
 - Validation errors are returned as recoverable tool errors so the model can fix its payload and call `finish` again.
 - A valid call records the structured result and settles the run as finished.
 
+## Workspaces
+
+Use a local directory for one call without changing the session directory. Enable the tool in a profile:
+
+```yaml
+profiles:
+  multi:
+    base: code
+    workspaces:
+      enabled: true
+      presets:
+        dev:
+          APP_ENV: development
+```
+
+Call `workspaces` with `{"action":"save","name":"api","path":"/work/api","preset":"dev"}`. The path must be absolute. The preset and a short `description` are optional. Save again to replace the binding. Use `list` to see names, or `inspect` and `remove` with a name.
+
+On a later turn, pass `"workspace":"api"` to `read`, `grep`, `edit`, `write` or `bash`. Use relative file paths. Bash starts a fresh shell in that folder, including for saved scripts. Each call resolves the name during preparation. Omitting the name keeps the session defaults.
+
+A workspace grants no permissions and is not a sandbox. File restrictions still use the session root. Bash still applies the child environment policy. The session saves the preset name, not its values. Use non-secret settings only: shell commands can print their environment. A restored session uses the current profile's presets.
+
 ## `scripts`
 
 Automatically registered by the core whenever the session offers `bash` or `codemode` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.

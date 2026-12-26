@@ -5,12 +5,13 @@ import "fmt"
 // coreToolNames reserves the core's names even when a session does not
 // offer the corresponding tools.
 var coreToolNames = map[string]struct{}{
-	FinishToolName:   {},
-	JobsToolName:     {},
-	"cancel_job":     {}, // Retired core name: legacy calls must replay through jobs.
-	FeedsToolName:    {},
-	"subscribe_feed": {}, // Retired core name: legacy calls must replay through feeds.
-	ScriptsToolName:  {},
+	FinishToolName:     {},
+	JobsToolName:       {},
+	"cancel_job":       {}, // Retired core name: legacy calls must replay through jobs.
+	FeedsToolName:      {},
+	"subscribe_feed":   {}, // Retired core name: legacy calls must replay through feeds.
+	ScriptsToolName:    {},
+	WorkspacesToolName: {},
 }
 
 // nestedRefusal reports why a codemode script may not call a tool by
@@ -72,6 +73,13 @@ func (s *Session) registerJobTools() error {
 			}
 		}
 	}
+	if s.workspaceEnabled() {
+		if s.opts.Tools == nil {
+			s.opts.Tools = map[string]Tool{}
+		}
+		s.opts.Tools[WorkspacesToolName] = workspaceTool{session: s}
+		s.opts.ToolOrder = append(s.opts.ToolOrder, WorkspacesToolName)
+	}
 	hasFeeds := s.hasModelFeeds() || s.adHocFeedsAvailable()
 	if !hasBackground && !hasFeeds {
 		if err := s.registerScriptTool(); err != nil {
@@ -119,7 +127,11 @@ func (s *Session) toolSpecFor(name string) ToolSpec {
 	if !ok {
 		return ToolSpec{Name: name}
 	}
-	return shownSpec(tool)
+	spec := shownSpec(tool)
+	if s.workspaceEnabled() && workspaceTarget(name) {
+		spec.Schema = workspaceSchema(spec.Schema)
+	}
+	return spec
 }
 
 // shownSpec returns the spec the model sees for a tool.

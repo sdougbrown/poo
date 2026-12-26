@@ -4492,6 +4492,27 @@ finish:
 - Validation errors are returned as recoverable tool errors so the model can fix its payload and call `finish` again.
 - A valid call records the structured result and settles the run as finished.
 
+## Workspaces
+
+Use a local directory for one call without changing the session directory. Enable the tool in a profile:
+
+```yaml
+profiles:
+  multi:
+    base: code
+    workspaces:
+      enabled: true
+      presets:
+        dev:
+          APP_ENV: development
+```
+
+Call `workspaces` with `{"action":"save","name":"api","path":"/work/api","preset":"dev"}`. The path must be absolute. The preset and a short `description` are optional. Save again to replace the binding. Use `list` to see names, or `inspect` and `remove` with a name.
+
+On a later turn, pass `"workspace":"api"` to `read`, `grep`, `edit`, `write` or `bash`. Use relative file paths. Bash starts a fresh shell in that folder, including for saved scripts. Each call resolves the name during preparation. Omitting the name keeps the session defaults.
+
+A workspace grants no permissions and is not a sandbox. File restrictions still use the session root. Bash still applies the child environment policy. The session saves the preset name, not its values. Use non-secret settings only: shell commands can print their environment. A restored session uses the current profile's presets.
+
 ## `scripts`
 
 Automatically registered by the core whenever the session offers `bash` or `codemode` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
@@ -7255,6 +7276,8 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 |---|---|---|---|
 | `profiles.<name>.base` | `string` | Required | Name of the linked or defined profile this profile inherits from. |
 | `profiles.<name>.observe.enabled` | `bool` | Inherited | Override the base profile's visibility, falling back to `observe.enabled`. |
+| `profiles.<name>.workspaces.enabled` | `bool` | `false` | Enable [named local workspaces](/capabilities/tools-and-jobs#workspaces) and per-call selection. A child profile inherits the whole block unless it sets its own. |
+| `profiles.<name>.workspaces.presets` | map | Empty | Map each preset name to Bash environment variables with string values. |
 | `profiles.<name>.skills_defaults` | `bool` | Inherits `skills.default` | Overrides whether the settings' own skills catalog (`skills.default` and `skills.user_path`) loads for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. |
 | `profiles.<name>.user_prompt` | `bool` | Inherits `session.user_prompt` | Overrides whether the operator's instructions (`session.user_prompt_file` / `session.user_prompt`) fill the prompt's `user` section for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` on the invocation still wins over the profile's word. A `user` section set through `system_prompt.sections` is not affected. |
 | `profiles.<name>.mcp_defaults` | `bool` | Inherits `mcp.defaults` | Overrides whether poo's default `mcp` directory loads for sessions under this profile. |
@@ -8893,6 +8916,10 @@ A feed instance unsubscribed. The record marks an unsubscribe. Durable sessions 
 |---|---|---|
 | `feed` | string | The feed's name, e.g. `"inbox"`. |
 | `instance` | string | The instance's identifier. |
+
+## Workspace records
+
+`workspace.saved` stores `name`, `path`, and optional `description` and `preset` names. `workspace.removed` stores the name. The last record for each name wins. Preset values stay in profile settings.
 
 ## `script.saved`
 
