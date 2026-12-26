@@ -7935,7 +7935,7 @@ poo embeds `config/builtin-models.yaml` in the binary using the exact same `mode
 ### Gating and Precedence
 
 - Built-in providers are added only when a credential file exists at the resolved auth path.
-- Each built-in endpoint is gated on the credential the merged endpoint resolves to, after settings and models-file overrides fold over the built-in declaration. `openai-codex` requires an `openai-codex` entry in the credential file unless an override supplies its own key. Endpoints with `api_key_env` require that key via environment variable, auth file, or a literal in `settings.yaml`. Models declared in your own models file are not gated.
+- Each built-in endpoint is gated on its merged credential after settings and models-file overrides apply. Without an override, `openai-codex` requires an `openai-codex` entry in the credential file. An override naming `api_key_env` or a literal key is gated on that key instead. Endpoints with `api_key_env` require that key via environment variable, auth file, or a literal in `settings.yaml`. Models declared in your own models file are not gated.
 - Your `models.yaml` or `models.json` folds **over** the built-ins by name, so you can override any built-in endpoint or model without losing the others.
 
 ### Overriding with `POO_BUILTIN_MODELS`

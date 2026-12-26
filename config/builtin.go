@@ -100,9 +100,10 @@ func (s *Settings) overrideBuiltin(layer catalog.FileSettings) {
 // that re-declares a built-in endpoint gates the built-in models by the
 // credential the session actually resolves.
 func (s *Settings) gateBuiltinEndpoints() {
+	opts := s.CatalogOptions()
 	dropped := map[string]bool{}
 	for name := range s.builtinEndpoints {
-		if s.missingMergedCredential(name) {
+		if s.missingMergedCredential(opts, name) {
 			dropped[name] = true
 			delete(s.modelsFileLayer.Endpoints, name)
 		}
@@ -112,7 +113,7 @@ func (s *Settings) gateBuiltinEndpoints() {
 		if !ok {
 			continue
 		}
-		if dropped[entry.Endpoint] || s.missingMergedCredential(entry.Endpoint) {
+		if dropped[entry.Endpoint] || s.missingMergedCredential(opts, entry.Endpoint) {
 			delete(s.modelsFileLayer.Models, name)
 		}
 	}
@@ -122,8 +123,15 @@ func (s *Settings) gateBuiltinEndpoints() {
 
 // missingMergedCredential reports whether the endpoint a name resolves to
 // needs a key and none is in reach.
-func (s *Settings) missingMergedCredential(name string) bool {
-	endpoint, ok := s.mergedEndpoint(name)
+func (s *Settings) missingMergedCredential(opts catalog.Options, name string) bool {
+	var file, settings *catalog.EndpointSettings
+	if endpoint, ok := opts.File.Endpoints[name]; ok {
+		file = &endpoint
+	}
+	if endpoint, ok := opts.Settings.Endpoints[name]; ok {
+		settings = &endpoint
+	}
+	endpoint, ok := catalog.EffectiveEndpoint(name, file, settings)
 	if !ok {
 		return true
 	}
@@ -135,21 +143,6 @@ func (s *Settings) missingMergedCredential(name string) bool {
 		return !(err == nil && held)
 	}
 	return !s.EndpointKeyPresent(name, endpoint.Credential)
-}
-
-// mergedEndpoint returns the endpoint the catalog builds for a name from the
-// models file layer and the settings layer.
-func (s *Settings) mergedEndpoint(name string) (catalog.Endpoint, bool) {
-	var file *catalog.EndpointSettings
-	if endpoint, ok := s.modelsFileLayer.Endpoints[name]; ok {
-		file = &endpoint
-	}
-	var settings *catalog.EndpointSettings
-	if endpoint, ok := s.Endpoints[name]; ok {
-		converted := endpoint.catalogEndpoint()
-		settings = &converted
-	}
-	return catalog.EffectiveEndpoint(name, file, settings)
 }
 
 // endpointKey resolves the key an endpoint reads: the environment variable

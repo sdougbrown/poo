@@ -172,6 +172,136 @@ func TestTheBuiltinGateReadsTheMergedCredential(t *testing.T) {
 	}
 }
 
+// builtinCodexOverlaySetting is a settings document that carries the
+// endpoint overlay the test names.
+func builtinCodexOverlaySetting(t *testing.T, dir, endpoints string) string {
+	t.Helper()
+	return writeCodexSettings(t, dir, `version: 1
+auth_file: auth.json
+session:
+  mode: ephemeral
+`+endpoints)
+}
+
+// writeBuiltinCodexModelsFile writes a models file beside the settings that
+// re-declares the built-in openai-codex endpoint with the fields the test names.
+func writeBuiltinCodexModelsFile(t *testing.T, dir, endpointFields string) {
+	t.Helper()
+	body := `endpoints:
+  openai-codex:
+    endpoint: https://chatgpt.com/backend-api
+    api: responses
+    skip_probe: true
+` + endpointFields + `    models:
+      extra: {}
+`
+	if err := os.WriteFile(filepath.Join(dir, config.ModelsFileName), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+}
+
+// TestTheBuiltinCodexGateReadsTheMergedCredential covers the Codex branch of
+// the merged-credential gate: an override that gives openai-codex an
+// api_key_env gates the built-in models on that key, not on the oauth entry
+// the record's keyless declaration would otherwise ask the file for.
+func TestTheBuiltinCodexGateReadsTheMergedCredential(t *testing.T) {
+	cases := map[string]struct {
+		myVar      string
+		codexOAuth string
+		settings   string
+		models     string
+		modelsFile bool
+		wantKept   bool
+		// wantLayerEndpoint says whether the file layer still holds the
+		// openai-codex endpoint. A models file that declares the endpoint keeps
+		// its own declaration even when the built-in models are gated.
+		wantLayerEndpoint bool
+		wantExtra         bool
+		wantKey           string
+	}{
+		"settings overlay with its key": {
+			myVar:             "codex_sk_env",
+			settings:          "endpoints:\n  openai-codex:\n    api_key_env: MY_VAR\n",
+			wantKept:          true,
+			wantLayerEndpoint: true,
+			wantKey:           "codex_sk_env",
+		},
+		"settings overlay without its key": {
+			settings: "endpoints:\n  openai-codex:\n    api_key_env: MY_VAR\n",
+			wantKept: false,
+		},
+		"models file overlay with its key": {
+			myVar:             "codex_sk_env",
+			modelsFile:        true,
+			models:            "    api_key_env: MY_VAR\n",
+			wantKept:          true,
+			wantLayerEndpoint: true,
+			wantExtra:         true,
+			wantKey:           "codex_sk_env",
+		},
+		"models file overlay without its key": {
+			modelsFile:        true,
+			models:            "    api_key_env: MY_VAR\n",
+			wantKept:          false,
+			wantLayerEndpoint: true,
+			wantExtra:         true,
+		},
+		// The merged endpoint's credential is the overlay's api_key_env, so
+		// the oauth entry the file holds under openai-codex does not satisfy
+		// it: an api_key_env endpoint needs that key, not the oauth pair.
+		"oauth credential with unset api_key_env": {
+			codexOAuth: "acct_live",
+			settings:   "endpoints:\n  openai-codex:\n    api_key_env: MY_VAR\n",
+			wantKept:   false,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("MY_VAR", tc.myVar)
+			t.Setenv("OLLAMA_API_KEY", "")
+			dir := t.TempDir()
+			if tc.codexOAuth != "" {
+				writeCodexAuth(t, dir, fakeCodexToken(t, tc.codexOAuth), "rt_live", 4102444800000)
+			} else {
+				writeOpencodeAuth(t, dir, map[string]string{"ollama-cloud": "an-ollama-key"})
+			}
+			if tc.modelsFile {
+				writeBuiltinCodexModelsFile(t, dir, tc.models)
+			}
+			path := builtinCodexOverlaySetting(t, dir, tc.settings)
+			settings, err := config.Load(path)
+			if err != nil {
+				t.Fatalf("loading the settings: %v", err)
+			}
+			wantEndpointInLayer := tc.wantKept || tc.wantLayerEndpoint
+			_, endpointInLayer := settings.CatalogOptions().File.Endpoints["openai-codex"]
+			if endpointInLayer != wantEndpointInLayer {
+				t.Errorf("the file layer holds openai-codex=%v, want %v", endpointInLayer, wantEndpointInLayer)
+			}
+			cat := catalog.New(settings.CatalogOptions())
+			model, resolveErr := cat.Resolve("openai-codex/gpt-6.1-sol")
+			if tc.wantKept && resolveErr != nil {
+				t.Fatalf("resolving the builtin model: %v", resolveErr)
+			}
+			if !tc.wantKept && resolveErr == nil {
+				t.Fatalf("the catalog offered %s with no key the session resolves", model.Name)
+			}
+			if tc.wantExtra {
+				if _, err := cat.Resolve("openai-codex/extra"); err != nil {
+					t.Fatalf("resolving the models file's own model: %v", err)
+				}
+			}
+			if !tc.wantKept {
+				return
+			}
+			endpoint := catalogEndpoint(t, settings, "openai-codex")
+			if got := settings.EndpointKey("openai-codex", endpoint.Credential); got != tc.wantKey {
+				t.Errorf("the key is %q, want %q", got, tc.wantKey)
+			}
+		})
+	}
+}
+
 // TestModelsFileOnlyAndKeylessEndpointsRideNoGate covers the other side of
 // the gate: an endpoint the operator's models file declares is not the
 // built-in layer's word, and a keyless local endpoint needs no key at all.
