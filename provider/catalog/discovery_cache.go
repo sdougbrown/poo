@@ -117,9 +117,11 @@ func (c *cache) load() (*cacheFile, error) {
 // while a reprobe saves — sees the old file or the new one, never a torn one.
 func (c *cache) save(at time.Time, updated map[string]cacheEndpoint, removed map[string]bool) error {
 	return c.withLock(func() error {
-		file, err := c.load()
-		if err != nil {
-			return err
+		file, loadErr := c.load()
+		if loadErr != nil {
+			// A cache that cannot be read is replaced as an empty one: leaving
+			// the unreadable file in place would block every future write.
+			file = &cacheFile{Version: cacheVersion}
 		}
 		if file == nil {
 			file = &cacheFile{Version: cacheVersion}

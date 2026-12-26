@@ -179,9 +179,6 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 			}
 			updated[name] = result
 		}
-		if len(models) == 0 && shape != shapeCLI {
-			continue
-		}
 		found.models[name] = models
 		found.shapes[name] = shape
 	}
@@ -207,7 +204,7 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 	}
 	c.applyDiscovery(found)
 	if scoped {
-		if loadErr == nil && len(updated) != 0 {
+		if len(updated) != 0 {
 			if err := cache.saveUpdates(now, updated); err != nil {
 				c.warn("the discovery cache could not be updated", slog.Any("error", err))
 			}

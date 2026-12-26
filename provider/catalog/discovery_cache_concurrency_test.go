@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,6 +175,100 @@ func TestOverlappingStartupWritersPreserveBothEndpoints(t *testing.T) {
 	}
 	if !models["beta"]["beta-model"] {
 		t.Errorf("the second writer's beta/beta-model is missing: %v", models)
+	}
+}
+
+// TestFullRefreshRemovesAnEmptyEndpointAndKeepsAConcurrentWritersEndpoint holds
+// a full refresh whose endpoint now reports no models after it probes but before
+// it saves, lets a scoped startup merge publish a different endpoint, then
+// releases the full refresh. The full refresh must delete the emptied endpoint
+// while keeping the endpoint the concurrent writer added.
+func TestFullRefreshRemovesAnEmptyEndpointAndKeepsAConcurrentWritersEndpoint(t *testing.T) {
+	state := t.TempDir()
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","data":[]}`)
+	}))
+	t.Cleanup(empty.Close)
+
+	cachePath := filepath.Join(state, "poo", "discovery.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatalf("making the state directory: %v", err)
+	}
+	seed := `{"version":1,"fetched_at":"2026-01-01T00:00:00Z","endpoints":{"alpha":` +
+		`{"fetched_at":"2026-01-01T00:00:00Z","shape":"openai","models":{"alpha-model":{"model_id":"alpha-model"}}}}}`
+	if err := os.WriteFile(cachePath, []byte(seed), 0o600); err != nil {
+		t.Fatalf("seeding discovery.json: %v", err)
+	}
+
+	full := catalog.New(catalog.Options{
+		StateDir: state,
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"alpha": {Endpoint: empty.URL + "/v1"},
+			},
+		},
+	})
+	startup := cliCatalog(state, "beta", "beta-model", 8192)
+
+	paused := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFull := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseFull)
+	restore := catalog.SetDiscoveryCacheHook(full, func(event string) {
+		if event != "after-probe" {
+			return
+		}
+		close(paused)
+		<-release
+	})
+	t.Cleanup(restore)
+
+	fullDone := make(chan error, 1)
+	go func() {
+		fullDone <- full.Reprobe(context.Background())
+	}()
+	<-paused
+
+	if err := startup.RefreshCommandBacked(context.Background()); err != nil {
+		t.Fatalf("the competing startup merge: %v", err)
+	}
+	releaseFull()
+	if err := <-fullDone; err != nil {
+		t.Fatalf("the full refresh: %v", err)
+	}
+
+	models := cacheModels(t, state)
+	if _, ok := models["alpha"]; ok {
+		t.Errorf("the emptied endpoint is still in discovery.json: %v", models)
+	}
+	if !models["beta"]["beta-model"] {
+		t.Errorf("the competing writer's beta/beta-model was lost: %v", models)
+	}
+}
+
+// TestAStartupMergeHealsACorruptCache covers a scoped startup writer replacing a
+// corrupt cache file instead of skipping the write because it could not be read.
+func TestAStartupMergeHealsACorruptCache(t *testing.T) {
+	state := t.TempDir()
+	cachePath := filepath.Join(state, "poo", "discovery.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatalf("making the state directory: %v", err)
+	}
+	if err := os.WriteFile(cachePath, []byte("{not json"), 0o600); err != nil {
+		t.Fatalf("writing the discovery cache: %v", err)
+	}
+	startup := cliCatalog(state, "alpha", "alpha-model", 32768)
+	if err := startup.RefreshCommandBacked(context.Background()); err != nil {
+		t.Fatalf("the startup merge: %v", err)
+	}
+	if models := cacheModels(t, state); !models["alpha"]["alpha-model"] {
+		t.Errorf("the startup merge did not heal the corrupt cache: %v", models)
 	}
 }
 
