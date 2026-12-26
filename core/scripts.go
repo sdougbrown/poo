@@ -405,7 +405,7 @@ func (s *Session) scriptLibraryNoticeLocked() (string, bool) {
 
 func (s *Session) queueLibraryNotice() {
 	s.mu.Lock()
-	s.workspaceNotice = s.workspaces != nil
+	s.workspaceNotice = len(s.workspaces) > 0
 	s.scriptsNoticeQueued = true
 	s.mu.Unlock()
 }

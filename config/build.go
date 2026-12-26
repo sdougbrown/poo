@@ -2698,7 +2698,7 @@ func (r *Runtime) workspaceOptions(name string) *poo.WorkspaceOptions {
 	if configured := r.resolvedProfiles[name].workspaces; configured != nil {
 		return configured
 	}
-	if name == "code" && configuredExecutorName(r.Settings) == "local" {
+	if name == profile.CodeName && configuredExecutorName(r.Settings) == "local" {
 		return &poo.WorkspaceOptions{Enabled: true}
 	}
 	return nil

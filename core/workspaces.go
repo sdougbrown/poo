@@ -226,10 +226,10 @@ func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 	if target.pathKey == "" {
 		description = "Start Bash in this workspace with its environment preset for this call only."
 	} else if path, ok := props[target.pathKey].(map[string]any); ok {
+		base, _ := path["description"].(string)
 		if target.defaultRoot {
-			path["description"] = "File or directory to search. With a workspace, use a relative path or omit it to search the workspace root. Otherwise, the default is the working directory and ~/ expands to home."
+			path["description"] = base + " With a workspace, use a relative path or omit it to search the workspace root."
 		} else {
-			base, _ := path["description"].(string)
 			path["description"] = base + " With a workspace, use a path relative to its root."
 		}
 	}
