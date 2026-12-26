@@ -255,9 +255,9 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 	// It is a notice the session owns, so it neither starts a run nor
 	// displaces the input, and a library that did not change announces
 	// nothing.
-	if text, due := s.scriptLibraryNotice(); due {
+	if text, due := s.libraryNotice(); due {
 		if s.runWindingDown(&run.callOwner) {
-			s.queueScriptLibraryNotice()
+			s.queueLibraryNotice()
 			return runID, nil
 		}
 		msg := NewTextMessage(RoleUser, text)
@@ -272,7 +272,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 			// The notice never reached the history, so the library stays
 			// queued: the next run announces it instead. A refused store
 			// ends the run, the way a refused prompt record does.
-			s.queueScriptLibraryNotice()
+			s.queueLibraryNotice()
 			if !s.runWindingDown(&run.callOwner) {
 				s.finalize(run, newCandidate(ReasonStoreError, SettleDetail{
 					Source: "store",

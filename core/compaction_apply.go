@@ -257,6 +257,7 @@ func (s *Session) commitCompactionView(run *runState, view compactionView, rec *
 	// A provider window can drop the saved-script notice.
 	if rec != nil && rec.Form == "window" {
 		s.scriptsNoticeQueued = true
+		s.workspaceNotice = len(s.workspaces) > 0
 	}
 	// The next usage report is the first after this compaction, so it
 	// reports what the new view cost the endpoint.

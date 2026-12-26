@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -295,10 +296,12 @@ type args struct {
 
 // prepared is a validated bash call.
 type prepared struct {
-	command string
-	argData []string
-	input   *string
-	script  *core.ScriptRef
+	workspace    *core.Workspace
+	workspaceEnv map[string]string
+	command      string
+	argData      []string
+	input        *string
+	script       *core.ScriptRef
 	// description is the model's summary of the call, when it supplied
 	// one.
 	description string
@@ -322,7 +325,14 @@ func (p *prepared) ResolvedArguments() json.RawMessage {
 //
 // The model's description is the better line when it supplied one; an
 // absent, empty or blank description falls back to the command.
-func (p *prepared) Summary() string {
+func (p *prepared) Summary() string { return p.location() + p.commandSummary() }
+func (p *prepared) location() string {
+	if p.workspace == nil {
+		return ""
+	}
+	return fmt.Sprintf("[%s: %q preset %q] ", p.workspace.Name, p.workspace.Path, p.workspace.Preset)
+}
+func (p *prepared) commandSummary() string {
 	if strings.TrimSpace(p.description) != "" {
 		return p.description
 	}
@@ -337,7 +347,8 @@ func (p *prepared) Summary() string {
 // The description is model-authored, so a permission decision never
 // reads it: the ask shows the command the model asked to run, together
 // with the positional arguments and stdin that determine what it does.
-func (p *prepared) AskSummary() string {
+func (p *prepared) AskSummary() string { return p.location() + p.askCommand() }
+func (p *prepared) askCommand() string {
 	if len(p.argData) == 0 && p.input == nil {
 		return p.command
 	}
@@ -369,10 +380,11 @@ func askValue(value string) string {
 // CanonicalKey returns the call's prepared input.
 func (p *prepared) CanonicalKey() json.RawMessage {
 	key, _ := json.Marshal(struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args,omitempty"`
-		Input   *string  `json:"input,omitempty"`
-	}{p.command, p.argData, p.input})
+		Command   string          `json:"command"`
+		Args      []string        `json:"args,omitempty"`
+		Input     *string         `json:"input,omitempty"`
+		Workspace *core.Workspace `json:"workspace,omitempty"`
+	}{p.command, p.argData, p.input, p.workspace})
 	return key
 }
 
@@ -458,6 +470,12 @@ func parseFiniteNumber(s string) (float64, bool) {
 
 // Prepare validates the arguments.
 func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
+	// Sandboxed executors may use the working directory as a writable mount.
+	if env.Workspace != nil {
+		if _, local := t.executor().(*Local); !local {
+			return nil, core.InvalidArgsf("bash: workspace selection requires the local executor")
+		}
+	}
 	var a args
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, core.InvalidArgsf("bash: %v", err)
@@ -494,7 +512,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
 		}
 	}
-	return &prepared{command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
+	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
 }
 
 // requestedTimeout turns a call's `timeout`, in milliseconds, into the
@@ -597,6 +615,19 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return core.ToolResult{}, errors.New("bash: prepared value is not a bash call")
 	}
 
+	if p.workspace != nil {
+		env.WorkingDir = p.workspace.Path
+		if len(p.workspaceEnv) > 0 {
+			if env.Env == nil {
+				env.Env = os.Environ()
+			} else {
+				env.Env = slices.Clone(env.Env)
+			}
+			for k, v := range p.workspaceEnv {
+				env.Env = append(env.Env, k+"="+v)
+			}
+		}
+	}
 	timeout := resolveTimeout(p.timeout, env.Settings.BashTimeoutS, t.Timeout)
 
 	cap := t.ObservationCap

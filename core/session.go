@@ -272,6 +272,8 @@ type Session struct {
 	scriptMu chan struct{}
 	// scriptsNoticeQueued marks a pending library refresh for the next run.
 	scriptsNoticeQueued bool
+	workspaces          map[string]Workspace
+	workspaceNotice     bool
 	// adHocDeliveries counts queued inputs from agent-supplied feeds,
 	// across all such sources, for the session's delivery budget.
 	adHocDeliveries int
@@ -655,6 +657,7 @@ type issuedCall struct {
 // them is a typed value: there is no implicit default for the context
 // window, and no option that silently changes the loop's behaviour.
 type Options struct {
+	Workspaces *WorkspaceOptions
 	// Transport sends the provider requests. A session without one
 	// cannot be built.
 	Transport ChatTransport

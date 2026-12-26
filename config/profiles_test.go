@@ -766,6 +766,52 @@ profiles:
 	}
 }
 
+func TestLocalCodeWorkspaceDefault(t *testing.T) {
+	settings, err := config.Parse([]byte(theModelSettings+`
+profiles:
+  off:
+    base: code
+    workspaces:
+      enabled: false
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"code", "off", "base"} {
+		runtime := build(t, settings, config.Overrides{Profile: name})
+		want := name == "code"
+		if got := slices.ContainsFunc(runtime.Profile.Tools, func(t core.ToolInfo) bool { return t.Name == "workspaces" }); got != want {
+			t.Errorf("%s: workspaces listed=%v", name, got)
+		}
+		if w := runtime.Options.Workspaces; (w != nil && w.Enabled) != want {
+			t.Errorf("%s: wrong session options", name)
+		}
+	}
+}
+
+func TestProfileWorkspacePresets(t *testing.T) {
+	settings, err := config.Parse([]byte(theModelSettings+`
+profiles:
+  dev:
+    base: code
+    workspaces:
+      enabled: true
+      presets:
+        local:
+          APP_ENV: development
+  api:
+    base: dev
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Profile = "api"
+	runtime := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if w := runtime.Options.Workspaces; w == nil || !w.Enabled || w.Presets["local"]["APP_ENV"] != "development" {
+		t.Errorf("workspace settings not inherited")
+	}
+}
+
 // TestProfileInheritsSkillsDefaults covers the inheritance: a profile
 // inherits its base chain's skills_defaults word, and an explicit true
 // on a grandchild restores the catalog the parent suppressed. The word

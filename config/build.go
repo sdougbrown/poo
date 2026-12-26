@@ -932,6 +932,7 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	r.Profile.Tools = withJobTools(r.Profile.Tools, feeds)
 	r.Profile.Tools = withFeedsTool(r.Profile.Tools, feeds)
 	r.Profile.Tools = withScriptsTool(r.Profile.Tools, r.hasScriptEngine())
+	r.Profile.Tools = r.withWorkspaceTool(r.Profile)
 	profiles, err := r.resolveProfiles(opts, definitions, workingDir)
 	if err != nil {
 		return err
@@ -2665,7 +2666,7 @@ func toolInfo(factory ToolFactory) poo.ToolInfo {
 //
 // They are not the profile's to give up, so the settings cannot disable
 // one.
-var coreToolNames = []string{profile.JobsToolName, poo.FeedsToolName, poo.FinishToolName, poo.ScriptsToolName}
+var coreToolNames = []string{profile.JobsToolName, poo.FeedsToolName, poo.FinishToolName, poo.ScriptsToolName, poo.WorkspacesToolName}
 
 // withJobTools adds the core's job tools to a profile's tools.
 //
@@ -2691,6 +2692,23 @@ func withFeedsTool(tools []poo.ToolInfo, feeds bool) []poo.ToolInfo {
 		return tools
 	}
 	return append(tools, poo.ToolInfo{Name: poo.FeedsToolName, Class: poo.ClassReadOnly, Background: poo.BackgroundNever})
+}
+
+func (r *Runtime) workspaceOptions(name string) *poo.WorkspaceOptions {
+	if configured := r.resolvedProfiles[name].workspaces; configured != nil {
+		return configured
+	}
+	if name == "code" && configuredExecutorName(r.Settings) == "local" {
+		return &poo.WorkspaceOptions{Enabled: true}
+	}
+	return nil
+}
+
+func (r *Runtime) withWorkspaceTool(p poo.Profile) []poo.ToolInfo {
+	if w := r.workspaceOptions(p.Name); w != nil && w.Enabled {
+		return append(p.Tools, poo.ToolInfo{Name: poo.WorkspacesToolName, Class: poo.ClassSideEffecting, Background: poo.BackgroundNever})
+	}
+	return p.Tools
 }
 
 // withScriptsTool adds the core's scripts tool when the session offers
@@ -2967,6 +2985,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		resolved.Tools = withJobTools(resolved.Tools, feeds)
 		resolved.Tools = withFeedsTool(resolved.Tools, feeds)
 		resolved.Tools = withScriptsTool(resolved.Tools, offersScriptEngine(resolved.Tools))
+		resolved.Tools = r.withWorkspaceTool(resolved)
 		out = append(out, resolved)
 	}
 	return out, nil
@@ -3231,7 +3250,7 @@ func linksTool(opts BuildOptions, name string) bool {
 // The core's own job and feed tools are linked by the core, so a rule may
 // name them.
 func linkedTool(opts BuildOptions, name string) bool {
-	if name == profile.JobsToolName || name == poo.FeedsToolName || name == poo.ScriptsToolName {
+	if name == profile.JobsToolName || name == poo.FeedsToolName || name == poo.ScriptsToolName || name == poo.WorkspacesToolName {
 		return true
 	}
 	return linksTool(opts, name)
@@ -4337,6 +4356,7 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	r.Options.Profile = r.Profile.Name
 	r.Options.Profiles = r.Profiles
 	r.Options.Models = r.Models
+	r.Options.Workspaces = r.workspaceOptions(r.Profile.Name)
 	r.Options.WorkingDir = workingDir
 	r.Options.Env = r.Env
 	r.Options.ProtectedPaths = r.ProtectedPaths
@@ -4679,6 +4699,7 @@ func promptSources(opts BuildOptions, r *Runtime) prompt.Sources {
 	sources[prompt.ToolSection(profile.JobsToolName)] = nil
 	sources[prompt.ToolSection(poo.FeedsToolName)] = nil
 	sources[prompt.ToolSection(poo.ScriptsToolName)] = nil
+	sources[prompt.ToolSection(poo.WorkspacesToolName)] = nil
 	linksCall := linksTool(opts, cli.CallToolName)
 	if r.Registry != nil || linksCall {
 		sources[prompt.ToolSection(cli.CallToolName)] = nil

@@ -364,10 +364,22 @@ func (d Script) descriptionSuffix() string {
 	return " — " + d.Description
 }
 
-// scriptLibraryNotice consumes a pending refresh and snapshots the library.
-func (s *Session) scriptLibraryNotice() (string, bool) {
+// libraryNotice snapshots both registries under the same lock.
+func (s *Session) libraryNotice() (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	text, _ := s.scriptLibraryNoticeLocked()
+	if s.workspaceNotice {
+		s.workspaceNotice = false
+		if text != "" {
+			text += "\n"
+		}
+		text += s.workspaceListLocked()
+	}
+	return text, text != ""
+}
+
+func (s *Session) scriptLibraryNoticeLocked() (string, bool) {
 	if !s.scriptsNoticeQueued {
 		return "", false
 	}
@@ -391,8 +403,9 @@ func (s *Session) scriptLibraryNotice() (string, bool) {
 	return strings.TrimRight(b.String(), "\n"), true
 }
 
-func (s *Session) queueScriptLibraryNotice() {
+func (s *Session) queueLibraryNotice() {
 	s.mu.Lock()
+	s.workspaceNotice = s.workspaces != nil
 	s.scriptsNoticeQueued = true
 	s.mu.Unlock()
 }

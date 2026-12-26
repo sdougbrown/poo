@@ -604,7 +604,7 @@ func toolDifferences(recorded []ToolInfo, current map[string]Tool, migrations ma
 		m, migrate := migrations[name]
 		if migrate {
 			name = m.To
-		} else if name == ScriptsToolName || ((name == FeedsToolName || name == "subscribe_feed") && current[FeedsToolName] == nil) {
+		} else if name == ScriptsToolName || name == WorkspacesToolName || ((name == FeedsToolName || name == "subscribe_feed") && current[FeedsToolName] == nil) {
 			continue
 		}
 		tool, ok := current[name]
@@ -828,6 +828,8 @@ func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, e
 		case *SessionNamedRecord:
 			// The latest record wins, and an empty name clears it.
 			s.name = r.Name
+		case *WorkspaceRecord:
+			s.applyWorkspace(r)
 		case *ScriptSavedRecord:
 			s.applyScriptRecord(rec)
 		case *ScriptRemovedRecord:
