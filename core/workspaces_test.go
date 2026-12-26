@@ -55,6 +55,20 @@ func TestWorkspaceSchemasFollowSession(t *testing.T) {
 				}
 			}
 			_, has := schema.Properties["workspace"]
+			if has {
+				field, want := "path", "relative to its root"
+				switch spec.Name {
+				case "grep":
+					want = "workspace root"
+				case "bash":
+					field, want = "workspace", "environment preset"
+				}
+				prop, _ := schema.Properties[field].(map[string]any)
+				desc, _ := prop["description"].(string)
+				if !strings.Contains(desc, want) {
+					t.Errorf("%s.%s: %q lacks %q", spec.Name, field, desc, want)
+				}
+			}
 			if has != (enabled && spec.Name != "echo" && spec.Name != "workspaces" && spec.Name != "jobs" && spec.Name != "scripts") {
 				t.Errorf("%s: workspace field=%v when enabled=%v", spec.Name, has, enabled)
 			}

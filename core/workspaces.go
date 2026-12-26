@@ -200,7 +200,7 @@ func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolRe
 	return ToolResult{Text: kind + ": " + c.summary()}, nil
 }
 
-func workspaceSchema(raw json.RawMessage) json.RawMessage {
+func workspaceSchema(name string, raw json.RawMessage) json.RawMessage {
 	var schema map[string]any
 	if json.Unmarshal(raw, &schema) != nil {
 		return raw
@@ -209,7 +209,18 @@ func workspaceSchema(raw json.RawMessage) json.RawMessage {
 	if !ok {
 		return raw
 	}
-	props["workspace"] = map[string]any{"type": "string", "description": "Saved workspace name for this call only. File paths must be relative."}
+	description := "Saved workspace for this call only."
+	if name == "bash" {
+		description = "Start Bash in this workspace with its environment preset for this call only."
+	} else if path, ok := props["path"].(map[string]any); ok {
+		if name == "grep" {
+			path["description"] = "File or directory to search. With a workspace, use a relative path or omit it to search the workspace root. Otherwise, the default is the working directory and ~/ expands to home."
+		} else {
+			base, _ := path["description"].(string)
+			path["description"] = base + " With a workspace, use a path relative to its root."
+		}
+	}
+	props["workspace"] = map[string]any{"type": "string", "description": description}
 	data, _ := json.Marshal(schema)
 	return data
 }

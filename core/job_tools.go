@@ -133,7 +133,7 @@ func (s *Session) toolSpecFor(name string) ToolSpec {
 	}
 	spec := shownSpec(tool)
 	if s.workspaceEnabled() && workspaceTarget(name) {
-		spec.Schema = workspaceSchema(spec.Schema)
+		spec.Schema = workspaceSchema(name, spec.Schema)
 	}
 	return spec
 }
