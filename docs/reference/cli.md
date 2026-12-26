@@ -294,11 +294,14 @@ Print the rendered system prompt a session would send to the model, from the bin
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--project-prompt` | bool | `false` | Include the working directory's `AGENTS.md` (or `CLAUDE.md`) in the prompt. |
+| `--include-tools` | bool | `false` | Append a JSON array of tool definitions, including session tools and argument schemas, before provider conversion. |
+| `--tools-only` | bool | `false` | Print just that array. Incompatible with `--pretty` and `--include-tools`. |
 | `--pretty` | bool | `false` | Format each section under a `--- <name> ---` header and summarize the skill catalog. |
 
 ```bash
 poo prompt --pretty --project-prompt
 poo prompt --profile search
+poo prompt --tools-only | jq '.[] | select(.name == "read").schema'
 ```
 
 ---

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,14 @@ import (
 	"github.com/sdougbrown/poo/ext/skill"
 )
 
+func writeToolDefinitions(stdout, stderr io.Writer, data []byte) exit {
+	if _, err := stdout.Write(append(data, '\n')); err != nil {
+		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
+		return exit{operationalExitCode}
+	}
+	return exit{}
+}
+
 // promptOptions are the flags of `poo prompt`.
 type promptOptions struct {
 	sharedFlags
@@ -21,7 +30,8 @@ type promptOptions struct {
 	projectPrompt bool
 	// pretty formats the prompt with section headers and summarized
 	// skills for human reading instead of the raw wire prompt.
-	pretty bool
+	pretty                  bool
+	includeTools, toolsOnly bool
 }
 
 // bind reads the prompt command's flags out of a parsed invocation.
@@ -29,6 +39,8 @@ func (o *promptOptions) bind(inv clicontract.Invocation) {
 	o.sharedFlags.bind(inv)
 	o.projectPrompt = inv.Bools["project-prompt"]
 	o.pretty = inv.Bools["pretty"]
+	o.includeTools = inv.Bools["include-tools"]
+	o.toolsOnly = inv.Bools["tools-only"]
 }
 
 // handlePrompt executes `poo prompt`.
@@ -42,6 +54,10 @@ func (o *promptOptions) bind(inv clicontract.Invocation) {
 func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o promptOptions
 	o.bind(inv)
+	if o.toolsOnly && (o.includeTools || o.pretty) {
+		fmt.Fprintln(stderr, "poo prompt: --tools-only cannot be combined with --include-tools or --pretty")
+		return exit{usageExitCode}
+	}
 	if err := o.checkUnmatched(); err != nil {
 		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
 		return exit{usageExitCode}
@@ -72,6 +88,20 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	reportSettingsWarnings(stderr, "poo prompt", settings)
+	var definitions []byte
+	if o.toolsOnly || o.includeTools {
+		specs, err := core.PreviewTools(runtime.Options)
+		if err == nil {
+			definitions, err = json.MarshalIndent(specs, "", "  ")
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "poo prompt: %v\n", err)
+			return exit{operationalExitCode}
+		}
+		if o.toolsOnly {
+			return writeToolDefinitions(stdout, stderr, definitions)
+		}
+	}
 	model := runtime.Options.Model
 	edits, err := runtime.SessionPrompt(workDir)
 	if err != nil {
@@ -86,9 +116,13 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	builder := core.PromptBuilder(runtime.Options)
 	if !o.pretty {
 		_, _ = io.WriteString(stdout, builder.Render())
-		return exit{}
+	} else {
+		writePrettyPrompt(stdout, builder.Sections(), runtime.Skills)
 	}
-	writePrettyPrompt(stdout, builder.Sections(), runtime.Skills)
+	if o.includeTools {
+		fmt.Fprintln(stdout, "\n--- tools ---")
+		return writeToolDefinitions(stdout, stderr, definitions)
+	}
 	return exit{}
 }
 

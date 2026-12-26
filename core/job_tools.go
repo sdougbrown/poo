@@ -1,6 +1,10 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
 
 // coreToolNames reserves the core's names even when a session does not
 // offer the corresponding tools.
@@ -30,6 +34,18 @@ func nestedRefusal(name string, spec ToolSpec) string {
 // name.
 func nestedCallable(name string, spec ToolSpec) bool {
 	return nestedRefusal(name, spec) == ""
+}
+
+// PreviewTools returns the session tool definitions before provider conversion.
+// Registration mutates the tool inventory, so preview it on a private copy.
+func PreviewTools(opts Options) ([]ToolSpec, error) {
+	opts.Tools = maps.Clone(opts.Tools)
+	opts.ToolOrder = slices.Clone(opts.ToolOrder)
+	s := Session{opts: opts}
+	if err := s.registerJobTools(); err != nil {
+		return nil, err
+	}
+	return s.toolSpecs(), nil
 }
 
 // registerJobTools adds the core's own job tools, checks that every

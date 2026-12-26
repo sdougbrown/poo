@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,45 @@ import (
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/ext/skill"
 )
+
+func TestPromptToolPreviews(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings.yaml")
+	if err := os.WriteFile(settings, []byte("version: 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := func(flags ...string) string {
+		t.Helper()
+		code, stderr, out := runCLIWithStdout(t, append([]string{"prompt", "--profile", "code", "--settings", settings}, flags...)...)
+		if code != 0 {
+			t.Fatal(stderr)
+		}
+		return out
+	}
+	raw := preview("--tools-only")
+	var specs []struct {
+		Name   string
+		Schema struct{ Properties map[string]any }
+	}
+	if err := json.Unmarshal([]byte(raw), &specs); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, spec := range specs {
+		seen[spec.Name] = true
+		if spec.Name == "bash" && spec.Schema.Properties["background"] == nil {
+			t.Error("missing background argument")
+		}
+	}
+	for _, name := range []string{"bash", "jobs", "scripts"} {
+		if !seen[name] {
+			t.Errorf("missing %s", name)
+		}
+	}
+	if got := preview("--include-tools"); !strings.HasPrefix(got, preview()) || !strings.HasSuffix(got, raw) {
+		t.Error("combined preview differs from prompt and tools")
+	}
+}
 
 func TestPromptDoesNotProbeButModelsDoes(t *testing.T) {
 	dir := t.TempDir()
