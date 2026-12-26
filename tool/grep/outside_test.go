@@ -86,9 +86,13 @@ func TestGrepExpandsLeadingTilde(t *testing.T) {
 		t.Errorf("restricted grep ~/note.txt err = %v, want outside the working directory", err)
 	}
 
-	// Unset HOME fails closed for ~/note.txt.
-	t.Setenv("HOME", "")
-	if _, err := grep.New().Prepare(raw, core.PrepareEnv{WorkingDir: work}); err == nil {
-		t.Error("grep ~/note.txt succeeded with unset HOME, want error")
-	}
+	t.Run("unset HOME fails closed", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		if _, err := os.UserHomeDir(); err == nil {
+			t.Skip("this platform resolves a home directory without HOME")
+		}
+		if _, err := grep.New().Prepare(raw, core.PrepareEnv{WorkingDir: work}); err == nil {
+			t.Error("grep ~/note.txt succeeded with unset HOME, want error")
+		}
+	})
 }

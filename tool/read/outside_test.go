@@ -131,9 +131,13 @@ func TestReadExpandsLeadingTilde(t *testing.T) {
 		t.Errorf("protected read ~/note.txt err = %v, want protected", err)
 	}
 
-	// Unset HOME fails closed.
-	t.Setenv("HOME", "")
-	if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work}); err == nil {
-		t.Error("read ~/note.txt succeeded with unset HOME, want error")
-	}
+	t.Run("unset HOME fails closed", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		if _, err := os.UserHomeDir(); err == nil {
+			t.Skip("this platform resolves a home directory without HOME")
+		}
+		if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work}); err == nil {
+			t.Error("read ~/note.txt succeeded with unset HOME, want error")
+		}
+	})
 }
