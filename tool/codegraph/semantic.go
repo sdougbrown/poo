@@ -2,7 +2,9 @@ package codegraph
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -41,7 +43,7 @@ type semanticText struct {
 // one embed call scores them against the query, and the top rows come back
 // ordered by cosine. The verb is rerank-only: recall comes from the
 // prefilter, and the header says so.
-func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env core.PrepareEnv, protected *protect.Set) (core.ToolResult, error) {
+func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env core.PrepareEnv, protected *protect.Set, gate protect.Gate) (core.ToolResult, error) {
 	if client == nil {
 		return failure(fmt.Errorf("semantic needs an embed role in settings (roles: {embed: <model>}); this session names none"))
 	}
@@ -58,7 +60,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if budget == 0 {
 		return failure(fmt.Errorf("semantic embed model context_limit %d leaves no room for candidate text", client.(interface{ ContextLimit() int }).ContextLimit()))
 	}
-	cands, skipped, failed, err := collectCandidates(ctx, p, env, protected, words, budget)
+	cands, skipped, failed, err := collectCandidates(ctx, p, env, protected, words, budget, gate)
 	if err != nil {
 		return failure(err)
 	}
@@ -105,7 +107,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 
 // collectCandidates ranks gated declarations and Markdown sections before
 // limiting the texts sent to the embedder.
-func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, protected *protect.Set, words map[string]bool, budget int) ([]semanticText, int, int, error) {
+func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, protected *protect.Set, words map[string]bool, budget int, gate protect.Gate) ([]semanticText, int, int, error) {
 	var out []semanticText
 	skipped, failed := 0, 0
 	// A file the walk reaches twice, directly and through a link, is
@@ -142,7 +144,11 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, pro
 		if ext != ".go" && ext != ".md" && outline.DeclarationQueries[ext] == "" {
 			return nil
 		}
-		data, err := os.ReadFile(resolved)
+		data, err := readCandidate(resolved, gate)
+		if errors.Is(err, protect.ErrProtected) {
+			skipped++
+			return nil
+		}
 		if err != nil || len(data) > outline.MaxFileBytes {
 			return nil
 		}
@@ -250,6 +256,15 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, pro
 		err = ctx.Err()
 	}
 	return out, skipped, failed, err
+}
+
+func readCandidate(path string, gate protect.Gate) ([]byte, error) {
+	f, _, err := protect.OpenChecked(path, gate.Verify)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }
 
 func semanticTestFile(path string) bool {

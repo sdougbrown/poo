@@ -2,8 +2,9 @@ package codegraph
 
 import (
 	"context"
-	"os"
 	"sync"
+
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 const frozenBudget = 64 << 20
@@ -29,7 +30,7 @@ type frozenFile struct {
 	refs   map[string][]row
 }
 
-func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base string) ([]row, error) {
+func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base string, gate protect.Gate) ([]row, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -45,7 +46,7 @@ func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base 
 	if hit {
 		// The path gates ran before lookup. Open again so a cache hit also
 		// respects current filesystem access without rereading the source.
-		f, err := os.Open(path)
+		f, _, err := protect.OpenChecked(path, gate.Verify)
 		if err != nil {
 			return nil, err
 		}
@@ -53,14 +54,14 @@ func (i *frozenIndex) search(ctx context.Context, path, ext, symbol, verb, base 
 		return parsed.search(symbol, verb, rel), nil
 	}
 	if !build {
-		return fileRows(ctx, path, ext, symbol, verb, base)
+		return fileRows(ctx, path, ext, symbol, verb, base, gate)
 	}
 	defer func() {
 		i.mu.Lock()
 		i.building = false
 		i.mu.Unlock()
 	}()
-	data, err := readSource(path, base)
+	data, _, err := readSource(path, base, gate)
 	if err != nil {
 		return nil, err
 	}

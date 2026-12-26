@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -426,12 +425,13 @@ type staged struct {
 	original string // the bytes the file held before the patch, for the rollback
 	existed  bool
 	add      bool // a file the patch creates: the rollback removes it
+	target   *fileio.Target
 }
 
 // pending is a staged file waiting for the commit's rename, beside the
 // staged data the rollback reads.
 type pending struct {
-	file fileio.Staged
+	temp string
 	src  staged
 }
 
@@ -491,6 +491,31 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		}
 	}()
 
+	protected, err := protect.Compile(env.ProtectedPaths)
+	if err != nil {
+		return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+	}
+	gate := fileio.CallGate(env.PrepareEnv, protected, env.RestrictPatch, false)
+	targets := map[string]*fileio.Target{}
+	var openedTargets []*fileio.Target
+	getTarget := func(abs string, create bool) (*fileio.Target, error) {
+		if target, ok := targets[abs]; ok {
+			return target, nil
+		}
+		target, err := fileio.OpenTarget(abs, create, gate.Verify)
+		if err != nil {
+			return nil, err
+		}
+		targets[abs] = target
+		openedTargets = append(openedTargets, target)
+		return target, nil
+	}
+	defer func() {
+		for _, target := range openedTargets {
+			target.Close()
+		}
+	}()
+
 	// Match every section against disk, holding each file's original
 	// content, mode and line endings. Nothing is written until the
 	// loop completes.
@@ -502,7 +527,11 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		abs := p.resolved[s.path]
 		switch s.op {
 		case "add":
-			_, _, exists, err := read(abs)
+			target, err := getTarget(abs, true)
+			if err != nil {
+				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			}
+			_, _, exists, _, err := target.ReadVerified(gate.Verify)
 			if err != nil {
 				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
@@ -512,21 +541,26 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			// A file added into a directory that does not exist yet is
 			// the common case: the parent is made before staging, the
 			// same behavior the write tool has.
-			if err := os.MkdirAll(filepath.Dir(abs), fileio.DirMode); err != nil {
+			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644, add: true, target: target})
+		case "delete":
+			target, err := getTarget(abs, false)
+			if err != nil {
 				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
-			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644, add: true})
-		case "delete":
-			_, mode, exists, err := read(abs)
+			_, mode, exists, _, err := target.ReadVerified(gate.Verify)
 			if err != nil {
 				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
 			if !exists {
 				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
 			}
-			writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true})
+			writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, target: target})
 		case "update":
-			content, mode, exists, err := read(abs)
+			target, err := getTarget(abs, false)
+			if err != nil {
+				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			}
+			content, mode, exists, _, err := target.ReadVerified(gate.Verify)
 			if err != nil {
 				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
@@ -558,19 +592,20 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			}
 			if s.moveTo != "" {
 				moveAbs := p.resolved[s.moveTo]
-				_, _, destExists, err := read(moveAbs)
+				dest, err := getTarget(moveAbs, true)
+				if err != nil {
+					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+				}
+				_, _, destExists, _, err := dest.ReadVerified(gate.Verify)
 				if err != nil {
 					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 				}
 				if destExists {
 					return refusal(p, i, fmt.Sprintf("the move destination %s exists; a move cannot overwrite a file no hunk matched", s.moveTo))
 				}
-				if err := os.MkdirAll(filepath.Dir(moveAbs), fileio.DirMode); err != nil {
-					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
-				}
 				updated := joinLines(lines, crlf[s.path], trailingNewline[s.path])
-				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: updated, mode: mode, add: true})
-				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, original: content, existed: true})
+				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: updated, mode: mode, add: true, target: dest})
+				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, original: content, existed: true, target: target})
 				diffChanges = append(diffChanges, diffChange{
 					oldPath: s.path,
 					newPath: s.moveTo,
@@ -580,7 +615,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 				})
 			} else {
 				updated := joinLines(lines, crlf[s.path], trailingNewline[s.path])
-				writes = append(writes, staged{abs: abs, path: s.path, content: updated, mode: mode, original: content, existed: true})
+				writes = append(writes, staged{abs: abs, path: s.path, content: updated, mode: mode, original: content, existed: true, target: target})
 				diffChanges = append(diffChanges, diffChange{
 					oldPath: s.path,
 					newPath: s.path,
@@ -597,20 +632,20 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	// building one leaves no file changed, and the commit's renames
 	// are the only effect a partial failure can leave.
 	var stagedWrites []pending
-	var deletes []string
+	var deletes []staged
 	for _, w := range writes {
 		if w.delete {
-			deletes = append(deletes, w.abs)
+			deletes = append(deletes, w)
 			continue
 		}
-		st, err := fileio.Stage(w.abs, w.content, w.mode)
+		temp, err := w.target.Stage(w.content, w.mode)
 		if err != nil {
-			for _, p := range stagedWrites {
-				fileio.CloseStage(p.file)
+			for _, prev := range stagedWrites {
+				prev.src.target.Discard(prev.temp)
 			}
 			return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
-		stagedWrites = append(stagedWrites, pending{file: st, src: w})
+		stagedWrites = append(stagedWrites, pending{temp: temp, src: w})
 	}
 	// The renames are the commit. A rename here fails on a full disk or
 	// a vanished directory; when one does, every file the patch already
@@ -629,7 +664,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		// before it, and the rollback covers stagedWrites[:i].
 		if failCommitAfter > 0 && committed == failCommitAfter {
 			for _, other := range stagedWrites[i:] {
-				fileio.CloseStage(other.file)
+				other.src.target.Discard(other.temp)
 			}
 			restored, failures := rollback(stagedWrites[:i])
 			msg := fmt.Sprintf("patch: a test-forced commit failure; %d file(s) were restored to their original bytes", restored)
@@ -638,12 +673,12 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			}
 			return core.ToolResult{Text: msg, IsError: true}, nil
 		}
-		if err := fileio.CommitStage(p.file); err != nil {
+		if err := p.src.target.Commit(p.temp); err != nil {
 			for _, other := range stagedWrites[i+1:] {
-				fileio.CloseStage(other.file)
+				other.src.target.Discard(other.temp)
 			}
 			restored, failures := rollback(stagedWrites[:i])
-			msg := fmt.Sprintf("patch: the write of %s failed: %v; %d file(s) were restored to their original bytes", p.file.Path, err, restored)
+			msg := fmt.Sprintf("patch: the write of %s failed: %v; %d file(s) were restored to their original bytes", p.src.path, err, restored)
 			if failures > 0 {
 				msg += fmt.Sprintf("; %d restore(s) failed: the patch cannot promise past a broken disk", failures)
 			}
@@ -654,7 +689,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	// The deletes land last: a file a patch removes goes only after the
 	// renames that replace it have landed.
 	for _, d := range deletes {
-		if err := fileio.Delete(d); err != nil {
+		if err := d.target.Delete(); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
 	}
@@ -730,11 +765,12 @@ func refusal(p *prepared, i int, why string) (core.ToolResult, error) {
 // is restored by writing its original bytes back; an add is removed.
 func rollback(done []pending) (restored, failures int) {
 	for i := len(done) - 1; i >= 0; i-- {
+		src := done[i].src
 		var err error
-		if done[i].src.add {
-			err = fileio.Delete(done[i].file.Path)
+		if src.add {
+			err = src.target.Delete()
 		} else {
-			err = fileio.WriteAtomic(done[i].file.Path, done[i].src.original, done[i].src.mode)
+			err = src.target.WriteAtomic(src.original, src.mode)
 		}
 		if err != nil {
 			failures++
@@ -743,25 +779,6 @@ func rollback(done []pending) (restored, failures int) {
 		restored++
 	}
 	return restored, failures
-}
-
-// read reads a file for the patch, reporting existence.
-func read(path string) (string, os.FileMode, bool, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", 0, false, nil
-		}
-		return "", 0, false, err
-	}
-	if info.IsDir() {
-		return "", 0, false, fmt.Errorf("%s is a directory", path)
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0, false, err
-	}
-	return string(content), info.Mode().Perm(), true, nil
 }
 
 // applyHunk matches one hunk's old lines against the file's lines and

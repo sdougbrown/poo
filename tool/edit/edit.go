@@ -324,13 +324,35 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 	defer fileio.Release(p.abs)
 
-	content, mode, exists, err := read(p.abs)
+	protected, err := protect.Compile(env.ProtectedPaths)
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
-	expose := canExposeSource(env, p.path, p.abs)
+	gate := fileio.CallGate(env.PrepareEnv, protected, env.RestrictEdit, false)
+	target, err := fileio.OpenTarget(p.abs, false, gate.Verify)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+	}
+	if target != nil {
+		defer target.Close()
+	}
+	var content string
+	var mode os.FileMode
+	var exists bool
+	real := p.abs
+	if target != nil {
+		content, mode, exists, real, err = target.ReadVerified(gate.Verify)
+		if err != nil {
+			return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		}
+	}
+	exposePath := p.abs
+	if exists && real != "" {
+		exposePath = real
+	}
+	expose := canExposeSource(env, p.path, exposePath)
 	if len(p.subs) > 1 {
-		return p.callBatch(ctx, content, mode, exists, expose)
+		return p.callBatch(ctx, target, content, mode, exists, expose)
 	}
 
 	s := p.subs[0]
@@ -341,7 +363,14 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 				IsError: true,
 			}, nil
 		}
-		if err := fileio.Write(p.abs, s.New); err != nil {
+		if target == nil {
+			target, err = fileio.OpenTarget(p.abs, true, gate.Verify)
+			if err != nil {
+				return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+			}
+			defer target.Close()
+		}
+		if err := target.WriteAtomic(s.New, fileio.FileMode); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 		}
 		return core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(s.New))}, nil
@@ -365,7 +394,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			IsError: true,
 		}, nil
 	}
-	if err := fileio.WriteAtomic(p.abs, replaced, mode); err != nil {
+	if err := target.WriteAtomic(replaced, mode); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	summary := fmt.Sprintf("edited %s: 1 replacement", p.path)
@@ -385,7 +414,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 // Every replacement runs against the result of the one before it, in
 // memory. The file is written once, after all of them have matched, so
 // a failure partway through the batch leaves the file untouched.
-func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMode, exists bool, expose bool) (core.ToolResult, error) {
+func (p *prepared) callBatch(ctx context.Context, target *fileio.Target, content string, mode os.FileMode, exists bool, expose bool) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
@@ -428,7 +457,7 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 	if err := ctx.Err(); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
-	if err := fileio.WriteAtomic(p.abs, content, mode); err != nil {
+	if err := target.WriteAtomic(content, mode); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	summary := fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))
@@ -438,28 +467,6 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 		}
 	}
 	return core.ToolResult{Text: summary}, nil
-}
-
-// read reads a file and reports whether it is there.
-//
-// The mode of an existing file comes back with it, so the change keeps
-// the mode the file had.
-func read(path string) (string, os.FileMode, bool, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", 0, false, nil
-		}
-		return "", 0, false, err
-	}
-	if info.IsDir() {
-		return "", 0, false, fmt.Errorf("%s is a directory", path)
-	}
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0, false, err
-	}
-	return string(content), info.Mode().Perm(), true, nil
 }
 
 // notFoundMessage explains why an exact replacement missed.

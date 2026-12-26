@@ -56,46 +56,35 @@ func Resolve(path, workingDir string) (string, error) {
 // Write creates a new file with content, making the directories the
 // path needs.
 func Write(path, content string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, DirMode); err != nil {
+	target, err := OpenTarget(path, true, nil)
+	if err != nil {
 		return err
 	}
-	return WriteAtomic(path, content, FileMode)
+	defer target.Close()
+	return target.WriteAtomic(content, FileMode)
 }
 
 // WriteAtomic writes a file through a temporary file and a rename in the
 // same directory, so a crash or a full disk leaves the old file in place
 // rather than a partial one. The mode is the file's own.
 func WriteAtomic(path, content string, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".poo-write-*")
+	target, err := OpenTarget(path, false, nil)
 	if err != nil {
 		return err
 	}
-	temp := f.Name()
-	cleanup := func() {
-		f.Close()
-		os.Remove(temp)
-	}
-	if err := writeTemp(f, content, mode); err != nil {
-		cleanup()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(temp)
-		return err
-	}
-	if err := os.Rename(temp, path); err != nil {
-		os.Remove(temp)
-		return err
-	}
-	return nil
+	defer target.Close()
+	return target.WriteAtomic(content, mode)
 }
 
 // Delete removes the file at a path the call has reserved. The
 // reservation is the caller's, the same as a write's.
 func Delete(path string) error {
-	return os.Remove(path)
+	target, err := OpenTarget(path, false, nil)
+	if err != nil {
+		return err
+	}
+	defer target.Close()
+	return target.Delete()
 }
 
 // Staged is one file a multi-file write has built but not renamed.

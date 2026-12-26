@@ -272,6 +272,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 	}
+	gate := fileio.CallGate(env.PrepareEnv, protected, env.RestrictGrep, false)
 
 	base, files, err := selectFiles(p.root)
 	if err != nil {
@@ -318,17 +319,38 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		binary, err := isBinary(abs)
+		check := func(given, real string) error {
+			if err := gate.Verify(protect.Respell(p.spelling, p.root, given), real); err != nil {
+				return err
+			}
+			return gate.Verify(given, real)
+		}
+		f, _, err := protect.OpenChecked(abs, check)
+		if err != nil {
+			if errors.Is(err, protect.ErrProtected) {
+				s.protected++
+			}
+			continue
+		}
+		opened, err := f.Stat()
+		if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+			f.Close()
+			continue
+		}
+		binary, err := isBinaryFile(f)
 		if err != nil || binary {
+			f.Close()
 			continue
 		}
 		if p.pattern == nil {
+			f.Close()
 			// The empty pattern of the files mode lists the files.
 			s.files++
 			s.add(rel)
 			continue
 		}
-		matched, err := s.scan(ctx, abs, rel, p.pattern)
+		matched, err := s.scan(ctx, f, rel, p.pattern)
+		f.Close()
 		if err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 		}
@@ -402,12 +424,10 @@ func (s *search) addContext(line string) {
 // scan reads a file and records what the mode shows.
 //
 // It reports whether the file held a match.
-func (s *search) scan(ctx context.Context, abs, rel string, re *regexp.Regexp) (bool, error) {
-	f, err := os.Open(abs)
-	if err != nil {
-		return false, nil
+func (s *search) scan(ctx context.Context, f *os.File, rel string, re *regexp.Regexp) (bool, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return false, err
 	}
-	defer f.Close()
 	br := bufio.NewReader(f)
 	number := 0
 	matches := 0
@@ -663,16 +683,18 @@ func walkFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-// isBinary reports whether a file holds a NUL byte in its first bytes.
-func isBinary(path string) (bool, error) {
-	f, err := os.Open(path)
-	if err != nil {
+// isBinaryFile reports whether an open file holds a NUL byte in its first
+// bytes. The file is left positioned at the start for the later read.
+func isBinaryFile(f *os.File) (bool, error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return false, err
 	}
-	defer f.Close()
 	buf := make([]byte, BinarySniffBytes)
 	n, err := f.Read(buf)
 	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return false, err
 	}
 	return bytes.IndexByte(buf[:n], 0) >= 0, nil

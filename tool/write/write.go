@@ -155,24 +155,39 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 	defer fileio.Release(p.abs)
 
-	info, err := os.Stat(p.abs)
-	if err == nil {
+	protected, err := protect.Compile(env.ProtectedPaths)
+	if err != nil {
+		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+	}
+	gate := fileio.CallGate(env.PrepareEnv, protected, env.RestrictWrite, false)
+	target, err := fileio.OpenTarget(p.abs, true, gate.Verify)
+	if err != nil {
+		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+	}
+	defer target.Close()
+
+	info, err := target.Lstat()
+	switch {
+	case err == nil:
+		if info.Mode()&os.ModeSymlink != 0 {
+			return core.ToolResult{Text: fmt.Sprintf("write: %s is a symbolic link", p.path), IsError: true}, nil
+		}
 		if info.IsDir() {
 			return core.ToolResult{
 				Text:    fmt.Sprintf("write: %s is a directory", p.path),
 				IsError: true,
 			}, nil
 		}
-		if err := fileio.WriteAtomic(p.abs, p.content, info.Mode().Perm()); err != nil {
+		if err := target.WriteAtomic(p.content, info.Mode().Perm()); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 		}
 		return core.ToolResult{Text: fmt.Sprintf("wrote %s (%s)", p.path, fileio.SizeSummary(p.content))}, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
+	case errors.Is(err, os.ErrNotExist):
+		if err := target.WriteAtomic(p.content, fileio.FileMode); err != nil {
+			return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+		}
+		return core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(p.content))}, nil
+	default:
 		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 	}
-	if err := fileio.Write(p.abs, p.content); err != nil {
-		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
-	}
-	return core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(p.content))}, nil
 }
