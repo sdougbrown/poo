@@ -176,6 +176,7 @@ func TestAutoWaitAntiFalsePositives(t *testing.T) {
 		svc := newServiceTool()
 		bounded := pootest.NewJobTool("bounded", core.BackgroundAllowed)
 		bounded.SetResult("finished")
+		sink := &recordingSink{}
 		tr := &hookedScriptedTransport{
 			ChatTransport: scripted([]fakeResponse{
 				{calls: []core.ToolCall{
@@ -199,10 +200,17 @@ func TestAutoWaitAntiFalsePositives(t *testing.T) {
 				}
 				if turn == 6 {
 					bounded.Release()
+					waitFor(t, "j2 ended before ended-job inspects", func() bool {
+						for _, rec := range sink.allRecords() {
+							if e, ok := rec.(*core.JobEndedRecord); ok && e.JobID == "j2" {
+								return true
+							}
+						}
+						return false
+					})
 				}
 			},
 		}
-		sink := &recordingSink{}
 		opts := jobOptions(t, tr, svc, sink)
 		opts.Tools["bounded"] = bounded
 		opts.ToolOrder = append(opts.ToolOrder, "bounded")

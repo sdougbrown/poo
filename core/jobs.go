@@ -2959,17 +2959,21 @@ func JobsToolClass(canDetach bool) ToolKind {
 func (t *JobTool) Spec() ToolSpec {
 	canDetach := t.canDetach()
 	actions, _ := json.Marshal(jobspec.AllowedActions(canDetach))
+	jobDesc := "Required for inspect and cancel, for example j3."
+	if canDetach {
+		jobDesc = "Required for inspect, cancel and detach, for example j3."
+	}
 	return ToolSpec{Name: JobsToolName, Class: JobsToolClass(canDetach),
 		Description: "List jobs and feeds, inspect one for new output, yield until a job result or optional timeout arrives, or cancel a job. Do not poll repeatedly to wait.",
 		Schema: json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "properties": {
     "action": {"type":"string", "enum":%s, "description":"Defaults to list."},
-    "job": {"type":"string", "description":"Required for inspect, cancel and detach, for example j3."},
+    "job": {"type":"string", "description":%q},
     "timeout": {"type":"string", "description":"Optional positive Go duration for yield, such as 5m. The wait ends at the timeout when no job result, feed input, or user message arrives first."}
   },
   "additionalProperties":false
-}`, actions))}
+}`, actions, jobDesc))}
 }
 
 // Prepare decodes the call's arguments.

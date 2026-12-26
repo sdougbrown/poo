@@ -10,6 +10,9 @@ import (
 
 func TestJobsPrepareRejectsInvalidActions(t *testing.T) {
 	tool := &core.JobTool{}
+	if schema := string(tool.Spec().Schema); strings.Contains(schema, "detach") {
+		t.Errorf("jobs schema mentions detach when detaching is unavailable: %s", schema)
+	}
 	for _, raw := range []string{`{"action":"list","job":""}`, `{"action":""}`, `{"action":"detach","job":"j1"}`, `{"action":"list","unknown":1}`, `{"action":"cancel"}`} {
 		if _, err := tool.Prepare([]byte(raw), core.PrepareEnv{}); err == nil {
 			t.Errorf("accepted %s", raw)
