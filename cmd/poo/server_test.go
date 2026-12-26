@@ -126,13 +126,8 @@ func TestServerSocketOwnership(t *testing.T) {
 func startTestServer(t *testing.T, bodies ...string) (string, func()) {
 	t.Helper()
 	dir := socketDir(t)
-	path := filepath.Join(dir, "s")
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	endpoint := newFakeEndpointSequence(t, bodies)
-	var o serverOptions
-	o.workingDir = dir
-	o.listen = path
-	o.settingsFile = filepath.Join(dir, "settings.yaml")
+	settingsFile := filepath.Join(dir, "settings.yaml")
 	settings := fmt.Sprintf(`version: 1
 session: {mode: logged, dir: %q}
 permission: {unmatched: ask}
@@ -142,9 +137,27 @@ models:
   test: {endpoint: local, model_id: test, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
 roles: {chat: test}
 `, filepath.Join(dir, "sessions"), endpoint.URL)
-	if err := os.WriteFile(o.settingsFile, []byte(settings), 0600); err != nil {
+	if err := os.WriteFile(settingsFile, []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
+	path, stop, logs := startTestServerWithSettings(t, dir, filepath.Join(dir, "s"), settingsFile)
+	for _, line := range logs {
+		t.Log(line)
+	}
+	return path, stop
+}
+
+// startTestServerWithSettings runs runServer with the given working directory,
+// listen socket path, and settings file, returning the socket path, stop
+// function, and stderr lines printed before the listener was ready.
+func startTestServerWithSettings(t *testing.T, workingDir, listenPath, settingsFile string) (string, func(), []string) {
+	t.Helper()
+	path := listenPath
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var o serverOptions
+	o.workingDir = workingDir
+	o.listen = path
+	o.settingsFile = settingsFile
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	r, w := io.Pipe()
@@ -162,15 +175,17 @@ roles: {chat: test}
 		}
 	})
 	t.Cleanup(stop)
+	var logs []string
 	lines := bufio.NewScanner(r)
 	for lines.Scan() {
-		if lines.Text() == "listening on "+path {
-			return path, stop
+		line := lines.Text()
+		if line == "listening on "+path {
+			return path, stop, logs
 		}
-		t.Log(lines.Text())
+		logs = append(logs, line)
 	}
 	t.Fatal("server not ready")
-	return "", nil
+	return "", nil, nil
 }
 
 func serverCall(t *testing.T, c *client.Conn, method string, params, result any) {
