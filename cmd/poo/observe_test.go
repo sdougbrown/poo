@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -34,6 +35,64 @@ func observerHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// longObserverHome points the configuration directory deep enough that a
+// Unix socket under observe/ exceeds the platform's sun_path limit, so the
+// observer bind fails deterministically on Linux and macOS.
+func longObserverHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("/tmp", strings.Repeat("o", 80))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	root, err := config.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// TestObserveBindFailureDoesNotHangSessionCreate covers a failed observer
+// socket bind: observation is best-effort, so serve logs the failure and
+// keeps serving sessions without a socket instead of leaving session/create
+// unanswered.
+func TestObserveBindFailureDoesNotHangSessionCreate(t *testing.T) {
+	root := longObserverHome(t)
+	dir := t.TempDir()
+	settings := theSettings(t, dir, newFakeEndpoint(t, "").URL+"/v1")
+	body, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, append(body, `
+profiles:
+  visible:
+    base: base
+    observe: {enabled: true}
+`...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := startServe(t, "--settings", settings, "--session-dir", dir)
+	c.out.SetReadDeadline(time.Now().Add(5 * time.Second))
+	result(t, c.call(t, "poo/initialize", map[string]any{"protocol_versions": []int{1}, "client": map[string]any{"name": "test", "version": "test"}}))
+	created := result(t, c.call(t, "session/create", map[string]any{"working_dir": dir, "profile": "visible", "mode": "ephemeral"}))
+	if created["session_id"] == "" {
+		t.Fatalf("session/create returned no session: %v", created)
+	}
+	paths, err := filepath.Glob(filepath.Join(root, "observe", "*", "wire.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("unexpected observe sockets after a failed bind: %v", paths)
+	}
+	if _, err := os.Stat(filepath.Join(root, "observe")); !os.IsNotExist(err) {
+		t.Fatalf("observer directory left behind after a failed bind: %v", err)
+	}
 }
 
 func TestServeDoesNotListenForObserversByDefault(t *testing.T) {

@@ -16,24 +16,35 @@ import (
 
 // observeSocket is the serve process's observer socket, opened the first
 // time the settings or a feed need it and closed when serve ends.
+//
+// Observation is a read-only side channel, so a socket that cannot be
+// created disables observation rather than failing session creation. The
+// failure is kept so every caller sees the same error without retrying the
+// bind.
 type observeSocket struct {
 	fleet *wire.Fleet
 	mu    sync.Mutex
 	path  string
 	close func()
+	err   error
 }
 
 // Open listens on the socket if it is not listening yet and reports its path.
 func (o *observeSocket) Open() (string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.close == nil {
-		path, closeObserve, err := listenObserve(o.fleet)
-		if err != nil {
-			return "", err
-		}
-		o.path, o.close = path, closeObserve
+	if o.close != nil {
+		return o.path, nil
 	}
+	if o.err != nil {
+		return "", o.err
+	}
+	path, closeObserve, err := listenObserve(o.fleet)
+	if err != nil {
+		o.err = err
+		return "", err
+	}
+	o.path, o.close = path, closeObserve
 	return o.path, nil
 }
 
@@ -44,6 +55,7 @@ func (o *observeSocket) Close() {
 	if o.close != nil {
 		o.close()
 		o.close = nil
+		o.path = ""
 	}
 }
 
@@ -54,17 +66,25 @@ func listenObserve(fleet *wire.Fleet) (string, func(), error) {
 		return "", nil, err
 	}
 	parent := filepath.Join(root, "observe")
+	_, statErr := os.Stat(parent)
+	createdParent := os.IsNotExist(statErr)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", nil, err
 	}
 	dir, err := os.MkdirTemp(parent, "")
 	if err != nil {
+		if createdParent {
+			os.Remove(parent)
+		}
 		return "", nil, err
 	}
 	path := filepath.Join(dir, "wire.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
-		os.Remove(dir)
+		os.RemoveAll(dir)
+		if createdParent {
+			os.Remove(parent)
+		}
 		return "", nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())

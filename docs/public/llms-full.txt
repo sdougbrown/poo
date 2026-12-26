@@ -6147,6 +6147,7 @@ Other processes running as the same user can read it.
 
 Look for `observe/*/wire.sock` under the [configuration directory](/configuration/settings-discovery), one socket per process.
 On shutdown, poo removes the socket. After a crash, skip paths that refuse connections.
+If the socket cannot be created, poo logs the failure and disables observation for that process; sessions still run without an observer socket.
 
 Connecting subscribes to the whole process. You receive one JSON-RPC notification per line, starting with all visible sessions:
 

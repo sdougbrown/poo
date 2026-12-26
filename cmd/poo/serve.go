@@ -97,11 +97,12 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo serve: warning: %s\n", warning)
 	}
 	// A profile the settings make observable opens the socket at once; a
-	// feed that asks for it opens it when the feed first starts.
+	// feed that asks for it opens it when the feed first starts. Observation
+	// is a read-only side channel, so a failed bind is logged and disabled
+	// instead of keeping serve from answering session requests.
 	if srv.ObservationEnabled() {
 		if _, err := observe.Open(); err != nil {
-			fmt.Fprintf(stderr, "poo serve: observe: %v\n", err)
-			return exit{operationalExitCode}
+			fmt.Fprintf(stderr, "poo serve: warning: observe disabled: %v\n", err)
 		}
 	}
 	err = wire.Serve(wire.Options{
