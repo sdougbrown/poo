@@ -255,7 +255,10 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			}
 		}
 	}
-	given := fileio.Resolve(a.Path, env.WorkingDir)
+	given, err := fileio.Resolve(a.Path, env.WorkingDir)
+	if err != nil {
+		return nil, core.InvalidArgsf("edit: %v", err)
+	}
 	// A protected path is refused before the file is touched, so the
 	// model never changes what it holds. The check sees the given
 	// spelling and the resolved target, so a link named by a glob is

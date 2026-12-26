@@ -18,7 +18,11 @@ import (
 // own Prepare applies, so the test cannot drift from the real key.
 func reserve(t *testing.T, dir, path string) {
 	t.Helper()
-	if !fileio.Reserve(protect.Resolve(fileio.Resolve(path, dir))) {
+	resolved, err := fileio.Resolve(path, dir)
+	if err != nil {
+		t.Fatalf("resolving %s: %v", path, err)
+	}
+	if !fileio.Reserve(protect.Resolve(resolved)) {
 		t.Fatalf("reserving %s: the path is already held", path)
 	}
 }
@@ -71,7 +75,11 @@ func TestAWriteWhileAnotherCallHoldsThePathConflicts(t *testing.T) {
 		t.Error("the write created the file while the path was held")
 	}
 
-	fileio.Release(protect.Resolve(fileio.Resolve(path, dir)))
+	resolved, err := fileio.Resolve(path, dir)
+	if err != nil {
+		t.Fatalf("resolving %s: %v", path, err)
+	}
+	fileio.Release(protect.Resolve(resolved))
 	res = runCall(t, map[string]any{"path": path, "content": "two\n"}, dir)
 	if res.IsError {
 		t.Fatalf("the retried write failed after the path was released: %s", res.Text)

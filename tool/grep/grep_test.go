@@ -418,14 +418,193 @@ func TestAMissingRootIsAnError(t *testing.T) {
 	}
 }
 
-// TestARootThatIsAFileIsAnError covers the root that is not a
-// directory.
-func TestARootThatIsAFileIsAnError(t *testing.T) {
+// TestARootThatIsAFileIsSearched covers searching a single file path.
+func TestARootThatIsAFileIsSearched(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, "a.txt", "a needle here\n")
-	res := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "a.txt"}, dir)
-	if !res.IsError {
-		t.Fatalf("the search succeeded: %s", res.Text)
+	writeFile(t, dir, "sub/a.txt", "first line\na needle here\nlast line\n")
+	writeFile(t, dir, "sub/b.txt", "a needle in another file\n")
+
+	res := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "sub/a.txt"}, dir)
+	if res.IsError {
+		t.Fatalf("the search failed: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "a.txt:2:a needle here") {
+		t.Errorf("the output is %q, want the matching line from a.txt", res.Text)
+	}
+	if strings.Contains(res.Text, "b.txt") {
+		t.Errorf("the output holds another file: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "1 matches in 1 files") {
+		t.Errorf("the output is %q, want 1 match in 1 file", res.Text)
+	}
+
+	// Count mode on a single file.
+	countRes := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "sub/a.txt", "mode": "count"}, dir)
+	if countRes.IsError || !strings.Contains(countRes.Text, "a.txt:1") {
+		t.Errorf("count mode output is %q (err=%v), want a.txt:1", countRes.Text, countRes.IsError)
+	}
+
+	// files_with_matches mode on a single file.
+	filesRes := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "sub/a.txt", "mode": "files_with_matches"}, dir)
+	if filesRes.IsError || !strings.Contains(filesRes.Text, "a.txt") {
+		t.Errorf("files_with_matches output is %q (err=%v), want a.txt", filesRes.Text, filesRes.IsError)
+	}
+}
+
+// TestAFilePathIgnoresGitignoreAndChecksProtection covers an explicitly named
+// file inside a git work tree: gitignore does not hide it, and protected_paths
+// still skips and counts it.
+func TestAFilePathIgnoresGitignoreAndChecksProtection(t *testing.T) {
+	dir := t.TempDir()
+	initRepo(t, dir)
+	writeFile(t, dir, ".gitignore", "ignored.txt\n")
+	ignored := writeFile(t, dir, "ignored.txt", "a needle here\n")
+
+	res := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "ignored.txt"}, dir)
+	if res.IsError || !strings.Contains(res.Text, "ignored.txt:1:a needle here") {
+		t.Fatalf("explicit gitignored file search = %q (err=%v), want match", res.Text, res.IsError)
+	}
+
+	protRes := callWith(t, grep.New(), map[string]any{"pattern": "needle", "path": "ignored.txt"}, dir, []string{ignored})
+	if protRes.IsError {
+		t.Fatalf("protected file search returned error: %s", protRes.Text)
+	}
+	if strings.Contains(protRes.Text, "needle") {
+		t.Errorf("protected file leaked match: %q", protRes.Text)
+	}
+	if !strings.Contains(protRes.Text, "1 protected files skipped") {
+		t.Errorf("protected file output = %q, want skipped count", protRes.Text)
+	}
+}
+
+// TestASymlinkedFilePathIsSearched covers a symlink directly named as path.
+func TestASymlinkedFilePathIsSearched(t *testing.T) {
+	dir := t.TempDir()
+	realFile := writeFile(t, dir, "real.txt", "a needle here\n")
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(realFile, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	res := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "link.txt"}, dir)
+	if res.IsError {
+		t.Fatalf("symlinked file search failed: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "real.txt:1:a needle here") {
+		t.Errorf("symlinked file output = %q, want match", res.Text)
+	}
+
+	// Protection on the symlink spelling still skips it.
+	protRes := callWith(t, grep.New(), map[string]any{"pattern": "needle", "path": "link.txt"}, dir, []string{link})
+	if strings.Contains(protRes.Text, "needle") || !strings.Contains(protRes.Text, "1 protected files skipped") {
+		t.Errorf("protected symlinked file output = %q, want skipped", protRes.Text)
+	}
+}
+
+// TestGlobWithAFilePath covers glob matching against the file's basename.
+func TestGlobWithAFilePath(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "sub/main.go", "a needle here\n")
+
+	matched := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "sub/main.go", "glob": "*.go"}, dir)
+	if matched.IsError || !strings.Contains(matched.Text, "main.go:1:a needle here") {
+		t.Errorf("matching glob output = %q (err=%v), want match", matched.Text, matched.IsError)
+	}
+
+	excluded := call(t, grep.New(), map[string]any{"pattern": "needle", "path": "sub/main.go", "glob": "*.txt"}, dir)
+	if excluded.IsError || !strings.Contains(excluded.Text, "0 matches in 0 files") {
+		t.Errorf("non-matching glob output = %q (err=%v), want 0 matches", excluded.Text, excluded.IsError)
+	}
+}
+
+// TestIgnoreCaseAfterContextAndLimit covers the ignore_case, after_context, and
+// limit arguments and their validation bounds.
+func TestIgnoreCaseAfterContextAndLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "Alpha\nbeta\ngamma\nALPHA\ndelta\nalpha\nepsilon\n")
+
+	// ignore_case
+	ci := call(t, grep.New(), map[string]any{"pattern": "alpha", "path": "a.txt", "ignore_case": true}, dir)
+	if ci.IsError || !strings.Contains(ci.Text, "3 matches in 1 files") {
+		t.Errorf("ignore_case output = %q (err=%v), want 3 matches", ci.Text, ci.IsError)
+	}
+
+	// after_context emits trailing lines without inflating match count.
+	ctxRes := call(t, grep.New(), map[string]any{"pattern": "ALPHA", "path": "a.txt", "after_context": 2}, dir)
+	if ctxRes.IsError {
+		t.Fatalf("after_context failed: %s", ctxRes.Text)
+	}
+	for _, want := range []string{"a.txt:4:ALPHA", "a.txt-5-delta", "a.txt-6-alpha", "1 matches in 1 files"} {
+		if !strings.Contains(ctxRes.Text, want) {
+			t.Errorf("after_context output %q missing %q", ctxRes.Text, want)
+		}
+	}
+	if strings.Contains(ctxRes.Text, "epsilon") {
+		t.Errorf("after_context output %q included line beyond context", ctxRes.Text)
+	}
+
+	// Overlapping after_context marks the second match as a match line, not context.
+	overlap := call(t, grep.New(), map[string]any{"pattern": "alpha", "path": "a.txt", "ignore_case": true, "after_context": 3}, dir)
+	if overlap.IsError || !strings.Contains(overlap.Text, "a.txt:4:ALPHA") || !strings.Contains(overlap.Text, "a.txt:6:alpha") || !strings.Contains(overlap.Text, "3 matches in 1 files") {
+		t.Errorf("overlapping after_context output = %q (err=%v)", overlap.Text, overlap.IsError)
+	}
+
+	// limit caps results below the tool's maximum and reports elided matches.
+	limRes := call(t, grep.New(), map[string]any{"pattern": "alpha", "path": "a.txt", "ignore_case": true, "limit": 2}, dir)
+	if limRes.IsError || !strings.Contains(limRes.Text, "1 more matches elided") {
+		t.Errorf("limit output = %q (err=%v), want 1 more matches elided", limRes.Text, limRes.IsError)
+	}
+
+	// limit cannot exceed the tool's configured MaxMatches.
+	cappedTool := &grep.Tool{MaxMatches: 1}
+	cappedRes := call(t, cappedTool, map[string]any{"pattern": "alpha", "path": "a.txt", "ignore_case": true, "limit": 10}, dir)
+	if cappedRes.IsError || !strings.Contains(cappedRes.Text, "2 more matches elided") {
+		t.Errorf("capped limit output = %q (err=%v), want 2 more matches elided", cappedRes.Text, cappedRes.IsError)
+	}
+
+	// Negative values fail Prepare.
+	for _, raw := range []string{`{"pattern":"a","after_context":-1}`, `{"pattern":"a","limit":-1}`} {
+		if _, err := grep.New().Prepare(json.RawMessage(raw), core.PrepareEnv{WorkingDir: dir}); err == nil {
+			t.Errorf("Prepare accepted %s", raw)
+		}
+	}
+}
+
+// TestAfterContextDoesNotConsumeLimit covers the interaction between
+// after_context and limit: context lines do not starve match slots, and an
+// elided match emits no trailing context.
+func TestAfterContextDoesNotConsumeLimit(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "MATCH 1\nctx 1a\nctx 1b\nMATCH 2\nctx 2a\nMATCH 3\nafter 3\n")
+
+	// limit: 1 with after_context: 2 keeps the first match and both trailing
+	// context lines while eliding MATCH 2 and MATCH 3.
+	res1 := call(t, grep.New(), map[string]any{"pattern": "MATCH", "path": "a.txt", "after_context": 2, "limit": 1}, dir)
+	if res1.IsError {
+		t.Fatalf("after_context+limit=1 failed: %s", res1.Text)
+	}
+	for _, want := range []string{"a.txt:1:MATCH 1", "a.txt-2-ctx 1a", "a.txt-3-ctx 1b", "3 matches in 1 files", "2 more matches elided"} {
+		if !strings.Contains(res1.Text, want) {
+			t.Errorf("limit=1 output %q missing %q", res1.Text, want)
+		}
+	}
+	if strings.Contains(res1.Text, "MATCH 2") || strings.Contains(res1.Text, "MATCH 3") || strings.Contains(res1.Text, "after 3") {
+		t.Errorf("limit=1 output %q leaked elided match or its context", res1.Text)
+	}
+
+	// limit: 2 with after_context: 2 shows both matches and their context, and
+	// stops context cleanly before the elided MATCH 3 (no orphan "after 3").
+	res2 := call(t, grep.New(), map[string]any{"pattern": "MATCH", "path": "a.txt", "after_context": 2, "limit": 2}, dir)
+	if res2.IsError {
+		t.Fatalf("after_context+limit=2 failed: %s", res2.Text)
+	}
+	for _, want := range []string{"a.txt:1:MATCH 1", "a.txt-2-ctx 1a", "a.txt-3-ctx 1b", "a.txt:4:MATCH 2", "a.txt-5-ctx 2a", "1 more matches elided"} {
+		if !strings.Contains(res2.Text, want) {
+			t.Errorf("limit=2 output %q missing %q", res2.Text, want)
+		}
+	}
+	if strings.Contains(res2.Text, "MATCH 3") || strings.Contains(res2.Text, "after 3") {
+		t.Errorf("limit=2 output %q leaked elided match or orphan context", res2.Text)
 	}
 }
 

@@ -3,6 +3,7 @@ package perm_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -257,4 +258,46 @@ func TestARuleMatchesBeforeTheOutsideAsk(t *testing.T) {
 	if asker.asked != 0 {
 		t.Fatalf("the matched rule asked the chain %d time(s), want 0", asker.asked)
 	}
+}
+
+func TestATildePathOutsideTheWorkingDirectoryIsAsked(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	asker := &fakeAsker{decision: perm.DecisionAllow, available: true}
+	policy, err := perm.New(perm.Options{
+		AskOutside: map[string]string{"read": "path"},
+		WorkingDir: dir,
+		Askers:     []perm.Asker{asker},
+	})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	args, _ := json.Marshal(map[string]string{"path": "~/secret.txt"})
+	if _, err := policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+		Spec:      core.ToolSpec{Name: "read", Class: core.ClassReadOnly},
+		Arguments: args,
+	}); err != nil {
+		t.Fatalf("asking the policy: %v", err)
+	}
+	if asker.asked != 1 {
+		t.Fatalf("the ~/outside call was asked %d time(s), want 1", asker.asked)
+	}
+
+	t.Run("unset HOME fails closed", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		if _, err := os.UserHomeDir(); err == nil {
+			t.Skip("this platform resolves a home directory without HOME")
+		}
+		asker.asked = 0
+		if _, err := policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+			Spec:      core.ToolSpec{Name: "read", Class: core.ClassReadOnly},
+			Arguments: args,
+		}); err != nil {
+			t.Fatalf("asking the policy: %v", err)
+		}
+		if asker.asked != 1 {
+			t.Fatalf("the ~/outside call with unset HOME was asked %d time(s), want 1", asker.asked)
+		}
+	})
 }

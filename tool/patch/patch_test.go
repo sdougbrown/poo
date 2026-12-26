@@ -626,3 +626,62 @@ func TestALinkNamedByAProtectedGlobIsRefused(t *testing.T) {
 		t.Errorf("the file holds %q, want it unchanged", got)
 	}
 }
+
+// TestPatchExpandsLeadingTilde covers ~/ expansion, leaves ~user literal,
+// honors RestrictPatch and ProtectedPaths, and errors when HOME is unset.
+func TestPatchExpandsLeadingTilde(t *testing.T) {
+	work := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	target := writeFile(t, home, "note.txt", "before\n")
+
+	doc := "*** Begin Patch\n*** Update File: ~/note.txt\n@@\n-before\n+after\n*** End Patch\n"
+	tool := New()
+	raw := mustJSON(t, doc)
+	prep, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work})
+	if err != nil {
+		t.Fatalf("Prepare ~/note.txt: %v", err)
+	}
+	res, err := tool.Call(t.Context(), prep, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: work}})
+	if err != nil || res.IsError {
+		t.Fatalf("Call ~/note.txt = %q (err=%v, isErr=%v)", res.Text, err, res.IsError)
+	}
+	if got := readFile(t, target); got != "after\n" {
+		t.Fatalf("patched ~/note.txt = %q, want after", got)
+	}
+
+	// ~user is not expanded.
+	userFile := writeFile(t, work, "~nobody/u.txt", "one\n")
+	userDoc := "*** Begin Patch\n*** Update File: ~nobody/u.txt\n@@\n-one\n+two\n*** End Patch\n"
+	userPrep, err := tool.Prepare(mustJSON(t, userDoc), core.PrepareEnv{WorkingDir: work})
+	if err != nil {
+		t.Fatalf("Prepare ~nobody/u.txt: %v", err)
+	}
+	userRes, err := tool.Call(t.Context(), userPrep, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: work}})
+	if err != nil || userRes.IsError {
+		t.Fatalf("Call ~nobody/u.txt = %q (err=%v, isErr=%v)", userRes.Text, err, userRes.IsError)
+	}
+	if got := readFile(t, userFile); got != "two\n" {
+		t.Fatalf("patched ~nobody/u.txt = %q, want two", got)
+	}
+
+	// RestrictPatch refuses ~/note.txt when HOME is outside work.
+	if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work, RestrictPatch: true}); err == nil || !strings.Contains(err.Error(), "outside the working directory") {
+		t.Errorf("restricted patch ~/note.txt err = %v, want outside the working directory", err)
+	}
+
+	// ProtectedPaths matches ~/note.txt.
+	if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work, ProtectedPaths: []string{"~/note.txt"}}); err == nil || !strings.Contains(err.Error(), "protected") {
+		t.Errorf("protected patch ~/note.txt err = %v, want protected", err)
+	}
+
+	t.Run("unset HOME fails closed", func(t *testing.T) {
+		t.Setenv("HOME", "")
+		if _, err := os.UserHomeDir(); err == nil {
+			t.Skip("this platform resolves a home directory without HOME")
+		}
+		if _, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: work}); err == nil {
+			t.Error("patch ~/note.txt succeeded with unset HOME, want error")
+		}
+	})
+}

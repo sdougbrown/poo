@@ -65,12 +65,48 @@ func TestNormalizeArgsGrepPathAliases(t *testing.T) {
 	}
 }
 
+// TestNormalizeArgsGrepLenientAliases covers -i, -A, and head_limit moving to
+// their canonical schema keys.
+func TestNormalizeArgsGrepLenientAliases(t *testing.T) {
+	tool := grep.New()
+	raw := json.RawMessage(`{"pattern":"x","-i":true,"-A":3,"head_limit":20}`)
+	got := tool.NormalizeArgs(raw)
+	var m map[string]any
+	if err := json.Unmarshal(got, &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if m["ignore_case"] != true {
+		t.Errorf("ignore_case = %v, want true", m["ignore_case"])
+	}
+	if m["after_context"] != float64(3) {
+		t.Errorf("after_context = %v, want 3", m["after_context"])
+	}
+	if m["limit"] != float64(20) {
+		t.Errorf("limit = %v, want 20", m["limit"])
+	}
+	for _, old := range []string{"-i", "-A", "head_limit"} {
+		if _, ok := m[old]; ok {
+			t.Errorf("alias %s remained in %v", old, m)
+		}
+	}
+	if err := validateGrepSchema(t, got); err != nil {
+		t.Errorf("normalized args failed schema: %v", err)
+	}
+}
+
 // TestNormalizeArgsGrepKeepsAmbiguousPathAlias covers canonical-key precedence.
 func TestNormalizeArgsGrepKeepsAmbiguousPathAlias(t *testing.T) {
 	tool := grep.New()
-	got := tool.NormalizeArgs(json.RawMessage(`{"pattern":"x","path":"keep","file_path":"extra"}`))
-	if err := validateGrepSchema(t, got); err == nil {
-		t.Errorf("ambiguous call validated after normalization: %s", got)
+	for _, raw := range []json.RawMessage{
+		json.RawMessage(`{"pattern":"x","path":"keep","file_path":"extra"}`),
+		json.RawMessage(`{"pattern":"x","ignore_case":true,"-i":false}`),
+		json.RawMessage(`{"pattern":"x","after_context":1,"-A":2}`),
+		json.RawMessage(`{"pattern":"x","limit":5,"head_limit":10}`),
+	} {
+		got := tool.NormalizeArgs(raw)
+		if err := validateGrepSchema(t, got); err == nil {
+			t.Errorf("ambiguous call validated after normalization: %s", got)
+		}
 	}
 }
 

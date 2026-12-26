@@ -78,10 +78,9 @@ type args struct {
 type prepared struct {
 	patch    string
 	sections []section
-	// workingDir is what a path resolves against. Targets resolves the
-	// patch's own paths with it, so the list of paths is written once, in
-	// Paths, and the resolved form is derived from it.
-	workingDir string
+	// resolved maps each path in Paths to the resolved absolute target
+	// validated during Prepare.
+	resolved map[string]string
 }
 
 // Summary describes the call for a human reader.
@@ -378,8 +377,12 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if err != nil {
 		return nil, core.InvalidArgsf("patch: %v", err)
 	}
+	resolved := make(map[string]string, len(sections))
 	for _, path := range pathsOf(sections) {
-		given := fileio.Resolve(path, env.WorkingDir)
+		given, err := fileio.Resolve(path, env.WorkingDir)
+		if err != nil {
+			return nil, core.InvalidArgsf("patch: %v", err)
+		}
 		// The check sees the given spelling and the resolved target, so
 		// a link named by a glob is refused.
 		abs, protected, err := protect.Check(env.ProtectedPaths, given)
@@ -392,15 +395,14 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		if protected {
 			return nil, core.InvalidArgsf("patch: path is protected by configuration: %s", path)
 		}
+		resolved[path] = abs
 	}
-	return &prepared{patch: a.Patch, sections: sections, workingDir: env.WorkingDir}, nil
+	return &prepared{patch: a.Patch, sections: sections, resolved: resolved}, nil
 }
 
 // Targets returns the paths the patch writes to, resolved.
 //
-// It reads Paths and resolves what it finds: the list of paths is written
-// once, so a section that gains a path reaches the policy and the focus
-// through one edit.
+// It reads Paths and returns the resolved targets validated in Prepare.
 func (p *prepared) Targets() []string {
 	paths := p.Paths()
 	out := make([]string, 0, len(paths))
@@ -408,7 +410,7 @@ func (p *prepared) Targets() []string {
 		if path == "" {
 			continue
 		}
-		out = append(out, protect.Resolve(fileio.Resolve(path, p.workingDir)))
+		out = append(out, p.resolved[path])
 	}
 	return out
 }
@@ -469,7 +471,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			paths = append(paths, s.moveTo)
 		}
 		for _, name := range paths {
-			abs := protect.Resolve(fileio.Resolve(name, env.WorkingDir))
+			abs := p.resolved[name]
 			if !fileio.Reserve(abs) {
 				for _, r := range reservations {
 					r.release()
@@ -497,7 +499,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	var writes []staged
 	var diffChanges []diffChange
 	for i, s := range p.sections {
-		abs := protect.Resolve(fileio.Resolve(s.path, env.WorkingDir))
+		abs := p.resolved[s.path]
 		switch s.op {
 		case "add":
 			_, _, exists, err := read(abs)
@@ -555,7 +557,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 				}
 			}
 			if s.moveTo != "" {
-				moveAbs := protect.Resolve(fileio.Resolve(s.moveTo, env.WorkingDir))
+				moveAbs := p.resolved[s.moveTo]
 				_, _, destExists, err := read(moveAbs)
 				if err != nil {
 					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil

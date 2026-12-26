@@ -13,7 +13,6 @@ package perm
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/urlnorm"
 	"github.com/sdougbrown/poo/safety/protect"
 )
@@ -464,10 +464,8 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 			if path == "" {
 				continue
 			}
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(dir, path)
-			}
-			if !protect.Within(protect.Resolve(dir), protect.Resolve(path)) {
+			outside, err := isOutsideDir(path, dir)
+			if err != nil || outside {
 				return true
 			}
 		}
@@ -476,12 +474,19 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 	// A call that names no paths of its own is judged by the
 	// configured path argument.
 	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
-		if !filepath.IsAbs(value) {
-			value = filepath.Join(dir, value)
-		}
-		return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
+		outside, err := isOutsideDir(value, dir)
+		return err != nil || outside
 	}
 	return false
+}
+
+// isOutsideDir reports whether path resolves outside dir through fileio.Resolve.
+func isOutsideDir(path, dir string) (bool, error) {
+	resolved, err := fileio.Resolve(path, dir)
+	if err != nil {
+		return false, err
+	}
+	return !protect.Within(protect.Resolve(dir), protect.Resolve(resolved)), nil
 }
 
 // workingDirOf is the working directory the policy judges the call
