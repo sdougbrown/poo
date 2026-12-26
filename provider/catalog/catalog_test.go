@@ -1130,3 +1130,270 @@ func TestEveryProviderServingADeepSeekModelInheritsTheQuirk(t *testing.T) {
 		}
 	}
 }
+
+func TestSiblingContextLimitInheritance(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/inference/openai/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5", "limit": map[string]any{"context": 1000000}},
+				{"id": "claude-sonnet-5-5", "limit": map[string]any{"context": 200000}},
+			},
+		})
+	})
+	mux.HandleFunc("/inference/anthropic/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5"},
+				{"id": "claude-sonnet-5-5", "limit": map[string]any{"context": 500000}},
+			},
+		})
+	})
+	mux.HandleFunc("/inference/go/openai/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5", "limit": map[string]any{"context": 400000}},
+			},
+		})
+	})
+	mux.HandleFunc("/inference/go/anthropic/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5"},
+				{"id": "claude-sonnet-5-5"},
+			},
+		})
+	})
+	mux.HandleFunc("/unrelated/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "claude-opus-5-5"},
+			},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	stateDir := t.TempDir()
+	opts := catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"opencode":              {Endpoint: srv.URL + "/inference/openai/v1", APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-anthropic":    {Endpoint: srv.URL + "/inference/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-go":           {Endpoint: srv.URL + "/inference/go/openai/v1", APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-go-anthropic": {Endpoint: srv.URL + "/inference/go/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+				"other":                 {Endpoint: srv.URL + "/unrelated/v1", APIKeyEnv: "OTHER_API_KEY"},
+			},
+		},
+		StateDir: stateDir,
+	}
+	c := catalog.New(opts)
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+
+	checks := []struct {
+		name      string
+		wantLimit int
+		wantSrc   string
+	}{
+		// Exact API-segment sibling fills missing context limit.
+		{"opencode-anthropic/claude-opus-5-5", 1000000, catalog.LayerDefault},
+		// Model's own reported context limit wins over its sibling.
+		{"opencode-anthropic/claude-sonnet-5-5", 500000, catalog.LayerDiscovery},
+		// Shared-base match returns the exact sibling's limit (precedence is exercised by the first case).
+		{"opencode-go-anthropic/claude-opus-5-5", 400000, catalog.LayerDefault},
+		// Same-origin+credential fallback picks the smallest reported limit when exact sibling omits the model.
+		{"opencode-go-anthropic/claude-sonnet-5-5", 200000, catalog.LayerDefault},
+		// Unrelated endpoint with a different path and credential does not inherit.
+		{"other/claude-opus-5-5", 0, ""},
+	}
+	for _, tc := range checks {
+		info, err := c.Resolve(tc.name)
+		if err != nil {
+			t.Fatalf("resolve %q: %v", tc.name, err)
+		}
+		if info.ContextLimit != tc.wantLimit {
+			t.Errorf("%q context_limit = %d, want %d", tc.name, info.ContextLimit, tc.wantLimit)
+		}
+		if gotSrc := info.Source["context_limit"]; gotSrc != tc.wantSrc {
+			t.Errorf("%q source[context_limit] = %q, want %q", tc.name, gotSrc, tc.wantSrc)
+		}
+	}
+
+	// Rebuilding from the cached discovery.json resolves the same sibling limits offline.
+	opts.Cached = true
+	cached := catalog.New(opts)
+	for _, tc := range checks {
+		info, err := cached.Resolve(tc.name)
+		if err != nil {
+			t.Fatalf("cached resolve %q: %v", tc.name, err)
+		}
+		if info.ContextLimit != tc.wantLimit {
+			t.Errorf("cached %q context_limit = %d, want %d", tc.name, info.ContextLimit, tc.wantLimit)
+		}
+	}
+
+	// Endpoint naming does not change which fallback limit wins: the smallest limit wins even when its endpoint sorts last.
+	renamed := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"z-opencode":            {Endpoint: srv.URL + "/inference/openai/v1", APIKeyEnv: "OPENCODE_API_KEY"},
+				"a-opencode-anthropic":  {Endpoint: srv.URL + "/inference/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+				"opencode-go-anthropic": {Endpoint: srv.URL + "/inference/go/anthropic/v1", API: core.APIAnthropicMessages, APIKeyEnv: "OPENCODE_API_KEY"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := renamed.Refresh(context.Background()); err != nil {
+		t.Fatalf("renamed refresh: %v", err)
+	}
+	info, err := renamed.Resolve("opencode-go-anthropic/claude-sonnet-5-5")
+	if err != nil {
+		t.Fatalf("renamed resolve: %v", err)
+	}
+	if info.ContextLimit != 200000 || info.Source["context_limit"] != catalog.LayerDefault {
+		t.Errorf("renamed opencode-go-anthropic/claude-sonnet-5-5 = %d (%q), want 200000 (default)", info.ContextLimit, info.Source["context_limit"])
+	}
+}
+
+func TestSiblingContextLimitIgnoresUnrelatedHostsAndEmptyCreds(t *testing.T) {
+	srvA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model", "limit": map[string]any{"context": 128000}},
+			},
+		})
+	}))
+	t.Cleanup(srvA.Close)
+
+	srvB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model"},
+			},
+		})
+	}))
+	t.Cleanup(srvB.Close)
+
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"a": {Endpoint: srvA.URL + "/v1", APIKeyEnv: "SHARED_KEY"},
+				"b": {Endpoint: srvB.URL + "/v1", APIKeyEnv: "SHARED_KEY"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	info, err := c.Resolve("b/shared-model")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if info.ContextLimit != 0 {
+		t.Errorf("different origin b/shared-model inherited context_limit %d, want 0", info.ContextLimit)
+	}
+
+	// Same origin with no credential and distinct non-API paths must not inherit either.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/alpha/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model", "limit": map[string]any{"context": 128000}},
+			},
+		})
+	})
+	mux.HandleFunc("/beta/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": "shared-model"},
+			},
+		})
+	})
+	srvSame := httptest.NewServer(mux)
+	t.Cleanup(srvSame.Close)
+
+	cSame := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"alpha": {Endpoint: srvSame.URL + "/alpha/v1"},
+				"beta":  {Endpoint: srvSame.URL + "/beta/v1"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := cSame.Refresh(context.Background()); err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	info, err = cSame.Resolve("beta/shared-model")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if info.ContextLimit != 0 {
+		t.Errorf("unauthenticated distinct path beta/shared-model inherited context_limit %d, want 0", info.ContextLimit)
+	}
+}
+
+func TestSiblingContextLimitNormalizesDefaultPortAndTrailingDot(t *testing.T) {
+	stateDir := t.TempDir()
+	cacheDir := filepath.Join(stateDir, "poo")
+	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
+		t.Fatalf("mkdir cache: %v", err)
+	}
+	cached := `{
+		"version": 1,
+		"fetched_at": "2026-12-25T00:00:00Z",
+		"endpoints": {
+			"https-donor": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"claude-opus-5-5": {"model_id": "claude-opus-5-5", "context_limit": 1000000}}},
+			"https-target": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"claude-opus-5-5": {"model_id": "claude-opus-5-5"}}},
+			"http-donor": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m", "context_limit": 65536}}},
+			"http-target": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m"}}},
+			"ipv6-donor": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m", "context_limit": 32768}}},
+			"ipv6-target": {"fetched_at": "2026-12-25T00:00:00Z", "shape": "openai", "models": {"m": {"model_id": "m"}}}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(cached), 0o600); err != nil {
+		t.Fatalf("write cache: %v", err)
+	}
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"https-donor":  {Endpoint: "https://gw.example.com:443/inference/openai/v1"},
+				"https-target": {Endpoint: "https://gw.example.com./inference/anthropic/v1", API: core.APIAnthropicMessages},
+				"http-donor":   {Endpoint: "http://plain.example.com:80/a/v1", APIKeyEnv: "SHARED_KEY"},
+				"http-target":  {Endpoint: "http://plain.example.com./b/v1", APIKeyEnv: "SHARED_KEY"},
+				"ipv6-donor":   {Endpoint: "http://[::1]:8080/inference/openai/v1"},
+				"ipv6-target":  {Endpoint: "http://[::1]:08080/inference/anthropic/v1", API: core.APIAnthropicMessages},
+			},
+		},
+		StateDir: stateDir,
+		Cached:   true,
+	})
+	for _, tc := range []struct {
+		name string
+		want int
+	}{
+		{"https-target/claude-opus-5-5", 1000000},
+		{"http-target/m", 65536},
+		{"ipv6-target/m", 32768},
+	} {
+		info, err := c.Resolve(tc.name)
+		if err != nil {
+			t.Fatalf("resolve %q: %v", tc.name, err)
+		}
+		if info.ContextLimit != tc.want || info.Source["context_limit"] != catalog.LayerDefault {
+			t.Errorf("%q = %d (%q), want %d (default)", tc.name, info.ContextLimit, info.Source["context_limit"], tc.want)
+		}
+	}
+}

@@ -23,7 +23,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -647,6 +649,12 @@ func (c *Catalog) merge(e *entry) (core.ModelInfo, map[string]string) {
 	applyLayer(&out, source, LayerDiscovery, e.discovery)
 	applyLayer(&out, source, LayerModelsFile, e.file)
 	applyLayer(&out, source, LayerSettings, e.settings)
+	if out.ContextLimit == 0 {
+		if limit := c.siblingContextLimit(e); limit > 0 {
+			out.ContextLimit = limit
+			source[fieldContextLimit] = LayerDefault
+		}
+	}
 	if out.API == "" {
 		// A model no layer gave an API to speaks the one its endpoint
 		// declares, and an endpoint that declares none speaks the one the
@@ -715,6 +723,104 @@ func (c *Catalog) merge(e *entry) (core.ModelInfo, map[string]string) {
 	}
 	out.Source = source
 	return out, source
+}
+
+// siblingContextLimit returns a context limit reported by discovery for the
+// same model id on a sibling endpoint when e has no limit of its own.
+//
+// An exact API-segment sibling (for example /inference/openai/v1 and
+// /inference/anthropic/v1 on the same origin) wins over a broader match on the
+// same origin and named credential environment variable. When multiple siblings
+// match within the chosen tier, the smallest positive limit wins so the result
+// never depends on endpoint naming and never exceeds a sibling's reported cap.
+func (c *Catalog) siblingContextLimit(e *entry) int {
+	self, ok := c.endpoints[e.endpoint]
+	if !ok || e.modelID == "" {
+		return 0
+	}
+	selfBase := siblingBase(self.Endpoint)
+	selfOrigin := endpointOrigin(self.Endpoint)
+	exact, fallback := 0, 0
+	for name, other := range c.endpoints {
+		if name == e.endpoint {
+			continue
+		}
+		sibling := c.modelIndex[modelRef{endpoint: name, modelID: e.modelID}]
+		if sibling == nil || sibling.discovery.ContextLimit <= 0 {
+			continue
+		}
+		limit := sibling.discovery.ContextLimit
+		if selfBase != "" && siblingBase(other.Endpoint) == selfBase {
+			if exact == 0 || limit < exact {
+				exact = limit
+			}
+		} else if selfOrigin != "" && endpointOrigin(other.Endpoint) == selfOrigin &&
+			self.Credential.Source == CredentialEnv && self.Credential.Env != "" &&
+			other.Credential == self.Credential {
+			if fallback == 0 || limit < fallback {
+				fallback = limit
+			}
+		}
+	}
+	if exact > 0 {
+		return exact
+	}
+	return fallback
+}
+
+// canonicalEndpointURL returns the normalized scheme://host[:port] and path
+// of rawURL, or empty strings when rawURL lacks an http(s) scheme or host.
+//
+// Like internal/urlnorm.Canonical (which depcheck keeps out of provider/catalog),
+// it case-folds scheme and host, trims a trailing host dot, and omits the
+// scheme's default port so equivalent spellings of one gateway match.
+func canonicalEndpointURL(rawURL string) (origin, path string) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return "", ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port := u.Port(); port != "" {
+		if n, err := strconv.Atoi(port); err == nil {
+			norm := strconv.Itoa(n)
+			if (scheme == "https" && norm != "443") || (scheme == "http" && norm != "80") {
+				host += ":" + norm
+			}
+		}
+	}
+	return scheme + "://" + host, strings.TrimRight(u.Path, "/")
+}
+
+// endpointOrigin returns the canonical scheme://host[:port] of rawURL, or empty
+// when the URL cannot be parsed or lacks an http(s) scheme or host.
+func endpointOrigin(rawURL string) string {
+	origin, _ := canonicalEndpointURL(rawURL)
+	return origin
+}
+
+// siblingBase returns an endpoint's canonical base URL with any version
+// segment and trailing wire-API path segment removed, so endpoints such as
+// /inference/openai/v1 and /inference/anthropic/v1 share one key.
+func siblingBase(rawURL string) string {
+	origin, p := canonicalEndpointURL(rawURL)
+	if origin == "" {
+		return ""
+	}
+	root, _ := core.SplitEndpointBase(origin + p)
+	root = strings.TrimRight(root, "/")
+	for _, seg := range []string{"/openai", "/anthropic", "/responses"} {
+		if strings.HasSuffix(root, seg) {
+			return strings.TrimSuffix(root, seg)
+		}
+	}
+	return root
 }
 
 // applyLayer copies the fields one layer set into the merged model.

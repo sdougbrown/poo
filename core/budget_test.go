@@ -142,16 +142,67 @@ func TestAProviderContextLengthErrorSettlesContextExhausted(t *testing.T) {
 	}
 }
 
-// TestAMissingContextLimitIsAConstructionError covers the rule.
+// TestAMissingContextLimitIsAConstructionError covers the rule and verifies
+// the error names the model and the setting to change.
 func TestAMissingContextLimitIsAConstructionError(t *testing.T) {
-	tr := scripted([]fakeResponse{{text: "the answer"}})
-	_, err := core.New(core.Options{Transport: tr})
-	if err == nil {
-		t.Fatal("a session with no context limit was built")
+	cases := []struct {
+		name  string
+		model core.ModelInfo
+		want  []string
+	}{
+		{
+			name:  "empty model",
+			model: core.ModelInfo{},
+			want:  []string{"no context limit", "context_limit", "settings.yaml", "models.yaml"},
+		},
+		{
+			name: "catalog model",
+			model: core.ModelInfo{
+				Name:     "opencode-anthropic/claude-opus-5-5",
+				Provider: "opencode-anthropic",
+				ModelID:  "claude-opus-5-5",
+				Source:   map[string]string{"model_id": "discovery"},
+			},
+			want: []string{
+				"opencode-anthropic/claude-opus-5-5",
+				"endpoints.opencode-anthropic.models.claude-opus-5-5.context_limit",
+				"models.yaml",
+				"models.opencode-anthropic/claude-opus-5-5.context_limit",
+				"settings.yaml",
+			},
+		},
+		{
+			name: "settings model",
+			model: core.ModelInfo{
+				Name:     "custom/model",
+				Provider: "custom",
+				ModelID:  "model",
+				Source:   map[string]string{"model_id": core.LayerSettings},
+			},
+			want: []string{
+				"custom/model",
+				"models.custom/model.context_limit",
+				"settings.yaml",
+			},
+		},
 	}
-	var init *core.ErrSessionInit
-	if !asSessionInit(err, &init) {
-		t.Fatalf("the error is %T, want an ErrSessionInit", err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := scripted([]fakeResponse{{text: "the answer"}})
+			_, err := core.New(core.Options{Transport: tr, Model: tc.model})
+			if err == nil {
+				t.Fatal("a session with no context limit was built")
+			}
+			var init *core.ErrSessionInit
+			if !asSessionInit(err, &init) {
+				t.Fatalf("the error is %T, want an ErrSessionInit", err)
+			}
+			for _, sub := range tc.want {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("error %q does not contain %q", err.Error(), sub)
+				}
+			}
+		})
 	}
 }
 

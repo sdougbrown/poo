@@ -983,7 +983,7 @@ func constructSession(opts Options) (*Session, error) {
 		opts.Model.API = APIChatCompletions
 	}
 	if opts.Model.ContextLimit <= 0 {
-		return nil, &ErrSessionInit{Cause: errors.New("poo: the session has no context limit")}
+		return nil, &ErrSessionInit{Cause: missingContextLimitError(opts.Model)}
 	}
 	if (opts.SideTransport == nil) != (opts.SideModel.ModelID == "") {
 		return nil, &ErrSessionInit{Cause: errors.New("poo: the side transport and the side model stand together: one without the other has no model to ask or no transport to ask it")}
@@ -1226,6 +1226,22 @@ func (e *ErrSessionInit) Error() string { return e.Cause.Error() }
 
 // Unwrap returns the cause.
 func (e *ErrSessionInit) Unwrap() error { return e.Cause }
+
+func missingContextLimitError(m ModelInfo) error {
+	name := modelLabel(m)
+	if name == "" {
+		return errors.New("poo: the session has no context limit; set models.<name>.context_limit in settings.yaml or context_limit in models.yaml")
+	}
+	if m.DeclaredInSettings() {
+		return fmt.Errorf("poo: the session has no context limit for model %q; set models.%s.context_limit in settings.yaml", name, name)
+	}
+	if m.Provider != "" && m.ModelID != "" {
+		return fmt.Errorf("poo: the session has no context limit for model %q; set endpoints.%s.models.%s.context_limit in models.yaml (with endpoint) or models.%s.context_limit in settings.yaml (with endpoint and model_id)",
+			name, m.Provider, m.ModelID, name)
+	}
+	return fmt.Errorf("poo: the session has no context limit for model %q; set models.%s.context_limit in settings.yaml or context_limit in models.yaml",
+		name, name)
+}
 
 // Defaults the plan fixes.
 const (
