@@ -167,6 +167,10 @@ func TestLargeChangedRegionFallsBack(t *testing.T) {
 		fmt.Fprintf(&before, "old %05d\n", i)
 		fmt.Fprintf(&after, "new %05d\n", i)
 	}
+	source, _ := Edit(before.String(), after.String())
+	if !strings.HasPrefix(source, "[lines 1–50000]\nnew 00000\n") || strings.Contains(source, "old ") || !strings.HasSuffix(source, SourceTruncatedNotice) || utf8.RuneCountInString(source) > DefaultMaxChars {
+		t.Errorf("unexpected fallback source: %q", source)
+	}
 	got, cut := UnifiedWithin(before.String(), after.String(), DefaultMaxChars)
 	if !cut {
 		t.Fatalf("the fallback diff was not reported as truncated:\n%s", got)

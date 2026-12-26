@@ -1523,6 +1523,16 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 		s.noteStoreError(owner, err)
 	}
 
+	// Hooks inspect Text, so never publish an alternate view they did not check.
+	eventText := recordText
+	if result.EventText != "" && len(s.opts.AfterTool) == 0 {
+		eventText = modelFacingText(handle, tool, result.EventText)
+		if parent != "" {
+			eventText, elided = s.nestedRecordText(eventText)
+		}
+	}
+	result.EventText = ""
+
 	// A nested call's result is the caller's, and it is recorded for the
 	// caller to read back rather than appended to the model's view.
 	if parent != "" {
@@ -1539,7 +1549,7 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 			"handle":  handle,
 			"tool":    tool,
 			"outcome": string(outcome),
-			"text":    recordText,
+			"text":    eventText,
 			"parent":  parent,
 		}
 		if elided > 0 {
@@ -1554,8 +1564,6 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 	msg.Origin = OriginTool
 	s.appendMessages(msg)
 	result.Text = text
-	eventText := result.EventText
-	result.EventText = ""
 	s.rememberResult(handle, tool, outcome, result)
 
 	// The tool result's attachments stay in the content blocks without
@@ -1572,16 +1580,12 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 		s.noteStoreError(owner, err)
 	}
 
-	// Hooks inspect Text, so never publish an alternate view they did not check.
-	if eventText != "" && len(s.opts.AfterTool) == 0 {
-		text = modelFacingText(handle, tool, eventText)
-	}
 	s.events.emit(EventToolResult, map[string]any{
 		"run_id":  owner.id,
 		"handle":  handle,
 		"tool":    tool,
 		"outcome": string(outcome),
-		"text":    text,
+		"text":    eventText,
 	})
 }
 
