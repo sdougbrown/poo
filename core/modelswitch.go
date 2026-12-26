@@ -38,7 +38,8 @@ type ModelSwitch struct {
 //     omission is recorded.
 //  3. The view fits the new model's prompt limit. A view that does not
 //     fit is a warning, not a refusal: the history is never truncated,
-//     and the next run's gate settles context_exhausted.
+//     and the next run's gate tries compaction before it settles
+//     context_exhausted.
 //
 // The system prompt is rendered in the switch, because the environment
 // section names the model and the model info selects the variant. A prompt
@@ -109,13 +110,18 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	}
 	// The view must fit the new model's prompt limit and leave room to
 	// answer in its window. It is never truncated, so a view that does
-	// not fit is a warning and the next run settles context_exhausted.
+	// not fit is a warning. The gate tries compaction before its budget
+	// check, so a session with a compactor carries a qualified warning.
 	limit, warnings := switchWindow(name, info.ContextLimit, s.opts.Model.ContextLimit)
 	promptLimit := PromptLimitOf(limit, info.InputLimit)
 	if exhausted, reason := s.contextExhaustedLocked(info, limit); exhausted {
+		settle := "the next run settles context_exhausted"
+		if s.opts.Compactor != nil {
+			settle = "the next run settles context_exhausted unless a compaction restores room"
+		}
 		warnings = append(warnings, fmt.Sprintf(
-			"the current view does not fit the %d-token prompt limit of %q: %s; the next run settles context_exhausted",
-			promptLimit, name, reason))
+			"the current view does not fit the %d-token prompt limit of %q: %s; %s",
+			promptLimit, name, reason, settle))
 	}
 
 	// The family guidance is a profile's opt-in, and the section rides
@@ -258,8 +264,9 @@ func (s *Session) setDeciderLocked(info ModelInfo, decider decide.Decider) error
 // made: the window leaves fewer than MinOutputTokens of room, or the prompt
 // is over the endpoint's input cap.
 //
-// The gate settles the run as context_exhausted in both cases, so a
-// switch warns exactly when the gate would settle.
+// The gate settles the run as context_exhausted in both cases unless a
+// compactor restores room first, so a switch warns when the budget blocks
+// and qualifies the settle when a compactor is configured.
 //
 // The caller holds the session's lock.
 func (s *Session) contextExhaustedLocked(info ModelInfo, limit int) (bool, string) {

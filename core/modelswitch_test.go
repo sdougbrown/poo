@@ -15,6 +15,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/ext/compact/native"
+	"github.com/sdougbrown/poo/ext/compact/summary"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/provider/openai"
 )
@@ -436,8 +437,8 @@ func hasForeignThinking(messages []core.Message, want core.ProviderBlock) bool {
 }
 
 // TestTheSessionWarnsWhenTheViewDoesNotFitTheNewWindow covers the third
-// check: the history is never truncated, and the next run's gate settles
-// the run as context_exhausted.
+// check: the history is never truncated, and without a compactor the next
+// run's gate settles the run as context_exhausted.
 func TestTheSessionWarnsWhenTheViewDoesNotFitTheNewWindow(t *testing.T) {
 	sink := &recordingSink{}
 	opts := testOptions(t, pootest.NewTransport(), &echoTool{}, sink)
@@ -452,13 +453,55 @@ func TestTheSessionWarnsWhenTheViewDoesNotFitTheNewWindow(t *testing.T) {
 	if len(outcome.Warnings) == 0 {
 		t.Fatal("the switch carried no warning")
 	}
-	if !strings.Contains(outcome.Warnings[0], "context_exhausted") {
-		t.Errorf("the warning is %q, want it to name the settle reason", outcome.Warnings[0])
+	if !strings.HasSuffix(outcome.Warnings[0], "; the next run settles context_exhausted") {
+		t.Errorf("the warning is %q, want it to promise the run settles context_exhausted", outcome.Warnings[0])
 	}
 
 	result := runSession(t, s, "hello")
 	if result.Reason != core.ReasonContextExhausted {
 		t.Errorf("the run settled as %q, want %q", result.Reason, core.ReasonContextExhausted)
+	}
+}
+
+// TestAModelSwitchWarnsThatCompactionCanRestoreRoom covers the warning when
+// a compactor is configured: the request gate runs the compactor before the
+// budget check, and the next run compacts back into fit instead of settling.
+func TestAModelSwitchWarnsThatCompactionCanRestoreRoom(t *testing.T) {
+	big := strings.Repeat("x", 40000)
+	tr := scripted([]fakeResponse{
+		{text: big, calls: []core.ToolCall{{CallID: "c1", Name: "echo", Arguments: json.RawMessage(`{"text":"one"}`)}}},
+		{text: "done"},
+		{text: "the summary"},
+		{text: "the final answer"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Model.ContextLimit = 100000
+	opts.SystemPrompt = ""
+	opts.Compactor = summary.New(summary.Options{KeepRecentTokens: 1})
+	s := newTestSession(t, opts)
+
+	if res := runSession(t, s, "do the thing"); res.Reason != core.ReasonEndTurn {
+		t.Fatalf("the first run settled %q (%s), want end_turn", res.Reason, res.Detail.Text)
+	}
+
+	outcome, err := s.SetModel(chatModel("small", 8000))
+	if err != nil {
+		t.Fatalf("switching the model: %v", err)
+	}
+	if len(outcome.Warnings) == 0 {
+		t.Fatal("the switch carried no warning")
+	}
+	if !strings.HasSuffix(outcome.Warnings[0], "; the next run settles context_exhausted unless a compaction restores room") {
+		t.Errorf("the warning is %q, want it to qualify the settle with compaction restoring room", outcome.Warnings[0])
+	}
+
+	res := runSession(t, s, "carry on")
+	if res.Reason != core.ReasonEndTurn {
+		t.Fatalf("the next run settled %q (%s), want end_turn after compaction", res.Reason, res.Detail.Text)
+	}
+	if got := sink.count("compaction"); got != 1 {
+		t.Errorf("the next run wrote %d compactions, want 1", got)
 	}
 }
 
