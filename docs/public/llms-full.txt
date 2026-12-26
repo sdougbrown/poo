@@ -4319,7 +4319,7 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 - `replace_all` (boolean, optional): Singular form only. Replace every occurrence instead of requiring a unique match.
 - `edits` (array, optional): Batch one or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). Each item runs against the previous result. The file changes once, only if all items match. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
 
-On success the result reports the path and replacement count, followed by a bounded unified diff of the changed lines. The diff is capped at 3000 characters and omitted when `read` cannot reach the file. Creating a file reports its path, line count, and byte count.
+On success the result reports the path and replacement count, followed by the resulting lines with up to three lines of context. Live events show a unified diff instead when no after-tool hooks are configured. Both previews stop at 3000 characters. Neither appears when `read` cannot reach the file. Creating a file reports its path, line count, and byte count.
 
 **Safety guarantees:**
 

@@ -191,7 +191,9 @@ func TestNestedResultsNeverReachTheHistory(t *testing.T) {
 		`reader {"text":"two"}`,
 		`reader {"text":"three"}`,
 	}}
-	reader := &echoTool{result: "the file's text"}
+	reader := &echoTool{call: func(context.Context) (core.ToolResult, error) {
+		return core.ToolResult{Text: "the file's text", EventText: "live diff"}, nil
+	}}
 	sink := &recordingSink{}
 	s := nestedSession(t, nest, map[string]core.Tool{"reader": reader}, sink)
 	runSession(t, s, "hello")
@@ -257,6 +259,9 @@ func TestNestedResultsNeverReachTheHistory(t *testing.T) {
 				seenNested++
 			}
 		case core.EventToolResult:
+			if ev.Payload["tool"] == "reader" && !strings.HasSuffix(ev.Payload["text"].(string), "\nlive diff") {
+				t.Errorf("unexpected nested result: %v", ev.Payload)
+			}
 			if ev.Payload["handle"] != "r1" {
 				continue
 			}

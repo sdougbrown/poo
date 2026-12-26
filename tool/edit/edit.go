@@ -405,12 +405,8 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if s.ReplaceAll {
 		summary = fmt.Sprintf("edited %s: %d replacements", p.path, count)
 	}
-	if expose {
-		if d := diff.Unified(content, replaced, diff.DefaultMaxChars); d != "" {
-			summary += "\n" + d
-		}
-	}
-	return core.ToolResult{Text: summary}, nil
+	return editResult(summary, content, replaced, expose), nil
+
 }
 
 // callBatch applies a batch of replacements to one file.
@@ -468,12 +464,21 @@ func (p *prepared) callBatch(ctx context.Context, target *fileio.Target, content
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	summary := fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))
+	return editResult(summary, original, content, expose), nil
+}
+
+func editResult(summary, before, after string, expose bool) core.ToolResult {
+	result := core.ToolResult{Text: summary}
 	if expose {
-		if d := diff.Unified(original, content, diff.DefaultMaxChars); d != "" {
-			summary += "\n" + d
+		source, unified := diff.Edit(before, after)
+		if source != "" {
+			result.Text += "\n" + source
+		}
+		if unified != "" {
+			result.EventText = summary + "\n" + unified
 		}
 	}
-	return core.ToolResult{Text: summary}, nil
+	return result
 }
 
 // notFoundMessage explains why an exact replacement missed.
