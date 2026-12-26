@@ -575,6 +575,7 @@ A named script was saved or replaced in the session. The record carries the defi
 |---|---|---|
 | `name` | string | The script's name. |
 | `engine` | string | The executing tool: `"bash"` or `"codemode"`. |
+| `description` | string | Optional one-line usage hint for this revision. |
 | `source` | string | The definition's source code. |
 | `sha256` | string | The hex SHA-256 of `source`. |
 | `revision` | integer | The revision number, counting from 1 per name. |

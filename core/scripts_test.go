@@ -126,7 +126,7 @@ func TestTheScriptsToolIsOfferedOnlyWithAnEngine(t *testing.T) {
 func TestSavedScriptsSurviveRestoreAndRemovedNamesRefuse(t *testing.T) {
 	records := []core.Record{
 		header("test"),
-		&core.ScriptSavedRecord{RecordMeta: core.NewRecordMeta("script.saved"), Name: "matching", Engine: core.ScriptEngineBash, Source: "grep -F -- \"$1\"", Sha256: scriptHashForTest(`grep -F -- "$1"`), Revision: 1},
+		&core.ScriptSavedRecord{RecordMeta: core.NewRecordMeta("script.saved"), Name: "matching", Description: "Match $1 on stdin", Engine: core.ScriptEngineBash, Source: "grep -F -- \"$1\"", Sha256: scriptHashForTest(`grep -F -- "$1"`), Revision: 1},
 	}
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{{CallID: "c1", Name: "bash", Arguments: json.RawMessage(`{"saved":"matching","args":["FAIL"],"input":"PASS a\nFAIL b\n"}`)}}},
@@ -141,6 +141,9 @@ func TestSavedScriptsSurviveRestoreAndRemovedNamesRefuse(t *testing.T) {
 		t.Fatalf("restoring: %v", err)
 	}
 	defer s.Close()
+	if restored, err := s.ResolveScript(core.ScriptEngineBash, "matching"); err != nil || restored.Description != "Match $1 on stdin" {
+		t.Errorf("restored description = %q, error = %v", restored.Description, err)
+	}
 	runSession(t, s, "call the restored script")
 	results := toolResults(sink, "bash")
 	if len(results) != 1 || results[0].IsError || !strings.Contains(results[0].Text, "FAIL b") {

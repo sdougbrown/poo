@@ -281,6 +281,7 @@ finish:
 Automatically registered by the core whenever the session offers `bash` or `codemode` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
 
 - `action: "save"` binds `name` to `command` (engine `bash`) or `script` (engine `codemode`). Saving does not run the code. Saving a name again creates the next revision.
+- On save, add an optional `description` of up to 160 printable characters, such as `checks(pkg): run tests`. It appears in lists, inspections and library notices. Saving without it clears the hint for the new revision.
 - `action: "list"` lists live names, engines, revisions and source SHA-256 hashes.
 - `action: "inspect"` prints one definition's source and hash.
 - `action: "remove"` removes a name; a later save continues its revision numbering.
