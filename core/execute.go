@@ -1570,6 +1570,9 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 		s.noteStoreError(owner, err)
 	}
 
+	if result.EventText != "" && out.original == nil && !out.redacted {
+		text = modelFacingText(handle, tool, result.EventText)
+	}
 	s.events.emit(EventToolResult, map[string]any{
 		"run_id":  owner.id,
 		"handle":  handle,

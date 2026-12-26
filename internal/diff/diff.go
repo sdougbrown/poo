@@ -59,6 +59,36 @@ func Unified(before, after string, maxChars int) string {
 
 // UnifiedWithin is Unified reporting whether the output was truncated.
 func UnifiedWithin(before, after string, maxChars int) (string, bool) {
+	return render(before, after, maxChars, nil)
+}
+
+// SourceTruncatedNotice marks an incomplete excerpt.
+const SourceTruncatedNotice = "[... source truncated; read the file to see the rest]"
+
+// Edit returns final source and a unified diff from one edit script.
+func Edit(before, after string) (source, unified string) {
+	buf := newLineBuffer(DefaultMaxChars)
+	unified, _ = render(before, after, DefaultMaxChars, buf)
+	source, _ = buf.finishWith(SourceTruncatedNotice)
+	return source, unified
+}
+
+func (b *lineBuffer) excerpt(lines []string, start, count int) {
+	if count == 0 {
+		b.add("[empty file]")
+		return
+	}
+	if !b.add(fmt.Sprintf("[lines %d–%d]", start, start+count-1)) {
+		return
+	}
+	for _, line := range lines[start-1 : start-1+count] {
+		if !b.add(line) {
+			break
+		}
+	}
+}
+
+func render(before, after string, maxChars int, source *lineBuffer) (string, bool) {
 	if maxChars <= 0 {
 		maxChars = DefaultMaxChars
 	}
@@ -80,6 +110,11 @@ func UnifiedWithin(before, after string, maxChars int) (string, bool) {
 		return "", false
 	}
 	if len(oldMid)+len(newMid) > maxChangedRegion {
+		if source != nil {
+			start := max(0, prefix-ContextLines)
+			end := min(len(b), len(b)-suffix+ContextLines)
+			source.excerpt(b, start+1, end-start)
+		}
 		return fallbackDiff(prefix, oldMid, newMid, maxChars)
 	}
 
@@ -135,9 +170,18 @@ func UnifiedWithin(before, after string, maxChars int) (string, bool) {
 				newCount++
 			}
 		}
+		if source != nil {
+			source.excerpt(b, newStart, newCount)
+		}
+		if buf.full {
+			if source == nil || source.full {
+				break
+			}
+			continue
+		}
 		header := fmt.Sprintf("@@ -%d,%d +%d,%d @@", oldStart, oldCount, newStart, newCount)
 		if !buf.add(header) {
-			break
+			continue
 		}
 		for k := h.start; k < h.end; k++ {
 			o := ops[k]
@@ -153,9 +197,6 @@ func UnifiedWithin(before, after string, maxChars int) (string, bool) {
 			if !buf.add(text) {
 				break
 			}
-		}
-		if buf.full {
-			break
 		}
 	}
 	return buf.finish()
@@ -327,11 +368,12 @@ func (b *lineBuffer) add(line string) bool {
 // finish returns the accumulated text and whether truncation occurred.
 // On truncation it drops trailing lines until the text plus the notice
 // fits within the cap.
-func (b *lineBuffer) finish() (string, bool) {
+func (b *lineBuffer) finish() (string, bool) { return b.finishWith(TruncatedNotice) }
+func (b *lineBuffer) finishWith(notice string) (string, bool) {
 	if !b.full {
 		return strings.Join(b.lines, "\n"), false
 	}
-	limit := b.max - (utf8.RuneCountInString(TruncatedNotice) + 1)
+	limit := b.max - (utf8.RuneCountInString(notice) + 1)
 	for len(b.lines) > 0 && b.runes > limit {
 		last := b.lines[len(b.lines)-1]
 		b.lines = b.lines[:len(b.lines)-1]
@@ -342,7 +384,7 @@ func (b *lineBuffer) finish() (string, bool) {
 	}
 	body := strings.Join(b.lines, "\n")
 	if body == "" {
-		return TruncatedNotice, true
+		return notice, true
 	}
-	return body + "\n" + TruncatedNotice, true
+	return body + "\n" + notice, true
 }

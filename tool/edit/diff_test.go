@@ -15,9 +15,7 @@ import (
 	"github.com/sdougbrown/poo/tool/edit"
 )
 
-// TestAnEditIncludesAUnifiedDiff covers the singular success result: the
-// summary line is followed by a unified diff of the change.
-func TestAnEditIncludesAUnifiedDiff(t *testing.T) {
+func TestAnEditShowsFinalLines(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "a.txt", "one\ntwo\nthree\n")
 
@@ -27,20 +25,17 @@ func TestAnEditIncludesAUnifiedDiff(t *testing.T) {
 	}
 	want := strings.Join([]string{
 		"edited a.txt: 1 replacement",
-		"@@ -1,3 +1,3 @@",
-		" one",
-		"-two",
-		"+TWO",
-		" three",
+		"[lines 1–3]", "one", "TWO", "three",
 	}, "\n")
+	if !strings.Contains(res.EventText, "\n-two\n+TWO\n") {
+		t.Errorf("missing live diff: %q", res.EventText)
+	}
 	if res.Text != want {
 		t.Errorf("the result is\n%s\nwant\n%s", res.Text, want)
 	}
 }
 
-// TestABatchEditIncludesCombinedUnifiedDiff covers the batched success
-// result: one diff spans the original file and the final written file.
-func TestABatchEditIncludesCombinedUnifiedDiff(t *testing.T) {
+func TestBatchShowsMergedFinalLines(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, "a.txt", "one\ntwo\nthree\nfour\n")
 
@@ -56,13 +51,7 @@ func TestABatchEditIncludesCombinedUnifiedDiff(t *testing.T) {
 	}
 	want := strings.Join([]string{
 		"edited a.txt: 2 replacements across 2 edits",
-		"@@ -1,4 +1,4 @@",
-		"-one",
-		"+ONE",
-		" two",
-		" three",
-		"-four",
-		"+FOUR",
+		"[lines 1–4]", "ONE", "two", "three", "FOUR",
 	}, "\n")
 	if res.Text != want {
 		t.Errorf("the result is\n%s\nwant\n%s", res.Text, want)
@@ -98,10 +87,10 @@ func TestAHugeEditTruncatesTheDiffCleanly(t *testing.T) {
 	if n := utf8.RuneCountInString(diffPart); n > diff.DefaultMaxChars {
 		t.Errorf("the diff has %d runes, want at most %d", n, diff.DefaultMaxChars)
 	}
-	if !strings.HasSuffix(diffPart, diff.TruncatedNotice) {
+	if !strings.HasSuffix(diffPart, diff.SourceTruncatedNotice) {
 		t.Errorf("the truncated diff does not end with the notice: %q", diffPart[len(diffPart)-80:])
 	}
-	if !strings.Contains(diffPart, "+replacement line") {
+	if !strings.Contains(diffPart, "replacement line") {
 		t.Errorf("the truncated diff lost the changed lines:\n%s", diffPart)
 	}
 }
@@ -139,7 +128,7 @@ func TestARestrictedReadWithholdsTheEditDiff(t *testing.T) {
 	if want := "edited ../outside.txt: 1 replacement"; res.Text != want {
 		t.Errorf("the result is %q, want only the summary %q", res.Text, want)
 	}
-	if strings.Contains(res.Text, "@@") {
+	if strings.Contains(res.Text, "\n") || res.EventText != "" {
 		t.Errorf("the restricted result leaked a diff: %q", res.Text)
 	}
 }

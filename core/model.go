@@ -651,6 +651,8 @@ type Attachment struct {
 }
 
 type ToolResult struct {
+	// EventText optionally replaces Text in live top-level result events.
+	EventText string `json:"-"`
 	// Text is the model-facing text.
 	Text string `json:"text"`
 	// Attachments are the files the tool returned beside the text.
