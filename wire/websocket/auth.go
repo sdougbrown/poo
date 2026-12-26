@@ -61,7 +61,7 @@ func authenticateHeader(ctx context.Context, auth Authenticator, headers []strin
 	return auth(ctx, "token", token)
 }
 
-func authenticateMessage(ctx context.Context, auth Authenticator, c *ws.Conn) bool {
+func authenticateMessage(ctx context.Context, auth Authenticator, c conn) bool {
 	msg, err := readMessage(ctx, c)
 	if err != nil {
 		return false

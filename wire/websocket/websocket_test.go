@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -435,6 +437,55 @@ func TestWebSocketEndpointShutdownIsNotATransportFailure(t *testing.T) {
 	case err := <-failures:
 		t.Fatalf("endpoint shutdown reported a transport failure: %v", err)
 	default:
+	}
+}
+
+func TestWebSocketAbruptDisconnectIsATransportFailure(t *testing.T) {
+	failures := make(chan error, 1)
+	srv, done := endpoint(t, websocket.Options{
+		OnError: func(err error) { failures <- err },
+	}, false)
+	var raw net.Conn
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			c, err := (&net.Dialer{}).DialContext(ctx, network, address)
+			if err == nil {
+				raw = c
+			}
+			return c, err
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	c, _, err := ws.Dial(ctx, srv.URL, &ws.DialOptions{
+		HTTPClient: &http.Client{Transport: transport},
+		HTTPHeader: http.Header{"Authorization": {"Bearer correct"}},
+	})
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.CloseNow() })
+	success(t, c, "1", initialize, nil)
+	if raw == nil {
+		t.Fatal("dial did not capture the underlying connection")
+	}
+	// Write only part of a masked text frame, then close the socket: the
+	// server sees an unexpected EOF, not a clean WebSocket close.
+	if _, err := raw.Write([]byte{0x81, 0x84, 1, 2, 3, 4, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	finished(t, done)
+	select {
+	case err := <-failures:
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("abrupt disconnect reported %v, want unexpected EOF", err)
+		}
+	default:
+		t.Fatal("abrupt disconnect did not report a transport failure")
 	}
 }
 
