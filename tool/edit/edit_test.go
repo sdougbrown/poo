@@ -52,7 +52,7 @@ func TestEditRejectsIdenticalReplacements(t *testing.T) {
 	}
 }
 
-func TestCancellingBatchLeavesFileInPlace(t *testing.T) {
+func TestNoOpBatchLeavesFileInPlace(t *testing.T) {
 	dir := t.TempDir()
 	path := writeFile(t, dir, "a", "x")
 	before, err := os.Stat(path)
