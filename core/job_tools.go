@@ -110,7 +110,11 @@ func (s *Session) registerJobTools() error {
 // compileToolSchemas compiles the input schemas of every tool the
 // session offers, the core's own included.
 func (s *Session) compileToolSchemas() error {
-	schemas, err := compileArgSchemas(s.opts.Tools)
+	specs := make([]ToolSpec, 0, len(s.opts.Tools))
+	for name := range s.opts.Tools {
+		specs = append(specs, s.toolSpecFor(name))
+	}
+	schemas, err := compileToolSpecs(specs)
 	if err != nil {
 		return err
 	}

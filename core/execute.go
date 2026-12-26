@@ -486,6 +486,15 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	if normalizer, ok := tool.(ArgNormalizer); ok && len(plan.stripped) > 0 {
 		plan.stripped = normalizer.NormalizeArgs(plan.stripped)
 	}
+	// Validate the advertised arguments before resolving the selected workspace.
+	if err := s.argSchemas.validate(call.Name, plan.stripped); err != nil {
+		plan.invalid = true
+		plan.prepareErr = err
+		if truncated {
+			plan.complete = false
+		}
+		return plan
+	}
 	prepEnv := s.prepareEnv()
 	if s.workspaceEnabled() && workspaceTarget(call.Name) {
 		var err error
@@ -496,16 +505,6 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 			plan.complete = !truncated
 			return plan
 		}
-	}
-	// The call is validated on the arguments it will prepare with,
-	// so a shorthand rewrite is validated like any other input.
-	if err := s.argSchemas.validate(call.Name, plan.stripped); err != nil {
-		plan.invalid = true
-		plan.prepareErr = err
-		if truncated {
-			plan.complete = false
-		}
-		return plan
 	}
 	prepEnv.Background = plan.background
 	if !nested {

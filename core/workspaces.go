@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
+	"github.com/sdougbrown/poo/core/prompt"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -37,6 +39,12 @@ type WorkspaceRecord struct {
 	Workspace
 }
 
+//go:embed workspaces.md
+var workspaceSectionText string
+var workspaceSection = prompt.MustCompile(WorkspacesToolName, workspaceSectionText, nil)
+
+func (workspaceTool) PromptSection(env prompt.Env) string { return workspaceSection.Render(env) }
+
 type workspaceTool struct{ session *Session }
 type workspaceCall struct {
 	Action string `json:"action"`
@@ -44,7 +52,7 @@ type workspaceCall struct {
 }
 
 func (t workspaceTool) Spec() ToolSpec {
-	return ToolSpec{Name: WorkspacesToolName, Class: ClassSideEffecting, Description: "Save, list, inspect or remove local workspace names. Select one per call with workspace. No permissions are granted. Save before using in a later turn.", Schema: json.RawMessage(`{"type":"object","properties":{
+	return ToolSpec{Name: WorkspacesToolName, Class: ClassSideEffecting, Description: "Save, list, inspect or remove local workspace names.", Schema: json.RawMessage(`{"type":"object","properties":{
  "action":{"type":"string","enum":["save","list","inspect","remove"]},
  "name":{"type":"string"},"path":{"type":"string","description":"Absolute local directory on save."},
  "description":{"type":"string","maxLength":160},
@@ -119,13 +127,17 @@ func (t workspaceTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, err
 	return c, nil
 }
 func (s *Session) workspaceListLocked() string {
-	if len(s.workspaces) == 0 {
-		return "No saved workspaces. Presets: " + strings.Join(slices.Sorted(maps.Keys(s.opts.Workspaces.Presets)), ", ")
-	}
 	var b strings.Builder
-	b.WriteString("Saved workspaces:")
+	if len(s.workspaces) == 0 {
+		b.WriteString("No saved workspaces.")
+	} else {
+		b.WriteString("Saved workspaces:")
+	}
 	for _, name := range slices.Sorted(maps.Keys(s.workspaces)) {
 		b.WriteString("\n- " + s.workspaces[name].summary())
+	}
+	if presets := s.opts.Workspaces.Presets; len(presets) > 0 {
+		b.WriteString("\nPresets: " + strings.Join(slices.Sorted(maps.Keys(presets)), ", "))
 	}
 	return b.String()
 }
@@ -146,7 +158,10 @@ func (s *Session) applyWorkspace(r *WorkspaceRecord) {
 	s.workspaceNotice = true
 }
 func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolResult, error) {
-	c := in.(workspaceCall)
+	c, ok := in.(workspaceCall)
+	if !ok {
+		return ToolResult{}, InvalidArgsf("workspaces: the call was not prepared")
+	}
 	s := t.session
 	if c.Action == "list" {
 		s.mu.Lock()
@@ -182,7 +197,7 @@ func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolRe
 		return ToolResult{}, err
 	}
 	s.applyWorkspace(rec)
-	return ToolResult{Text: c.Action + "d workspace " + c.summary()}, nil
+	return ToolResult{Text: kind + ": " + c.summary()}, nil
 }
 
 func workspaceSchema(raw json.RawMessage) json.RawMessage {
@@ -206,9 +221,6 @@ func workspaceTarget(name string) bool {
 	return false
 }
 func (s *Session) workspaceArgs(tool string, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, error) {
-	if !s.workspaceEnabled() || !workspaceTarget(tool) {
-		return raw, nil
-	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return raw, nil

@@ -604,7 +604,7 @@ func toolDifferences(recorded []ToolInfo, current map[string]Tool, migrations ma
 		m, migrate := migrations[name]
 		if migrate {
 			name = m.To
-		} else if name == ScriptsToolName || ((name == FeedsToolName || name == "subscribe_feed") && current[FeedsToolName] == nil) {
+		} else if name == ScriptsToolName || name == WorkspacesToolName || ((name == FeedsToolName || name == "subscribe_feed") && current[FeedsToolName] == nil) {
 			continue
 		}
 		tool, ok := current[name]

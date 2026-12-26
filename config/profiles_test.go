@@ -766,6 +766,29 @@ profiles:
 	}
 }
 
+func TestLocalCodeWorkspaceDefault(t *testing.T) {
+	settings, err := config.Parse([]byte(theModelSettings+`
+profiles:
+  off:
+    base: code
+    workspaces:
+      enabled: false
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"code", "off", "base"} {
+		runtime := build(t, settings, config.Overrides{Profile: name})
+		want := name == "code"
+		if got := slices.ContainsFunc(runtime.Profile.Tools, func(t core.ToolInfo) bool { return t.Name == "workspaces" }); got != want {
+			t.Errorf("%s: workspaces listed=%v", name, got)
+		}
+		if w := runtime.Options.Workspaces; (w != nil && w.Enabled) != want {
+			t.Errorf("%s: wrong session options", name)
+		}
+	}
+}
+
 func TestProfileWorkspacePresets(t *testing.T) {
 	settings, err := config.Parse([]byte(theModelSettings+`
 profiles:

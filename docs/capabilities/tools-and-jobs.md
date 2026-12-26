@@ -279,7 +279,7 @@ finish:
 
 ## Workspaces
 
-Use a local directory for one call without changing the session directory. Enable the tool in a profile:
+Use a local directory for one call without changing the session directory. The built-in `code` profile enables workspaces with the local executor. Other profiles can opt in. To add a preset, define a profile:
 
 ```yaml
 profiles:

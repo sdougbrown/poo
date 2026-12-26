@@ -10,7 +10,10 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
+	"github.com/sdougbrown/poo/tool/edit"
+	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/read"
+	"github.com/sdougbrown/poo/tool/write"
 )
 
 func TestWorkspaceSaveDoesNotProbeDirectory(t *testing.T) {
@@ -26,6 +29,39 @@ func TestWorkspaceSaveDoesNotProbeDirectory(t *testing.T) {
 	runSession(t, newTestSession(t, opts), "save")
 	if got := toolResults(sink, "workspaces"); len(got) != 1 || got[0].IsError {
 		t.Fatalf("save: %+v", got)
+	}
+}
+
+func TestWorkspaceSchemasFollowSession(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		tr := scripted([]fakeResponse{{text: "done"}})
+		opts := testOptions(t, tr, &echoTool{}, &recordingSink{})
+		opts.Tools = map[string]core.Tool{"bash": bash.New(), "read": read.New(), "edit": edit.New(), "write": write.New(), "grep": grep.New(), "echo": &echoTool{}}
+		opts.ToolOrder = []string{"bash", "read", "edit", "write", "grep", "echo"}
+		opts.Workspaces = &core.WorkspaceOptions{Enabled: enabled}
+		runSession(t, newTestSession(t, opts), "hello")
+		req := tr.Requests()[0]
+		found := false
+		for _, spec := range req.Tools {
+			if spec.Name == "workspaces" {
+				found = true
+			}
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+			}
+			if len(spec.Schema) > 0 {
+				if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, has := schema.Properties["workspace"]
+			if has != (enabled && spec.Name != "echo" && spec.Name != "workspaces" && spec.Name != "jobs" && spec.Name != "scripts") {
+				t.Errorf("%s: workspace field=%v when enabled=%v", spec.Name, has, enabled)
+			}
+		}
+		if found != enabled {
+			t.Errorf("workspaces offered=%v", found)
+		}
 	}
 }
 
