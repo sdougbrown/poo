@@ -117,6 +117,8 @@ var recordTypes = map[string]func() core.Record{
 	"turn.hook":              func() core.Record { return &core.TurnHookRecord{} },
 	"feed.subscribed":        func() core.Record { return &core.FeedSubscribedRecord{} },
 	"feed.unsubscribed":      func() core.Record { return &core.FeedUnsubscribedRecord{} },
+	"workspace.saved":        func() core.Record { return &core.WorkspaceSavedRecord{} },
+	"workspace.removed":      func() core.Record { return &core.WorkspaceRemovedRecord{} },
 	"script.saved":           func() core.Record { return &core.ScriptSavedRecord{} },
 	"script.removed":         func() core.Record { return &core.ScriptRemovedRecord{} },
 }

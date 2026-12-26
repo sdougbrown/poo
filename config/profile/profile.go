@@ -11,6 +11,9 @@ package profile
 
 import "fmt"
 
+// CodeName identifies the code profile without linking its implementation.
+const CodeName = "code"
+
 // JobsToolName is the name of the tool that manages background jobs.
 const JobsToolName = "jobs"
 

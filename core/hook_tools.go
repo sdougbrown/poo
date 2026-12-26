@@ -127,7 +127,12 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 	if err := s.argSchemas.validate(name, args); err != nil {
 		return HookToolObservation{}, err
 	}
-	prepared, err := tool.Prepare(args, s.prepareEnv())
+	prepEnv := s.prepareEnv()
+	args, err = s.workspaceArgs(name, args, &prepEnv)
+	if err != nil {
+		return HookToolObservation{}, err
+	}
+	prepared, err := tool.Prepare(args, prepEnv)
 	if err != nil {
 		return HookToolObservation{}, err
 	}

@@ -59,6 +59,9 @@ func promptFeeds(specs []FeedSpec) (feeds, optional []prompt.Feed) {
 func systemPromptEnv(opts *Options) prompt.Env {
 	tools := make([]string, 0, len(opts.ToolOrder))
 	tools = append(tools, opts.ToolOrder...)
+	if opts.Workspaces != nil && opts.Workspaces.Enabled && !slices.Contains(tools, WorkspacesToolName) {
+		tools = append(tools, WorkspacesToolName)
+	}
 	feeds, optionalFeeds := promptFeeds(opts.Feeds)
 	return prompt.Env{
 		Cwd:   opts.WorkingDir,
@@ -141,8 +144,11 @@ func buildPrompt(opts *Options, between func(*prompt.Builder)) *prompt.Builder {
 	} else {
 		b.SetRenderDefault("persona", personaFor)
 		b.SetTemplateDefault("environment", environmentSection)
-		for _, name := range opts.ToolOrder {
+		for _, name := range env.Tools {
 			tool, ok := opts.Tools[name]
+			if !ok && name == WorkspacesToolName {
+				tool, ok = workspaceTool{}, true
+			}
 			if !ok || tool == nil {
 				continue
 			}

@@ -18,7 +18,7 @@ import (
 )
 
 // Name is the profile's name.
-const Name = "code"
+const Name = profile.CodeName
 
 // promptText is the profile's own prompt section, as the model reads
 // it.

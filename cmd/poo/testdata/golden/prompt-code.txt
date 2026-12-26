@@ -172,6 +172,12 @@ Codegraph:
 - It reads Go, Python, TypeScript and TSX, JavaScript and JSX, Rust, C, and C++. Go refs and callers are parser-resolved; other languages' rows are name-based candidates. Configured language servers can replace candidates with resolved rows, marked lsp-resolved in the header.
 - To browse a directory’s or a file’s declarations, pass `verb: "defs"` and its `path` with no `symbol`.
 - The search skips .git, node_modules, and vendor, and reads source files up to 1 MiB. Pass path to narrow to one file or directory; the header reports files that failed to parse.
+
+Workspaces:
+- Use `workspaces` to name a local folder for this session. Save with `action: "save"`, `name` and an absolute `path`. Use the name on a later turn.
+- Pass `workspace` on each `bash`, `read`, `grep`, `edit` or `write` call that needs it. Use relative file paths. Other calls keep their original directory.
+- `list` shows names and available presets. Use `inspect` or `remove` with a name. Saving again replaces the binding for future calls.
+- A `preset` names a configured Bash environment. Never supply secret values. Workspaces grant no permissions.
 </tools>
 
 <environment>

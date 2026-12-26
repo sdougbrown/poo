@@ -7,10 +7,17 @@ import (
 	"testing"
 )
 
-// TestAValidatorHoldsTheCallToTheSchema covers the enforcement the
-// session adds to every call: unknown fields, unknown enum values, and
-// missing required arguments are failures the model corrects, and a
-// call that fits passes whole.
+func compileArgSchemas(tools map[string]Tool) (*argSchemas, error) {
+	var specs []ToolSpec
+	for name, tool := range tools {
+		spec := shownSpec(tool)
+		spec.Name = name
+		specs = append(specs, spec)
+	}
+	return compileToolSpecs(specs)
+}
+
+// TestAValidatorHoldsTheCallToTheSchema checks missing, unknown and invalid arguments.
 func TestAValidatorHoldsTheCallToTheSchema(t *testing.T) {
 	tool := &schemaTool{}
 	compiled, err := compileArgSchemas(map[string]Tool{"probe": tool})

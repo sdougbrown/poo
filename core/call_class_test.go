@@ -39,6 +39,18 @@ func (p actionInput) CallClass() ToolKind {
 	}
 }
 
+func TestProbeRejectsUnknownWorkspace(t *testing.T) {
+	s, _ := askTestSession(nil)
+	t.Cleanup(s.events.stop)
+	tool := &actionTool{class: ClassReadOnly}
+	s.opts.Tools = map[string]Tool{"read": tool}
+	s.opts.Workspaces = &WorkspaceOptions{Enabled: true}
+	probe := &readOnlyToolCaller{session: s, parentCtx: t.Context()}
+	if _, err := probe.CallReadOnly(t.Context(), "read", json.RawMessage(`{"workspace":"missing","path":"file"}`)); err == nil || tool.calls != 0 {
+		t.Fatalf("probe did not reject missing workspace: %v", err)
+	}
+}
+
 func TestPreparedClassControlsBatchAndProbe(t *testing.T) {
 	tool := &actionTool{class: ClassReadOnly}
 	s, _ := askTestSession(nil)

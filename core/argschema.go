@@ -29,19 +29,19 @@ type argSchemas struct {
 	raws    map[string]map[string]any
 }
 
-// compileArgSchemas compiles every tool's input schema.
+// compileToolSpecs validates the same schemas the session advertises.
 //
 // A tool with no schema opts out. A schema that does not compile is a
 // registration failure. The vocabulary is closed on purpose, so a tool
 // that reaches past it is a tool bug. The failure names the keyword
 // the tool used.
-func compileArgSchemas(tools map[string]Tool) (*argSchemas, error) {
+func compileToolSpecs(specs []ToolSpec) (*argSchemas, error) {
 	compiled := &argSchemas{
 		schemas: map[string]*schema.ValueSchema{},
 		raws:    map[string]map[string]any{},
 	}
-	for name, tool := range tools {
-		spec := shownSpec(tool)
+	for _, spec := range specs {
+		name := spec.Name
 		if len(spec.Schema) == 0 {
 			continue
 		}

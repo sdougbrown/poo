@@ -81,6 +81,8 @@ const (
 
 // PrepareEnv is the environment a tool sees while validating arguments.
 type PrepareEnv struct {
+	Workspace    *Workspace
+	WorkspaceEnv map[string]string
 	// WorkingDir is the absolute directory the run works in.
 	WorkingDir string
 	// ProtectedPaths are the paths the tool must not touch, already
