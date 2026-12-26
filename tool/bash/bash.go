@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -618,14 +617,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if p.workspace != nil {
 		env.WorkingDir = p.workspace.Path
 		if len(p.workspaceEnv) > 0 {
-			if env.Env == nil {
-				env.Env = os.Environ()
-			} else {
-				env.Env = slices.Clone(env.Env)
-			}
-			for k, v := range p.workspaceEnv {
-				env.Env = append(env.Env, k+"="+v)
-			}
+			env.Env = exec.ScrubEnv(env.Env, exec.Scrub{Set: p.workspaceEnv})
 		}
 	}
 	timeout := resolveTimeout(p.timeout, env.Settings.BashTimeoutS, t.Timeout)

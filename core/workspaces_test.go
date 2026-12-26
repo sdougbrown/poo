@@ -125,8 +125,8 @@ func TestWorkspaceSelection(t *testing.T) {
 	}
 	add("workspaces", map[string]string{"action": "save", "name": "api", "path": root, "preset": "dev"})
 	add("read", map[string]string{"workspace": "api", "path": "marker"})
-	add("bash", map[string]string{"workspace": "api", "command": `test -f marker && test -n "$POO_WS_TEST" && echo selected`})
-	add("bash", map[string]string{"command": `test ! -f marker && test -z "$POO_WS_TEST" && echo original`})
+	add("bash", map[string]string{"workspace": "api", "command": `test -f marker && test "$POO_WS_TEST" != inherited && test -n "$POO_WS_TEST" && echo selected`})
+	add("bash", map[string]string{"command": `test ! -f marker && test "$POO_WS_TEST" = inherited && echo original`})
 	add("workspaces", map[string]string{"action": "remove", "name": "api"})
 	add("bash", map[string]string{"workspace": "api", "command": "echo should-not-run"})
 	tr := scripted(append(steps, fakeResponse{text: "done"}))
@@ -134,6 +134,7 @@ func TestWorkspaceSelection(t *testing.T) {
 	opts := testOptions(t, tr, &echoTool{}, sink)
 	opts.Tools = map[string]core.Tool{"bash": &bash.Tool{}, "read": &read.Tool{}}
 	opts.ToolOrder = []string{"bash", "read"}
+	opts.Env = []string{"POO_WS_TEST=inherited"}
 	opts.Workspaces = &core.WorkspaceOptions{Enabled: true, Presets: map[string]map[string]string{"dev": {"POO_WS_TEST": "not-for-the-log"}}}
 	s := newTestSession(t, opts)
 	runSession(t, s, "test")
