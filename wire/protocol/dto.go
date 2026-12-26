@@ -598,7 +598,9 @@ type CompactParams struct {
 
 // CompactResult is the result of session/compact.
 type CompactResult struct {
-	// Compacted reports whether the session was compacted.
+	// Compacted reports that the compaction call produced a result; for the
+	// end form (a handoff) the view is unchanged, so check Form to see
+	// whether the context actually shrank.
 	Compacted bool `json:"compacted"`
 	// Strategy is the strategy that ran, when known.
 	Strategy string `json:"strategy,omitempty"`

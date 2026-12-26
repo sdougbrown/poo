@@ -300,22 +300,6 @@ func (s *Session) offersHistoryTool() bool {
 	return offered && canRead
 }
 
-// compact asks the compactor to compact the view and applies what it
-// produced.
-//
-// The whole compaction is claimed against the run's seal, like a call
-// record: the finalization waits for it, a claim that arrives after the
-// seal is refused, and the seal ends an abandoned record write. The view
-// is committed only after the record landed, and never for a run the
-// seal owns.
-//
-// The compaction is validated before it is applied: a compaction the
-// core cannot apply is a compactor failure, and the run carries on
-// uncompacted when the next request can still go out.
-//
-// The compaction's record is written after the new view is known, so the
-// record's tokens_after is the estimate of the new view at the plan's
-// rebased ratio.
 // Compact runs an explicit compaction while the session is open and idle.
 //
 // It refuses with ErrBusy while a run or another compaction is active,
@@ -395,6 +379,22 @@ func (s *Session) compact(run *runState) (compactionOutcome, error) {
 	return outcome, err
 }
 
+// runCompaction asks the compactor to compact the view and applies what it
+// produced.
+//
+// For in-run compaction (run != nil), the whole compaction is claimed
+// against the run's seal, like a call record: the finalization waits for
+// it, a claim that arrives after the seal is refused, and the seal ends an
+// abandoned record write. The view is committed only after the record
+// landed, and never for a run the seal owns.
+//
+// The compaction is validated before it is applied: a compaction the
+// core cannot apply is a compactor failure, and the run carries on
+// uncompacted when the next request can still go out.
+//
+// The compaction's record is written after the new view is known, so the
+// record's tokens_after is the estimate of the new view at the plan's
+// rebased ratio.
 func (s *Session) runCompaction(ctx context.Context, run *runState, compactor Compactor, opts CompactOptions, manual bool) (*CompactionRecord, compactionOutcome, error) {
 	var (
 		claimCtx context.Context
@@ -557,24 +557,25 @@ func (s *Session) runCompaction(ctx context.Context, run *runState, compactor Co
 		rec.Replacement = compaction.Replace.Messages
 	}
 	writeIdle := func(record Record) error {
-		gate, ok := s.beginWrite(record.Meta().Record)
-		if !ok {
-			return ErrSessionClosed
-		}
 		s.mu.Lock()
 		closed, broken := s.closed, s.broken
-		s.mu.Unlock()
 		if closed {
-			s.endWrite(gate)
+			s.mu.Unlock()
 			return ErrSessionClosed
 		}
 		if broken {
-			s.endWrite(gate)
+			s.mu.Unlock()
 			return ErrSessionBroken
 		}
-		wctx, wcancel := s.recordContext(claimCtx)
-		defer wcancel()
-		return s.appendRecord(wctx, record, nil, gate)
+		gate, ok := s.beginWriteLocked(record.Meta().Record)
+		s.mu.Unlock()
+		if !ok {
+			return ErrSessionClosed
+		}
+		if err := s.writeClaimed(claimCtx, record, gate); err != nil {
+			return fmt.Errorf("%w: %w", ErrSessionBroken, err)
+		}
+		return nil
 	}
 	var appendErr error
 	if run != nil {

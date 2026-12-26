@@ -399,6 +399,33 @@ func TestSessionCompactRefusalsAndConcurrency(t *testing.T) {
 			t.Error("expected compaction.ended event with error")
 		}
 	})
+
+	t.Run("sink error maps to ErrSessionBroken", func(t *testing.T) {
+		sink := pootest.NewSink()
+		sink.SetError(errors.New("disk full"))
+		sink.FailAt(1)
+		s, err := core.New(core.Options{
+			Transport: pootest.NewTransport(),
+			Sink:      sink,
+			SessionID: "s-broken",
+			Model:     model,
+			Compactor: &manualTestCompactor{
+				compact: func(ctx context.Context, env core.CompactionEnv) (core.Compaction, error) {
+					return core.Compaction{
+						Strategy: "handoff",
+						End:      &core.EndRun{Handoff: "note"},
+					}, nil
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		if _, err := s.Compact(context.Background(), core.CompactOptions{}); !errors.Is(err, core.ErrSessionBroken) {
+			t.Fatalf("Compact on failing sink err = %v, want ErrSessionBroken", err)
+		}
+	})
 }
 
 func TestSessionCompactNothingToCompact(t *testing.T) {
