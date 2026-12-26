@@ -59,6 +59,8 @@ func PreviewTools(opts Options) ([]ToolSpec, error) {
 // cannot be registered: the core would not know whether the model meant
 // the tool's argument or its own.
 func (s *Session) registerJobTools() error {
+	s.optionalFeeds = map[string]FeedSpec{}
+	s.indexOptionalFeeds()
 	hasBackground := false
 	s.canDetachTools = make(map[string]bool)
 	for name, tool := range s.opts.Tools {

@@ -1053,7 +1053,6 @@ func constructSession(opts Options) (*Session, error) {
 		scripts:             map[string]*scriptDef{},
 		scriptMu:            make(chan struct{}, 1),
 		pendingFaultReports: map[Origin]pendingFaultReport{},
-		optionalFeeds:       map[string]FeedSpec{},
 		feedDelay:           feedRestartDelay,
 		jobQueued:           make(chan struct{}, 1),
 		jobCompletionsDone:  make(chan struct{}, 1),
@@ -1108,7 +1107,6 @@ func constructSession(opts Options) (*Session, error) {
 	// whenever a tool may run in the background. The feeds a subscription
 	// may start are indexed first, because whether the session loads one
 	// decides whether the tool that starts it is offered.
-	s.indexOptionalFeeds()
 	if err := s.registerJobTools(); err != nil {
 		return nil, &ErrSessionInit{Cause: err}
 	}
