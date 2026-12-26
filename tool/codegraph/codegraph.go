@@ -205,7 +205,7 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 	if protected {
 		return prepared{}, core.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
 	}
-	if env.RestrictRead && !reachable(env, abs) {
+	if env.RestrictRead && !fileio.Reachable(env, abs) {
 		return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	info, err := os.Stat(abs)
@@ -1019,23 +1019,6 @@ func protectedSkipNote(count int) string {
 
 func failure(err error) (core.ToolResult, error) {
 	return core.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
-}
-
-// reachable reports whether the resolved path is one the session may open.
-// The rule is read's, so the file tools reach the same files.
-func reachable(env core.PrepareEnv, abs string) bool {
-	if env.WorkingDir == "" {
-		return true
-	}
-	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
-		return true
-	}
-	for _, root := range env.ReadRoots {
-		if protect.Within(protect.Resolve(root), abs) {
-			return true
-		}
-	}
-	return false
 }
 
 // displayPath renders one path relative to the search's display base, the
