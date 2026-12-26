@@ -1041,10 +1041,10 @@ func (s *pendingState) factsOf(runID string) *runFacts {
 	return facts
 }
 
-// hookPhaseOf returns the hook the run was inside when it stopped.
+// hookPhaseOf returns the first unfinished hook whose chain can resume.
 //
-// Only one hook of a turn runs at a time, so the first started hook the
-// log never ended is the one the process died in.
+// Only after_turn and before_settle can resume. An unfinished recovery
+// hook leaves the run at the next request gate instead.
 func (s *pendingState) hookPhaseOf(runID string) *PendingHookPhase {
 	for _, key := range s.hookOrder {
 		hook := s.hooks[key]

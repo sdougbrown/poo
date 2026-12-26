@@ -39,8 +39,8 @@ type Repetition struct {
 	Turn  int
 }
 
-// repeatingReasoning checks a bounded suffix for at least four exact copies
-// of a passage, spanning at least 2 KiB. Delta boundaries do not matter.
+// repeatingReasoning checks for at least four exact copies of a passage no
+// longer than 1024 bytes, spanning at least 2 KiB. Delta boundaries do not matter.
 func repeatingReasoning(text string) bool {
 	const minSpan = 2048
 	if len(text) < minSpan {
