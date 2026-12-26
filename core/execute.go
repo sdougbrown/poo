@@ -1554,6 +1554,8 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 	msg.Origin = OriginTool
 	s.appendMessages(msg)
 	result.Text = text
+	eventText := result.EventText
+	result.EventText = ""
 	s.rememberResult(handle, tool, outcome, result)
 
 	// The tool result's attachments stay in the content blocks without
@@ -1571,8 +1573,8 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 	}
 
 	// Hooks inspect Text, so never publish an alternate view they did not check.
-	if result.EventText != "" && len(s.opts.AfterTool) == 0 {
-		text = modelFacingText(handle, tool, result.EventText)
+	if eventText != "" && len(s.opts.AfterTool) == 0 {
+		text = modelFacingText(handle, tool, eventText)
 	}
 	s.events.emit(EventToolResult, map[string]any{
 		"run_id":  owner.id,
