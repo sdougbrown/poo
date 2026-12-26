@@ -496,16 +496,14 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		return plan
 	}
 	prepEnv := s.prepareEnv()
-	if target, ok := workspaceTargets[call.Name]; ok && s.workspaceEnabled() {
-		var err error
-		plan.stripped, err = s.workspaceArgs(call.Name, target, plan.stripped, &prepEnv)
-		if err != nil {
-			plan.invalid = true
-			plan.prepareErr = err
-			plan.complete = !truncated
-			return plan
-		}
+	resolved, err := s.workspaceArgs(call.Name, plan.stripped, &prepEnv)
+	if err != nil {
+		plan.invalid = true
+		plan.prepareErr = err
+		plan.complete = !truncated
+		return plan
 	}
+	plan.stripped = resolved
 	prepEnv.Background = plan.background
 	if !nested {
 		prepEnv.RunningJobs = runningJobs

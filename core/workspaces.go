@@ -237,7 +237,11 @@ func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 	data, _ := json.Marshal(schema)
 	return data
 }
-func (s *Session) workspaceArgs(tool string, target workspaceTarget, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, error) {
+func (s *Session) workspaceArgs(tool string, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, error) {
+	target, enabled := workspaceTargets[tool]
+	if !enabled || !s.workspaceEnabled() {
+		return raw, nil
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return raw, nil
