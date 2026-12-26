@@ -56,7 +56,7 @@ func TestPromptToolPreviews(t *testing.T) {
 			t.Errorf("%v: expected prompt followed by tool definitions", flags)
 		}
 	}
-	for _, flag := range []string{"--pretty", "--include-tools"} {
+	for _, flag := range []string{"--pretty", "--include-tools", "--project-prompt"} {
 		code, _, out := runCLIWithStdout(t, "prompt", "--tools-only", flag, "--settings", settings)
 		if code != usageExitCode || out != "" {
 			t.Errorf("--tools-only %s: expected usage error and empty stdout, got exit %d", flag, code)

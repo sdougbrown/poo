@@ -6986,7 +6986,7 @@ Print the rendered system prompt a session would send to the model, from the bin
 |---|---|---|---|
 | `--project-prompt` | bool | `false` | Include the working directory's `AGENTS.md` (or `CLAUDE.md`) in the prompt. |
 | `--include-tools` | bool | `false` | Append a JSON array of tool definitions, including session tools and argument schemas, before provider conversion. |
-| `--tools-only` | bool | `false` | Print just that array. Incompatible with `--pretty` and `--include-tools`. |
+| `--tools-only` | bool | `false` | Print just that array. Incompatible with `--pretty`, `--project-prompt` and `--include-tools`. |
 | `--pretty` | bool | `false` | Format each section under a `--- <name> ---` header and summarize the skill catalog. |
 
 ```bash

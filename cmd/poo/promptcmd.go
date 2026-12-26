@@ -49,8 +49,8 @@ func (o *promptOptions) bind(inv clicontract.Invocation) {
 func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o promptOptions
 	o.bind(inv)
-	if o.toolsOnly && (o.includeTools || o.pretty) {
-		fmt.Fprintln(stderr, "poo prompt: --tools-only cannot be combined with --include-tools or --pretty")
+	if o.toolsOnly && (o.includeTools || o.pretty || o.projectPrompt) {
+		fmt.Fprintln(stderr, "poo prompt: --tools-only cannot be combined with --include-tools, --pretty or --project-prompt")
 		return exit{usageExitCode}
 	}
 	if err := o.checkUnmatched(); err != nil {
