@@ -4025,13 +4025,14 @@ A plugin file declares its identity and what it contributes:
 | Builtin | What it does |
 |---|---|
 | `plugin(name, state)` | Names the plugin and declares the state keys its handlers may write. |
+| `panel(id, render, title)` | Opens a [live panel](#named-panels) from the palette or a key binding. |
 | `slot(name, render)` | Renders one of the built-in chrome slots. The plugin's output replaces the built-in slot's. |
 | `every(interval, call, when)` | Runs a handler on an interval of at least 50 ms, only while a view is open and the condition `when` names holds. |
 | `publish(key, value)` | Shares a value other plugins read as `ui.pub["<plugin>.<key>"]`. |
 | `intent(id, call, title, args)` | Declares an intent a client reaches as `plugin.<name>.<id>`, with strict typed arguments. |
 | `bind(scope, key, ids)` | Binds a key to intents. The scope may be any scope the base keymap binds; `overlay.ask` is refused. |
 | `command(title, intent, args)` | Adds a palette entry that runs an intent. |
-| `slash(name, command, arg, fixed, before, help, commands, render)` | Runs registered CLI commands and optionally renders their results. |
+| `slash(name, command, arg, fixed, before, help, commands, render, display)` | Runs registered CLI commands and optionally renders their results. |
 | `rename(name)` | Names the session. It runs in an intent or timer handler, never in a render. |
 | `theme(**tokens)` | Sets theme tokens by name. |
 | `tool_display(name, fields, marker)` | Declares how clients present a tool's input fields, without exposing arguments to the plugin. |
@@ -4076,7 +4077,7 @@ Register each command separately. One invocation authorizes all entries, so choo
 
 Pass one `command` or a list of one to eight distinct `commands`. The list requires `render`. Rendered commands take no `arg`, `fixed`, or `before`.
 
-The read-only renderer receives results in declaration order after all calls finish. A refusal, failed exit, missing or null JSON value, or result beyond the registry observation limit (30,000 characters by default) gives `ok = False` and `value = None`. Other results remain available. Return up to 64 KiB of plain text. Closing the view cancels outstanding calls.
+The read-only renderer receives results in declaration order after all calls finish. A refusal, failed exit, missing or null JSON value, or result beyond the registry observation limit (30,000 characters by default) gives `ok = False` and `value = None`. Other results remain available. By default, return up to 64 KiB of plain text for the transcript. For a snapshot, set `display = "panel"` and return [styled lines](#named-panels). Closing the view cancels outstanding calls.
 
 The [usage example](https://github.com/sdougbrown/poo/blob/main/_examples/ui/usage.star) draws quota bars from `agy usage --json` without a shell or `jq`.
 
@@ -4144,6 +4145,29 @@ The host sends declarations through `theme.tool_displays` in the view protocol. 
 A slot is a named region of the chrome. The built-in slots are `footer.left` and `footer.right`. The [TUI](/getting-started/tui#layout) draws the last line of `footer.left` beside the first line of `footer.right`. A line before the last in `footer.left` takes the row above, and the built-in chrome puts the folder and branch there. A plugin that renders a slot replaces the built-in chrome for it. This holds when the plugin faulted too: the slot renders empty, so the break is visible instead of hidden by a fallback.
 
 A client also draws its own welcome in the `header` position while the conversation has not begun. A plugin that renders `header` replaces it: the slot is yours to fill. The client's welcome yields to whatever you render there, or leaves the position empty when your render returns none. The built-in chrome itself renders no `header`.
+
+### Named panels
+
+Use `panel` for a live view or `slash` for a snapshot. Both open over the transcript without adding a message. Arrow keys and Page Up or Page Down scroll. **Esc** returns to your draft or jobs. Permission prompts take priority.
+
+```python
+plugin(name = "runs")
+
+def children(self, ui):
+    feed = ui.feeds.get("avenor-status")
+    data = feed.value if feed and feed.value else {}
+    return [line([seg(c["label"], bold = True), seg(" · " + c["status"])])
+            for c in data.get("children", [])[:20]]
+
+panel("children", children, title = "Avenor children")
+bind("global", "alt+a", ["plugin.runs.children"])
+```
+
+Press **Alt+A** or choose **Avenor children** in the palette. Each panel declares a plugin intent and a live slot with the same qualified name. The host renders it even when closed, like other slots. The intent metadata marks a panel, so a key or palette entry opens it even when this frame's slot is absent. Only the invoking client opens it. Different plugins can reuse the same local ID.
+
+For a snapshot, use `slash("/usage", commands = ["agy_usage"], render = render, display = "panel")`. The renderer receives `results` as usual. Its lines stay fixed until you run the command again. The heading uses the command’s help text or slash name.
+
+Both renderers return a `line`, a list of lines, or `None`. Keep each encoded slot or snapshot response within 16 KiB. Opening a panel replaces the current one.
 
 ### Plugin panel
 

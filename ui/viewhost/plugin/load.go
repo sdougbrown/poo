@@ -152,7 +152,12 @@ type intentDecl struct {
 	// slash is set when the intent is a slash command's: the host runs the
 	// registered command it names instead of call.
 	slash *slashDecl
+	panel bool
 }
+
+// livePanel is whether the intent opens a named live panel. A slash command
+// that presents a panel is not one: its result carries the snapshot's lines.
+func (d intentDecl) livePanel() bool { return d.panel && d.slash == nil }
 
 // slashDecl is one slash command a plugin declares: the registered command
 // it runs and how the typed argument maps into it.
@@ -454,12 +459,17 @@ func (s *Set) Commands() []protocol.PaletteEntry {
 }
 
 // Intents returns the intents the plugins declare, by id, as a client shows
-// them: the title and the schema of the arguments.
+// them: the title, the schema of the arguments and whether the intent opens a
+// named live panel.
 func (s *Set) Intents() map[string]protocol.IntentInfo {
 	out := map[string]protocol.IntentInfo{}
 	for _, p := range s.plugins {
 		for id, decl := range p.intents {
-			out[IntentPrefix+p.name+"."+id] = protocol.IntentInfo{Title: decl.title, Args: argsSchema(decl.args)}
+			out[IntentPrefix+p.name+"."+id] = protocol.IntentInfo{
+				Title: decl.title,
+				Args:  argsSchema(decl.args),
+				Panel: decl.livePanel(),
+			}
 		}
 	}
 	return out
@@ -571,6 +581,33 @@ func slotBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 	}
 	p.slots = slices.DeleteFunc(p.slots, func(o owner) bool { return o.slot == name })
 	p.slots = append(p.slots, owner{slot: name, render: render})
+	return starlark.None, nil
+}
+
+func panelBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	_, p, err := declaring(thread, b)
+	if err != nil {
+		return nil, err
+	}
+	var id, title string
+	var render starlark.Callable
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "id", &id, "render", &render, "title?", &title); err != nil {
+		return nil, err
+	}
+	if !nameRE.MatchString(id) {
+		return nil, fmt.Errorf("invalid panel id %q", id)
+	}
+	if _, ok := p.intents[id]; ok {
+		return nil, fmt.Errorf("intent %q is declared twice", id)
+	}
+	title = sanitize.Line(title)
+	if title == "" {
+		title = id
+	}
+	key := IntentPrefix + p.name + "." + id
+	p.intents[id] = intentDecl{title: title, panel: true}
+	p.slots = append(p.slots, owner{slot: key, render: render})
+	p.commands = append(p.commands, protocol.PaletteEntry{ID: key, Title: title, Intent: key, Group: p.name})
 	return starlark.None, nil
 }
 
@@ -708,9 +745,13 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 		fixed         starlark.Value = starlark.None
 		before        starlark.Value = starlark.None
 		help          string
+		display       string
 	)
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command?", &command, "arg?", &arg, "fixed?", &fixed, "before?", &before, "help?", &help, "commands?", &entries, "render?", &render); err != nil {
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command?", &command, "arg?", &arg, "fixed?", &fixed, "before?", &before, "help?", &help, "commands?", &entries, "render?", &render, "display?", &display); err != nil {
 		return nil, err
+	}
+	if display != "" && (display != "panel" || render == nil) {
+		return nil, errors.New("slash display requires 'panel' and a renderer")
 	}
 	var beforeFn starlark.Callable
 	if before != starlark.None {
@@ -778,7 +819,7 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	if _, ok := p.intents[id]; ok {
 		return nil, fmt.Errorf("slash command %s's intent %q is already declared", name, id)
 	}
-	info := intentDecl{title: name, args: map[string]string{}, slash: &slashDecl{name: name, commands: commands, render: render, arg: arg, fixed: fixedArgs, before: beforeFn}}
+	info := intentDecl{title: name, panel: display == "panel", args: map[string]string{}, slash: &slashDecl{name: name, commands: commands, render: render, arg: arg, fixed: fixedArgs, before: beforeFn}}
 	if help != "" {
 		info.title = sanitize.Line(help)
 	}

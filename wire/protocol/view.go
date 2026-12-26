@@ -42,9 +42,11 @@ var DeclaredSlots = []string{SlotHeader, SlotFooterLeft, SlotFooterRight, SlotWi
 type ViewCapability struct {
 	// Version is the view surface version the client speaks.
 	Version int `json:"version"`
-	// Slots are the slots the client renders. A host may render others; the
-	// client ignores them. The server does not yet surface this list to the
-	// host, so a host that needs it must negotiate it out of band.
+	// Slots are the slots the client renders for the fixed layout. A host
+	// may render others; the client ignores them for the fixed layout. A
+	// client that supports live panels follows Panel.Slot separately. The
+	// server does not yet surface this list to the host, so a host that
+	// needs it must negotiate it out of band.
 	Slots []string `json:"slots,omitempty"`
 }
 
@@ -488,13 +490,24 @@ type IntentInfo struct {
 	// Args is the JSON schema of the intent's arguments, absent for an
 	// intent that takes none.
 	Args json.RawMessage `json:"args,omitempty"`
+	// Panel says the intent opens a named live panel, whose lines the
+	// client draws from the slot the intent names. A slash command's
+	// snapshot carries its own lines and is never marked.
+	Panel bool `json:"panel,omitempty"`
 }
 
-// CommandResult is what a slash command's registered command answers: the
-// output a client shows the person.
+// CommandResult is the invoking client's presentation of a plugin intent.
 type CommandResult struct {
 	// Notice is the command's output, ready to show.
 	Notice string `json:"notice"`
+	Panel  *Panel `json:"panel,omitempty"`
+}
+
+// Panel follows a named live slot or carries one snapshot in Lines.
+type Panel struct {
+	Title string `json:"title"`
+	Slot  string `json:"slot,omitempty"`
+	Lines []Line `json:"lines,omitempty"`
 }
 
 // Availability says whether an intent can run now.

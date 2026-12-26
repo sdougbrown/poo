@@ -165,6 +165,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 	var (
 		rerr     *protocol.Error
 		registry *plugin.SlashRun
+		panel    *protocol.Panel
 		pending  []plugin.Rename
 		dir      string
 		ctx      = context.Background()
@@ -192,6 +193,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 			return
 		}
 		changed, err := p.plugins.Intent(id, args, p.pluginView())
+		panel = p.plugins.LivePanel(id)
 		if changed {
 			p.view.stale = true
 		}
@@ -202,6 +204,9 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 	}
 	if rerr != nil {
 		return nil, rerr
+	}
+	if panel != nil {
+		return commandResult(protocol.CommandResult{Panel: panel})
 	}
 	if registry != nil {
 		if len(registry.Commands) != 0 {
@@ -248,7 +253,7 @@ func (h *Host) runRegistry(ctx context.Context, sessionID, dir string, call plug
 		}
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s did not run: %v", call.Command, err)
 	}
-	return commandNotice(text)
+	return commandResult(protocol.CommandResult{Notice: text})
 }
 
 func (p *projection) renderCommands(ctx context.Context, id, dir string, commands []string) (json.RawMessage, *protocol.Error) {
@@ -265,7 +270,7 @@ func (p *projection) renderCommands(ctx context.Context, id, dir string, command
 		})
 	}
 	group.Wait()
-	var text string
+	var result protocol.CommandResult
 	var rerr *protocol.Error
 	if err := p.call(func() {
 		if p.view == nil || ctx.Err() != nil {
@@ -273,7 +278,7 @@ func (p *projection) renderCommands(ctx context.Context, id, dir string, command
 			return
 		}
 		p.refresh()
-		text, rerr = p.plugins.RenderSlash(id, p.pluginView(), results)
+		result, rerr = p.plugins.RenderSlash(id, p.pluginView(), results)
 		if rerr != nil {
 			p.view.stale = true
 		}
@@ -283,11 +288,14 @@ func (p *projection) renderCommands(ctx context.Context, id, dir string, command
 	if rerr != nil {
 		return nil, rerr
 	}
-	return commandNotice(text)
+	return commandResult(result)
 }
 
-func commandNotice(text string) (json.RawMessage, *protocol.Error) {
-	answer, err := json.Marshal(protocol.CommandResult{Notice: text})
+func commandResult(result protocol.CommandResult) (json.RawMessage, *protocol.Error) {
+	answer, err := json.Marshal(result)
+	if result.Panel != nil && len(answer) > slotLimit {
+		return nil, unavailable("panel exceeds the 16 KiB limit")
+	}
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "the command's answer could not be encoded: %v", err)
 	}
