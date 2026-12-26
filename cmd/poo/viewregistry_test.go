@@ -40,6 +40,11 @@ func probeManifest(t *testing.T) *cliregistry.Catalog {
 				map[string]any{"property": "name", "style": "positional"},
 			},
 		},
+		"reading": map[string]any{
+			"description": "Read a JSON value", "command": []string{"/bin/sh", "-c", `printf '%s' "$1"; echo warning >&2`, "reading"},
+			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"data"}, "properties": map[string]any{"data": map[string]any{"type": "string"}}},
+			"bindings":    []any{map[string]any{"property": "data", "style": "positional"}}, "output": map[string]any{"mode": "json"},
+		},
 		"needs": map[string]any{
 			"description": "Read a variable the session lacks",
 			"command":     []string{"/bin/sh", "-c", "true"},
@@ -87,6 +92,20 @@ func (r *recordingExecutor) started() []exec.Command {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]exec.Command(nil), r.starts...)
+}
+
+func TestRendererGetsOnlyDecodedValues(t *testing.T) {
+	runner := registryRunner(probeManifest(t), hook.ProbeEnv{Executor: bash.NewLocal()})
+	for _, data := range []string{`{"returncode":0}`, `null`, `bad`, `"` + strings.Repeat("x", 31000) + `"`} {
+		got, err := runner.Run(t.Context(), viewhost.RegistryCall{Dir: t.TempDir(), Command: "reading", Args: map[string]any{"data": data}, RequireJSON: true})
+		if data == `{"returncode":0}` {
+			if err != nil || got != data {
+				t.Errorf("valid JSON: %q %v", got, err)
+			}
+		} else if err == nil {
+			t.Errorf("unexpected success for %.10s", data)
+		}
+	}
 }
 
 func TestTheRegistryRunnerRunsTheSessionEntry(t *testing.T) {

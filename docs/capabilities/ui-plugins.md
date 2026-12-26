@@ -71,11 +71,11 @@ def summary(self, ui, results):
 slash("/usage", commands = ["agy_usage", "codex_usage"], render = summary)
 ```
 
-Register each command separately. One invocation authorizes all entries, so choose commands whose results you trust the plugin to read. Use `output.mode: json` to get decoded values instead of exit envelopes.
+Register each command separately. One invocation authorizes all entries, so choose commands whose results you trust the plugin to read. Set `output.mode: json` on each entry. The renderer never receives exit envelopes.
 
 Pass one `command` or a list of one to eight distinct `commands`. The list requires `render`. Rendered commands take no `arg`, `fixed`, or `before`.
 
-The read-only renderer receives results in declaration order after all calls finish. A refused call, failed exit, invalid JSON or result over 256 KiB gives `ok = False` and `value = None`. Other results remain available. Return up to 64 KiB of plain text. Closing the view cancels outstanding calls.
+The read-only renderer receives results in declaration order after all calls finish. A refusal, failed exit, missing or null JSON value, or result beyond the registry observation limit (30,000 characters by default) gives `ok = False` and `value = None`. Other results remain available. Return up to 64 KiB of plain text. Closing the view cancels outstanding calls.
 
 The [usage example](https://github.com/sdougbrown/poo/blob/main/_examples/ui/usage.star) draws quota bars from `agy usage --json` without a shell or `jq`.
 

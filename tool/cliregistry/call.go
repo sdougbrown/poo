@@ -148,6 +148,7 @@ var builtinToolNames = []string{
 
 // preparedCall is a validated call_cli call.
 type preparedCall struct {
+	requireJSON bool
 	// command is the registered command.
 	command string
 	// args are the command's arguments.
@@ -270,6 +271,16 @@ func planError(tool, name string, schema map[string]any, err error) error {
 // Call runs the planned command through the session's executor.
 func (t *CallTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	return runCall(ctx, CallToolName, t.executor, in, env)
+}
+
+// CallJSON requires a decoded value instead of an exit envelope.
+func (t *CallTool) CallJSON(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	if p, ok := in.(*preparedCall); ok {
+		copy := *p
+		copy.requireJSON = true
+		in = &copy
+	}
+	return t.Call(ctx, in, env)
 }
 
 // runCall runs a prepared value the tool named tool made.
@@ -468,6 +479,9 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 		}
 		// An over-budget decoded result falls through to the envelope
 		// below, which elides the middle and keeps the exit code.
+	}
+	if p.requireJSON {
+		return core.ToolResult{}, fmt.Errorf("%s: no decoded JSON within the observation limit", tool)
 	}
 	returncode := res.ExitCode
 	text, structured := bash.Envelope(bash.Observation{
