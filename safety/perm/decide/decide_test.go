@@ -3,6 +3,8 @@ package decide_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,6 +230,101 @@ func TestAFailedDecisionMovesOnToTheNextAsker(t *testing.T) {
 	}
 	if next.asked != 1 {
 		t.Errorf("the next asker was asked %d time(s), want 1", next.asked)
+	}
+}
+
+// TestAPermissionAskRecordsThroughTheContextSink covers the asker's
+// recording: the decision a permission ask makes lands in the sink the
+// session's context carries, through the chain's worker goroutine.
+func TestAPermissionAskRecordsThroughTheContextSink(t *testing.T) {
+	decider := pootest.NewStubDecider(0.9)
+	sink := pootest.NewRecordingSink()
+	policy, err := perm.New(perm.Options{Askers: []perm.Asker{permissive.New(decider, permissive.Options{})}})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	decision, err := policy.BeforeTool(core.HookContext{Context: decide.WithSink(context.Background(), sink)}, core.ToolCallInfo{
+		Spec: core.ToolSpec{Name: "bash", Class: core.ClassSideEffecting},
+	})
+	if err != nil {
+		t.Fatalf("deciding: %v", err)
+	}
+	if !decision.Allowed {
+		t.Fatalf("the policy refused the call: %+v", decision)
+	}
+	records := sink.Records()
+	if len(records) != 1 {
+		t.Fatalf("the context sink holds %d record(s), want 1", len(records))
+	}
+	rec := records[0]
+	if rec.AskedBy != "permission" {
+		t.Errorf("the record's origin is %q, want permission", rec.AskedBy)
+	}
+	if rec.Outcome != decide.ResultOK {
+		t.Errorf("the record's outcome is %q, want %q", rec.Outcome, decide.ResultOK)
+	}
+	if len(rec.Questions) != 1 || len(rec.Answers) != 1 {
+		t.Errorf("the record holds %d question(s) and %d answer(s), want 1 and 1", len(rec.Questions), len(rec.Answers))
+	}
+	if rec.StateHash == "" {
+		t.Error("the record holds no state hash")
+	}
+}
+
+// TestConcurrentPermissionAsksRecordToTheirOwnSink covers the shared
+// asker across sessions: concurrent calls carrying different session
+// sinks each record to their own sink, with no shared mutable state on
+// the asker.
+func TestConcurrentPermissionAsksRecordToTheirOwnSink(t *testing.T) {
+	decider := pootest.NewStubDecider(0.9)
+	asker := permissive.New(decider, permissive.Options{})
+	policy, err := perm.New(perm.Options{Askers: []perm.Asker{asker}})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	const sessions = 8
+	sinks := make([]*pootest.RecordingSink, sessions)
+	errs := make(chan error, sessions)
+	var wg sync.WaitGroup
+	for i := 0; i < sessions; i++ {
+		sinks[i] = pootest.NewRecordingSink()
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			decision, err := policy.BeforeTool(core.HookContext{Context: decide.WithSink(context.Background(), sinks[i])}, core.ToolCallInfo{
+				Spec: core.ToolSpec{Name: fmt.Sprintf("tool-%d", i), Class: core.ClassSideEffecting},
+			})
+			if err != nil {
+				errs <- err
+				return
+			}
+			if !decision.Allowed {
+				errs <- fmt.Errorf("tool-%d was refused", i)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("deciding: %v", err)
+	}
+	seen := map[string]bool{}
+	for i, sink := range sinks {
+		records := sink.Records()
+		if len(records) != 1 {
+			t.Fatalf("the sink of tool-%d holds %d record(s), want 1", i, len(records))
+		}
+		rec := records[0]
+		if rec.AskedBy != "permission" {
+			t.Errorf("tool-%d's record origin is %q, want permission", i, rec.AskedBy)
+		}
+		if rec.StateHash == "" {
+			t.Errorf("tool-%d's record holds no state hash", i)
+		}
+		if seen[rec.StateHash] {
+			t.Errorf("tool-%d's record state hash repeats another session's", i)
+		}
+		seen[rec.StateHash] = true
 	}
 }
 

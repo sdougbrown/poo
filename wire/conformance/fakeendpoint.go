@@ -112,7 +112,7 @@ func (e *FakeEndpoint) serve(w http.ResponseWriter, r *http.Request) {
 	_ = json.Unmarshal(body, &decoded)
 
 	if strings.HasSuffix(r.URL.Path, "/systemone") {
-		e.serveSystemone(w)
+		e.serveSystemone(w, decoded)
 		return
 	}
 
@@ -145,16 +145,25 @@ func (e *FakeEndpoint) next() ScriptedAnswer {
 
 // serveSystemone answers a systemone request.
 //
-// The decider's answer is a plain refusal: neither the suite nor a
-// client's test exercises the decision model, and a binary that asks
-// one gets an answer it can read.
-func (e *FakeEndpoint) serveSystemone(w http.ResponseWriter) {
+// Each noul question gets a confident yes, so a permission ask that
+// consults the decision model allows the call. A request with no
+// questions gets no answers.
+func (e *FakeEndpoint) serveSystemone(w http.ResponseWriter, body map[string]any) {
+	answers := map[string]any{}
+	if questions, ok := body["questions"].(map[string]any); ok {
+		for id, raw := range questions {
+			question, _ := raw.(map[string]any)
+			if kind, _ := question["type"].(string); kind == "noul" {
+				answers[id] = map[string]any{"noul": 0.99}
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	answer := map[string]any{
 		"object":  "systemone.response",
 		"id":      "systemone-1",
 		"created": 0,
-		"answers": map[string]any{},
+		"answers": answers,
 		"usage":   nil,
 	}
 	_ = json.NewEncoder(w).Encode(answer)

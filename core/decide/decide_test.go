@@ -658,6 +658,46 @@ func TestTheUnreportedRequestCountIsAbsentFromTheRecord(t *testing.T) {
 	}
 }
 
+// TestARecordedContextDeciderWritesToTheContextSink covers the shared
+// asker's sink: a call's context sink overrides the wrapper's fallback,
+// and a static recorder keeps its own sink whatever the context says.
+func TestARecordedContextDeciderWritesToTheContextSink(t *testing.T) {
+	fallback := &recordingSink{}
+	fromContext := &recordingSink{}
+	recorder := decide.RecordedContext(plainDecider{}, fallback, "the caller")
+
+	if _, err := recorder.Decide(context.Background(), nil, "", nil); err != nil {
+		t.Fatalf("deciding: %v", err)
+	}
+	if len(fallback.records) != 1 || len(fromContext.records) != 0 {
+		t.Fatalf("a call without a context sink wrote fallback=%d context=%d, want 1 and 0", len(fallback.records), len(fromContext.records))
+	}
+
+	ctx := decide.WithSink(context.Background(), fromContext)
+	if _, err := recorder.Decide(ctx, nil, "", nil); err != nil {
+		t.Fatalf("deciding: %v", err)
+	}
+	if len(fallback.records) != 1 || len(fromContext.records) != 1 {
+		t.Fatalf("a call with a context sink wrote fallback=%d context=%d, want 1 and 1", len(fallback.records), len(fromContext.records))
+	}
+
+	static := decide.Recorded(plainDecider{}, fallback, "the caller")
+	if _, err := static.Decide(ctx, nil, "", nil); err != nil {
+		t.Fatalf("deciding: %v", err)
+	}
+	if len(fallback.records) != 2 || len(fromContext.records) != 1 {
+		t.Fatalf("a static recorder wrote fallback=%d context=%d, want 2 and 1", len(fallback.records), len(fromContext.records))
+	}
+
+	contextOnly := decide.RecordedContext(plainDecider{}, nil, "the caller")
+	if _, err := contextOnly.Decide(ctx, nil, "", nil); err != nil {
+		t.Fatalf("deciding: %v", err)
+	}
+	if len(fromContext.records) != 2 {
+		t.Fatalf("the context sink holds %d records, want 2", len(fromContext.records))
+	}
+}
+
 // recordingSink keeps the records it receives.
 type recordingSink struct {
 	// records holds the records, in order.

@@ -265,6 +265,7 @@ func Run(t *testing.T, target Target) Report {
 	s.flow("prompt and stream", s.promptAndStream)
 	s.flow("status and wait", s.statusAndWait)
 	s.flow("permission gate", s.permissionGate)
+	s.flow("permission decision", s.permissionDecision)
 	s.flow("follow-up", s.followUp)
 	s.flow("steer", s.steer)
 	s.flow("interrupt", s.interrupt)

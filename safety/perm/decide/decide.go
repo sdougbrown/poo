@@ -94,7 +94,7 @@ func New(decider decide.Decider, opts Options) *ModelAsker {
 		turns = core.DefaultEvidenceTurns
 	}
 	return &ModelAsker{
-		decider: decide.Recorded(decider, nil, "permission"),
+		decider: decide.RecordedContext(decider, nil, "permission"),
 		allow:   allow,
 		deny:    deny,
 		timeout: timeout,

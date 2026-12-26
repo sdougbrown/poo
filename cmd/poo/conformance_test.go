@@ -125,6 +125,7 @@ func TestAReadOnlyBinarySpeaksTheProtocol(t *testing.T) {
 
 	want := []string{
 		"permission gate",
+		"permission decision",
 		"steer",
 		"interrupt",
 		"follow-up message",
