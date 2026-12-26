@@ -324,11 +324,10 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	}
 	defer fileio.Release(p.abs)
 
-	protected, err := protect.Compile(env.ProtectedPaths)
+	gate, err := fileio.CallGate(env.PrepareEnv, env.ProtectedPaths, env.RestrictEdit, false)
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
-	gate := fileio.CallGate(env.PrepareEnv, protected, env.RestrictEdit, false)
 	target, err := fileio.OpenTarget(p.abs, false, gate.Verify)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil

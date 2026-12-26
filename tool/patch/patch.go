@@ -491,11 +491,10 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		}
 	}()
 
-	protected, err := protect.Compile(env.ProtectedPaths)
+	gate, err := fileio.CallGate(env.PrepareEnv, env.ProtectedPaths, env.RestrictPatch, false)
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 	}
-	gate := fileio.CallGate(env.PrepareEnv, protected, env.RestrictPatch, false)
 	targets := map[string]*fileio.Target{}
 	var openedTargets []*fileio.Target
 	getTarget := func(abs string, create bool) (*fileio.Target, error) {
@@ -544,12 +543,16 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644, add: true, target: target})
 		case "delete":
 			target, err := getTarget(abs, false)
-			if err != nil {
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
-			_, mode, exists, _, err := target.ReadVerified(gate.Verify)
-			if err != nil {
-				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			var mode os.FileMode
+			var exists bool
+			if target != nil {
+				_, mode, exists, _, err = target.ReadVerified(gate.Verify)
+				if err != nil {
+					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+				}
 			}
 			if !exists {
 				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
@@ -557,12 +560,17 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, target: target})
 		case "update":
 			target, err := getTarget(abs, false)
-			if err != nil {
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
 				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
-			content, mode, exists, _, err := target.ReadVerified(gate.Verify)
-			if err != nil {
-				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			var content string
+			var mode os.FileMode
+			var exists bool
+			if target != nil {
+				content, mode, exists, _, err = target.ReadVerified(gate.Verify)
+				if err != nil {
+					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+				}
 			}
 			if !exists {
 				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))

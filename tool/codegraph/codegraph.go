@@ -267,13 +267,13 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return failure(err)
 	}
 	verbLabel := p.verb
-	// The globs are compiled once per call and every path the call reads
-	// is checked against that set.
-	protectedSet, err := protect.Compile(env.ProtectedPaths)
+	// The gate compiles the protected-path globs once per call and every
+	// path the call reads is checked against that set.
+	gate, err := fileio.CallGate(env.PrepareEnv, env.ProtectedPaths, env.RestrictRead, true)
 	if err != nil {
 		return failure(core.InvalidArgsf("%s: %v", Name, err))
 	}
-	gate := fileio.CallGate(env.PrepareEnv, protectedSet, env.RestrictRead, true)
+	protectedSet := gate.Protected
 	if p.verb == "semantic" {
 		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv, protectedSet, gate)
 	}

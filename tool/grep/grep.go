@@ -268,11 +268,10 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return core.ToolResult{}, errors.New("grep: prepared value is not a grep call")
 	}
 
-	protected, err := protect.Compile(env.ProtectedPaths)
+	gate, err := fileio.CallGate(env.PrepareEnv, env.ProtectedPaths, env.RestrictGrep, false)
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 	}
-	gate := fileio.CallGate(env.PrepareEnv, protected, env.RestrictGrep, false)
 
 	base, files, err := selectFiles(p.root)
 	if err != nil {
@@ -310,7 +309,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		// A protected file is skipped, and the count is reported. The
 		// path is matched under the root's spelling as well as its
 		// target's: a glob written through a symlinked root matches.
-		if _, guarded := protected.Check(protect.Respell(p.spelling, p.root, abs)); guarded {
+		if _, guarded := gate.Protected.Check(protect.Respell(p.spelling, p.root, abs)); guarded {
 			s.protected++
 			continue
 		}
