@@ -237,7 +237,7 @@ func (c Checker) rules() []rule {
 		// The Messages API's wire half composes the same as its two
 		// siblings, and nothing but the core beyond them.
 		{path: m + "/provider/internal/anthropic", allowed: []string{m + "/core", m + "/provider/internal/support", m + "/provider/internal/transport"}},
-		{path: m + "/safety/perm", allowed: []string{m + "/core", m + "/internal/urlnorm", m + "/safety/protect"}},
+		{path: m + "/safety/perm", allowed: []string{m + "/core", m + "/internal/fileio", m + "/internal/urlnorm", m + "/safety/protect"}},
 		{path: m + "/safety/perm/decide", allowed: []string{m + "/core", m + "/safety/perm", m + "/core/decide"}},
 		// The hook package: the core's own words, the decision model a
 		// question is asked of, the executor a probe runs on, and the URL
@@ -253,6 +253,7 @@ func (c Checker) rules() []rule {
 		{path: m + "/safety/exec"},
 		{path: m + "/safety/exec/bwrap", allowed: []string{m + "/safety/exec"}},
 		{path: m + "/safety/protect"},
+		{path: m + "/internal/fileio", allowed: []string{m + "/core", m + "/safety/protect"}},
 		{path: m + "/internal/caps"},
 		{path: m + "/internal/jsonutil"},
 		{path: m + "/internal/schematext", allowed: []string{"github.com/sdougbrown/cli-registry/schema"}},

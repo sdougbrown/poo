@@ -13,7 +13,6 @@ package perm
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/urlnorm"
 	"github.com/sdougbrown/poo/safety/protect"
 )
@@ -480,17 +480,13 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 	return false
 }
 
-// isOutsideDir reports whether path resolves outside dir after expanding a
-// leading "~" or "~/".
+// isOutsideDir reports whether path resolves outside dir through fileio.Resolve.
 func isOutsideDir(path, dir string) (bool, error) {
-	expanded, err := protect.ExpandHome(path)
+	resolved, err := fileio.Resolve(path, dir)
 	if err != nil {
 		return false, err
 	}
-	if !filepath.IsAbs(expanded) {
-		expanded = filepath.Join(dir, expanded)
-	}
-	return !protect.Within(protect.Resolve(dir), protect.Resolve(expanded)), nil
+	return !protect.Within(protect.Resolve(dir), protect.Resolve(resolved)), nil
 }
 
 // workingDirOf is the working directory the policy judges the call

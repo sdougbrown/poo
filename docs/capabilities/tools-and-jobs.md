@@ -98,7 +98,7 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 
 **Arguments:**
 
-- `path` (string, required): Target file path.
+- `path` (string, required): Target file path (relative to working directory, absolute, or under `~/`).
 - `old` (string, required without `edits`): Exact text to replace. Empty string creates a missing file; rejected if the file already exists.
 - `new` (string, required without `edits`): Replacement text.
 - `replace_all` (boolean, optional): Singular form only. Replace every occurrence instead of requiring a unique match.
@@ -139,7 +139,7 @@ Creates a new file or overwrites an existing file with the given content, creati
 
 **Arguments:**
 
-- `path` (string, required): Path of the file to write.
+- `path` (string, required): Path of the file to write (relative to working directory, absolute, or under `~/`).
 - `content` (string, required): Full file contents.
 
 `write` writes atomically, preserves an existing file's permission mode on overwrite, and refuses directory targets. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`. On success the result reports `wrote` or `created` with the path, line count, and byte count.
