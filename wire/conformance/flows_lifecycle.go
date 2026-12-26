@@ -1190,8 +1190,11 @@ func (s *suite) slowClientQueueOverflow() {
 // fails.
 func (s *suite) slowClientWriteStall() {
 	s.t.Helper()
-	// The answer is bigger than the pipe and smaller than the queue.
-	turns := []ScriptedAnswer{{Chunks: chunks(200, 1<<10)}}
+	// The answer is much bigger than the transport's buffers — a pipe
+	// on stdio, or an idle socket's send and receive windows, whose
+	// defaults are large enough on macOS that a few hundred kilobytes
+	// fit — and smaller than the queue.
+	turns := []ScriptedAnswer{{Chunks: chunks(128, 16<<10)}}
 	endpoint := newEndpoint(s.t, turns)
 	settings := s.settings(endpoint, s.contextLimit, nil)
 	c := s.start(settings, endpoint)
