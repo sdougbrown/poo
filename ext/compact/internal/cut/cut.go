@@ -119,10 +119,14 @@ func RoomAfter(budget core.ContextBudget, coveredTokens, replacementTokens int) 
 // compaction removed, so the range the core is asked to replace is one
 // contiguous run.
 //
+// When manual is true and the whole view fits inside keepTokens, Select
+// replaces every live turn except the newest one so short sessions with
+// at least two live turns can still compact on demand.
+//
 // The second return is false when there is nothing older to replace: a
 // view that holds a single turn has no work behind it, and replacing
 // that turn would replace the work the run is in the middle of.
-func Select(messages []core.Message, turns []core.TurnSummary, budget core.ContextBudget, keepTokens int) (Range, bool) {
+func Select(messages []core.Message, turns []core.TurnSummary, budget core.ContextBudget, keepTokens int, manual bool) (Range, bool) {
 	live := LiveTurns(turns)
 	if len(live) < 2 {
 		return Range{}, false
@@ -138,32 +142,15 @@ func Select(messages []core.Message, turns []core.TurnSummary, budget core.Conte
 		}
 	}
 	if tail == 0 {
-		return Range{}, false
+		if !manual {
+			return Range{}, false
+		}
+		tail = len(live) - 1
 	}
 	return Range{
 		Cut:   core.TurnRange{First: live[0].TurnIndex, Last: live[tail-1].TurnIndex},
 		Start: live[0].Start,
 		End:   live[tail-1].End,
-	}, true
-}
-
-// SelectManual selects the turns an explicit idle-session compaction covers.
-// It honors keepTokens when older turns exist, and otherwise replaces every
-// live turn except the newest one so short sessions with at least two live
-// turns can still compact on demand.
-func SelectManual(messages []core.Message, turns []core.TurnSummary, budget core.ContextBudget, keepTokens int) (Range, bool) {
-	if r, ok := Select(messages, turns, budget, keepTokens); ok {
-		return r, true
-	}
-	live := LiveTurns(turns)
-	if len(live) < 2 {
-		return Range{}, false
-	}
-	last := len(live) - 2
-	return Range{
-		Cut:   core.TurnRange{First: live[0].TurnIndex, Last: live[last].TurnIndex},
-		Start: live[0].Start,
-		End:   live[last].End,
 	}, true
 }
 
@@ -393,7 +380,7 @@ func (t Trigger) restoresOutputRoom(view core.View, budget core.ContextBudget) b
 		return false
 	}
 	messages := view.Messages()
-	r, ok := Select(messages, view.Turns(), budget, t.KeepRecent)
+	r, ok := Select(messages, view.Turns(), budget, t.KeepRecent, false)
 	if !ok {
 		return false
 	}

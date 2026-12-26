@@ -147,11 +147,7 @@ func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Co
 		return core.Compaction{}, errors.New("summary: there is no request to make")
 	}
 	messages := in.View.Messages()
-	selectRange := cut.Select
-	if in.Manual {
-		selectRange = cut.SelectManual
-	}
-	r, ok := selectRange(messages, in.View.Turns(), in.Budget, c.keepRecent)
+	r, ok := cut.Select(messages, in.View.Turns(), in.Budget, c.keepRecent, in.Manual)
 	if !ok {
 		return core.Compaction{}, fmt.Errorf("%w: summary: the newest history fills the tail, so there is nothing older to summarize", core.ErrNothingToCompact)
 	}
