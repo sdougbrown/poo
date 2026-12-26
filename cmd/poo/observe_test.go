@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 func observerHome(t *testing.T) string {
@@ -54,6 +57,88 @@ func longObserverHome(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// startServerWithSettings runs runServer with the given settings and
+// working directory, returning the socket path and the stderr lines printed
+// before the listener was ready.
+func startServerWithSettings(t *testing.T, settingsFile, dir string) (string, []string) {
+	t.Helper()
+	path := filepath.Join(socketDir(t), "s")
+	var o serverOptions
+	o.workingDir = dir
+	o.listen = path
+	o.settingsFile = settingsFile
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	r, w := io.Pipe()
+	defer r.Close()
+	go func() { done <- runServer(ctx, o, w); w.Close() }()
+	stop := sync.OnceFunc(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(40 * time.Second):
+			t.Error("server did not stop")
+		}
+	})
+	t.Cleanup(stop)
+	var logs []string
+	lines := bufio.NewScanner(r)
+	for lines.Scan() {
+		line := lines.Text()
+		if line == "listening on "+path {
+			return path, logs
+		}
+		logs = append(logs, line)
+	}
+	t.Fatal("server not ready")
+	return "", nil
+}
+
+// TestServerObserveBindFailureDoesNotStopSessionCreate covers runServer's
+// warn-and-continue path when the observer bind fails: the warning is logged
+// and the server still answers session/create with no observer artifacts.
+func TestServerObserveBindFailureDoesNotStopSessionCreate(t *testing.T) {
+	root := longObserverHome(t)
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	settings := theSettings(t, dir, newFakeEndpoint(t, "").URL+"/v1")
+	body, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, append(body, `
+profiles:
+  visible:
+    base: base
+    observe: {enabled: true}
+`...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path, logs := startServerWithSettings(t, settings, dir)
+	if joined := strings.Join(logs, "\n"); !strings.Contains(joined, "poo server: warning: observe disabled:") {
+		t.Fatalf("stderr did not report the disabled observer:\n%s", joined)
+	}
+	c, _ := dialTestServer(t, path)
+	var info protocol.SessionInfo
+	serverCall(t, c, protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: dir, Profile: "visible", Mode: "ephemeral"}, &info)
+	if info.SessionID == "" {
+		t.Fatal("session/create returned no session")
+	}
+	paths, err := filepath.Glob(filepath.Join(root, "observe", "*", "wire.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 0 {
+		t.Fatalf("unexpected observe sockets after a failed bind: %v", paths)
+	}
+	if _, err := os.Stat(filepath.Join(root, "observe")); !os.IsNotExist(err) {
+		t.Fatalf("observer directory left behind after a failed bind: %v", err)
+	}
 }
 
 // TestObserveBindFailureDoesNotHangSessionCreate covers a failed observer
