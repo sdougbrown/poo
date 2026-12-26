@@ -66,6 +66,15 @@ func TestAMovedCallTimesOutUnderTheJobTimeout(t *testing.T) {
 	if ended.Outcome != core.OutcomeError || !ended.TimedOut {
 		t.Errorf("job.ended outcome=%s timed_out=%v; want error/timed_out", ended.Outcome, ended.TimedOut)
 	}
+	var obs map[string]any
+	if err := json.Unmarshal([]byte(ended.Text), &obs); err != nil {
+		t.Fatalf("decoding job.ended text %q: %v", ended.Text, err)
+	}
+	if obs["timed_out"] != true {
+		t.Errorf("delivered payload timed_out=%v, want true: %s", obs["timed_out"], ended.Text)
+	}
+	hint, _ := obs["hint"].(string)
+	assertTimeoutDurationInRange(t, hint, 250*time.Millisecond, 10*time.Second)
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

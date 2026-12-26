@@ -1,6 +1,7 @@
 package bash
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -109,4 +110,80 @@ func TestJobTimeoutIsTheCallsAsk(t *testing.T) {
 	if got := tool.JobTimeout(plain, core.ToolSettings{}); got != 0 {
 		t.Errorf("job timeout = %v, want 0", got)
 	}
+}
+
+func TestStopTimeout(t *testing.T) {
+	started := time.Now()
+	elapsed := 175*time.Millisecond + 400*time.Microsecond
+	wantElapsed := 175 * time.Millisecond
+
+	t.Run("local timeout without enclosing context deadline", func(t *testing.T) {
+		got := StopTimeout(context.Background(), 500*time.Millisecond, started, elapsed, true)
+		if got != 500*time.Millisecond {
+			t.Errorf("got %v, want 500ms", got)
+		}
+	})
+
+	t.Run("shorter enclosing deadline overrides local timeout", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), started.Add(200*time.Millisecond))
+		defer cancel()
+		got := StopTimeout(ctx, 500*time.Millisecond, started, elapsed, true)
+		if got != 200*time.Millisecond {
+			t.Errorf("got %v, want 200ms", got)
+		}
+	})
+
+	t.Run("longer enclosing deadline keeps local timeout", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), started.Add(2*time.Second))
+		defer cancel()
+		got := StopTimeout(ctx, 500*time.Millisecond, started, elapsed, true)
+		if got != 500*time.Millisecond {
+			t.Errorf("got %v, want 500ms", got)
+		}
+	})
+
+	t.Run("job with deadline reports deadline", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), started.Add(250*time.Millisecond))
+		defer cancel()
+		got := StopTimeout(ctx, 0, started, elapsed, true)
+		if got != 250*time.Millisecond {
+			t.Errorf("got %v, want 250ms", got)
+		}
+	})
+
+	t.Run("job with expired deadline falls back to elapsed", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(context.Background(), started.Add(-5*time.Millisecond))
+		defer cancel()
+		got := StopTimeout(ctx, 0, started, elapsed, true)
+		if got != wantElapsed {
+			t.Errorf("got %v, want %v", got, wantElapsed)
+		}
+	})
+
+	t.Run("job without deadline reports elapsed", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(context.DeadlineExceeded)
+		got := StopTimeout(ctx, 0, started, elapsed, true)
+		if got != wantElapsed {
+			t.Errorf("got %v, want %v", got, wantElapsed)
+		}
+	})
+
+	t.Run("foreground stopped by cancel-cause deadline reports elapsed", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(context.DeadlineExceeded)
+		got := StopTimeout(ctx, 2*time.Minute, started, elapsed, true)
+		if got != wantElapsed {
+			t.Errorf("got %v, want %v", got, wantElapsed)
+		}
+	})
+
+	t.Run("foreground non-timeout keeps local timeout", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(context.DeadlineExceeded)
+		got := StopTimeout(ctx, 2*time.Minute, started, elapsed, false)
+		if got != 2*time.Minute {
+			t.Errorf("got %v, want 2m", got)
+		}
+	})
 }

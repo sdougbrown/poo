@@ -2,7 +2,9 @@ package bash_test
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
@@ -80,4 +82,87 @@ func TestAnyJSONNumberIsATimeout(t *testing.T) {
 			t.Errorf("%s was rejected: %v", raw, err)
 		}
 	}
+}
+
+// TestCancelCauseDeadlineReportsTimedOutAndDuration covers the context shape
+// used by session job timers: context.WithCancelCause cancelled with
+// context.DeadlineExceeded, plus plain cancellation staying non-timeout.
+func TestCancelCauseDeadlineReportsTimedOutAndDuration(t *testing.T) {
+	tool := bash.New()
+	p, err := tool.Prepare([]byte(`{"command":"sleep 30"}`), core.PrepareEnv{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("mid-run job cancel-cause deadline", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		timer := time.AfterFunc(150*time.Millisecond, func() { cancel(context.DeadlineExceeded) })
+		defer timer.Stop()
+
+		res, err := tool.Call(ctx, p, core.ToolEnv{JobID: "j1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obs := structured(t, res)
+		if !res.IsError || obs["timed_out"] != true {
+			t.Fatalf("want timed_out error, got %s", res.Text)
+		}
+		if hint, _ := obs["hint"].(string); !strings.Contains(hint, "timed out after ") {
+			t.Errorf("hint = %q, want duration", hint)
+		}
+	})
+
+	t.Run("pre-cancelled job cancel-cause deadline", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(context.DeadlineExceeded)
+
+		res, err := tool.Call(ctx, p, core.ToolEnv{JobID: "j1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obs := structured(t, res)
+		if !res.IsError || obs["timed_out"] != true {
+			t.Fatalf("want timed_out error, got %s", res.Text)
+		}
+	})
+
+	t.Run("foreground call beaten by parent cancel-cause deadline", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		timer := time.AfterFunc(150*time.Millisecond, func() { cancel(context.DeadlineExceeded) })
+		defer timer.Stop()
+
+		res, err := tool.Call(ctx, p, core.ToolEnv{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obs := structured(t, res)
+		if !res.IsError || obs["timed_out"] != true {
+			t.Fatalf("want timed_out error, got %s", res.Text)
+		}
+		hint, _ := obs["hint"].(string)
+		if !strings.Contains(hint, "timed out after ") {
+			t.Errorf("hint = %q, want duration", hint)
+		}
+		if strings.Contains(hint, "after 2m00s") {
+			t.Errorf("hint reported the local 2m00s default instead of elapsed time: %q", hint)
+		}
+	})
+
+	t.Run("plain cancel stays not timed out", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		timer := time.AfterFunc(150*time.Millisecond, func() { cancel(context.Canceled) })
+		defer timer.Stop()
+
+		res, err := tool.Call(ctx, p, core.ToolEnv{JobID: "j1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obs := structured(t, res)
+		if !res.IsError || obs["timed_out"] != false {
+			t.Fatalf("want cancelled non-timeout error, got %s", res.Text)
+		}
+	})
 }

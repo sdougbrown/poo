@@ -346,7 +346,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// command only for the executor to stop it gives a fast command
 	// time for its side effects. The call is classified the way a
 	// stopped one is.
-	if res, ok := stoppedResult(ctx.Err(), registry.Output{}, cap, streamTails{}); ok {
+	if res, ok := stoppedResult(ctx, 0, registry.Output{}, cap, streamTails{}); ok {
 		return res, nil
 	}
 
@@ -417,7 +417,8 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.
 	// its own keeps its own outcome, however long the teardown of what
 	// it left behind takes.
 	if proc.Stopped() {
-		if res, ok := stoppedResult(runCtx.Err(), out, cap, tails); ok {
+		timeout := bash.StopTimeout(ctx, p.plan.Timeout, start, out.Duration, errors.Is(context.Cause(runCtx), context.DeadlineExceeded))
+		if res, ok := stoppedResult(runCtx, timeout, out, cap, tails); ok {
 			return res, nil
 		}
 	}
@@ -617,11 +618,12 @@ func decodedTruncationHint(tails streamTails, remaining int) string {
 // Whatever the command wrote before it was stopped is kept: it is the
 // output the model needs to see why the call did not finish. A deadline
 // is a timeout; a cancellation is a failure without one.
-func stoppedResult(err error, out registry.Output, cap int, tails streamTails) (core.ToolResult, bool) {
+func stoppedResult(ctx context.Context, timeout time.Duration, out registry.Output, cap int, tails streamTails) (core.ToolResult, bool) {
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(context.Cause(ctx), context.DeadlineExceeded):
 		text, structured := bash.Envelope(bash.Observation{
 			TimedOut:         true,
+			Timeout:          timeout,
 			Output:           string(out.Stdout),
 			Stderr:           string(out.Stderr),
 			Cap:              cap,
@@ -632,7 +634,7 @@ func stoppedResult(err error, out registry.Output, cap int, tails streamTails) (
 			StderrTotalChars: tails.stderrTotal,
 		})
 		return core.ToolResult{Text: text, Structured: structured, IsError: true}, true
-	case errors.Is(err, context.Canceled):
+	case errors.Is(ctx.Err(), context.Canceled):
 		text, structured := bash.Envelope(bash.Observation{
 			Output:           string(out.Stdout),
 			Stderr:           string(out.Stderr),

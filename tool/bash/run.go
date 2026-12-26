@@ -44,10 +44,11 @@ func captureText(s string) *commandCapture {
 //
 // There is no output and no return code: the command never wrote
 // anything, and the model has to see that the call did not happen.
-func stopped(err error) result {
+func stopped(ctx context.Context) result {
+	timedOut := errors.Is(context.Cause(ctx), context.DeadlineExceeded)
 	return result{
-		timedOut:  errors.Is(err, context.DeadlineExceeded),
-		cancelled: errors.Is(err, context.Canceled),
+		timedOut:  timedOut,
+		cancelled: !timedOut && errors.Is(ctx.Err(), context.Canceled),
 		output:    captureText(""),
 		stderr:    captureText(""),
 	}
@@ -79,8 +80,8 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 
 	// A context that has already ended runs nothing: a cancelled call
 	// must not let the command write its side effects first.
-	if err := runCtx.Err(); err != nil {
-		return stopped(err), nil
+	if runCtx.Err() != nil {
+		return stopped(runCtx), nil
 	}
 	argv := []string{"/bin/bash", "-c", command}
 	if len(args) > 0 {
@@ -142,7 +143,7 @@ func processResult(runCtx context.Context, proc exec.Process, buf, errBuf *comma
 	// long the teardown of what it left behind takes.
 	if proc.Stopped() {
 		switch {
-		case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+		case errors.Is(context.Cause(runCtx), context.DeadlineExceeded):
 			res.timedOut = true
 		case errors.Is(runCtx.Err(), context.Canceled):
 			res.cancelled = true

@@ -1,7 +1,9 @@
 package bash
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -58,6 +60,22 @@ type Observation struct {
 	// StdinIncomplete reports that the command exited before reading all
 	// of its input.
 	StdinIncomplete bool
+}
+
+// StopTimeout returns the timeout duration to report in an observation
+// envelope. Pass localTimeout <= 0 when only ctx bounds the call (for
+// example, a background job with no per-call timeout).
+func StopTimeout(ctx context.Context, localTimeout time.Duration, started time.Time, elapsed time.Duration, timedOut bool) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok && (localTimeout <= 0 || deadline.Sub(started) < localTimeout) {
+		if d := deadline.Sub(started).Round(time.Millisecond); d > 0 {
+			return d
+		}
+		return elapsed.Round(time.Millisecond)
+	}
+	if localTimeout <= 0 || (timedOut && errors.Is(context.Cause(ctx), context.DeadlineExceeded) && !errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+		return elapsed.Round(time.Millisecond)
+	}
+	return localTimeout
 }
 
 // Envelope renders a command's outcome as the observation the model
