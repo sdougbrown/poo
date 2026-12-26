@@ -93,33 +93,19 @@ func TestOpenParentCheckedRefusesASwappedParentDir(t *testing.T) {
 
 func TestPinnedDirKeepsOperatingOnTheOpenedDirectory(t *testing.T) {
 	dir := t.TempDir()
-	root := filepath.Join(dir, "root")
 	vault := filepath.Join(dir, "vault")
-	for _, d := range []string{root, vault} {
+	other := filepath.Join(dir, "other")
+	for _, d := range []string{vault, other} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatalf("making %s: %v", d, err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("old\n"), 0o644); err != nil {
-		t.Fatalf("writing root file: %v", err)
-	}
 	if err := os.WriteFile(filepath.Join(vault, "a.txt"), []byte("protected\n"), 0o644); err != nil {
 		t.Fatalf("writing vault file: %v", err)
 	}
-	moved := filepath.Join(dir, "moved")
-	if err := os.Rename(root, moved); err != nil {
-		t.Fatalf("moving root: %v", err)
-	}
-	if err := os.Symlink(vault, root); err != nil {
-		t.Skipf("no symlinks here: %v", err)
-	}
-	// Open the pinned directory before the swap would have been impossible
-	// here, so open the moved directory by its new name and then swap a
-	// sibling path the way a target path would be swapped.
-	other := filepath.Join(filepath.Dir(moved), "other")
-	if err := os.MkdirAll(other, 0o755); err != nil {
-		t.Fatalf("making other: %v", err)
-	}
+	// Pin other through OpenParentChecked, then move it aside and replace the
+	// path with a symlink to vault. Operations through d must stay in the
+	// originally opened directory and leave vault untouched.
 	d, base, err := protect.OpenParentChecked(filepath.Join(other, "a.txt"), false, nil)
 	if err != nil {
 		t.Fatalf("OpenParentChecked: %v", err)
@@ -128,13 +114,11 @@ func TestPinnedDirKeepsOperatingOnTheOpenedDirectory(t *testing.T) {
 	if base != "a.txt" {
 		t.Fatalf("base = %q, want a.txt", base)
 	}
-	// Replace other with the vault symlink; operations through d still
-	// target the original directory it pinned.
 	if err := os.Rename(other, filepath.Join(dir, "other-old")); err != nil {
 		t.Fatalf("renaming other: %v", err)
 	}
 	if err := os.Symlink(vault, other); err != nil {
-		t.Fatalf("symlinking other: %v", err)
+		t.Skipf("no symlinks here: %v", err)
 	}
 	f, temp, err := d.CreateTemp(".poo-*")
 	if err != nil {
