@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/internal/jsonutil"
@@ -44,6 +46,8 @@ const DefaultCodemodeScriptMaxBytes = 64 * 1024
 
 // Script is one saved script definition.
 type Script struct {
+	// Description tells callers how to use this revision.
+	Description string `json:"description,omitempty"`
 	// Name is the name the definition was saved under.
 	Name string `json:"name"`
 	// Engine is the tool that executes the definition.
@@ -111,6 +115,8 @@ type scriptDef struct {
 // ScriptSavedRecord records one saved script definition revision.
 type ScriptSavedRecord struct {
 	RecordMeta
+	// Description tells callers how to use this revision.
+	Description string `json:"description,omitempty"`
 	// Name is the definition's name.
 	Name string `json:"name"`
 	// Engine is the executing tool: "bash" or "codemode".
@@ -177,7 +183,7 @@ func checkScriptSource(source string) error {
 }
 
 // saveScript stores a definition and records its revision.
-func (s *Session) saveScript(name, engine, source string) (Script, error) {
+func (s *Session) saveScript(name, engine, source, description string) (Script, error) {
 	if err := checkScriptName(name); err != nil {
 		return Script{}, err
 	}
@@ -223,17 +229,18 @@ func (s *Session) saveScript(name, engine, source string) (Script, error) {
 	}
 	s.mu.Unlock()
 	rec := &ScriptSavedRecord{
-		RecordMeta: NewRecordMeta("script.saved"),
-		Name:       name,
-		Engine:     engine,
-		Source:     source,
-		Sha256:     hash,
-		Revision:   revision,
+		RecordMeta:  NewRecordMeta("script.saved"),
+		Name:        name,
+		Engine:      engine,
+		Source:      source,
+		Description: description,
+		Sha256:      hash,
+		Revision:    revision,
 	}
 	if err := s.writeClaimed(context.Background(), rec, gate); err != nil {
 		return Script{}, err
 	}
-	def := Script{Name: name, Engine: engine, Source: source, Revision: revision, Sha256: hash}
+	def := Script{Name: name, Engine: engine, Source: source, Description: description, Revision: revision, Sha256: hash}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -337,7 +344,7 @@ func (s *Session) applyScriptRecord(rec Record) {
 	switch r := rec.(type) {
 	case *ScriptSavedRecord:
 		s.scripts[r.Name] = &scriptDef{script: Script{
-			Name: r.Name, Engine: r.Engine, Source: r.Source, Revision: r.Revision, Sha256: r.Sha256,
+			Name: r.Name, Engine: r.Engine, Source: r.Source, Description: r.Description, Revision: r.Revision, Sha256: r.Sha256,
 		}}
 		s.scriptsNoticeQueued = true
 	case *ScriptRemovedRecord:
@@ -348,6 +355,13 @@ func (s *Session) applyScriptRecord(rec Record) {
 		}
 		s.scriptsNoticeQueued = true
 	}
+}
+
+func (d Script) descriptionSuffix() string {
+	if d.Description == "" {
+		return ""
+	}
+	return " — " + d.Description
 }
 
 // scriptLibraryNotice consumes a pending refresh and snapshots the library.
@@ -372,7 +386,7 @@ func (s *Session) scriptLibraryNotice() (string, bool) {
 		if _, available := s.opts.Tools[def.Engine]; !available {
 			status = ", engine unavailable"
 		}
-		fmt.Fprintf(&b, "- %s (%s, revision %d%s)\n", def.Name, def.Engine, def.Revision, status)
+		fmt.Fprintf(&b, "- %s (%s, revision %d%s)%s\n", def.Name, def.Engine, def.Revision, status, def.descriptionSuffix())
 	}
 	return strings.TrimRight(b.String(), "\n"), true
 }
@@ -400,6 +414,7 @@ func (t *ScriptsTool) Spec() ToolSpec {
     "action": {"type": "string", "enum": ["save", "list", "inspect", "remove"], "description": "The operation to perform."},
     "name": {"type": "string", "description": "The script's name."},
     "engine": {"type": "string", "enum": ["bash", "codemode"], "description": "Optional explicit engine on save; it is inferred from command or script when omitted."},
+    "description": {"type": "string", "maxLength": 160, "description": "Optional one-line usage hint on save, including expected arguments."},
     "command": {"type": "string", "description": "Bash source code to save under name. Use $1, $2, ... for args and stdin for input."},
     "script": {"type": "string", "description": "Codemode source code to save under name. Read args and input as values."}
   },
@@ -411,11 +426,12 @@ func (t *ScriptsTool) Spec() ToolSpec {
 }
 
 type scriptsArgs struct {
-	Action  string `json:"action"`
-	Name    string `json:"name"`
-	Engine  string `json:"engine"`
-	Command string `json:"command"`
-	Script  string `json:"script"`
+	Description string `json:"description"`
+	Action      string `json:"action"`
+	Name        string `json:"name"`
+	Engine      string `json:"engine"`
+	Command     string `json:"command"`
+	Script      string `json:"script"`
 }
 
 type scriptsPrepared struct {
@@ -443,6 +459,15 @@ func (t *ScriptsTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, er
 	var a scriptsArgs
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, InvalidArgsf("%s: %v", ScriptsToolName, err)
+	}
+	if a.Description != "" {
+		if a.Action != "save" {
+			return nil, InvalidArgsf("scripts: only save accepts a description")
+		}
+		if utf8.RuneCountInString(a.Description) > 160 || strings.IndexFunc(a.Description, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+			return nil, InvalidArgsf("scripts: use at most 160 printable characters for the description")
+		}
+		a.Description = strings.TrimSpace(a.Description)
 	}
 	switch a.Action {
 	case "save":
@@ -494,7 +519,7 @@ func (t *ScriptsTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolR
 		if a.Script != "" {
 			source = a.Script
 		}
-		def, err := t.session.saveScript(a.Name, a.Engine, source)
+		def, err := t.session.saveScript(a.Name, a.Engine, source, a.Description)
 		if err != nil {
 			if errors.Is(err, ErrSessionClosed) || errors.Is(err, ErrSessionBroken) {
 				return ToolResult{}, err
@@ -509,7 +534,7 @@ func (t *ScriptsTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolR
 		}
 		var b strings.Builder
 		for _, def := range defs {
-			fmt.Fprintf(&b, "%s · %s · revision %d · sha256 %s\n", def.Name, def.Engine, def.Revision, def.Sha256)
+			fmt.Fprintf(&b, "%s · %s · revision %d · sha256 %s%s\n", def.Name, def.Engine, def.Revision, def.Sha256, def.descriptionSuffix())
 		}
 		return ToolResult{Text: strings.TrimRight(b.String(), "\n")}, nil
 	case "inspect":
@@ -517,7 +542,7 @@ func (t *ScriptsTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolR
 		if err != nil {
 			return ToolResult{Text: fmt.Sprintf("%s: %v", ScriptsToolName, err), IsError: true}, nil
 		}
-		return ToolResult{Text: fmt.Sprintf("%s · %s · revision %d · sha256 %s\n%s", def.Name, def.Engine, def.Revision, def.Sha256, def.Source)}, nil
+		return ToolResult{Text: fmt.Sprintf("%s · %s · revision %d · sha256 %s%s\n%s", def.Name, def.Engine, def.Revision, def.Sha256, def.descriptionSuffix(), def.Source)}, nil
 	case "remove":
 		def, err := t.session.removeScript(a.Name)
 		if err != nil {

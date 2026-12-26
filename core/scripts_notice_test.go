@@ -23,6 +23,66 @@ func scriptNoticeSession(t *testing.T, responses ...fakeResponse) (*core.Session
 	return s, sink, tr
 }
 
+func TestScriptDescriptionRejectsInvalidHints(t *testing.T) {
+	for _, hint := range []string{"two\nlines", strings.Repeat("a", 161), "\x1b[31m"} {
+		raw, err := json.Marshal(map[string]string{"action": "save", "name": "x", "command": "true", "description": hint})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := new(core.ScriptsTool).Prepare(raw, core.PrepareEnv{}); err == nil {
+			t.Errorf("accepted description %q", hint)
+		}
+	}
+}
+
+func TestScriptDescriptionFollowsRevision(t *testing.T) {
+	scriptCall := func(id, raw string) fakeResponse {
+		return fakeResponse{calls: []core.ToolCall{{CallID: id, Name: core.ScriptsToolName, Arguments: json.RawMessage(raw)}}}
+	}
+	s, sink, tr := scriptNoticeSession(t,
+		scriptCall("s", `{"action":"save","name":"checks","command":"echo ok","description":"checks(pkg): run tests"}`),
+		scriptCall("l", `{"action":"list"}`), scriptCall("i", `{"action":"inspect","name":"checks"}`), fakeResponse{text: "done"},
+		scriptCall("r", `{"action":"save","name":"checks","command":"echo ok"}`), fakeResponse{text: "done"}, fakeResponse{text: "done"})
+	runSession(t, s, "save")
+	var saved core.ScriptSavedRecord
+	for _, record := range sink.allRecords() {
+		if _, ok := record.(*core.ScriptSavedRecord); ok {
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &saved); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if saved.Description != "checks(pkg): run tests" {
+		t.Errorf("saved description = %q", saved.Description)
+	}
+	results := toolResults(sink, core.ScriptsToolName)
+	if len(results) != 3 {
+		t.Fatalf("got %d results", len(results))
+	}
+	for _, res := range results[1:] {
+		if !strings.Contains(res.Text, "checks(pkg): run tests") {
+			t.Errorf("missing description: %q", res.Text)
+		}
+	}
+	for _, want := range []string{"- checks (bash, revision 1) — checks(pkg): run tests", "- checks (bash, revision 2)"} {
+		runSession(t, s, "next")
+		reqs := tr.Requests()
+		var latest string
+		for _, m := range reqs[len(reqs)-1].Messages {
+			if m.Origin == core.OriginNotice && strings.Contains(m.Text(), "Saved scripts in this session") {
+				latest = m.Text()
+			}
+		}
+		if !strings.HasSuffix(latest, want) {
+			t.Errorf("got notice %q, want suffix %q", latest, want)
+		}
+	}
+}
+
 // TestTheChangedScriptLibraryIsAnnouncedAtRunStart covers the rule: a
 // change to the saved scripts is announced ahead of the run's input, as
 // a notice the session owns, and the announcement rides the request the
