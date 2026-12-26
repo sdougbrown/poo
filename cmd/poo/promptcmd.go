@@ -45,12 +45,8 @@ func (o *promptOptions) bind(inv clicontract.Invocation) {
 
 // handlePrompt executes `poo prompt`.
 //
-// By default it prints the rendered system prompt a session would send to
-// the model, from the binary's and profile's tools. The core tools a session
-// registers at construction (jobs, feeds, scripts) are
-// not in the preview, and neither are their prompt sections. With --pretty
-// it formats each section under a header and summarizes the skill catalog
-// for reading.
+// The prompt text omits sections for tools registered at session startup.
+// The JSON from --include-tools and --tools-only includes those tools.
 func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o promptOptions
 	o.bind(inv)
