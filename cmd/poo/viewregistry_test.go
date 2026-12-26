@@ -45,6 +45,12 @@ func probeManifest(t *testing.T) *cliregistry.Catalog {
 			"inputSchema": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"data"}, "properties": map[string]any{"data": map[string]any{"type": "string"}}},
 			"bindings":    []any{map[string]any{"property": "data", "style": "positional"}}, "output": map[string]any{"mode": "json"},
 		},
+		"failing": map[string]any{
+			"description": "Print a JSON object, then exit nonzero",
+			"command":     []string{"/bin/sh", "-c", `printf '{"ok":true}'; exit 1`},
+			"inputSchema": map[string]any{"type": "object", "additionalProperties": false},
+			"output":      map[string]any{"mode": "json"},
+		},
 		"needs": map[string]any{
 			"description": "Read a variable the session lacks",
 			"command":     []string{"/bin/sh", "-c", "true"},
@@ -105,6 +111,14 @@ func TestRendererGetsOnlyDecodedValues(t *testing.T) {
 		} else if err == nil {
 			t.Errorf("unexpected success for %.10s", data)
 		}
+	}
+	// A JSON-mode entry that prints a valid value and then exits
+	// nonzero is a failure, not a value: the guard reports the error
+	// and returns no payload, so a renderer cannot mistake the
+	// failure envelope for the command's JSON result.
+	got, err := runner.Run(t.Context(), viewhost.RegistryCall{Dir: t.TempDir(), Command: "failing", RequireJSON: true})
+	if err == nil || got != "" {
+		t.Errorf("nonzero JSON entry: got %q, err %v, want an error and no payload", got, err)
 	}
 }
 
