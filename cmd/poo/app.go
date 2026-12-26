@@ -501,6 +501,8 @@ func projectPromptFlagSpecs() []clicontract.Flag {
 // promptFlagSpecs declares the flags of `poo prompt`.
 func promptFlagSpecs() []clicontract.Flag {
 	return append(projectPromptFlagSpecs(),
+		clicontract.Flag{Name: "include-tools", Kind: clicontract.Bool, Usage: "Append tool definitions as JSON after the prompt"},
+		clicontract.Flag{Name: "tools-only", Kind: clicontract.Bool, Usage: "Print only tool definitions as JSON"},
 		clicontract.Flag{Name: "pretty", Kind: clicontract.Bool, Usage: "Format the prompt with section headers for human reading"},
 	)
 }

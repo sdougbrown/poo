@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,58 @@ import (
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/ext/skill"
 )
+
+func TestPromptToolPreviews(t *testing.T) {
+	dir := t.TempDir()
+	settings := filepath.Join(dir, "settings.yaml")
+	schemaPath := filepath.Join(dir, "result.schema.json")
+	if err := os.WriteFile(schemaPath, []byte(`{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte("version: 1\nfinish:\n  schema_file: "+schemaPath+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := func(flags ...string) string {
+		t.Helper()
+		code, stderr, out := runCLIWithStdout(t, append([]string{"prompt", "--profile", "code", "--settings", settings}, flags...)...)
+		if code != 0 {
+			t.Fatal(stderr)
+		}
+		return out
+	}
+	raw := preview("--tools-only")
+	var specs []struct {
+		Name   string
+		Schema struct{ Properties map[string]any }
+	}
+	if err := json.Unmarshal([]byte(raw), &specs); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, spec := range specs {
+		seen[spec.Name] = true
+		if spec.Name == "bash" && spec.Schema.Properties["background"] == nil {
+			t.Error("missing background argument")
+		}
+	}
+	for _, name := range []string{"bash", "jobs", "scripts", "finish"} {
+		if !seen[name] {
+			t.Errorf("missing %s", name)
+		}
+	}
+	for _, flags := range [][]string{{"--include-tools"}, {"--include-tools", "--pretty"}} {
+		prompt, tools, ok := strings.Cut(preview(flags...), "\n--- tools ---\n")
+		if !ok || !strings.Contains(prompt, "Saved scripts:") || tools != raw {
+			t.Errorf("%v: expected prompt followed by tool definitions", flags)
+		}
+	}
+	for _, flag := range []string{"--pretty", "--include-tools", "--project-prompt"} {
+		code, _, out := runCLIWithStdout(t, "prompt", "--tools-only", flag, "--settings", settings)
+		if code != usageExitCode || out != "" {
+			t.Errorf("--tools-only %s: expected usage error and empty stdout, got exit %d", flag, code)
+		}
+	}
+}
 
 func TestPromptDoesNotProbeButModelsDoes(t *testing.T) {
 	dir := t.TempDir()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,14 @@ import (
 	"github.com/sdougbrown/poo/ext/skill"
 )
 
+func writeToolDefinitions(stdout, stderr io.Writer, data []byte) exit {
+	if _, err := stdout.Write(append(data, '\n')); err != nil {
+		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
+		return exit{operationalExitCode}
+	}
+	return exit{}
+}
+
 // promptOptions are the flags of `poo prompt`.
 type promptOptions struct {
 	sharedFlags
@@ -21,7 +30,8 @@ type promptOptions struct {
 	projectPrompt bool
 	// pretty formats the prompt with section headers and summarized
 	// skills for human reading instead of the raw wire prompt.
-	pretty bool
+	pretty                  bool
+	includeTools, toolsOnly bool
 }
 
 // bind reads the prompt command's flags out of a parsed invocation.
@@ -29,19 +39,20 @@ func (o *promptOptions) bind(inv clicontract.Invocation) {
 	o.sharedFlags.bind(inv)
 	o.projectPrompt = inv.Bools["project-prompt"]
 	o.pretty = inv.Bools["pretty"]
+	o.includeTools = inv.Bools["include-tools"]
+	o.toolsOnly = inv.Bools["tools-only"]
 }
 
 // handlePrompt executes `poo prompt`.
 //
-// By default it prints the rendered system prompt a session would send to
-// the model, from the binary's and profile's tools. The core tools a session
-// registers at construction (jobs, feeds, scripts) are
-// not in the preview, and neither are their prompt sections. With --pretty
-// it formats each section under a header and summarizes the skill catalog
-// for reading.
+// With --include-tools, the prompt and JSON share the session tool inventory.
 func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o promptOptions
 	o.bind(inv)
+	if o.toolsOnly && (o.includeTools || o.pretty || o.projectPrompt) {
+		fmt.Fprintln(stderr, "poo prompt: --tools-only cannot be combined with --include-tools, --pretty or --project-prompt")
+		return exit{usageExitCode}
+	}
 	if err := o.checkUnmatched(); err != nil {
 		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
 		return exit{usageExitCode}
@@ -63,7 +74,8 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	overrides.ProjectPrompt = o.projectPrompt
-	opts := pooOptions(settings, config.EnvOverrides(overrides), workDir).BuildOptions()
+	composition := pooOptions(settings, config.EnvOverrides(overrides), workDir)
+	opts := composition.BuildOptions()
 	opts.Askers = []string{"decide"}
 	opts.NoChatModel = true
 	runtime, err := config.Build(opts)
@@ -72,23 +84,51 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	reportSettingsWarnings(stderr, "poo prompt", settings)
+	// Live sessions capture the text-mode tool list before core registration.
+	// Keep runtime unchanged for promptMutation and render with the registered copy.
+	if o.toolsOnly || o.includeTools {
+		if err := composition.SessionTools(runtime); err != nil {
+			fmt.Fprintf(stderr, "poo prompt: %v\n", err)
+			return exit{usageExitCode}
+		}
+	}
+	preview := runtime.Options
+	var definitions []byte
+	if o.toolsOnly || o.includeTools {
+		var specs []core.ToolSpec
+		preview, specs, err = core.PreviewTools(runtime.Options)
+		if err == nil {
+			definitions, err = json.MarshalIndent(specs, "", "  ")
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "poo prompt: %v\n", err)
+			return exit{operationalExitCode}
+		}
+		if o.toolsOnly {
+			return writeToolDefinitions(stdout, stderr, definitions)
+		}
+	}
 	model := runtime.Options.Model
 	edits, err := runtime.SessionPrompt(workDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
 		return exit{usageExitCode}
 	}
-	runtime.Options.Prompt = append(runtime.Options.Prompt, edits...)
-	runtime.Options.Prompt = append(runtime.Options.Prompt, promptMutation(runtime, model))
+	preview.Prompt = append(preview.Prompt, edits...)
+	preview.Prompt = append(preview.Prompt, promptMutation(runtime, model))
 
 	// The build rendered the prompt; the sections the command adds after
 	// it are its own fixed templates, so the render cannot fail here.
-	builder := core.PromptBuilder(runtime.Options)
+	builder := core.PromptBuilder(preview)
 	if !o.pretty {
 		_, _ = io.WriteString(stdout, builder.Render())
-		return exit{}
+	} else {
+		writePrettyPrompt(stdout, builder.Sections(), runtime.Skills)
 	}
-	writePrettyPrompt(stdout, builder.Sections(), runtime.Skills)
+	if o.includeTools {
+		fmt.Fprintln(stdout, "\n--- tools ---")
+		return writeToolDefinitions(stdout, stderr, definitions)
+	}
 	return exit{}
 }
 
