@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -172,11 +171,6 @@ func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolRe
 		}
 		if c.Action == "inspect" {
 			return ToolResult{Text: w.summary()}, nil
-		}
-	} else {
-		info, err := os.Stat(c.Path)
-		if err != nil || !info.IsDir() {
-			return ToolResult{Text: "Workspace path is not an accessible directory.", IsError: true}, nil
 		}
 	}
 	kind := "workspace.saved"

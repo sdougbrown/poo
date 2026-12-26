@@ -13,6 +13,22 @@ import (
 	"github.com/sdougbrown/poo/tool/read"
 )
 
+func TestWorkspaceSaveDoesNotProbeDirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing")
+	raw, err := json.Marshal(map[string]string{"action": "save", "name": "api", "path": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := scripted([]fakeResponse{{calls: []core.ToolCall{{CallID: "1", Name: "workspaces", Arguments: raw}}}, {text: "done"}})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Workspaces = &core.WorkspaceOptions{Enabled: true}
+	runSession(t, newTestSession(t, opts), "save")
+	if got := toolResults(sink, "workspaces"); len(got) != 1 || got[0].IsError {
+		t.Fatalf("save: %+v", got)
+	}
+}
+
 func TestWorkspaceSelection(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("selected"), 0600); err != nil {
