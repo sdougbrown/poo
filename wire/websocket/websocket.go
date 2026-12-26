@@ -39,9 +39,30 @@ type Options struct {
 	OnError func(error)
 }
 
+// conn is the WebSocket connection the endpoint serves, satisfied by *ws.Conn.
+type conn interface {
+	SetReadLimit(int64)
+	Read(context.Context) (ws.MessageType, []byte, error)
+	Write(context.Context, ws.MessageType, []byte) error
+	Ping(context.Context) error
+	CloseNow() error
+}
+
+func acceptWebSocket(w http.ResponseWriter, r *http.Request, opts *ws.AcceptOptions) (conn, error) {
+	c, err := ws.Accept(w, r, opts)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 // New returns a handler to mount on an HTTP/1.1 server. Cancel ctx on shutdown
 // to end upgraded connections, which http.Server.Shutdown does not close.
 func New(ctx context.Context, opts Options) (http.Handler, error) {
+	return newHandler(ctx, opts, acceptWebSocket)
+}
+
+func newHandler(ctx context.Context, opts Options, accept func(http.ResponseWriter, *http.Request, *ws.AcceptOptions) (conn, error)) (http.Handler, error) {
 	if (opts.Authenticator == nil) == (opts.RequestAuthenticator == nil) {
 		return nil, errors.New("wire/websocket: set exactly one of Authenticator and RequestAuthenticator")
 	}
@@ -62,11 +83,11 @@ func New(ctx context.Context, opts Options) (http.Handler, error) {
 	}
 	opts.OriginPatterns = slices.Clone(opts.OriginPatterns)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		serve(ctx, opts, w, r)
+		serve(ctx, opts, accept, w, r)
 	}), nil
 }
 
-func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Request) {
+func serve(ctx context.Context, opts Options, accept func(http.ResponseWriter, *http.Request, *ws.AcceptOptions) (conn, error), w http.ResponseWriter, r *http.Request) {
 	if ctx.Err() != nil {
 		http.Error(w, "the endpoint is shutting down", http.StatusServiceUnavailable)
 		return
@@ -90,13 +111,13 @@ func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	c, err := ws.Accept(w, r, &ws.AcceptOptions{OriginPatterns: opts.OriginPatterns})
+	c, err := accept(w, r, &ws.AcceptOptions{OriginPatterns: opts.OriginPatterns})
 	if err != nil {
 		return
 	}
 	defer func() {
 		_ = c.CloseNow()
-		if err != nil && opts.OnError != nil && !errors.Is(err, ctx.Err()) {
+		if err != nil && opts.OnError != nil && ctx.Err() == nil {
 			opts.OnError(err)
 		}
 	}()
@@ -118,7 +139,7 @@ func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Req
 	go keepalive(connCtx, cancel, c, opts.IdleTimeout)
 	err = wire.ServeMessages(opts.Wire, func() ([]byte, error) {
 		msg, err := readMessage(connCtx, c)
-		if err != nil && errors.Is(err, ctx.Err()) {
+		if err != nil && ctx.Err() != nil {
 			return nil, io.EOF
 		}
 		return msg, err
@@ -127,7 +148,7 @@ func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Req
 	})
 }
 
-func readMessage(ctx context.Context, c *ws.Conn) ([]byte, error) {
+func readMessage(ctx context.Context, c conn) ([]byte, error) {
 	kind, msg, err := c.Read(ctx)
 	if err != nil {
 		switch ws.CloseStatus(err) {
@@ -142,7 +163,7 @@ func readMessage(ctx context.Context, c *ws.Conn) ([]byte, error) {
 	return msg, nil
 }
 
-func keepalive(ctx context.Context, cancel context.CancelFunc, c *ws.Conn, idle time.Duration) {
+func keepalive(ctx context.Context, cancel context.CancelFunc, c conn, idle time.Duration) {
 	interval := max(time.Nanosecond, idle/2)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
