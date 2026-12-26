@@ -62,7 +62,7 @@ func TestTheWelcomeFlowWritesTheSettings(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "1\n2\nollama-key\n1\n"+acceptDefaults)
+	withStdin(t, "1\n3\nollama-key\n1\n"+acceptDefaults)
 	var stdout, stderr bytes.Buffer
 
 	path, ok := runWelcome(defaultsFor(t), &stdout, &stderr)
@@ -106,7 +106,7 @@ func TestAWelcomeRecoversFromASignInWithNoChatModel(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "1\n6\ntypesafe-key\ny\n5\nopencode-key\n1\n"+acceptDefaults)
+	withStdin(t, "1\n7\ntypesafe-key\ny\n6\nopencode-key\n1\n"+acceptDefaults)
 	var stdout, stderr bytes.Buffer
 
 	path, ok := runWelcome(defaultsFor(t), &stdout, &stderr)
@@ -131,7 +131,7 @@ func TestAWelcomeWithNoChatModelStopsWhenDeclined(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "1\n6\ntypesafe-key\nn\n")
+	withStdin(t, "1\n7\ntypesafe-key\nn\n")
 	var stdout, stderr bytes.Buffer
 
 	if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
@@ -342,7 +342,7 @@ func TestAWelcomeRefusesWhatIsNotAnAnswer(t *testing.T) {
 		"a word at the source":             {"later\n", "no model source was chosen"},
 		"no answer at the source":          {"", "the input ended"},
 		"a word at the sign-in":            {"1\nlater\n", "that is not one of the sign-ins"},
-		"a number outside the sign-ins":    {"1\n9\n", "that is not one of the sign-ins"},
+		"a number outside the sign-ins":    {"1\n10\n", "that is not one of the sign-ins"},
 		"a word at the model picker":       {"1\n5\noc-key\nlater\n", "no model was chosen"},
 		"a number outside the models":      {"1\n5\noc-key\n999\n", "no model was chosen"},
 		"no answer at the model picker":    {"1\n5\noc-key\n", "the input ended"},

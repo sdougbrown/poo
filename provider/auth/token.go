@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -202,4 +203,42 @@ func postForm(ctx context.Context, refused error, client *http.Client, endpoint 
 		return tokenResponse{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
 	}
 	return answer, nil
+}
+
+// postJSON posts a JSON body to an endpoint and reads its answer.
+//
+// A redirect is refused rather than followed, the way postForm's is: a request's body is
+// replayed wherever the redirect points, and an answer is untrusted, so the answer is
+// bounded. A non-200 is not an error here: the answer's status and body come back, and only
+// a transport or a parse problem is. The caller reports a refusal, with the endpoint's status
+// and the standard OAuth error code, and nothing else from the answer.
+func postJSON(ctx context.Context, refused error, client *http.Client, endpoint string, body any) (jsonAnswer, error) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(encoded))
+	if err != nil {
+		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	response, err := refusingClient(client).Do(request)
+	if err != nil {
+		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
+	}
+	defer response.Body.Close()
+	bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, maxTokenResponse))
+	if err != nil {
+		return jsonAnswer{}, fmt.Errorf("%w: %s: %w", refused, endpoint, err)
+	}
+	return jsonAnswer{status: response.StatusCode, body: bodyBytes}, nil
+}
+
+// jsonAnswer is an endpoint's answer: its status and its bounded body.
+type jsonAnswer struct {
+	// status is the endpoint's status.
+	status int
+	// body is the endpoint's answer, bounded.
+	body []byte
 }
