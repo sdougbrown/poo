@@ -326,6 +326,51 @@ slot("footer.left", lambda self, ui: line([seg(" n " + str(self.n) + " ")]))
 	}
 }
 
+// TestIntentsMarkOnlyNamedLivePanels covers the intent metadata's panel
+// marker: only a named live panel carries it, not a slash snapshot nor an
+// ordinary plugin intent.
+func TestIntentsMarkOnlyNamedLivePanels(t *testing.T) {
+	set := loadFiles(t, testLimits, map[string]string{"10-ops.star": `
+plugin(name = "ops")
+def draw(self, ui):
+    return [line([seg("running")])]
+def snapshot(self, ui, results):
+    return [line([seg("37%")])]
+panel("runs", draw, title = "Children")
+slash("/usage", "probe", render = snapshot, display = "panel")
+intent("hit", lambda self, ui, args: None, title = "Hit")
+`})
+	if d := set.Diagnostics(); len(d) != 0 {
+		t.Fatalf("the panel plugin did not load: %+v", d)
+	}
+	intents := set.Intents()
+	for id, want := range map[string]bool{
+		"plugin.ops.runs":        true,
+		"plugin.ops.slash-usage": false,
+		"plugin.ops.hit":         false,
+	} {
+		info, ok := intents[id]
+		if !ok {
+			t.Fatalf("the intent %q is not declared: %+v", id, intents)
+		}
+		if info.Panel != want {
+			t.Errorf("%s is %+v, want panel=%v", id, info, want)
+		}
+		encoded, err := json.Marshal(info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			t.Fatal(err)
+		}
+		panel, present := fields["panel"]
+		if present != want || present && string(panel) != "true" {
+			t.Errorf("%s encodes as %s, want the panel key present=%v", id, encoded, want)
+		}
+	}
+}
+
 // TestAPluginIntentTakesExactlyItsArguments covers a plugin intent: its
 // handler runs with the arguments it declared and changes its self, and
 // arguments it did not declare, or of the wrong type, are refused before it

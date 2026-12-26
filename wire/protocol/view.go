@@ -488,6 +488,10 @@ type IntentInfo struct {
 	// Args is the JSON schema of the intent's arguments, absent for an
 	// intent that takes none.
 	Args json.RawMessage `json:"args,omitempty"`
+	// Panel says the intent opens a named live panel, whose lines the
+	// client draws from the slot the intent names. A slash command's
+	// snapshot carries its own lines and is never marked.
+	Panel bool `json:"panel,omitempty"`
 }
 
 // CommandResult is the invoking client's presentation of a plugin intent.

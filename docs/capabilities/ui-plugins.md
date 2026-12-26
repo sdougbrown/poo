@@ -162,7 +162,7 @@ panel("children", children, title = "Avenor children")
 bind("global", "alt+a", ["plugin.runs.children"])
 ```
 
-Press **Alt+A** or choose **Avenor children** in the palette. Each panel declares a plugin intent and a live slot with the same qualified name. The host renders it even when closed, like other slots. Only the invoking client opens it. Different plugins can reuse the same local ID.
+Press **Alt+A** or choose **Avenor children** in the palette. Each panel declares a plugin intent and a live slot with the same qualified name. The host renders it even when closed, like other slots. The intent metadata marks a panel, so a key or palette entry opens it even when this frame's slot is absent. Only the invoking client opens it. Different plugins can reuse the same local ID.
 
 For a snapshot, use `slash("/usage", commands = ["agy_usage"], render = render, display = "panel")`. The renderer receives `results` as usual. Its lines stay fixed until you run the command again. The heading uses the command’s help text or slash name.
 

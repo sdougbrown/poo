@@ -197,7 +197,7 @@ func (s *Session) Availability() map[string]protocol.Availability {
 // LivePanel identifies the slot a successful panel intent opens.
 func (s *Session) LivePanel(id string) *protocol.Panel {
 	_, decl, ok := s.intent(id)
-	if ok && decl.panel && decl.slash == nil {
+	if ok && decl.livePanel() {
 		return &protocol.Panel{Title: decl.title, Slot: id}
 	}
 	return nil

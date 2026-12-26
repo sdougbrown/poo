@@ -16,7 +16,7 @@ func TestNamedPanelAndSnapshot(t *testing.T) {
 	snapshot := hostSnapshot(state, nil)
 	snapshot.Keymap = []protocol.KeyBinding{{Scope: scopeGlobal, Key: "alt+j", Do: []string{id}}, {Scope: scopeOverlayPanel, Key: "esc", Do: []string{"local.close_overlay"}}}
 	snapshot.Slots[id] = protocol.Slot{Lines: []protocol.Line{overlayText("first child", "")}}
-	snapshot.Intents = map[string]protocol.IntentInfo{id: {Title: "Children"}}
+	snapshot.Intents = map[string]protocol.IntentInfo{id: {Title: "Children", Panel: true}}
 	m, _ := openTestModel(t, &fakeServer{t: t, host: true, state: state, snapshot: snapshot}, nil)
 	size(t, m, 80, 16)
 	press(t, m, "x")
@@ -42,6 +42,70 @@ func TestNamedPanelAndSnapshot(t *testing.T) {
 	press(t, m, "esc")
 	if screen := screenText(m); strings.Contains(screen, "37% left") || strings.Contains(screen, "next child") || m.editor.text() != "x" {
 		t.Fatal(screen)
+	}
+}
+
+// TestANamedPanelKeySendsWithNoRenderedSlot covers a live panel whose slot
+// this frame lacks — no render, a removed slot — while the intent stays
+// declared: its key binding still sends.
+func TestANamedPanelKeySendsWithNoRenderedSlot(t *testing.T) {
+	const id = "plugin.runs.children"
+	open := func(t *testing.T, withSlot bool) (*model, *fakeServer) {
+		t.Helper()
+		state := baseState("s1")
+		snapshot := hostSnapshot(state, nil)
+		snapshot.Keymap = []protocol.KeyBinding{{Scope: scopeGlobal, Key: "alt+j", Do: []string{id}}}
+		snapshot.Intents = map[string]protocol.IntentInfo{id: {Title: "Children", Panel: true}}
+		if withSlot {
+			snapshot.Slots[id] = protocol.Slot{Lines: []protocol.Line{overlayText("first child", "")}}
+		}
+		server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+		m, _ := openTestModel(t, server, nil)
+		size(t, m, 80, 16)
+		return m, server
+	}
+	sent := func(t *testing.T, m *model, server *fakeServer) {
+		t.Helper()
+		if _, ok := m.view.slots[id]; ok {
+			t.Fatalf("the view holds the panel's slot; this test covers a frame without it")
+		}
+		runCmd(t, m, press(t, m, "alt+j"))
+		got := server.intentsSent()
+		if len(got) != 1 || got[0].intent != id {
+			t.Fatalf("the intents sent are %+v, want one %s", got, id)
+		}
+	}
+	t.Run("the snapshot renders no slot", func(t *testing.T) {
+		m, server := open(t, false)
+		sent(t, m, server)
+	})
+	t.Run("an update removes the slot", func(t *testing.T) {
+		m, server := open(t, true)
+		m.applyView(protocol.ViewUpdate{View: 1, Rev: 2, RemovedSlots: []string{id}})
+		sent(t, m, server)
+	})
+}
+
+// TestAnOrdinaryIntentIsNotAPanel covers the other half of the marker: a key
+// bound to an argument-free plugin intent that is no named panel sends
+// nothing.
+func TestAnOrdinaryIntentIsNotAPanel(t *testing.T) {
+	const id = "plugin.ops.hit"
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Keymap = []protocol.KeyBinding{{Scope: scopeGlobal, Key: "alt+j", Do: []string{id}}}
+	snapshot.Intents = map[string]protocol.IntentInfo{id: {Title: "Hit"}}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 16)
+	if info, ok := m.view.intents[id]; !ok || info.Panel {
+		t.Fatalf("the intent metadata is %+v, want an ordinary intent", m.view.intents[id])
+	}
+	if cmd := press(t, m, "alt+j"); cmd != nil {
+		t.Fatal("a key bound to an ordinary argument-free intent sent it")
+	}
+	if got := server.intentsSent(); len(got) != 0 {
+		t.Fatalf("the ordinary intent reached the host: %+v", got)
 	}
 }
 

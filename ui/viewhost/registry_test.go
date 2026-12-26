@@ -76,6 +76,12 @@ slash("/usage","probe",render=quota,display="panel")
 	reg := &fakeRegistry{run: func(context.Context, RegistryCall) (string, error) { return `"37%"`, nil }}
 	th := newTestHost(t, Options{Plugins: set, Registry: reg}, idleState())
 	view := th.open()
+	if info := view.Intents["plugin.ops.runs"]; !info.Panel {
+		t.Errorf("the live panel's intent is %+v, want the panel marker", info)
+	}
+	if info := view.Intents["plugin.ops.slash-usage"]; info.Panel {
+		t.Errorf("the slash snapshot's intent is %+v, want no panel marker", info)
+	}
 	invoke := func(id string) *protocol.Panel {
 		raw, rerr := th.intent(id, "{}")
 		var result protocol.CommandResult

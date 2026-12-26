@@ -155,6 +155,10 @@ type intentDecl struct {
 	panel bool
 }
 
+// livePanel is whether the intent opens a named live panel. A slash command
+// that presents a panel is not one: its result carries the snapshot's lines.
+func (d intentDecl) livePanel() bool { return d.panel && d.slash == nil }
+
 // slashDecl is one slash command a plugin declares: the registered command
 // it runs and how the typed argument maps into it.
 type slashDecl struct {
@@ -455,12 +459,17 @@ func (s *Set) Commands() []protocol.PaletteEntry {
 }
 
 // Intents returns the intents the plugins declare, by id, as a client shows
-// them: the title and the schema of the arguments.
+// them: the title, the schema of the arguments and whether the intent opens a
+// named live panel.
 func (s *Set) Intents() map[string]protocol.IntentInfo {
 	out := map[string]protocol.IntentInfo{}
 	for _, p := range s.plugins {
 		for id, decl := range p.intents {
-			out[IntentPrefix+p.name+"."+id] = protocol.IntentInfo{Title: decl.title, Args: argsSchema(decl.args)}
+			out[IntentPrefix+p.name+"."+id] = protocol.IntentInfo{
+				Title: decl.title,
+				Args:  argsSchema(decl.args),
+				Panel: decl.livePanel(),
+			}
 		}
 	}
 	return out

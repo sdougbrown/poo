@@ -1812,6 +1812,9 @@
       "additionalProperties": false,
       "properties": {
         "args": {},
+        "panel": {
+          "type": "boolean"
+        },
         "title": {
           "type": "string"
         }

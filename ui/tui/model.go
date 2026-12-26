@@ -924,8 +924,9 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 	case "run.cancel", "run.background", "reasoning.cycle":
 		return map[string]any{}, true, nil
 	}
-	// A named panel has a slot keyed by its argument-free intent.
-	if _, panel := m.view.slots[action]; panel && m.host && strings.HasPrefix(action, "plugin.") {
+	// A named panel's intent carries the marker in the view's intent
+	// metadata. The marker, not a rendered slot, makes the binding send.
+	if info, ok := m.view.intents[action]; ok && info.Panel && m.host && strings.HasPrefix(action, "plugin.") {
 		return nil, true, nil
 	}
 	// The intents that take other arguments are the palette's: its entries
