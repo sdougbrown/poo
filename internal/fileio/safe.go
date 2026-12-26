@@ -168,3 +168,11 @@ func (t *Target) Discard(temp string) {
 func (t *Target) Delete() error {
 	return t.dir.Remove(t.base)
 }
+
+// writeTemp writes the content and sets the mode on an open temp file.
+func writeTemp(f *os.File, content string, mode os.FileMode) error {
+	if _, err := f.WriteString(content); err != nil {
+		return err
+	}
+	return f.Chmod(mode)
+}
