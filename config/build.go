@@ -3009,19 +3009,7 @@ func (s *Settings) CatalogSettings() catalog.Settings {
 		Roles:     map[string]string{},
 	}
 	for name, endpoint := range s.Endpoints {
-		settings.Endpoints[name] = catalog.EndpointSettings{
-			Endpoint:      endpoint.Endpoint,
-			Command:       endpoint.Command,
-			APIKeyEnv:     endpoint.APIKeyEnv,
-			APIKey:        endpoint.APIKey,
-			SessionHeader: endpoint.SessionHeader,
-			// An endpoint whose models are declared is not asked what it serves:
-			// it has no model list, and a probe would reach it with no
-			// credential. The models file declares its own, and the built-in
-			// Codex provider is one of them.
-			SkipProbe:               endpoint.SkipProbe,
-			InstructionsPerQuestion: endpoint.InstructionsPerQuestion,
-		}
+		settings.Endpoints[name] = endpoint.catalogEndpoint()
 	}
 
 	for name, model := range s.Models {

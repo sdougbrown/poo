@@ -171,6 +171,26 @@ func (e EndpointSettings) endpoint(name string) Endpoint {
 	return endpoint
 }
 
+// EffectiveEndpoint returns the endpoint the models file layer and the
+// settings layer merge to for one name, and whether either layer declared it.
+//
+// It applies the same merge New does: the file layer first, then the
+// settings entry over it, field by field. Nil says the layer declares no
+// endpoint of that name.
+func EffectiveEndpoint(name string, file, settings *EndpointSettings) (Endpoint, bool) {
+	if file == nil && settings == nil {
+		return Endpoint{}, false
+	}
+	var endpoint Endpoint
+	if file != nil {
+		endpoint = file.endpoint(name)
+	}
+	if settings != nil {
+		endpoint = mergeEndpoint(endpoint, settings.endpoint(name))
+	}
+	return endpoint, true
+}
+
 // mergeEndpoint overlays the endpoint one layer declared onto the one
 // the earlier layers built.
 //

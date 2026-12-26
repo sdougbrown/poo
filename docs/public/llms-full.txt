@@ -946,7 +946,7 @@ Each model in the catalog is assembled from four layers merged in order. Later l
 
    A probe does not load a model, and sessions read the cached result. Run `poo models` while the model is loaded to record its window. A later probe of the unloaded model records the advertised maximum again. To fix the window, set `OLLAMA_CONTEXT_LENGTH` on the server or `context_limit` on the model.
 3. **`models_file`** — endpoints and models declared in a models file, assembled in two steps:
-   - First, the embedded `builtin-models.yaml` (or the file named by `POO_BUILTIN_MODELS`) when a credential file exists, gated to endpoints whose credentials are present.
+   - First, the embedded `builtin-models.yaml` (or `POO_BUILTIN_MODELS`) loads when a credential file exists. Each built-in endpoint is gated by the merged credential the session resolves after settings and models-file overrides apply.
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
@@ -7935,7 +7935,7 @@ poo embeds `config/builtin-models.yaml` in the binary using the exact same `mode
 ### Gating and Precedence
 
 - Built-in providers are added only when a credential file exists at the resolved auth path.
-- Each built-in endpoint is gated on its own credential. `openai-codex` requires an `openai-codex` entry in the credential file. Endpoints with `api_key_env` require that key via environment variable, auth file, or a literal in `settings.yaml`.
+- Each built-in endpoint is gated on its merged credential after settings and models-file overrides apply. Without an override, `openai-codex` requires an `openai-codex` entry in the credential file. An override naming `api_key_env` or a literal key is gated on that key instead. Endpoints with `api_key_env` require that key via environment variable, auth file, or a literal in `settings.yaml`. Models declared in your own models file are not gated.
 - Your `models.yaml` or `models.json` folds **over** the built-ins by name, so you can override any built-in endpoint or model without losing the others.
 
 ### Overriding with `POO_BUILTIN_MODELS`

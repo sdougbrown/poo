@@ -71,6 +71,7 @@ func (s *Settings) importPi(dir string) error {
 			return err
 		}
 	}
+	s.gateBuiltinEndpoints()
 	return nil
 }
 
@@ -211,6 +212,7 @@ func (s *Settings) importModelsFile(path string) error {
 			return s.modelsFileError(err)
 		}
 		layer := piLayer(file)
+		s.overrideBuiltin(layer)
 		s.addLayer(layer)
 		s.importPiKeys(file, layer)
 		return nil
@@ -222,6 +224,7 @@ func (s *Settings) importModelsFile(path string) error {
 	// The file folds over what is already there, name by name: the built-in provider
 	// was layered first, and a model the file names is the file's word on that model,
 	// not a reason to drop the ones it does not name.
+	s.overrideBuiltin(layer)
 	s.addLayer(layer)
 	return nil
 }

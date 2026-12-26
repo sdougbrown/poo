@@ -29,11 +29,11 @@ const builtinModelsName = "builtin-models.yaml"
 // for. They are the layer's fallback: the models file is the operator's word
 // and overrules them by name.
 //
-// A layer endpoint that names a key's variable is held to a sharper rule:
-// it is offered when that key is there — the variable, or the credential
-// file's entry for it. The file is one gate for every provider it may hold,
-// so a file holding another provider's credential does not wake an endpoint
-// this key cannot reach.
+// Built-in endpoints are not gated here: once every layer is read,
+// gateBuiltinEndpoints holds each built-in endpoint and its built-in models
+// to the credential the merged endpoint resolves to, after settings and
+// models-file overrides apply. A credential file holding another provider's
+// credential does not wake an endpoint whose resolved key is absent.
 //
 // A replacement the environment names is read wherever it is named, gate or
 // not: an explicit name is a promise, and a file that does not read fails
@@ -48,45 +48,101 @@ func (s *Settings) applyBuiltinProviders(override string) error {
 		return &Error{Code: CodeInvalid, Message: "the built-in providers do not read", Err: err}
 	}
 	if offered {
-		s.addLayer(s.gateKeyEndpoints(layer))
+		s.recordBuiltin(layer)
+		s.addLayer(layer)
 	}
 	return nil
 }
 
-// gateKeyEndpoints drops the layer's endpoints whose credential is not
-// there, and keeps every other endpoint as it is.
+// recordBuiltin remembers what the built-in layer contributed so the gate can
+// drop the built-in endpoints and models once every layer has been read.
+func (s *Settings) recordBuiltin(layer catalog.FileSettings) {
+	if s.builtinEndpoints == nil {
+		s.builtinEndpoints = map[string]bool{}
+	}
+	if s.builtinModels == nil {
+		s.builtinModels = map[string]bool{}
+	}
+	for name := range layer.Endpoints {
+		s.builtinEndpoints[name] = true
+	}
+	for name := range layer.Models {
+		s.builtinModels[name] = true
+	}
+}
+
+// overrideBuiltin forgets the built-in endpoints and models a models file
+// replaces by name: the file's declaration is the operator's word and rides no
+// gate. A built-in model under an endpoint the file re-declares is still a
+// built-in model, so the endpoint name alone is forgotten, not its models.
+func (s *Settings) overrideBuiltin(layer catalog.FileSettings) {
+	for name := range layer.Endpoints {
+		delete(s.builtinEndpoints, name)
+	}
+	for name := range layer.Models {
+		delete(s.builtinModels, name)
+	}
+}
+
+// gateBuiltinEndpoints drops the built-in layer's endpoints and models whose
+// credential is not in reach of the merged endpoint.
 //
-// An endpoint that names a key variable takes the key through the same
-// rungs the key's own resolution reads, in the same order: the variable it
-// names, the credential file's entry for the provider that reads it, and
-// the literal the settings carry for an endpoint of the same name. A read
-// of the file that fails is a file that holds nothing: the variable and
-// the literal are the other ways in. The one endpoint that names no
-// variable is the Codex one, and its credential is the oauth pair the file
-// holds under its own name: a file without it leaves the endpoint
-// unoffered.
-func (s *Settings) gateKeyEndpoints(layer catalog.FileSettings) catalog.FileSettings {
-	for name, endpoint := range layer.Endpoints {
-		drop := false
-		if endpoint.APIKeyEnv == "" {
-			if name != auth.ProviderCodex {
-				continue
-			}
-			held, err := (auth.Credentials{Path: s.CredentialFile()}).Holds(name)
-			drop = !(err == nil && held)
-		} else {
-			drop = !s.EndpointKeyPresent(name, catalog.Credential{Source: catalog.CredentialEnv, Env: endpoint.APIKeyEnv})
-		}
-		if drop {
-			delete(layer.Endpoints, name)
-			for model, entry := range layer.Models {
-				if entry.Endpoint == name {
-					delete(layer.Models, model)
-				}
-			}
+// An endpoint takes the key through the same rungs the key's own resolution
+// reads, in the same order: the environment variable the merged endpoint
+// names, the credential file's entry for the provider that reads it, and the
+// literal the settings carry for an endpoint of the same name. A read of the
+// file that fails is a file that holds nothing: the variable and the literal
+// are the other ways in. An endpoint that reads no key is served as it
+// stands; the one keyless endpoint that is not, the Codex one, is held to the
+// oauth credential the file holds under its own name.
+//
+// The gate runs once every layer is read, so a settings or models-file entry
+// that re-declares a built-in endpoint gates the built-in models by the
+// credential the session actually resolves.
+func (s *Settings) gateBuiltinEndpoints() {
+	opts := s.CatalogOptions()
+	dropped := map[string]bool{}
+	for name := range s.builtinEndpoints {
+		if s.missingMergedCredential(opts, name) {
+			dropped[name] = true
+			delete(s.modelsFileLayer.Endpoints, name)
 		}
 	}
-	return layer
+	for name := range s.builtinModels {
+		entry, ok := s.modelsFileLayer.Models[name]
+		if !ok {
+			continue
+		}
+		if dropped[entry.Endpoint] || s.missingMergedCredential(opts, entry.Endpoint) {
+			delete(s.modelsFileLayer.Models, name)
+		}
+	}
+	s.builtinEndpoints = nil
+	s.builtinModels = nil
+}
+
+// missingMergedCredential reports whether the endpoint a name resolves to
+// needs a key and none is in reach.
+func (s *Settings) missingMergedCredential(opts catalog.Options, name string) bool {
+	var file, settings *catalog.EndpointSettings
+	if endpoint, ok := opts.File.Endpoints[name]; ok {
+		file = &endpoint
+	}
+	if endpoint, ok := opts.Settings.Endpoints[name]; ok {
+		settings = &endpoint
+	}
+	endpoint, ok := catalog.EffectiveEndpoint(name, file, settings)
+	if !ok {
+		return true
+	}
+	if endpoint.Credential.Source == catalog.CredentialNone {
+		if name != auth.ProviderCodex {
+			return false
+		}
+		held, err := (auth.Credentials{Path: s.CredentialFile()}).Holds(name)
+		return !(err == nil && held)
+	}
+	return !s.EndpointKeyPresent(name, endpoint.Credential)
 }
 
 // endpointKey resolves the key an endpoint reads: the environment variable
