@@ -253,8 +253,7 @@ func (s *Session) commitCompactionView(run *runState, view compactionView, rec *
 		s.results[handle] = result
 	}
 	s.est.rebase(s.modelMessagesLocked())
-	s.lastRendered = Rendered{}
-	s.hasRendered = false
+	s.clearLastRenderedLocked(run)
 	// A provider window can drop the saved-script notice.
 	if rec != nil && rec.Form == "window" {
 		s.scriptsNoticeQueued = true

@@ -531,14 +531,13 @@ func (s *Session) runCompaction(ctx context.Context, run *runState, compactor Co
 			return nil, compactionOutcome{}, verr
 		}
 		change = &built
-		// The rebase uses the plan's whole-view ratio, and the record
-		// carries the estimate the next request will use (matching
-		// modelMessagesLocked by excluding history system records).
-		chars := estimateHistoryChars(nonSystemMessages(built.history))
-		if run != nil && run.systemMessage != nil {
-			chars += estimateMessageChars(*run.systemMessage)
-		}
-		tokensAfter = int(float64(chars) / CharsPerToken)
+		// Measure tokens_after through the same model-view filtering
+		// (skipping system records, foreign blocks, and unreadable
+		// attachments) that tokens_before and rebase use.
+		s.mu.Lock()
+		viewMsgs, _ := s.modelViewForLocked(built.history)
+		tokensAfter = int(float64(estimateHistoryChars(viewMsgs)) / CharsPerToken)
+		s.mu.Unlock()
 		outcome.applied = true
 	}
 

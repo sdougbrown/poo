@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -468,5 +469,68 @@ func TestSessionCompactNothingToCompact(t *testing.T) {
 	}
 	if started != 1 || ended != 1 {
 		t.Errorf("compaction events started=%d ended=%d, want 1/1", started, ended)
+	}
+}
+
+func TestSessionCompactTokensAfterStripsForeignBlocks(t *testing.T) {
+	keptMsg := core.NewTextMessage(core.RoleUser, "kept")
+	withForeign := core.Message{
+		Role: core.RoleUser,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentText, Text: "kept"},
+			{
+				Kind: core.ContentProvider,
+				Provider: &core.ProviderBlock{
+					API:  core.API("anthropic"),
+					Type: "reasoning",
+					Data: json.RawMessage(`"` + strings.Repeat("x", 1000) + `"`),
+				},
+			},
+		},
+	}
+	model := core.ModelInfo{
+		Name:         "test",
+		ModelID:      "test",
+		API:          core.APIChatCompletions,
+		Ops:          []core.Op{core.OpChat},
+		Inputs:       []core.Modality{core.ModalityText},
+		ContextLimit: 8192,
+	}
+	s, err := core.New(core.Options{
+		Transport: pootest.NewTransport(pootest.Turn{Text: "hello"}),
+		Sink:      pootest.NewSink(),
+		SessionID: "s-foreign",
+		Model:     model,
+		Compactor: &manualTestCompactor{
+			compact: func(ctx context.Context, env core.CompactionEnv) (core.Compaction, error) {
+				return core.Compaction{
+					Strategy: "test-manual",
+					Replace: &core.RangeReplacement{
+						Cut:      core.TurnRange{First: 1, Last: 1},
+						Messages: []core.Message{withForeign},
+					},
+				}, nil
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	runSimpleTurn(t, s, "hi")
+
+	rec, err := s.Compact(context.Background(), core.CompactOptions{})
+	if err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	want := int(float64(core.EstimateHistoryChars([]core.Message{
+		core.NewTextMessage(core.RoleUser, "hi"),
+		keptMsg,
+	})) / core.CharsPerToken)
+	if rec.TokensAfter != want {
+		t.Fatalf("TokensAfter = %d, want %d (foreign block must be stripped)", rec.TokensAfter, want)
+	}
+	if got := s.LiveState().Context.InputTokens; got == nil || *got != want {
+		t.Fatalf("LiveState.Context.InputTokens = %v, want %d", got, want)
 	}
 }

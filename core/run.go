@@ -748,10 +748,7 @@ func (s *Session) loop(run *runState) []candidate {
 		}
 		if rendered.Body != nil || rendered.Messages > 0 {
 			s.mu.Lock()
-			run.lastRendered = rendered
-			run.hasRendered = true
-			s.lastRendered = rendered
-			s.hasRendered = true
+			s.setLastRenderedLocked(run, rendered)
 			s.mu.Unlock()
 		}
 		if err != nil {

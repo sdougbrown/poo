@@ -1895,12 +1895,21 @@ func (s *Session) modelMessagesLocked() []Message {
 //
 // The caller holds the session's lock.
 func (s *Session) modelViewLocked() ([]Message, []int) {
-	messages := make([]Message, 0, len(s.history)+1)
-	index := make([]int, 0, len(s.history)+1)
+	return s.modelViewForLocked(s.history)
+}
+
+// modelViewForLocked renders history as the current model sees it: skipping
+// history system records, stripping foreign provider blocks, and stripping
+// unreadable attachments.
+//
+// The caller holds the session's lock.
+func (s *Session) modelViewForLocked(history []Message) ([]Message, []int) {
+	messages := make([]Message, 0, len(history)+1)
+	index := make([]int, 0, len(history)+1)
 	if s.run != nil && s.run.systemMessage != nil {
 		messages = append(messages, *s.run.systemMessage)
 	}
-	for _, msg := range s.history {
+	for _, msg := range history {
 		index = append(index, len(messages))
 		if msg.Role == RoleSystem {
 			continue
@@ -1915,6 +1924,36 @@ func (s *Session) modelViewLocked() ([]Message, []int) {
 	messages = stripForeignBlocks(messages, s.opts.Model.API)
 	messages = stripUnreadableAttachments(messages, s.opts.Model)
 	return CloneMessages(messages), index
+}
+
+// setLastRenderedLocked records the last main request's rendered snapshot on
+// both the active run and the session so in-run and idle forks stay in sync.
+//
+// The caller holds the session's lock.
+func (s *Session) setLastRenderedLocked(run *runState, rendered Rendered) {
+	if run != nil {
+		run.lastRendered = rendered
+		run.hasRendered = true
+	}
+	s.lastRendered = rendered
+	s.hasRendered = true
+}
+
+// clearLastRenderedLocked invalidates the cached rendered snapshot on both
+// the given/active run and the session.
+//
+// The caller holds the session's lock.
+func (s *Session) clearLastRenderedLocked(run *runState) {
+	if run != nil {
+		run.lastRendered = Rendered{}
+		run.hasRendered = false
+	}
+	if s.run != nil {
+		s.run.lastRendered = Rendered{}
+		s.run.hasRendered = false
+	}
+	s.lastRendered = Rendered{}
+	s.hasRendered = false
 }
 
 // stripUnreadableAttachments drops the blocks whose modality the model does
