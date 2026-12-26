@@ -273,9 +273,8 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if err != nil {
 		return failure(core.InvalidArgsf("%s: %v", Name, err))
 	}
-	protectedSet := gate.Protected
 	if p.verb == "semantic" {
-		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv, protectedSet, gate)
+		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv, gate)
 	}
 	// The language servers answer first when one claims the file
 	// extension: their rows resolve through the server's own analysis,
@@ -318,7 +317,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			// about one file.
 			resolved, reachable, guarded := readGates(core.PrepareEnv{
 				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots, RestrictRead: env.RestrictRead,
-			}, protectedSet, p.reached(path))
+			}, gate.Protected, p.reached(path))
 			if !reachable || guarded {
 				continue
 			}
@@ -346,7 +345,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if lspAnswered && len(lspRows) > 0 {
 		skipExts = t.locator.AnsweredExtensions()
 	}
-	rows, scanned, skipped, failed, err := t.search(ctx, p, env.PrepareEnv, protectedSet, gate, skipExts)
+	rows, scanned, skipped, failed, err := t.search(ctx, p, env.PrepareEnv, gate, skipExts)
 	if err != nil {
 		return failure(err)
 	}
@@ -480,7 +479,7 @@ func sourceExt(path string) string {
 	return strings.ToLower(ext)
 }
 
-func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, protected *protect.Set, gate protect.Gate, skipExts map[string]bool) ([]row, int, int, int, error) {
+func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, gate protect.Gate, skipExts map[string]bool) ([]row, int, int, int, error) {
 	base := env.WorkingDir
 	var frozenRoot string
 	if t.frozen != nil && base != "" {
@@ -496,7 +495,7 @@ func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, prot
 		// The gates match the spelling the call reached and its resolved
 		// target, the way the lsp rows' do — one sequence, shared, so the
 		// tiers agree on every file.
-		resolved, reachable, guarded := readGates(env, protected, p.reached(path))
+		resolved, reachable, guarded := readGates(env, gate.Protected, p.reached(path))
 		if !reachable {
 			return nil, false, false, nil
 		}
