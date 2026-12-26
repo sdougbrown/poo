@@ -46,8 +46,17 @@ func TestPromptToolPreviews(t *testing.T) {
 			t.Errorf("missing %s", name)
 		}
 	}
-	if got := preview("--include-tools"); !strings.HasPrefix(got, preview()) || !strings.HasSuffix(got, raw) {
-		t.Error("combined preview differs from prompt and tools")
+	for _, flags := range [][]string{{"--include-tools"}, {"--include-tools", "--pretty"}} {
+		prompt, tools, ok := strings.Cut(preview(flags...), "\n--- tools ---\n")
+		if !ok || strings.TrimSpace(prompt) == "" || tools != raw {
+			t.Errorf("%v: expected prompt followed by tool definitions", flags)
+		}
+	}
+	for _, flag := range []string{"--pretty", "--include-tools"} {
+		code, _, out := runCLIWithStdout(t, "prompt", "--tools-only", flag, "--settings", settings)
+		if code != usageExitCode || out != "" {
+			t.Errorf("--tools-only %s: expected usage error and empty stdout, got exit %d", flag, code)
+		}
 	}
 }
 
