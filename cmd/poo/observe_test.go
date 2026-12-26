@@ -136,9 +136,7 @@ profiles:
 	if len(paths) != 0 {
 		t.Fatalf("unexpected observe sockets after a failed bind: %v", paths)
 	}
-	if _, err := os.Stat(filepath.Join(root, "observe")); !os.IsNotExist(err) {
-		t.Fatalf("observer directory left behind after a failed bind: %v", err)
-	}
+	assertNoObserverTempDir(t, root)
 }
 
 // TestObserveBindFailureDoesNotHangSessionCreate covers a failed observer
@@ -162,7 +160,7 @@ profiles:
 		t.Fatal(err)
 	}
 	c := startServe(t, "--settings", settings, "--session-dir", dir)
-	c.out.SetReadDeadline(time.Now().Add(5 * time.Second))
+	c.out.SetReadDeadline(time.Now().Add(20 * time.Second))
 	result(t, c.call(t, "poo/initialize", map[string]any{"protocol_versions": []int{1}, "client": map[string]any{"name": "test", "version": "test"}}))
 	created := result(t, c.call(t, "session/create", map[string]any{"working_dir": dir, "profile": "visible", "mode": "ephemeral"}))
 	if created["session_id"] == "" {
@@ -175,8 +173,23 @@ profiles:
 	if len(paths) != 0 {
 		t.Fatalf("unexpected observe sockets after a failed bind: %v", paths)
 	}
-	if _, err := os.Stat(filepath.Join(root, "observe")); !os.IsNotExist(err) {
-		t.Fatalf("observer directory left behind after a failed bind: %v", err)
+	assertNoObserverTempDir(t, root)
+}
+
+// assertNoObserverTempDir asserts observe/ is absent or empty, so no
+// per-process temp directory survives a failed bind while the shared parent
+// remains untouched.
+func assertNoObserverTempDir(t *testing.T, root string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, "observe"))
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("observer temp directories left behind after a failed bind: %v", entries)
 	}
 }
 

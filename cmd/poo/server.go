@@ -145,13 +145,7 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	if warning := srv.Warning(); warning != "" {
 		fmt.Fprintf(stderr, "poo server: warning: %s\n", warning)
 	}
-	// Observation is a read-only side channel, so a failed bind disables it
-	// with a clear warning instead of stopping the server.
-	if srv.ObservationEnabled() {
-		if _, err := observe.Open(); err != nil {
-			fmt.Fprintf(stderr, "poo server: warning: observe disabled: %v\n", err)
-		}
-	}
+	openObserveOrWarn(srv, observe, "poo server", stderr)
 	hub := wire.NewHub()
 	version := buildVersion().String()
 	opts := wire.Options{Hub: hub, Observe: fleet, Factory: srv, View: linkedView(srv), Extension: linkedExtension(), Build: protocol.Build{Name: "poo", Version: version, PooVersion: version}}

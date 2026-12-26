@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
 )
 
@@ -48,6 +51,18 @@ func (o *observeSocket) Open() (string, error) {
 	return o.path, nil
 }
 
+// openObserveOrWarn opens the observer socket when observation is enabled.
+// Observation is a read-only side channel, so a failed bind is logged and
+// disabled instead of keeping the server from answering session requests.
+func openObserveOrWarn(srv *server.Server, o *observeSocket, prefix string, stderr io.Writer) {
+	if !srv.ObservationEnabled() {
+		return
+	}
+	if _, err := o.Open(); err != nil {
+		fmt.Fprintf(stderr, "%s: warning: observe disabled: %v\n", prefix, err)
+	}
+}
+
 // Close stops the socket if it was opened.
 func (o *observeSocket) Close() {
 	o.mu.Lock()
@@ -59,32 +74,25 @@ func (o *observeSocket) Close() {
 	}
 }
 
-// Each serve process owns a private directory, including while it binds.
+// Each serve process owns a private directory inside the shared observe/
+// parent, including while it binds.
 func listenObserve(fleet *wire.Fleet) (string, func(), error) {
 	root, err := config.UserConfigDir()
 	if err != nil {
 		return "", nil, err
 	}
 	parent := filepath.Join(root, "observe")
-	_, statErr := os.Stat(parent)
-	createdParent := os.IsNotExist(statErr)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", nil, err
 	}
 	dir, err := os.MkdirTemp(parent, "")
 	if err != nil {
-		if createdParent {
-			os.Remove(parent)
-		}
 		return "", nil, err
 	}
 	path := filepath.Join(dir, "wire.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		os.RemoveAll(dir)
-		if createdParent {
-			os.Remove(parent)
-		}
 		return "", nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
