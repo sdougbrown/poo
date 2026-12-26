@@ -44,6 +44,21 @@ func TestScriptDescriptionFollowsRevision(t *testing.T) {
 		scriptCall("l", `{"action":"list"}`), scriptCall("i", `{"action":"inspect","name":"checks"}`), fakeResponse{text: "done"},
 		scriptCall("r", `{"action":"save","name":"checks","command":"echo ok"}`), fakeResponse{text: "done"}, fakeResponse{text: "done"})
 	runSession(t, s, "save")
+	var saved core.ScriptSavedRecord
+	for _, record := range sink.allRecords() {
+		if _, ok := record.(*core.ScriptSavedRecord); ok {
+			data, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &saved); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if saved.Description != "checks(pkg): run tests" {
+		t.Errorf("saved description = %q", saved.Description)
+	}
 	results := toolResults(sink, core.ScriptsToolName)
 	if len(results) != 3 {
 		t.Fatalf("got %d results", len(results))
