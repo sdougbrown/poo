@@ -144,6 +144,8 @@ type Catalog struct {
 	modelIndex map[modelRef]*entry
 	endpoints  map[string]Endpoint
 	roles      map[Role]string
+	// cacheTestHook observes discovery-cache writer steps in tests.
+	cacheTestHook func(string)
 }
 
 // modelRef names the model a model info serves: an endpoint and the id

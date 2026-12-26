@@ -127,10 +127,10 @@ func (c *Catalog) ReprobeEndpoint(ctx context.Context, name string) error {
 // a probe of one endpoint does not erase another's answer.
 func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped bool) error {
 	cache := c.cache()
-	cached, err := cache.load()
-	if err != nil {
+	cached, loadErr := cache.load()
+	if loadErr != nil {
 		c.warn("the discovery cache could not be read",
-			slog.Any("error", err))
+			slog.Any("error", loadErr))
 	}
 	now := time.Now()
 	found := &discovery{
@@ -141,6 +141,7 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 	}
 	asked := make(map[string]bool, len(names))
 	updated := make(map[string]cacheEndpoint)
+	removed := make(map[string]bool)
 	for _, name := range names {
 		asked[name] = true
 		endpoint := c.endpoints[name]
@@ -152,11 +153,11 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 				continue
 			}
 		}
-		models, shape, err := c.probeEndpoint(ctx, endpoint, c.modelsForEndpoint(name))
-		if err != nil {
+		models, shape, probeErr := c.probeEndpoint(ctx, endpoint, c.modelsForEndpoint(name))
+		if probeErr != nil {
 			c.warn("the endpoint could not be probed",
 				slog.String("endpoint", name),
-				slog.Any("error", err))
+				slog.Any("error", probeErr))
 			cachedModels, cachedShape, fetchedAt, ok := cache.stale(cached, name)
 			if !ok {
 				continue
@@ -167,12 +168,16 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 			found.fetched[name] = fetchedAt
 		} else {
 			found.fetched[name] = now
-			if scoped {
-				updated[name] = cacheEndpoint{FetchedAt: now, Shape: shape, Models: models}
+			result := cacheEndpoint{FetchedAt: now, Shape: shape, Models: models}
+			if len(models) == 0 && shape != shapeCLI {
+				if scoped {
+					updated[name] = result
+				} else {
+					removed[name] = true
+				}
+				continue
 			}
-		}
-		if len(models) == 0 && shape != shapeCLI {
-			continue
+			updated[name] = result
 		}
 		found.models[name] = models
 		found.shapes[name] = shape
@@ -194,16 +199,19 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped boo
 		found.shapes[name] = shape
 		found.fetched[name] = fetchedAt
 	}
+	if c.cacheTestHook != nil {
+		c.cacheTestHook("after-probe")
+	}
 	c.applyDiscovery(found)
 	if scoped {
-		if err == nil && len(updated) != 0 {
+		if len(updated) != 0 {
 			if err := cache.saveUpdates(now, updated); err != nil {
 				c.warn("the discovery cache could not be updated", slog.Any("error", err))
 			}
 		}
 		return nil
 	}
-	if err := cache.save(*found); err != nil {
+	if err := cache.save(now, updated, removed); err != nil {
 		c.warn("the discovery cache could not be written",
 			slog.Any("error", err))
 	}

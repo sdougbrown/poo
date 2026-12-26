@@ -1239,6 +1239,38 @@ func TestTheCachedLayerAndARefreshReadTheCacheTheSame(t *testing.T) {
 	}
 }
 
+// TestARefreshHealsACorruptCache covers the write path's degradation: a cache that
+// cannot be read is replaced with a valid file, so future refreshes can save their
+// results too.
+func TestARefreshHealsACorruptCache(t *testing.T) {
+	server := vllmServer(t, "qwen3", 32768)
+	stateDir := t.TempDir()
+	cachePath := filepath.Join(stateDir, "poo", "discovery.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatalf("making the state directory: %v", err)
+	}
+	if err := os.WriteFile(cachePath, []byte("{not json"), 0o600); err != nil {
+		t.Fatalf("writing the discovery cache: %v", err)
+	}
+	settings := catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{"local": {Endpoint: server.URL + "/v1"}},
+	}
+	if err := catalog.New(catalog.Options{Settings: settings, StateDir: stateDir}).Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh over a corrupt cache: %v", err)
+	}
+	if models := cacheModels(t, stateDir); !models["local"]["qwen3"] {
+		t.Errorf("the corrupt cache was not replaced with a valid one: %v", models)
+	}
+
+	// A later write lands on the healed file rather than failing on the old one.
+	if err := catalog.New(catalog.Options{Settings: settings, StateDir: stateDir}).Reprobe(context.Background()); err != nil {
+		t.Fatalf("the reprobe after healing: %v", err)
+	}
+	if models := cacheModels(t, stateDir); !models["local"]["qwen3"] {
+		t.Errorf("the reprobe over the healed cache lost local/qwen3: %v", models)
+	}
+}
+
 // TestACorruptCacheIsABuildWithoutTheLayer covers the degradation path: a cache that
 // cannot be read is a catalog without the cached layer, not a failed build — the models
 // the layers declared still resolve, and the build says why.
