@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -13,6 +14,22 @@ import (
 // A file with another version is ignored: the catalog reads it as
 // empty and probes the endpoints again.
 const cacheVersion = 1
+
+// discoveryLockName is the sibling lock file every discovery-cache writer
+// shares in a state directory. It is never removed or renamed: the cache
+// itself is replaced by rename, so locking discovery.json would let two
+// writers lock different inodes of the same file.
+const discoveryLockName = "discovery.lock"
+
+// discoveryCacheWriteMu serializes discovery-cache writers in this process
+// before they take the cross-process lock file.
+//
+// Every writer takes this mutex first and the discovery.lock file lock
+// second, and releases them in the reverse order. The process mutex is
+// needed beside the file lock because flock is per-process on some
+// platforms, so goroutines in one process cannot rely on the file lock
+// alone to exclude each other.
+var discoveryCacheWriteMu sync.Mutex
 
 // cacheFile is the on-disk shape of the discovery cache.
 //
@@ -46,6 +63,8 @@ type cache struct {
 	ttl time.Duration
 	// now reads the clock.
 	now func() time.Time
+	// hook observes discovery-cache writer steps in tests.
+	hook func(string)
 }
 
 // cache returns the catalog's discovery cache.
@@ -54,6 +73,7 @@ func (c *Catalog) cache() *cache {
 		path: cachePath(c.opts.StateDir),
 		ttl:  c.discoveryTTL(),
 		now:  time.Now,
+		hook: c.cacheTestHook,
 	}
 }
 
@@ -87,48 +107,71 @@ func (c *cache) load() (*cacheFile, error) {
 	return &file, nil
 }
 
-// save writes the cache.
+// save merges a refresh's endpoint results into the latest cache on disk.
 //
-// The file is written beside its target and renamed into place, the way the codebase's
-// other durable files are written: a reader on another goroutine — a session build reading
+// The latest file is loaded and rewritten while holding the cache writer
+// locks, so a concurrent writer that publishes another endpoint between this
+// writer's probe and its save keeps its result. The file is written beside
+// its target and renamed into place, the way the codebase's other durable
+// files are written: a reader on another goroutine — a session build reading
 // while a reprobe saves — sees the old file or the new one, never a torn one.
-func (c *cache) save(found discovery) error {
-	file := cacheFile{
-		Version:   cacheVersion,
-		FetchedAt: found.fetchedAt,
-		Endpoints: map[string]cacheEndpoint{},
-	}
-	for name, models := range found.models {
-		fetchedAt := found.fetchedAt
-		if at, ok := found.fetched[name]; ok {
-			fetchedAt = at
+func (c *cache) save(at time.Time, updated map[string]cacheEndpoint, removed map[string]bool) error {
+	return c.withLock(func() error {
+		file, err := c.load()
+		if err != nil {
+			return err
 		}
-		file.Endpoints[name] = cacheEndpoint{
-			FetchedAt: fetchedAt,
-			Shape:     found.shapes[name],
-			Models:    models,
+		if file == nil {
+			file = &cacheFile{Version: cacheVersion}
 		}
-	}
-	return c.write(file)
+		if file.Endpoints == nil {
+			file.Endpoints = make(map[string]cacheEndpoint)
+		}
+		file.FetchedAt = at
+		for name, result := range updated {
+			file.Endpoints[name] = result
+		}
+		for name := range removed {
+			delete(file.Endpoints, name)
+		}
+		return c.write(*file)
+	})
 }
 
 // saveUpdates leaves results outside the scoped probe untouched.
 func (c *cache) saveUpdates(at time.Time, updated map[string]cacheEndpoint) error {
-	file, err := c.load()
+	return c.save(at, updated, nil)
+}
+
+// withLock runs fn while holding the in-process writer mutex and then the
+// cross-process lock file, and releases the file lock before the mutex.
+func (c *cache) withLock(fn func() error) (err error) {
+	if c.hook != nil {
+		c.hook("before-lock")
+	}
+	discoveryCacheWriteMu.Lock()
+	defer discoveryCacheWriteMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
+		return fmt.Errorf("catalog: creating the state directory: %w", err)
+	}
+	held, err := lockDiscoveryCache(cacheLockPath(c.path))
 	if err != nil {
 		return err
 	}
-	if file == nil {
-		file = &cacheFile{Version: cacheVersion}
+	if c.hook != nil {
+		c.hook("after-lock")
 	}
-	if file.Endpoints == nil {
-		file.Endpoints = make(map[string]cacheEndpoint)
-	}
-	file.FetchedAt = at
-	for name, result := range updated {
-		file.Endpoints[name] = result
-	}
-	return c.write(*file)
+	defer func() {
+		if releaseErr := held.release(); err == nil {
+			err = releaseErr
+		}
+	}()
+	return fn()
+}
+
+// cacheLockPath returns the sibling lock file for a discovery cache path.
+func cacheLockPath(path string) string {
+	return filepath.Join(filepath.Dir(path), discoveryLockName)
 }
 
 func (c *cache) write(file cacheFile) error {
