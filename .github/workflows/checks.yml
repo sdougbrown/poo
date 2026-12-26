@@ -103,6 +103,31 @@ jobs:
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
 
+  macos-config:
+    name: Go test (race, macOS)
+    if: github.event.pull_request.draft != true
+    env:
+      # The race detector otherwise sleeps for a second before each binary exits.
+      GORACE: atexit_sleep_ms=0
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # pootest changes $HOME. Keep nested Go builds on the runner's caches.
+      - name: Share Go caches with test binaries
+        run: |
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+
+      - name: Config tests
+        run: go test -race ./config
+
   cross:
     name: Cross-build
     if: github.event.pull_request.draft != true
