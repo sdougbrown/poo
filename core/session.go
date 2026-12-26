@@ -502,10 +502,8 @@ type runState struct {
 	// usage total.
 	usage *SettleUsage
 	// startedAt is when the run began.
-	startedAt time.Time
-	// durationWarned records that the run already emitted its one soft
-	// time-budget warning at 90% of MaxDuration.
-	durationWarned bool
+	startedAt         time.Time
+	durationMilestone int
 	// stopTimer stops the run's wall-clock budget timer.
 	stopTimer func()
 	// systemMessage is the prompt this run rendered, frozen for the

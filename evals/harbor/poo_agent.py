@@ -507,6 +507,27 @@ class PooAgent(BaseAgent):
             flags.extend(["--tools-mode", self.tools_mode])
         return flags
 
+    def _trial_timeout(self) -> str | None:
+        """Mirror Harbor's single-task deadline, leaving time to collect logs."""
+        try:
+            config = json.loads((self.logs_dir.parent / "config.json").read_text())
+            agent = config.get("agent") or {}
+            seconds = agent.get("override_timeout_sec")
+            if seconds is None:
+                import tomllib
+
+                task = Path(config["task"]["path"]) / "task.toml"
+                with task.open("rb") as f:
+                    seconds = tomllib.load(f)["agent"]["timeout_sec"]
+            multiplier = config.get("agent_timeout_multiplier")
+            if multiplier is None:
+                multiplier = config.get("timeout_multiplier", 1)
+            limit = min(float(seconds), float(agent.get("max_timeout_sec") or seconds))
+            available = int(limit * float(multiplier)) - 5
+            return f"{available}s" if available > 0 else None
+        except (ImportError, OSError, KeyError, AttributeError, TypeError, ValueError, OverflowError):
+            return None
+
     def build_run_args(self) -> list[str]:
         """Build the `poo run` CLI argument list (excluding the instruction)."""
         args: list[str] = [
@@ -538,8 +559,9 @@ class PooAgent(BaseAgent):
             args.extend(["--context-strategy", self.context_strategy])
         if self.context_keep_recent is not None and self.context_keep_recent > 0:
             args.extend(["--context-keep-recent", str(self.context_keep_recent)])
-        if self.timeout:
-            args.extend(["--timeout", self.timeout])
+        timeout = self.timeout or self._trial_timeout()
+        if timeout:
+            args.extend(["--timeout", timeout])
         if self.append_system_prompt:
             args.extend(["--append-system-prompt", self.append_system_prompt])
 
