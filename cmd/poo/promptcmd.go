@@ -74,7 +74,8 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	overrides.ProjectPrompt = o.projectPrompt
-	opts := pooOptions(settings, config.EnvOverrides(overrides), workDir).BuildOptions()
+	composition := pooOptions(settings, config.EnvOverrides(overrides), workDir)
+	opts := composition.BuildOptions()
 	opts.Askers = []string{"decide"}
 	opts.NoChatModel = true
 	runtime, err := config.Build(opts)
@@ -85,6 +86,12 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	reportSettingsWarnings(stderr, "poo prompt", settings)
 	// Live sessions capture the text-mode tool list before core registration.
 	// Keep runtime unchanged for promptMutation and render with the registered copy.
+	if o.toolsOnly || o.includeTools {
+		if err := composition.SessionTools(runtime); err != nil {
+			fmt.Fprintf(stderr, "poo prompt: %v\n", err)
+			return exit{usageExitCode}
+		}
+	}
 	preview := runtime.Options
 	var definitions []byte
 	if o.toolsOnly || o.includeTools {

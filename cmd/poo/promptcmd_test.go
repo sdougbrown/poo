@@ -15,7 +15,11 @@ import (
 func TestPromptToolPreviews(t *testing.T) {
 	dir := t.TempDir()
 	settings := filepath.Join(dir, "settings.yaml")
-	if err := os.WriteFile(settings, []byte("version: 1\n"), 0600); err != nil {
+	schemaPath := filepath.Join(dir, "result.schema.json")
+	if err := os.WriteFile(schemaPath, []byte(`{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte("version: 1\nfinish:\n  schema_file: "+schemaPath+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	preview := func(flags ...string) string {
@@ -41,7 +45,7 @@ func TestPromptToolPreviews(t *testing.T) {
 			t.Error("missing background argument")
 		}
 	}
-	for _, name := range []string{"bash", "jobs", "scripts"} {
+	for _, name := range []string{"bash", "jobs", "scripts", "finish"} {
 		if !seen[name] {
 			t.Errorf("missing %s", name)
 		}
