@@ -4327,6 +4327,7 @@ On success the result reports the path and replacement count, followed by a boun
 - A missing `old` that matches one whole-line span after whitespace normalization gets its source line range in the failure. The failure shows that span as a JSON-quoted candidate of at most 2000 characters, without changing the file.
 - `tools.read.restrict_to_working_dir: true` withholds the candidate when `read` cannot reach the file.
 - Writes atomically and preserves the existing file's permission mode; a batch writes once.
+- Rejects identical replacements and batches that leave the file unchanged. An empty `old` can still create an empty file.
 - Refuses a batch whose intermediate content would grow past a multiple of the file's starting size.
 - Guards against concurrent edits to the same file (`{"code": "edit_conflict"}`).
 - Honors `tools.edit.restrict_to_working_dir`, `tools.edit.ask_outside_working_dir`, and `tools.protected_paths`.

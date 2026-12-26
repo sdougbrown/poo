@@ -39,6 +39,39 @@ func callWith(t *testing.T, tool *edit.Tool, args map[string]any, dir string, pr
 	return res
 }
 
+func TestEditRejectsIdenticalReplacements(t *testing.T) {
+	for _, raw := range []string{
+		`{"path":"a","old":"x","new":"x"}`,
+		`{"path":"a","old":"x","new":"x","replace_all":true}`,
+		`{"path":"a","edits":[{"old":"x","new":"y"},{"old":"y","new":"y"}]}`,
+	} {
+		_, err := edit.New().Prepare(json.RawMessage(raw), core.PrepareEnv{WorkingDir: t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "identical") {
+			t.Errorf("%s: expected identical replacement error, got %v", raw, err)
+		}
+	}
+}
+
+func TestCancellingBatchLeavesFileInPlace(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a", "x")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := call(t, edit.New(), map[string]any{"path": "a", "edits": []map[string]string{{"old": "x", "new": "y"}, {"old": "y", "new": "x"}}}, dir)
+	if !res.IsError || !strings.Contains(res.Text, "unchanged") {
+		t.Errorf("expected refusal, got %q", res.Text)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) {
+		t.Error("batch replaced the file")
+	}
+}
+
 // writeFile writes a file and returns its path.
 func writeFile(t *testing.T, dir, name, content string) string {
 	t.Helper()

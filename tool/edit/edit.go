@@ -242,8 +242,13 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	}
 	batched := len(a.Edits) > 0
 	for i, s := range subs {
-		// An empty old text is the create call, and a create cannot sit
-		// inside a batch: the file either exists already or it does not.
+		if s.Old != "" && s.Old == s.New {
+			if batched {
+				return nil, core.InvalidArgsf("edit: edits[%d] has identical old and new text", i)
+			}
+			return nil, core.InvalidArgsf("edit: old and new text are identical")
+		}
+		// Only a single edit can create a file, including an empty one.
 		if batched && s.Old == "" {
 			return nil, core.InvalidArgsf("edit: edits[%d] has an empty old text; a batch edits an existing file", i)
 		}
@@ -455,6 +460,9 @@ func (p *prepared) callBatch(ctx context.Context, target *fileio.Target, content
 	}
 	if err := ctx.Err(); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+	}
+	if content == original {
+		return core.ToolResult{Text: "edit: the batch leaves the file unchanged", IsError: true}, nil
 	}
 	if err := target.WriteAtomic(content, mode); err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
