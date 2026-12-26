@@ -152,6 +152,7 @@ type intentDecl struct {
 	// slash is set when the intent is a slash command's: the host runs the
 	// registered command it names instead of call.
 	slash *slashDecl
+	panel bool
 }
 
 // slashDecl is one slash command a plugin declares: the registered command
@@ -574,6 +575,33 @@ func slotBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tup
 	return starlark.None, nil
 }
 
+func panelBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	_, p, err := declaring(thread, b)
+	if err != nil {
+		return nil, err
+	}
+	var id, title string
+	var render starlark.Callable
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "id", &id, "render", &render, "title?", &title); err != nil {
+		return nil, err
+	}
+	if !nameRE.MatchString(id) {
+		return nil, fmt.Errorf("invalid panel id %q", id)
+	}
+	if _, ok := p.intents[id]; ok {
+		return nil, fmt.Errorf("intent %q is declared twice", id)
+	}
+	title = sanitize.Line(title)
+	if title == "" {
+		title = id
+	}
+	key := IntentPrefix + p.name + "." + id
+	p.intents[id] = intentDecl{title: title, panel: true}
+	p.slots = append(p.slots, owner{slot: key, render: render})
+	p.commands = append(p.commands, protocol.PaletteEntry{ID: key, Title: title, Intent: key, Group: p.name})
+	return starlark.None, nil
+}
+
 // argTypes are the JSON types an intent's argument may take.
 var argTypes = []string{"string", "integer", "number", "boolean"}
 
@@ -708,9 +736,13 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 		fixed         starlark.Value = starlark.None
 		before        starlark.Value = starlark.None
 		help          string
+		display       string
 	)
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command?", &command, "arg?", &arg, "fixed?", &fixed, "before?", &before, "help?", &help, "commands?", &entries, "render?", &render); err != nil {
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command?", &command, "arg?", &arg, "fixed?", &fixed, "before?", &before, "help?", &help, "commands?", &entries, "render?", &render, "display?", &display); err != nil {
 		return nil, err
+	}
+	if display != "" && (display != "panel" || render == nil) {
+		return nil, errors.New("slash display requires 'panel' and a renderer")
 	}
 	var beforeFn starlark.Callable
 	if before != starlark.None {
@@ -778,7 +810,7 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	if _, ok := p.intents[id]; ok {
 		return nil, fmt.Errorf("slash command %s's intent %q is already declared", name, id)
 	}
-	info := intentDecl{title: name, args: map[string]string{}, slash: &slashDecl{name: name, commands: commands, render: render, arg: arg, fixed: fixedArgs, before: beforeFn}}
+	info := intentDecl{title: name, panel: display == "panel", args: map[string]string{}, slash: &slashDecl{name: name, commands: commands, render: render, arg: arg, fixed: fixedArgs, before: beforeFn}}
 	if help != "" {
 		info.title = sanitize.Line(help)
 	}

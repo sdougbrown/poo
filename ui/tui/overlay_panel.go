@@ -5,10 +5,16 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-type panelOverlay struct{ offset int }
+type panelOverlay struct {
+	protocol.Panel
+	offset int
+}
 
 func (m *model) panelWindow() ([]protocol.Line, int, int) {
-	lines := m.view.slots[protocol.SlotPanel].Lines
+	lines := m.panel.Lines
+	if m.panel.Slot != "" {
+		lines = m.view.slots[m.panel.Slot].Lines
+	}
 	if len(lines) == 0 {
 		lines = []protocol.Line{overlayText("No panel content", "muted")}
 	}
@@ -40,5 +46,5 @@ func (m *model) panelLines() []protocol.Line {
 	if m.bodyHeight() == 1 {
 		return visible
 	}
-	return append([]protocol.Line{overlayHeading(" Plugin panel · ↑↓ scroll · Esc close ")}, visible...)
+	return append([]protocol.Line{overlayHeading(" " + m.panel.Title + " · ↑↓ scroll · Esc close ")}, visible...)
 }

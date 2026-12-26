@@ -490,11 +490,18 @@ type IntentInfo struct {
 	Args json.RawMessage `json:"args,omitempty"`
 }
 
-// CommandResult is what a slash command's registered command answers: the
-// output a client shows the person.
+// CommandResult is the invoking client's presentation of a plugin intent.
 type CommandResult struct {
 	// Notice is the command's output, ready to show.
 	Notice string `json:"notice"`
+	Panel  *Panel `json:"panel,omitempty"`
+}
+
+// Panel follows a named live slot or carries one snapshot in Lines.
+type Panel struct {
+	Title string `json:"title"`
+	Slot  string `json:"slot,omitempty"`
+	Lines []Line `json:"lines,omitempty"`
 }
 
 // Availability says whether an intent can run now.

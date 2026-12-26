@@ -194,6 +194,15 @@ func (s *Session) Availability() map[string]protocol.Availability {
 	return out
 }
 
+// LivePanel identifies the slot a successful panel intent opens.
+func (s *Session) LivePanel(id string) *protocol.Panel {
+	_, decl, ok := s.intent(id)
+	if ok && decl.panel && decl.slash == nil {
+		return &protocol.Panel{Title: decl.title, Slot: id}
+	}
+	return nil
+}
+
 // Intent runs a plugin intent's handler with its arguments, and reports
 // whether it changed what a render reads. A handler that faults is not a
 // refusal: the intent was the plugin's to run, and the fault is reported where
@@ -215,6 +224,9 @@ func (s *Session) Intent(id string, raw json.RawMessage, view View) (bool, *prot
 	args, rerr := decodeArgs(id, decl.args, raw)
 	if rerr != nil {
 		return false, rerr
+	}
+	if decl.panel {
+		return false, nil
 	}
 	s.changed = false
 	if _, err := s.call(inst, phaseHandler, decl.call, s.uiState(view).value(s), args); err != nil {

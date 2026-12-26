@@ -27,10 +27,10 @@ func NewSlashResult(name, text string, err error) SlashResult {
 }
 
 // RenderSlash runs on the view owner with the same restrictions as a slot.
-func (s *Session) RenderSlash(id string, view View, results []SlashResult) (string, *protocol.Error) {
+func (s *Session) RenderSlash(id string, view View, results []SlashResult) (protocol.CommandResult, *protocol.Error) {
 	inst, decl, ok := s.intent(id)
 	if !ok || decl.slash == nil || decl.slash.render == nil || inst.fault != nil {
-		return "", protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s: renderer unavailable", id)
+		return protocol.CommandResult{}, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s: renderer unavailable", id)
 	}
 	dict := starlark.NewDict(len(results))
 	for _, result := range results {
@@ -42,12 +42,18 @@ func (s *Session) RenderSlash(id string, view View, results []SlashResult) (stri
 	}
 	dict.Freeze()
 	out, err := s.call(inst, phaseRender, decl.slash.render, s.uiState(view).value(s), dict)
-	if err == nil {
+	if err == nil && decl.panel {
+		var lines []protocol.Line
+		lines, err = linesOf(out)
+		if err == nil {
+			return protocol.CommandResult{Panel: &protocol.Panel{Title: decl.title, Lines: lines}}, nil
+		}
+	} else if err == nil {
 		if text, ok := starlark.AsString(out); ok && len(text) <= 64<<10 {
-			return sanitize.Text(text), nil
+			return protocol.CommandResult{Notice: sanitize.Text(text)}, nil
 		}
 		err = errors.New("slash render must return a string of at most 64 KiB")
 	}
 	s.fault(inst, err)
-	return "", protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s: render failed: %s", id, sanitize.Line(err.Error()))
+	return protocol.CommandResult{}, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s: render failed: %s", id, sanitize.Line(err.Error()))
 }

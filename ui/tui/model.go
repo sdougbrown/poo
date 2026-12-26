@@ -398,8 +398,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fail(msg.err.Error())
 			return m, nil
 		}
-		if notice, ok := commandNotice(msg.result); ok {
-			m.transcript.notice("%s", notice)
+		var result protocol.CommandResult
+		if json.Unmarshal(msg.result, &result) != nil {
+			return m, nil
+		}
+		if msg.method == protocol.MethodViewIntent && result.Panel != nil {
+			m.panel = &panelOverlay{Panel: *result.Panel}
+		} else if result.Notice != "" {
+			m.transcript.notice("%s", result.Notice)
 			m.refreshViewport()
 		}
 		return m, nil
@@ -744,7 +750,7 @@ func (m *model) local(action string) tea.Cmd {
 		}
 		m.refreshViewport()
 	case "local.open_panel":
-		m.panel = &panelOverlay{}
+		m.panel = &panelOverlay{Panel: protocol.Panel{Title: "Plugin panel", Slot: protocol.SlotPanel}}
 	case "local.open_jobs":
 		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true
@@ -917,6 +923,10 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 		return map[string]any{"job": row.ID}, true, nil
 	case "run.cancel", "run.background", "reasoning.cycle":
 		return map[string]any{}, true, nil
+	}
+	// A named panel has a slot keyed by its argument-free intent.
+	if _, panel := m.view.slots[action]; panel && m.host && strings.HasPrefix(action, "plugin.") {
+		return nil, true, nil
 	}
 	// The intents that take other arguments are the palette's: its entries
 	// carry them.
@@ -1194,19 +1204,6 @@ func (m *model) event(evt protocol.Event) {
 func (m *model) fail(message string) {
 	m.transcript.notice("%s", message)
 	m.refreshViewport()
-}
-
-// commandNotice reads a slash command's answer: the registered command's
-// output. Any other intent's answer decodes to nothing and is not shown.
-func commandNotice(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	var result protocol.CommandResult
-	if err := json.Unmarshal(raw, &result); err != nil || result.Notice == "" {
-		return "", false
-	}
-	return result.Notice, true
 }
 
 // refreshViewport puts the transcript back in the viewport at the current size.

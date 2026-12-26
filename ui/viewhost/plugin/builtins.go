@@ -21,6 +21,7 @@ import (
 var builtins = starlark.StringDict{
 	"plugin":       starlark.NewBuiltin("plugin", pluginBuiltin),
 	"slot":         starlark.NewBuiltin("slot", slotBuiltin),
+	"panel":        starlark.NewBuiltin("panel", panelBuiltin),
 	"every":        starlark.NewBuiltin("every", everyBuiltin),
 	"intent":       starlark.NewBuiltin("intent", intentBuiltin),
 	"bind":         starlark.NewBuiltin("bind", bindBuiltin),

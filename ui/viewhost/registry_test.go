@@ -66,6 +66,34 @@ slash("/usage", commands=["live","bad","missing"],render=render)
 	}
 }
 
+func TestPanelIntentsReturnLiveSlotOrStyledSnapshot(t *testing.T) {
+	set := slashSource(t, `plugin(name="ops")
+def live(self,ui): return line([seg("running")])
+def quota(self,ui,results): return [line([seg(results["probe"].value,bold=True)])]
+panel("runs",live,title="Children")
+slash("/usage","probe",render=quota,display="panel")
+`)
+	reg := &fakeRegistry{run: func(context.Context, RegistryCall) (string, error) { return `"37%"`, nil }}
+	th := newTestHost(t, Options{Plugins: set, Registry: reg}, idleState())
+	view := th.open()
+	invoke := func(id string) *protocol.Panel {
+		raw, rerr := th.intent(id, "{}")
+		var result protocol.CommandResult
+		if rerr != nil || json.Unmarshal(raw, &result) != nil || result.Panel == nil || result.Notice != "" {
+			t.Fatalf("%s: %s %v", id, raw, rerr)
+		}
+		return result.Panel
+	}
+	live := invoke("plugin.ops.runs")
+	if live.Title != "Children" || view.Slots[live.Slot].Lines[0].Segments[0].Text != "running" || len(reg.recorded()) != 0 {
+		t.Fatal(live)
+	}
+	snapshot := invoke("plugin.ops.slash-usage")
+	if seg := snapshot.Lines[0].Segments[0]; !seg.Bold || seg.Text != "37%" || snapshot.Slot != "" {
+		t.Fatal(snapshot)
+	}
+}
+
 // slashEntry finds the slash command's palette entry.
 func slashEntry(t *testing.T, set *plugin.Set) protocol.PaletteEntry {
 	t.Helper()

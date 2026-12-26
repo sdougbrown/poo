@@ -10,6 +10,41 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+func TestNamedPanelAndSnapshot(t *testing.T) {
+	const id = "plugin.runs.children"
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Keymap = []protocol.KeyBinding{{Scope: scopeGlobal, Key: "alt+j", Do: []string{id}}, {Scope: scopeOverlayPanel, Key: "esc", Do: []string{"local.close_overlay"}}}
+	snapshot.Slots[id] = protocol.Slot{Lines: []protocol.Line{overlayText("first child", "")}}
+	snapshot.Intents = map[string]protocol.IntentInfo{id: {Title: "Children"}}
+	m, _ := openTestModel(t, &fakeServer{t: t, host: true, state: state, snapshot: snapshot}, nil)
+	size(t, m, 80, 16)
+	press(t, m, "x")
+	if press(t, m, "alt+j") == nil {
+		t.Fatal("key did not send the panel intent")
+	}
+	show := func(panel protocol.Panel, want string) {
+		raw, err := json.Marshal(protocol.CommandResult{Panel: &panel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Update(callDoneMsg{method: protocol.MethodViewIntent, result: raw})
+		if screen := screenText(m); !strings.Contains(screen, want) || !strings.Contains(screen, panel.Title) {
+			t.Fatal(screen)
+		}
+	}
+	show(protocol.Panel{Title: "Children", Slot: id}, "first child")
+	m.applyView(protocol.ViewUpdate{View: 1, Rev: 2, Slots: map[string]protocol.Slot{id: {Lines: []protocol.Line{overlayText("next child", "")}}}})
+	if !strings.Contains(screenText(m), "next child") {
+		t.Fatal(screenText(m))
+	}
+	show(protocol.Panel{Title: "Quota", Lines: []protocol.Line{overlayText("37% left", "")}}, "37% left")
+	press(t, m, "esc")
+	if screen := screenText(m); strings.Contains(screen, "37% left") || strings.Contains(screen, "next child") || m.editor.text() != "x" {
+		t.Fatal(screen)
+	}
+}
+
 // TestPluginPanel opens the panel from the palette and scrolls until the list shrinks.
 // Permission prompts take priority. The panel absorbs typing until Esc restores the draft.
 func TestPluginPanel(t *testing.T) {
