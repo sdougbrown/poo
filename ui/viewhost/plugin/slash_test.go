@@ -99,6 +99,8 @@ func TestASlashCommandRefusesWhatItCannotMean(t *testing.T) {
 		"arg twice":             `slash("/rename", "avenor_peers", arg = "name", fixed = {"name": "fixed"})`,
 		"twice":                 "slash(\"/rename\", \"avenor_peers\")\nslash(\"/rename\", \"other\")",
 		"before not a function": `slash("/rename", "avenor_peers", before = 5)`,
+		"invalid display":       `slash("/sheet", "avenor_peers", render = str, display = "sheet")`,
+		"panel no renderer":     `slash("/panel", "avenor_peers", display = "panel")`,
 	}
 	for name, declaration := range cases {
 		t.Run(name, func(t *testing.T) {
