@@ -835,6 +835,10 @@ type Options struct {
 	// on the first such turn; a session built from a settings file gets that
 	// file's limits.truncation_retries, which defaults to one retry.
 	TruncationRetries int
+	// RecoverRepetition opts into early detection of repeated reasoning.
+	// Return a system instruction for one recovery turn, or an empty string
+	// to settle invalid_turns. The hook must honor context cancellation.
+	RecoverRepetition func(context.Context, Repetition) string
 	// MaxRunTokens is the run's token limit. 0 means unlimited. A run
 	// that reaches it settles budget_exhausted.
 	MaxRunTokens int
