@@ -530,6 +530,78 @@ func TestWebSocketKeepalive(t *testing.T) {
 	}
 }
 
+// A client that stops answering keepalive pings is a transport failure
+// for that reason: the read side must not report a bare context
+// cancellation.
+func TestWebSocketKeepaliveFailureNamesIdleTimeout(t *testing.T) {
+	failures := make(chan error, 1)
+	srv, done := endpoint(t, websocket.Options{
+		IdleTimeout: 100 * time.Millisecond,
+		OnError:     func(err error) { failures <- err },
+	}, false)
+	// The client never reads, so it cannot answer the server's pings.
+	if _, _, err := dial(t, srv, &ws.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer correct"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	finished(t, done)
+	select {
+	case err := <-failures:
+		if err == nil || !strings.Contains(err.Error(), "keepalive") {
+			t.Fatalf("transport failure = %v, want it to name the keepalive timeout", err)
+		}
+		if strings.Contains(err.Error(), "context canceled") {
+			t.Fatalf("transport failure = %v, want the keepalive cause rather than a read cancellation", err)
+		}
+	default:
+		t.Fatal("keepalive timeout did not report a transport failure")
+	}
+}
+
+type largeCatalogFactory struct {
+	handshakeFactory
+	name string
+}
+
+func (f largeCatalogFactory) Models(context.Context, bool) ([]protocol.ModelInfo, error) {
+	return []protocol.ModelInfo{{Name: f.name}}, nil
+}
+
+// A stalled write that the keepalive tears down reports the idle timeout,
+// not whichever read or write cancellation happens to reach wire first.
+func TestWebSocketKeepaliveDuringStalledWriteNamesIdleTimeout(t *testing.T) {
+	failures := make(chan error, 1)
+	srv, done := endpoint(t, websocket.Options{
+		Wire:        wire.Options{Factory: largeCatalogFactory{name: strings.Repeat("m", 4<<20)}},
+		IdleTimeout: 200 * time.Millisecond,
+		OnError:     func(err error) { failures <- err },
+	}, false)
+	c, _, err := dial(t, srv, &ws.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer correct"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	success(t, c, "1", initialize, nil)
+	// The catalog's answer is far larger than the socket's buffers, and
+	// the client does not read it: the write stalls while the keepalive
+	// misses its pong.
+	writeText(t, c, `{"jsonrpc":"2.0","id":2,"method":"models/list","params":{}}`)
+	finished(t, done)
+	select {
+	case err := <-failures:
+		if err == nil || !strings.Contains(err.Error(), "keepalive") {
+			t.Fatalf("transport failure = %v, want it to name the keepalive timeout", err)
+		}
+		if strings.Contains(err.Error(), "context canceled") {
+			t.Fatalf("transport failure = %v, want the keepalive cause rather than a cancellation", err)
+		}
+	default:
+		t.Fatal("stalled write teardown did not report a transport failure")
+	}
+}
+
 func TestWebSocketRejectsNonTextAndOversizedMessages(t *testing.T) {
 	srv, done := endpoint(t, websocket.Options{ReadLimit: 512}, false)
 	for _, input := range []struct {

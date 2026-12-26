@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -134,18 +135,35 @@ func serve(ctx context.Context, opts Options, accept func(http.ResponseWriter, *
 		return
 	}
 	c.SetReadLimit(opts.ReadLimit)
-	connCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go keepalive(connCtx, cancel, c, opts.IdleTimeout)
+	idleErr := fmt.Errorf("wire/websocket: the client stopped answering keepalive pings (idle timeout %s)", opts.IdleTimeout)
+	connCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go keepalive(connCtx, func() { cancel(idleErr) }, c, opts.IdleTimeout)
 	err = wire.ServeMessages(opts.Wire, func() ([]byte, error) {
 		msg, err := readMessage(connCtx, c)
 		if err != nil && ctx.Err() != nil {
 			return nil, io.EOF
 		}
-		return msg, err
+		if err != nil {
+			return nil, connectionErr(connCtx, ctx, err)
+		}
+		return msg, nil
 	}, func(msg []byte) error {
-		return c.Write(connCtx, ws.MessageText, msg)
+		return connectionErr(connCtx, ctx, c.Write(connCtx, ws.MessageText, msg))
 	})
+}
+
+// connectionErr replaces the bare context cancellation that cancelling
+// connCtx causes with its cause, so an idle timeout reports as a keepalive
+// failure rather than a read cancellation.
+func connectionErr(connCtx, endpointCtx context.Context, err error) error {
+	if err == nil || endpointCtx.Err() != nil {
+		return err
+	}
+	if cause := context.Cause(connCtx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	return err
 }
 
 func readMessage(ctx context.Context, c conn) ([]byte, error) {
