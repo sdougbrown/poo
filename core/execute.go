@@ -1570,7 +1570,8 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 		s.noteStoreError(owner, err)
 	}
 
-	if result.EventText != "" && out.original == nil && !out.redacted {
+	// Hooks inspect Text, so never publish an alternate view they did not check.
+	if result.EventText != "" && len(s.opts.AfterTool) == 0 {
 		text = modelFacingText(handle, tool, result.EventText)
 	}
 	s.events.emit(EventToolResult, map[string]any{
