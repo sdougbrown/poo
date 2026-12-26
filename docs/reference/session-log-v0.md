@@ -694,7 +694,8 @@ reader of the log knows which model answered which turn.
 | `omitted` | array of objects | The provider blocks that are left out of the requests from now on, because they belong to another API. Each object holds `api`, `type` and `count`. **Absent** when nothing was left out. |
 
 The history is never truncated by a switch. A view that does not fit the
-new window is a warning, and the next run settles `context_exhausted`.
+new window is a warning, and the next run settles `context_exhausted`
+unless a compaction restores room.
 
 ## `session.named`
 
