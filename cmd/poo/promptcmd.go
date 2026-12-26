@@ -83,10 +83,13 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	reportSettingsWarnings(stderr, "poo prompt", settings)
+	// Live sessions capture the text-mode tool list before core registration.
+	// Keep runtime unchanged for promptMutation and render with the registered copy.
+	preview := runtime.Options
 	var definitions []byte
 	if o.toolsOnly || o.includeTools {
 		var specs []core.ToolSpec
-		runtime.Options, specs, err = core.PreviewTools(runtime.Options)
+		preview, specs, err = core.PreviewTools(runtime.Options)
 		if err == nil {
 			definitions, err = json.MarshalIndent(specs, "", "  ")
 		}
@@ -104,12 +107,12 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
 		return exit{usageExitCode}
 	}
-	runtime.Options.Prompt = append(runtime.Options.Prompt, edits...)
-	runtime.Options.Prompt = append(runtime.Options.Prompt, promptMutation(runtime, model))
+	preview.Prompt = append(preview.Prompt, edits...)
+	preview.Prompt = append(preview.Prompt, promptMutation(runtime, model))
 
 	// The build rendered the prompt; the sections the command adds after
 	// it are its own fixed templates, so the render cannot fail here.
-	builder := core.PromptBuilder(runtime.Options)
+	builder := core.PromptBuilder(preview)
 	if !o.pretty {
 		_, _ = io.WriteString(stdout, builder.Render())
 	} else {
