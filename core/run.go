@@ -733,8 +733,8 @@ func (s *Session) loop(run *runState) []candidate {
 		}
 
 		if previousMilestone != run.durationMilestone {
-			if blocked, source, text := s.budget().RequestBlocked(); blocked {
-				return []candidate{newCandidate(ReasonContextExhausted, SettleDetail{Source: source, Text: text})}
+			if gate := s.requestGate(run); gate.held || len(gate.candidates) > 0 {
+				return gate.candidates
 			}
 		}
 		s.events.emit(EventTurnStarted, map[string]any{"run_id": run.id, "turn": turn})
