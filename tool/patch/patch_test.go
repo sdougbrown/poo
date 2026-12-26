@@ -561,6 +561,44 @@ func TestAnAddIntoANewDirectoryCreatesIt(t *testing.T) {
 	}
 }
 
+// TestAnUpdateOrDeleteWithAMissingParentIsRefusedAsMissing covers a target
+// whose parent directory does not exist: the refusal matches a missing file
+// and never leaks the resolved absolute path.
+func TestAnUpdateOrDeleteWithAMissingParentIsRefusedAsMissing(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		doc  string
+		path string
+	}{
+		{
+			name: "update",
+			doc:  "*** Begin Patch\n*** Update File: missing/a.txt\n@@\n-one\n+two\n*** End Patch\n",
+			path: "missing/a.txt",
+		},
+		{
+			name: "delete",
+			doc:  "*** Begin Patch\n*** Delete File: missing/b.txt\n*** End Patch\n",
+			path: "missing/b.txt",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := call(t, tc.doc, dir)
+			want := "patch: section 1 (" + tc.path + ") failed: " + tc.path + " does not exist; no file was changed"
+			if !res.IsError {
+				t.Fatalf("the missing-parent patch was not refused: %q", res.Text)
+			}
+			if res.Text != want {
+				t.Errorf("refusal = %q, want %q", res.Text, want)
+			}
+			if strings.Contains(res.Text, dir) {
+				t.Errorf("the refusal leaks the absolute path %q: %q", dir, res.Text)
+			}
+		})
+	}
+}
+
 // TestTargetsResolvesThePathsThePolicyReads covers the one list of paths: the
 // policy judges the model's spelling, and the focus reads the same paths
 // resolved. A path that reaches one and not the other would let a call write

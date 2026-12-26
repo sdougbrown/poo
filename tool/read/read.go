@@ -298,7 +298,11 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 
 	path := p.abs
 
-	f, err := os.Open(path)
+	gate, err := fileio.CallGate(env.PrepareEnv, env.ProtectedPaths, env.RestrictRead, true)
+	if err != nil {
+		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+	}
+	f, _, err := protect.OpenChecked(path, gate.Verify)
 	if err != nil {
 		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 	}

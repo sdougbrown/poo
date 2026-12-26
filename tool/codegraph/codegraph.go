@@ -5,10 +5,12 @@ package codegraph
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -265,14 +267,14 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		return failure(err)
 	}
 	verbLabel := p.verb
-	// The globs are compiled once per call and every path the call reads
-	// is checked against that set.
-	protectedSet, err := protect.Compile(env.ProtectedPaths)
+	// The gate compiles the protected-path globs once per call and every
+	// path the call reads is checked against that set.
+	gate, err := fileio.CallGate(env.PrepareEnv, env.ProtectedPaths, env.RestrictRead, true)
 	if err != nil {
 		return failure(core.InvalidArgsf("%s: %v", Name, err))
 	}
 	if p.verb == "semantic" {
-		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv, protectedSet)
+		return semanticAnswers(ctx, t.embedder, p, env.PrepareEnv, gate)
 	}
 	// The language servers answer first when one claims the file
 	// extension: their rows resolve through the server's own analysis,
@@ -315,7 +317,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			// about one file.
 			resolved, reachable, guarded := readGates(core.PrepareEnv{
 				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots, RestrictRead: env.RestrictRead,
-			}, protectedSet, p.reached(path))
+			}, gate.Protected, p.reached(path))
 			if !reachable || guarded {
 				continue
 			}
@@ -343,7 +345,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	if lspAnswered && len(lspRows) > 0 {
 		skipExts = t.locator.AnsweredExtensions()
 	}
-	rows, scanned, skipped, failed, err := t.search(ctx, p, env.PrepareEnv, protectedSet, skipExts)
+	rows, scanned, skipped, failed, err := t.search(ctx, p, env.PrepareEnv, gate, skipExts)
 	if err != nil {
 		return failure(err)
 	}
@@ -477,7 +479,7 @@ func sourceExt(path string) string {
 	return strings.ToLower(ext)
 }
 
-func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, protected *protect.Set, skipExts map[string]bool) ([]row, int, int, int, error) {
+func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, gate protect.Gate, skipExts map[string]bool) ([]row, int, int, int, error) {
 	base := env.WorkingDir
 	var frozenRoot string
 	if t.frozen != nil && base != "" {
@@ -493,7 +495,7 @@ func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, prot
 		// The gates match the spelling the call reached and its resolved
 		// target, the way the lsp rows' do — one sequence, shared, so the
 		// tiers agree on every file.
-		resolved, reachable, guarded := readGates(env, protected, p.reached(path))
+		resolved, reachable, guarded := readGates(env, gate.Protected, p.reached(path))
 		if !reachable {
 			return nil, false, false, nil
 		}
@@ -513,9 +515,15 @@ func (t *Tool) search(ctx context.Context, p prepared, env core.PrepareEnv, prot
 		var rows2 []row
 		var err error
 		if frozenRoot != "" && protect.Within(frozenRoot, path) {
-			rows2, err = t.frozen.search(ctx, path, ext, p.symbol, p.verb, base)
+			rows2, err = t.frozen.search(ctx, path, ext, p.symbol, p.verb, base, gate)
 		} else {
-			rows2, err = fileRows(ctx, path, ext, p.symbol, p.verb, base)
+			rows2, err = fileRows(ctx, path, ext, p.symbol, p.verb, base, gate)
+		}
+		if errors.Is(err, protect.ErrProtected) {
+			return nil, true, true, nil
+		}
+		if errors.Is(err, protect.ErrOutside) {
+			return nil, false, false, nil
 		}
 		for i := range rows2 {
 			// The tree languages' rows come from name-based walks, not the
@@ -578,10 +586,14 @@ func skipDir(name string) bool {
 	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
 }
 
-func fileRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row, error) {
-	data, err := readSource(path, base)
+func fileRows(ctx context.Context, path, ext, symbol, verb, base string, gate protect.Gate) ([]row, error) {
+	data, real, err := readSource(path, base, gate)
 	if err != nil {
 		return nil, err
+	}
+	if real != "" {
+		path = real
+		ext = sourceExt(path)
 	}
 	switch {
 	case ext == ".go":
@@ -593,12 +605,30 @@ func fileRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row,
 	}
 }
 
-func readSource(path, base string) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) > outline.MaxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
+// readSource opens path once, verifies the opened descriptor through gate,
+// and reads the bytes from that same descriptor. It returns the descriptor's
+// real path so rows name the file actually read.
+func readSource(path, base string, gate protect.Gate) ([]byte, string, error) {
+	f, real, err := protect.OpenChecked(path, gate.Verify)
+	if err != nil {
+		return nil, "", err
 	}
-	return data, err
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, "", err
+	}
+	if info.IsDir() {
+		return nil, "", fmt.Errorf("%s is a directory", displayPath(real, base))
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) > outline.MaxFileBytes {
+		return nil, "", fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(real, base))
+	}
+	return data, real, nil
 }
 
 func goSearchData(path, symbol, verb, base string, data []byte) ([]row, error) {
