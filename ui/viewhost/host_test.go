@@ -199,6 +199,19 @@ func TestAnOldRepositoryReadDoesNotLandOnANewerOne(t *testing.T) {
 	th.sync()
 	awaitDir(t, started, oldRoot)
 
+	// The owner folds a finished read into the row on its own passes, so no
+	// sync guarantees an answer has landed. Every branch the row takes as a
+	// read lands is recorded here, and the test awaits the one it ends on.
+	seen := make(chan string, 8)
+	p := th.projection()
+	_ = p.call(func() {
+		p.afterGit = func(int64) {
+			if git := p.state.Git; git != nil {
+				seen <- git.Branch
+			}
+		}
+	})
+
 	// The focus moves while the old root's read is still held.
 	th.src.publish(func(state *core.LiveState) {
 		state.Focus = &core.LiveFocus{Root: focusRoot, Linked: true}
@@ -208,18 +221,32 @@ func TestAnOldRepositoryReadDoesNotLandOnANewerOne(t *testing.T) {
 	// The old read is released, naming a root the row has left. The move's
 	// own read starts next and answers at once.
 	close(closedGate)
-	th.sync()
 	awaitDir(t, started, focusRoot)
-	th.sync()
-	th.flush()
 
-	var state client.State
-	final := viewed(snapshot, th.conn.updates())
-	if err := json.Unmarshal(final.State, &state); err != nil {
-		t.Fatalf("decoding the view's state: %v", err)
-	}
-	if state.Git == nil || state.Git.Branch != "focus-branch" {
-		t.Errorf("the row's repository is %+v, want the focus root's read", state.Git)
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case branch := <-seen:
+			if branch == "old-branch" {
+				t.Fatal("the old root's read painted its branch on the row after the focus moved")
+			}
+			if branch != "focus-branch" {
+				th.sync()
+				continue
+			}
+			th.flush()
+			var state client.State
+			final := viewed(snapshot, th.conn.updates())
+			if err := json.Unmarshal(final.State, &state); err != nil {
+				t.Fatalf("decoding the view's state: %v", err)
+			}
+			if state.Git == nil || state.Git.Branch != "focus-branch" {
+				t.Errorf("the row's repository is %+v, want the focus root's read", state.Git)
+			}
+			return
+		case <-deadline:
+			t.Fatal("the focus root's read never reached the row")
+		}
 	}
 }
 
