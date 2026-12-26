@@ -36,3 +36,25 @@ func TestFeedbackDecodesSpillFilesAndElapsedSeconds(t *testing.T) {
 		t.Fatalf("samples = %v, want exit 2", fb.Samples)
 	}
 }
+
+func TestFeedbackDecodesStdinIncomplete(t *testing.T) {
+	var fb Feedback
+	ok := fb.Record(core.NestedResult{
+		Handle:  "c1",
+		Tool:    "bash",
+		Outcome: core.OutcomeOK,
+		Structured: json.RawMessage(`{
+			"returncode": 2,
+			"timed_out": false,
+			"output": "early exit",
+			"stdin_incomplete": true,
+			"hint": "The command exited before reading all of its stdin; its input was not fully delivered."
+		}`),
+	})
+	if ok {
+		t.Fatal("nonzero bash exit with stdin_incomplete recorded as success")
+	}
+	if len(fb.Samples) != 1 || !strings.Contains(fb.Samples[0], "exit 2") {
+		t.Fatalf("samples = %v, want exit 2", fb.Samples)
+	}
+}

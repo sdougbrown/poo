@@ -355,6 +355,7 @@ const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
     ["returncode", Number.isInteger], ["elided_chars", Number.isInteger],
     ["elapsed_s", (v) => typeof v === "number"],
     ["timed_out", (v) => typeof v === "boolean"], ["truncated", (v) => typeof v === "boolean"],
+    ["stdin_incomplete", (v) => typeof v === "boolean"],
     ...["signal", "output", "output_head", "output_tail", "stderr", "stderr_head", "stderr_tail", "output_file", "stderr_file", "hint"]
       .map((field) => [field, (v) => typeof v === "string"]),
   ]);

@@ -4,15 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/ext/codemode"
 	"github.com/sdougbrown/poo/ext/codemode/quickjs"
 	"github.com/sdougbrown/poo/ext/codemode/starlark"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 // scriptNames maps every field of poo.NestedResult to the name the
@@ -252,5 +258,138 @@ exit(65)`)
 				})
 			}
 		})
+	}
+}
+
+// TestBashEnvelopeFieldsAcceptedByBothConsumers verifies that every
+// bash.Envelope* field is accepted by both strict feedback decoding
+// (shared by Starlark and QuickJS) and the QuickJS text() renderer.
+func TestBashEnvelopeFieldsAcceptedByBothConsumers(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "../../tool/bash/bash.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse tool/bash/bash.go: %v", err)
+	}
+	var declared []string
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
+			for i, name := range vs.Names {
+				if !strings.HasPrefix(name.Name, "Envelope") || i >= len(vs.Values) {
+					continue
+				}
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					continue
+				}
+				key, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatalf("unquote %s: %v", name.Name, err)
+				}
+				declared = append(declared, key)
+			}
+		}
+	}
+	if len(declared) == 0 {
+		t.Fatal("found no Envelope* constants in tool/bash/bash.go")
+	}
+
+	code := 2
+	wholeText, wholeJSON := bash.Envelope(bash.Observation{
+		Signal:          "SIGTERM",
+		Elapsed:         42 * time.Second,
+		Output:          "out",
+		Stderr:          "err",
+		StdinIncomplete: true,
+		Truncated:       true,
+	})
+	elidedText, elidedJSON := bash.Envelope(bash.Observation{
+		ExitCode:        &code,
+		Elapsed:         42 * time.Second,
+		Output:          "stdout-xxxx-end",
+		Stderr:          "stderr-xxxx-end",
+		Cap:             12,
+		Truncated:       true,
+		StdinIncomplete: true,
+	})
+	spillJSON := json.RawMessage(`{"returncode":2,"timed_out":false,"output":"out","output_file":"/tmp/out.log","stderr_file":"/tmp/err.log","hint":"read saved"}`)
+
+	cases := []struct {
+		name      string
+		text      string
+		payload   json.RawMessage
+		wantCause string
+	}{
+		{"whole", wholeText, wholeJSON, "terminated by signal"},
+		{"elided", elidedText, elidedJSON, "exit 2"},
+		{"spill", string(spillJSON), spillJSON, "exit 2"},
+	}
+
+	seen := make(map[string]bool)
+	for _, tc := range cases {
+		var obj map[string]any
+		if err := json.Unmarshal(tc.payload, &obj); err != nil {
+			t.Fatalf("%s: unmarshal payload: %v", tc.name, err)
+		}
+		for k := range obj {
+			seen[k] = true
+		}
+
+		res := core.NestedResult{
+			Handle:     "r1",
+			Tool:       "bash",
+			Outcome:    core.OutcomeOK,
+			Text:       core.HandleLine("r1", "bash") + "\n" + tc.text,
+			Structured: tc.payload,
+		}
+		for _, eng := range []struct {
+			name   string
+			engine codemode.Engine
+			script string
+		}{
+			{"starlark", starlark.New(), `exit(call("bash", {})["ok"])`},
+			{"quickjs", quickjs.New(), `const r = await tools.bash({}); text(r); return r.ok;`},
+		} {
+			t.Run(tc.name+"/"+eng.name, func(t *testing.T) {
+				out, err := eng.engine.Run(t.Context(), codemode.RunOptions{
+					Script: eng.script,
+					Tools:  []core.ToolInfo{{Name: "bash"}},
+					Nested: cannedNested{res},
+				})
+				if err != nil {
+					t.Fatalf("run failed: %v", err)
+				}
+				if string(out.Value) != "false" {
+					t.Fatalf("ok = %s, want false (strict decode rejected a field)", out.Value)
+				}
+				if len(out.FailureSamples) != 1 || !strings.Contains(out.FailureSamples[0], tc.wantCause) {
+					t.Fatalf("failure samples = %v, want %q", out.FailureSamples, tc.wantCause)
+				}
+				if eng.name == "quickjs" {
+					if len(out.Output) != 1 {
+						t.Fatalf("output = %q, want 1 entry", out.Output)
+					}
+					if !strings.Contains(out.Output[0], "[bash "+tc.wantCause+"]") {
+						t.Errorf("text() missing %q in %q", "[bash "+tc.wantCause+"]", out.Output[0])
+					}
+					if strings.Contains(out.Output[0], `"returncode"`) {
+						t.Errorf("text() leaked raw JSON envelope: %q", out.Output[0])
+					}
+				}
+			})
+		}
+	}
+
+	for _, key := range declared {
+		if !seen[key] {
+			t.Errorf("tool/bash Envelope* key %q was not exercised by any test payload", key)
+		}
 	}
 }
