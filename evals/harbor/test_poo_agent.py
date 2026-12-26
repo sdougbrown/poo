@@ -504,6 +504,10 @@ class PooAgentFlagTests(unittest.TestCase):
             (root / "config.json").write_text(json.dumps(config))
             args = agent.build_run_args()
             self.assertEqual(args[args.index("--timeout") + 1], "175s")
+            config["task"] = {"name": "registry-task", "path": None}
+            (root / "config.json").write_text(json.dumps(config))
+            args = agent.build_run_args(root / "environment")
+            self.assertEqual(args[args.index("--timeout") + 1], "175s")
             agent.timeout = "30s"
             args = agent.build_run_args()
             self.assertEqual(args[args.index("--timeout") + 1], "30s")
