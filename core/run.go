@@ -855,20 +855,33 @@ func (s *Session) loop(run *runState) []candidate {
 				s.interruptedActivityTurn(run, turn, nil, false)
 				continue
 			}
+			var note turnNote
 			if !recoveryUsed {
 				recoveryUsed = true
-				recovery = strings.TrimSpace(s.opts.RecoverRepetition(run.ctx, Repetition{RunID: run.id, Turn: turn}))
+				var interrupted bool
+				recovery, note.bound, interrupted = s.recoverRepetition(run, turn)
+				if interrupted || s.interruptPending(&run.callOwner) {
+					recovery = ""
+					if s.interruptPending(&run.callOwner) {
+						s.interruptedActivityTurn(run, turn, nil, false)
+					}
+					continue
+				}
 			}
-			note := turnNote{continued: recovery != ""}
-			if !note.continued {
+			note.continued = recovery != ""
+			if !note.continued && note.bound == nil {
 				settle := newCandidate(ReasonInvalidTurns, SettleDetail{
 					Source: "repetitive_output",
 					Text:   "the model repeated the same reasoning passage without progress",
 				})
 				note.bound = &settle
 			}
-			if outcome := s.turnEnd(run, turn, batchOutcome{}, resp, note); len(outcome.candidates) > 0 {
-				return outcome.candidates
+			_, cands, interrupted := s.turnEndSteps(run, turn, note)
+			if interrupted {
+				recovery = ""
+			}
+			if len(cands) > 0 {
+				return cands
 			}
 			continue
 		}

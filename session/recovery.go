@@ -1048,6 +1048,9 @@ func (s *pendingState) factsOf(runID string) *runFacts {
 func (s *pendingState) hookPhaseOf(runID string) *PendingHookPhase {
 	for _, key := range s.hookOrder {
 		hook := s.hooks[key]
+		if hook.Phase != hookPhaseAfterTurn && hook.Phase != hookPhaseBeforeSettle {
+			continue
+		}
 		if hook.RunID != runID || s.hookEnded[key] {
 			continue
 		}

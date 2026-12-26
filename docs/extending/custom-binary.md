@@ -267,7 +267,8 @@ Leave the hook unset to keep the default streaming behavior.
 Poo detects exact repeated passages across reasoning chunks before the response emits any answer text or tool calls.
 It closes that response and passes the run ID and turn number to the hook, without passing the reasoning text.
 Return a system instruction for the next turn, or an empty string to decline recovery.
-The hook must honor context cancellation.
+The hook uses the session's hook timeout. An interrupt discards its decision.
+A hook that misses its deadline settles the run as `hook_error`.
 
 Poo preserves prior tool results and does not replay the interrupted reasoning.
 The instruction applies only to the recovery turn and does not replace the session's system prompt.

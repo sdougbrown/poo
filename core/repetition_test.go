@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 )
@@ -148,4 +149,31 @@ func (r *lateRepetitionReader) Next() (core.StreamItem, error) {
 	close(r.ready)
 	<-r.ctx.Done()
 	return r.StreamReader.Next()
+}
+
+func TestRepetitionRecoveryHookDeadline(t *testing.T) {
+	tr := &itemScriptTransport{scripts: [][]core.StreamItem{{{Kind: "delta", Delta: &core.Delta{Kind: "thinking", Text: strings.Repeat("repeat this passage. ", 200)}}}}}
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.HookTimeout = 20 * time.Millisecond
+	release := make(chan struct{})
+	defer close(release)
+	opts.RecoverRepetition = func(context.Context, core.Repetition) string {
+		<-release
+		return "too late"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s := newTestSession(t, opts)
+	if _, err := s.Prompt(ctx, "start"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Wait(ctx)
+	if err != nil || res.Reason != core.ReasonHookError || res.Detail.Source != "recover_repetition" || tr.Requests() != 1 {
+		t.Fatalf("settled %+v, err %v, requests %d", res, err, tr.Requests())
+	}
+	records := turnHookRecords(sink)
+	if len(records) != 2 || records[0].Phase != "recover_repetition" || records[1].Phase != "recover_repetition" || records[0].Status != "started" || records[1].Status != "ended" {
+		t.Fatalf("unexpected recovery hook records: %+v", records)
+	}
 }

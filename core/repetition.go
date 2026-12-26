@@ -1,5 +1,38 @@
 package core
 
+import (
+	"context"
+	"strings"
+)
+
+func (s *Session) recoverRepetition(run *runState, turn int) (string, *candidate, bool) {
+	const phase = "recover_repetition"
+	ctx, _ := s.startActivity(run)
+	defer s.endActivity(run)
+	if s.interruptPending(&run.callOwner) || ctx.Err() != nil {
+		return "", nil, true
+	}
+	if !s.writeTurnHook(run, turn, phase, "started", 0, false, "") {
+		return "", nil, true
+	}
+	out, err := s.callHook(ctx, repetitionHookName{}, func(ctx context.Context) (any, error) {
+		return s.opts.RecoverRepetition(ctx, Repetition{RunID: run.id, Turn: turn}), nil
+	})
+	interrupted := out.interrupted || s.interruptPending(&run.callOwner)
+	if !s.writeTurnHook(run, turn, phase, "ended", 0, interrupted, "") || interrupted {
+		return "", nil, true
+	}
+	if err != nil {
+		c := newCandidate(ReasonHookError, SettleDetail{Source: phase, Text: err.Error()})
+		return "", &c, false
+	}
+	return strings.TrimSpace(out.value.(string)), nil, false
+}
+
+type repetitionHookName struct{}
+
+func (repetitionHookName) HookName() string { return "recover_repetition" }
+
 // Repetition identifies the turn whose reasoning stopped making progress.
 type Repetition struct {
 	RunID string
