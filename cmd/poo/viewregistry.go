@@ -63,13 +63,23 @@ func (r *registryCommands) Run(ctx context.Context, call viewhost.RegistryCall) 
 		// entry's schema does not take.
 		return "", &viewhost.RegistryRefusal{Err: err}
 	}
-	result, err := r.tool.Call(ctx, prepared, core.ToolEnv{
+	run := r.tool.Call
+	if call.RequireJSON {
+		run = r.tool.CallJSON
+	}
+	result, err := run(ctx, prepared, core.ToolEnv{
 		PrepareEnv: prepare,
 		SessionID:  call.SessionID,
 		Env:        r.env,
 	})
 	if err != nil {
 		return "", err
+	}
+	if call.RequireJSON {
+		if result.IsError {
+			return "", errors.New("registered command failed")
+		}
+		return string(result.Structured), nil
 	}
 	return result.Text, nil
 }

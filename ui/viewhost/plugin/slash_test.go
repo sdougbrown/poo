@@ -87,6 +87,10 @@ slash("/ping", "avenor_peers", fixed = {"action": "ping"})
 
 func TestASlashCommandRefusesWhatItCannotMean(t *testing.T) {
 	cases := map[string]string{
+		"duplicate":             `slash("/usage",commands=["a","a"],render=str)`,
+		"no renderer":           `slash("/usage",commands=["a"])`,
+		"mixed":                 `slash("/usage","x",commands=["a"],render=str)`,
+		"writes":                `slash("/usage","x",before=str,render=str)`,
 		"no slash":              `slash("rename", "avenor_peers")`,
 		"empty name":            `slash("/", "avenor_peers")`,
 		"a space":               `slash("/re name", "avenor_peers")`,

@@ -158,9 +158,9 @@ type intentDecl struct {
 // it runs and how the typed argument maps into it.
 type slashDecl struct {
 	// name is the command as typed, "/rename".
-	name string
-	// command is the registered CLI command to run.
-	command string
+	name     string
+	commands []string
+	render   starlark.Callable
 	// arg is the registry argument the typed text binds to, empty when the
 	// command takes none.
 	arg string
@@ -702,12 +702,14 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	}
 	var (
 		name, command string
+		entries       *starlark.List
+		render        starlark.Callable
 		arg           string
 		fixed         starlark.Value = starlark.None
 		before        starlark.Value = starlark.None
 		help          string
 	)
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command", &command, "arg?", &arg, "fixed?", &fixed, "before?", &before, "help?", &help); err != nil {
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command?", &command, "arg?", &arg, "fixed?", &fixed, "before?", &before, "help?", &help, "commands?", &entries, "render?", &render); err != nil {
 		return nil, err
 	}
 	var beforeFn starlark.Callable
@@ -721,8 +723,24 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	if !strings.HasPrefix(name, "/") || !nameRE.MatchString(strings.TrimPrefix(name, "/")) {
 		return nil, fmt.Errorf("slash name %q is / then letters, digits, - and _", name)
 	}
-	if command == "" {
+	commands := []string{command}
+	if entries != nil {
+		if command != "" || render == nil || entries.Len() < 1 || entries.Len() > 8 {
+			return nil, errors.New("slash commands requires render and 1–8 entries instead of command")
+		}
+		commands = nil
+		for i := range entries.Len() {
+			entry, ok := starlark.AsString(entries.Index(i))
+			if !ok || strings.TrimSpace(entry) == "" || slices.Contains(commands, entry) {
+				return nil, errors.New("slash commands must be distinct nonempty strings")
+			}
+			commands = append(commands, entry)
+		}
+	} else if command == "" {
 		return nil, errors.New("slash names the registered command to run")
+	}
+	if render != nil && (beforeFn != nil || arg != "" || fixed != starlark.None) {
+		return nil, errors.New("slash render takes no before, arg or fixed")
 	}
 	if s.reserved[name] {
 		return nil, fmt.Errorf("slash name %q is a built-in command", name)
@@ -760,7 +778,7 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	if _, ok := p.intents[id]; ok {
 		return nil, fmt.Errorf("slash command %s's intent %q is already declared", name, id)
 	}
-	info := intentDecl{title: name, args: map[string]string{}, slash: &slashDecl{name: name, command: command, arg: arg, fixed: fixedArgs, before: beforeFn}}
+	info := intentDecl{title: name, args: map[string]string{}, slash: &slashDecl{name: name, commands: commands, render: render, arg: arg, fixed: fixedArgs, before: beforeFn}}
 	if help != "" {
 		info.title = sanitize.Line(help)
 	}

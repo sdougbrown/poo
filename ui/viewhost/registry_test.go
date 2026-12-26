@@ -17,10 +17,13 @@ import (
 // slashSet loads one plugin declaring a slash command over a registry entry.
 func slashSet(t *testing.T) *plugin.Set {
 	t.Helper()
-	dir := t.TempDir()
-	src := `plugin(name = "ops")
+	return slashSource(t, `plugin(name = "ops")
 slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"}, help = "Rename this session")
-`
+`)
+}
+func slashSource(t *testing.T, src string) *plugin.Set {
+	t.Helper()
+	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "10-ops.star"), []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +32,38 @@ slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"}, hel
 		t.Fatalf("the slash plugin did not load: %+v", d)
 	}
 	return set
+}
+
+func TestSlashRendersIndependentResultsInDeclarationOrder(t *testing.T) {
+	set := slashSource(t, `plugin(name="ops")
+def render(self, ui, results):
+    return "\n".join([name + ": " + (str(r.value["left"]) if r.ok else str(r.value)) for name,r in results.items()])
+slash("/usage", commands=["live","bad","missing"],render=render)
+`)
+	ready := make(chan struct{})
+	reg := &fakeRegistry{run: func(ctx context.Context, c RegistryCall) (string, error) {
+		switch c.Command {
+		case "live":
+			select {
+			case <-ready:
+			case <-time.After(10 * time.Second):
+				return "", errors.New("calls did not overlap")
+			}
+			return `{"left":37}`, nil
+		case "bad":
+			return "not json", nil
+		default:
+			close(ready)
+			return "", errors.New("unavailable")
+		}
+	}}
+	th := newTestHost(t, Options{Plugins: set, Registry: reg}, idleState())
+	th.open()
+	answer, rerr := th.intent(set.Commands()[0].Intent, "{}")
+	var result protocol.CommandResult
+	if rerr != nil || json.Unmarshal(answer, &result) != nil || result.Notice != "live: 37\nbad: None\nmissing: None" {
+		t.Fatalf("notice %s, error %v", answer, rerr)
+	}
 }
 
 // slashEntry finds the slash command's palette entry.

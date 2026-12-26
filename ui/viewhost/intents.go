@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
@@ -163,7 +164,7 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMessage, *protocol.Error) {
 	var (
 		rerr     *protocol.Error
-		registry *plugin.SlashCall
+		registry *plugin.SlashRun
 		pending  []plugin.Rename
 		dir      string
 		ctx      = context.Background()
@@ -180,7 +181,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 				p.view.stale = true
 			}
 			if err == nil {
-				registry = &run.Call
+				registry = &run
 				dir = p.state.Session.WorkingDir
 				// The view's context ends the command with the view:
 				// a person who closes it stops what it started.
@@ -203,7 +204,10 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 		return nil, rerr
 	}
 	if registry != nil {
-		answer, rerr := p.host.runRegistry(ctx, p.id, dir, *registry)
+		if len(registry.Commands) != 0 {
+			return p.renderCommands(ctx, id, dir, registry.Commands)
+		}
+		answer, rerr := p.host.runRegistry(ctx, p.id, dir, registry.Call)
 		if rerr == nil {
 			// The before-handler asked for the name, and the command ran:
 			// now it lands. A refused command leaves the session unnamed.
@@ -244,6 +248,45 @@ func (h *Host) runRegistry(ctx context.Context, sessionID, dir string, call plug
 		}
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s did not run: %v", call.Command, err)
 	}
+	return commandNotice(text)
+}
+
+func (p *projection) renderCommands(ctx context.Context, id, dir string, commands []string) (json.RawMessage, *protocol.Error) {
+	registry := p.host.opts.Registry
+	if registry == nil {
+		return nil, unavailable("this process runs no CLI registry")
+	}
+	results := make([]plugin.SlashResult, len(commands))
+	var group sync.WaitGroup
+	for i, name := range commands {
+		group.Go(func() {
+			text, err := registry.Run(ctx, RegistryCall{SessionID: p.id, Dir: dir, Command: name, Args: map[string]any{}, RequireJSON: true})
+			results[i] = plugin.NewSlashResult(name, text, err)
+		})
+	}
+	group.Wait()
+	var text string
+	var rerr *protocol.Error
+	if err := p.call(func() {
+		if p.view == nil || ctx.Err() != nil {
+			rerr = viewNotOpen(p.id)
+			return
+		}
+		p.refresh()
+		text, rerr = p.plugins.RenderSlash(id, p.pluginView(), results)
+		if rerr != nil {
+			p.view.stale = true
+		}
+	}); err != nil {
+		return nil, err
+	}
+	if rerr != nil {
+		return nil, rerr
+	}
+	return commandNotice(text)
+}
+
+func commandNotice(text string) (json.RawMessage, *protocol.Error) {
 	answer, err := json.Marshal(protocol.CommandResult{Notice: text})
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "the command's answer could not be encoded: %v", err)
