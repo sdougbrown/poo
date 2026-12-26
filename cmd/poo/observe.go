@@ -25,11 +25,12 @@ import (
 // failure is kept so every caller sees the same error without retrying the
 // bind.
 type observeSocket struct {
-	fleet *wire.Fleet
-	mu    sync.Mutex
-	path  string
-	close func()
-	err   error
+	fleet    *wire.Fleet
+	mu       sync.Mutex
+	path     string
+	close    func()
+	err      error
+	warnOnce sync.Once
 }
 
 // Open listens on the socket if it is not listening yet and reports its path.
@@ -51,6 +52,30 @@ func (o *observeSocket) Open() (string, error) {
 	return o.path, nil
 }
 
+// openBestEffort opens the observer socket and returns its path, or logs a
+// single warning and returns "" when the bind fails. Both startup and feed
+// reference resolution share this policy so a failed bind disables observation
+// without blocking session or feed starts.
+func (o *observeSocket) openBestEffort(prefix string, stderr io.Writer) string {
+	path, err := o.Open()
+	if err != nil {
+		o.warnOnce.Do(func() {
+			fmt.Fprintf(stderr, "%s: warning: observe disabled: %v\n", prefix, err)
+		})
+		return ""
+	}
+	return path
+}
+
+// feedSocket returns the ObserveSocket callback for feeds referencing
+// session:observe_socket: the socket path on success, or ("", nil) with a
+// single warning when the bind fails so the feed runs without the socket.
+func (o *observeSocket) feedSocket(prefix string, stderr io.Writer) func() (string, error) {
+	return func() (string, error) {
+		return o.openBestEffort(prefix, stderr), nil
+	}
+}
+
 // openObserveOrWarn opens the observer socket when observation is enabled.
 // Observation is a read-only side channel, so a failed bind is logged and
 // disabled instead of keeping the server from answering session requests.
@@ -58,9 +83,7 @@ func openObserveOrWarn(srv *server.Server, o *observeSocket, prefix string, stde
 	if !srv.ObservationEnabled() {
 		return
 	}
-	if _, err := o.Open(); err != nil {
-		fmt.Fprintf(stderr, "%s: warning: observe disabled: %v\n", prefix, err)
-	}
+	o.openBestEffort(prefix, stderr)
 }
 
 // Close stops the socket if it was opened.

@@ -136,7 +136,7 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 	options.DiscoverPerWorkingDir = true
 	options.ExplicitSettingsPath = o.settingsFile
 	options.RootIndexPath = rootIndexPath
-	options.ObserveSocket = observe.Open
+	options.ObserveSocket = observe.feedSocket("poo server", stderr)
 	srv, err := server.New(options)
 	if err != nil {
 		observe.Close()

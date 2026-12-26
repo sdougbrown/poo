@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -148,6 +150,36 @@ func assertNoObserverTempDir(t *testing.T, root string) {
 	if len(entries) != 0 {
 		t.Fatalf("observer temp directories left behind after a failed bind: %v", entries)
 	}
+}
+
+// TestObserveFeedSocketDegradesToEmptyOnBindFailure covers a feed referencing
+// session:observe_socket after a failed observer bind: feedSocket logs a single
+// warning and returns ("", nil) so the feed runs without an observer socket
+// rather than failing on every attempt.
+func TestObserveFeedSocketDegradesToEmptyOnBindFailure(t *testing.T) {
+	root := longObserverHome(t)
+	o := &observeSocket{fleet: wire.NewFleet()}
+	defer o.Close()
+
+	var stderr bytes.Buffer
+	resolve := o.feedSocket("poo serve", &stderr)
+	for i := range 2 {
+		path, err := resolve()
+		if err != nil {
+			t.Fatalf("call %d returned error %v, want nil so the feed runs without the socket", i+1, err)
+		}
+		if path != "" {
+			t.Fatalf("call %d returned path %q, want empty", i+1, path)
+		}
+	}
+	got := stderr.String()
+	if !strings.Contains(got, "poo serve: warning: observe disabled:") {
+		t.Fatalf("stderr did not report the disabled observer: %q", got)
+	}
+	if n := strings.Count(got, "warning: observe disabled:"); n != 1 {
+		t.Fatalf("stderr logged %d warnings, want 1:\n%s", n, got)
+	}
+	assertNoObserverTempDir(t, root)
 }
 
 func TestServeDoesNotListenForObserversByDefault(t *testing.T) {

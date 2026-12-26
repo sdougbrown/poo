@@ -87,7 +87,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	observe := &observeSocket{fleet: fleet}
 	defer observe.Close()
 	options := pooOptions(settings, overrides, workDir)
-	options.ObserveSocket = observe.Open
+	options.ObserveSocket = observe.feedSocket("poo serve", stderr)
 	srv, err := server.New(options)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo serve: %v\n", err)
