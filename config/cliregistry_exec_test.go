@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -226,11 +227,14 @@ var (
 
 func requireSandbox(t *testing.T) {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the bwrap sandbox requires Linux namespaces")
+	}
 	sandboxOnce.Do(func() {
 		_, sandboxErr = bwrap.New(bwrap.Options{})
 	})
 	if sandboxErr != nil {
-		t.Skipf("skipping the bwrap executor: this host cannot create its sandbox: %v", sandboxErr)
+		t.Fatalf("the bwrap executor is unavailable: %v", sandboxErr)
 	}
 }
 
