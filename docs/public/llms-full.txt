@@ -2007,7 +2007,7 @@ session:
 
 ## Inspecting the rendered prompt
 
-Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. Core tools a session registers at construction (`jobs`, `feeds`, `scripts`) and their sections are not in the preview:
+Run `poo prompt` to print the rendered system prompt for the binary's and profile's tools. By default, the preview omits session tools such as `jobs`, `feeds` and `scripts`. Use `--include-tools` to include their guidance and append the tool definitions as JSON. Use `--tools-only` for just the JSON.
 
 ```bash
 poo prompt --profile code --project-prompt
