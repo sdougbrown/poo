@@ -112,6 +112,9 @@ func TestSleepWaitGuard(t *testing.T) {
 				if !errors.As(err, &invalid) {
 					t.Fatalf("Prepare(%q) error = %T, want *poo.ErrInvalidArgs", tt.command, err)
 				}
+				if !errors.Is(err, core.ErrWaitRefusal) {
+					t.Errorf("Prepare(%q) error does not wrap core.ErrWaitRefusal: %v", tt.command, err)
+				}
 				msg := err.Error()
 				if !strings.Contains(msg, "j36") {
 					t.Errorf("refusal %q does not name running job j36", msg)
@@ -119,11 +122,11 @@ func TestSleepWaitGuard(t *testing.T) {
 				if !strings.Contains(msg, core.EndTurnWaitsText) {
 					t.Errorf("refusal %q does not include shared EndTurnWaitsText", msg)
 				}
-				if !strings.Contains(msg, "end your turn") {
-					t.Errorf("refusal %q does not tell the model to end its turn", msg)
+				if !strings.Contains(msg, `{"action":"yield"}`) {
+					t.Errorf("refusal %q does not point to jobs yield", msg)
 				}
-				if !strings.Contains(msg, `until_job: "j36"`) {
-					t.Errorf("refusal %q does not point to feeds timer check-in", msg)
+				if strings.Contains(msg, "until_job") {
+					t.Errorf("refusal %q should not pitch timer/until_job", msg)
 				}
 				return
 			}
@@ -250,8 +253,8 @@ func TestSessionRefusesSleepWaitForegroundAndBackground(t *testing.T) {
 		if !strings.Contains(r.Text, "j1") {
 			t.Errorf("the bash result for %s = %q, does not name the running job j1", r.CallID, r.Text)
 		}
-		if !strings.Contains(r.Text, "end your turn") {
-			t.Errorf("the bash result for %s = %q, does not tell the model to end its turn", r.CallID, r.Text)
+		if !strings.Contains(r.Text, `{"action":"yield"}`) {
+			t.Errorf("the bash result for %s = %q, does not point to jobs yield", r.CallID, r.Text)
 		}
 	}
 	if bashResults != 3 {

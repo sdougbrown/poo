@@ -461,6 +461,25 @@ type RunResumedRecord struct {
 	Turn int `json:"turn"`
 }
 
+// RunWaitingRecord records that a run entered the waiting state with a
+// wall-clock wake deadline.
+//
+// A durable session reads the latest record after the run's last activity
+// so a timed yield survives a crash instead of losing its deadline or
+// resuming as requesting.
+type RunWaitingRecord struct {
+	RecordMeta
+	// RunID identifies the run that is waiting.
+	RunID string `json:"run_id"`
+	// Turn is the turn that entered waiting.
+	Turn int `json:"turn"`
+	// Deadline is the RFC 3339 (nano) UTC wall-clock time the wait expires.
+	Deadline string `json:"deadline"`
+	// Duration is the requested positive Go duration string for the wake
+	// message, when known.
+	Duration string `json:"duration,omitempty"`
+}
+
 // TurnHookRecord records a turn hook's start or end.
 //
 // The record is written when the hook starts and when it ends, so a

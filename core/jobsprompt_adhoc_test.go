@@ -24,7 +24,7 @@ func TestTheJobsSectionNamesTheAdHocFeedOnlyWhenOffered(t *testing.T) {
 		{
 			name:  "without ad-hoc feeds",
 			adHoc: false,
-			want:  "To wait, end your turn",
+			want:  `To wait, call jobs with {"action":"yield"}`,
 			notWant: []string{
 				"ad-hoc feed",
 				"For a one-shot condition",

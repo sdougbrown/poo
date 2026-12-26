@@ -212,6 +212,9 @@ func (s *Session) validateNestedPlans(plans []callPlan) error {
 		if _, bad := p.prepared.(FinishResult); bad {
 			return InvalidArgsf("the tool %q cannot run as a nested call", p.call.Name)
 		}
+		if _, bad := p.prepared.(YieldResult); bad {
+			return InvalidArgsf("the tool %q cannot run as a nested call", p.call.Name)
+		}
 		if p.background {
 			return InvalidArgsf("the tool %q cannot run in the background as a nested call", p.call.Name)
 		}

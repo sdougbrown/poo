@@ -81,10 +81,13 @@ func TestJobsToolRefusesConsecutivePollWhileJobRuns(t *testing.T) {
 	if jobResults[1].Outcome != core.OutcomeError {
 		t.Errorf("second consecutive jobs() outcome = %q, want error (%q)", jobResults[1].Outcome, jobResults[1].Text)
 	}
-	for _, want := range []string{"j1", core.EndTurnWaitsText, `until_job: "j1"`} {
+	for _, want := range []string{"j1", core.EndTurnWaitsText, `{"action":"yield"}`} {
 		if !strings.Contains(jobResults[1].Text, want) {
 			t.Errorf("refusal %q missing %q", jobResults[1].Text, want)
 		}
+	}
+	if strings.Contains(jobResults[1].Text, "until_job") {
+		t.Errorf("refusal %q should not pitch timer/until_job", jobResults[1].Text)
 	}
 	if jobResults[2].Outcome != core.OutcomeOK {
 		t.Errorf("jobs() after intervening work outcome = %q, want ok (%q)", jobResults[2].Outcome, jobResults[2].Text)

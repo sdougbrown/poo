@@ -67,6 +67,7 @@ A record that someone produced also carries an `origin`:
 | `feed.ended` | Once per attempt of a feed, when the attempt ends. |
 | `tool.started` | Once per side-effecting tool call, when the call starts. |
 | `run.resumed` | Once per run that resumes after a crash. |
+| `run.waiting` | Once when a run enters the waiting state with a timed yield deadline. |
 | `turn.hook` | Once per turn hook, at its start and at its end. |
 | `feed.subscribed` | Once per feed instance, when it subscribes, and again when a call changes the prompt it screens its records with. |
 | `script.saved` | Once per saved script definition revision. |
@@ -513,6 +514,17 @@ in, so a reader of the log sees where the run picked up.
 | `resumption_attempt` | integer | The resumption's number, counting from 1. |
 | `from_phase` | string | The phase the run was in when it stopped: one of the session's states, e.g. `"executing"`. |
 | `turn` | integer | The turn the run was in when it stopped. |
+
+## `run.waiting`
+
+A run entered the waiting state with a wall-clock wake deadline from a timed `yield`. A durable session restores the remaining deadline across a crash.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `run_id` | string | The run that is waiting. |
+| `turn` | integer | The turn that entered waiting. |
+| `deadline` | string | The RFC 3339 (nano) UTC wall-clock time the wait expires. |
+| `duration` | string | Optional positive Go duration label for the timeout wake message. |
 
 ## `turn.hook`
 

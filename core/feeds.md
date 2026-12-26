@@ -1,6 +1,7 @@
 Feeds:
 - Use feeds (action: "list") to see feed instances and their IDs.
 - Use feeds (action: "inspect", id: "feed:inbox") for details or feeds (action: "cancel", id: "feed:inbox") to stop that instance.
+- Use feeds (action: "yield") alone to wait for the next feed input, job result, or user message. Pass an optional positive Go duration "timeout" (such as "5m") to wake at the timeout if nothing arrives first.
 - The jobs tool also lists, inspects and cancels feeds. Pass the feed ID as `job` there.
 {{if or .OptionalFeeds .AdHoc}}
 Checking in on a job:

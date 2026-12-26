@@ -98,6 +98,11 @@ type PendingRun struct {
 	// UncommittedCompaction reports that the run's last record is a
 	// compaction, with nothing of the run after it.
 	UncommittedCompaction bool
+	// WaitDeadline is the wall-clock deadline of a timed wait recorded
+	// after the run's last activity, and zero when none is active.
+	WaitDeadline time.Time
+	// WaitDuration is the original duration string of that timed wait.
+	WaitDuration string
 }
 
 // PendingHookPhase is the turn hook a run was inside when it stopped.
@@ -572,6 +577,11 @@ func PendingOf(id string, recs []core.Record) *Pending {
 			state.run(r.RunID)
 			state.factsOf(r.RunID).resumptions++
 			state.factsOf(r.RunID).note(r.Turn)
+		case *core.RunWaitingRecord:
+			state.run(r.RunID)
+			if deadline := askDeadline(r.Deadline); !deadline.IsZero() {
+				state.factsOf(r.RunID).wait(r.Turn, deadline, r.Duration)
+			}
 		case *core.RunSettledRecord:
 			state.run(r.RunID)
 			state.settled[r.RunID] = true
@@ -787,6 +797,8 @@ func PendingOf(id string, recs []core.Record) *Pending {
 		pending.ContinuationCount = max(0, facts.assistants-1)
 		pending.PartialAssistant = facts.partial()
 		pending.UncommittedCompaction = facts.compacted
+		pending.WaitDeadline = facts.waitDeadline
+		pending.WaitDuration = facts.waitDuration
 		pending.HookPhase = state.hookPhaseOf(runID)
 		for _, key := range state.callOrder {
 			call := state.calls[key]
@@ -1064,6 +1076,10 @@ type runFacts struct {
 	assistants    int
 	// compacted reports that the run's last record is a compaction.
 	compacted bool
+	// waitDeadline and waitDuration record the latest timed wait after
+	// the run's last activity.
+	waitDeadline time.Time
+	waitDuration string
 }
 
 // note records the turn a record of the run belongs to.
@@ -1071,12 +1087,21 @@ func (f *runFacts) note(turn int) {
 	f.turn = max(f.turn, turn)
 }
 
+// wait records a timed wait entered at turn.
+func (f *runFacts) wait(turn int, deadline time.Time, duration string) {
+	f.note(turn)
+	f.waitDeadline = deadline
+	f.waitDuration = duration
+}
+
 // ran records activity of the run that is not a hook: it is what makes a
-// trailing assistant message no longer trailing, and a compaction no
-// longer the last thing the run did.
+// trailing assistant message no longer trailing, and a compaction or a
+// timed wait no longer the last thing the run did.
 func (f *runFacts) ran(turn int) {
 	f.note(turn)
 	f.compacted = false
+	f.waitDeadline = time.Time{}
+	f.waitDuration = ""
 	if f.lastAssistant != nil {
 		f.trailing = true
 	}
@@ -1093,6 +1118,8 @@ func (f *runFacts) sawAssistant(msg *core.MessageRecord) {
 	f.lastAssistant = msg
 	f.trailing = false
 	f.compacted = false
+	f.waitDeadline = time.Time{}
+	f.waitDuration = ""
 }
 
 // partial reports that the run's last assistant message was cut short and

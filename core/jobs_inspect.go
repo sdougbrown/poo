@@ -103,10 +103,13 @@ func (s *Session) inspectJob(runID, id string, poll jobsPollSlot) (ToolResult, e
 			s.mu.Lock()
 			repeat = s.lastJobsInspectKey == key
 			s.lastJobsInspectKey = key
+			if !repeat && s.run != nil && s.run.id == runID {
+				s.run.waitPolls = 0
+			}
 			s.mu.Unlock()
 		})
 		if repeat {
-			return ToolResult{}, InvalidArgsf("jobs: %s is unchanged; end your turn to wait for its result instead of polling", id)
+			return ToolResult{}, WaitRefusalf("jobs: %s is unchanged. %s", id, JobWaitAdvice([]string{id}))
 		}
 	}
 	kind := "bounded"

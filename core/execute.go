@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The visible results the core gives the model for the calls that did
@@ -103,6 +104,16 @@ type callPlan struct {
 	// resumedAskReason is the reason the original ask recorded.
 	resumedAskID     string
 	resumedAskReason AskReason
+	// loneCall reports that this call is the sole top-level call in its
+	// turn batch.
+	loneCall bool
+}
+
+// batchOutcome reports what a turn's tool batch did.
+type batchOutcome struct {
+	processed    bool
+	yielded      bool
+	yieldTimeout time.Duration
 }
 
 // executeBatch runs a turn's tool calls.
@@ -111,12 +122,13 @@ type callPlan struct {
 // and runs the batch. A nested batch skips these steps: its calls belong
 // to the turn the parent call runs in, whose activity is already open.
 //
-// It reports whether any call was processed: a call that got a result
-// other than skipped: truncated.
-func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, truncated bool) bool {
+// It reports whether any call was processed (a call that got a result
+// other than skipped: truncated) and whether a yield or auto-wait settled
+// the turn into waiting.
+func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, truncated bool) batchOutcome {
 	plans := s.planCalls(&run.callOwner, turn, calls, truncated, false)
 	if len(plans) == 0 {
-		return false
+		return batchOutcome{}
 	}
 	// The batch is registered before it runs, so every call in it has an
 	// owner: its own dispatch, the skip path, or the seal. A call the
@@ -124,7 +136,7 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	s.claimBatch(&run.callOwner, turn, plans)
 	// A run that is winding down starts no new effect.
 	if s.runWindingDown(&run.callOwner) {
-		return false
+		return batchOutcome{}
 	}
 	processed := false
 	for _, p := range plans {
@@ -134,6 +146,8 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	}
 
 	s.mu.Lock()
+	run.callOwner.batchYielded = false
+	run.callOwner.batchYieldTimeout = 0
 	s.transitionLocked(nil, StateExecuting)
 	s.mu.Unlock()
 
@@ -147,7 +161,16 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	defer s.endActivity(run)
 
 	s.runBatch(&run.callOwner, turn, plans, false)
-	return processed
+	s.mu.Lock()
+	out := batchOutcome{
+		processed:    processed,
+		yielded:      run.callOwner.batchYielded,
+		yieldTimeout: run.callOwner.batchYieldTimeout,
+	}
+	run.callOwner.batchYielded = false
+	run.callOwner.batchYieldTimeout = 0
+	s.mu.Unlock()
+	return out
 }
 
 // runBatch runs the calls of a batch that has its owner and its
@@ -287,6 +310,7 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 		if policy := s.opts.Policy; policy != nil && p.complete && (p.prepared != nil || p.invalid) {
 			info := s.toolCallInfo(turn, p.handle, p.call.Name, p.prepared, *p)
 			info.PrepareFailed = p.invalid
+			info.RunningJobs = s.waitClassRunningJobs(owner, *p)
 			decision, p.policyErr = s.callPolicy(s.activityContext(owner), owner, policy, turn, info)
 		}
 	}
@@ -366,8 +390,20 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 		runningJobs = s.blockingJobsRunningFor(owner.id)
 	}
 	var plans []callPlan
+	lone := !nested && len(calls) == 1
 	for i, call := range calls {
-		plans = append(plans, s.planOneCall(s.nextHandle(), i, call, truncated, nested, runningJobs))
+		plan := s.planOneCall(s.nextHandle(), i, call, truncated, nested, runningJobs)
+		plan.loneCall = lone
+		if _, isYield := plan.prepared.(YieldResult); isYield && len(calls) > 1 {
+			plan.invalid = true
+			plan.prepareErr = InvalidArgsf("%s: call yield alone, without other tools", call.Name)
+			plan.prepared = nil
+			plan.summary = ""
+			if truncated {
+				plan.complete = false
+			}
+		}
+		plans = append(plans, plan)
 	}
 	return plans
 }
@@ -493,10 +529,10 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 // the call's authorization. The records of the calls that did finish are
 // already in the view, so the model reads the batch whole.
 func (s *Session) resumeExecuting(run *runState, plan *ContinuationPlan) []candidate {
-	processed := s.replayBatch(run, plan)
+	batch := s.replayBatch(run, plan)
 	// The turn end is the turn's own: its queues, its hooks, and every stop
 	// condition. A turn that processed a call goes to the gate from there.
-	outcome := s.turnEnd(run, plan.Turn, processed, &response{}, turnNote{})
+	outcome := s.turnEnd(run, plan.Turn, batch, &response{}, turnNote{})
 	if len(outcome.candidates) > 0 {
 		return outcome.candidates
 	}
@@ -511,25 +547,36 @@ func (s *Session) resumeExecuting(run *runState, plan *ContinuationPlan) []candi
 // written a second time. The batch runs in the turn the plan resumes, which
 // is the turn the log's last record belongs to: a batch that stopped partway
 // held the turn open.
-func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) bool {
+func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcome {
 	plans := s.replayPlans(run.id, plan.ReplayCalls, plan.LiveAsks)
 	if len(plans) == 0 {
-		return false
+		return batchOutcome{}
 	}
 	turn := plan.Turn
 	s.claimBatch(&run.callOwner, turn, plans)
 	// A run that is winding down starts no new effect.
 	if s.runWindingDown(&run.callOwner) {
-		return false
+		return batchOutcome{}
 	}
 	s.mu.Lock()
+	run.callOwner.batchYielded = false
+	run.callOwner.batchYieldTimeout = 0
 	s.transitionLocked(nil, StateExecuting)
 	s.mu.Unlock()
 	s.beginTurn(run, turn, plans)
 	s.startActivity(run)
 	defer s.endActivity(run)
 	s.runBatch(&run.callOwner, turn, plans, false)
-	return true
+	s.mu.Lock()
+	out := batchOutcome{
+		processed:    true,
+		yielded:      run.callOwner.batchYielded,
+		yieldTimeout: run.callOwner.batchYieldTimeout,
+	}
+	run.callOwner.batchYielded = false
+	run.callOwner.batchYieldTimeout = 0
+	s.mu.Unlock()
+	return out
 }
 
 // replayPlans turns a continuation's calls into the plan the core runs.
@@ -858,6 +905,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				return
 			}
 			if decision.Denied {
+				s.resetWaitPolls(owner)
 				text := decision.Detail
 				if text == "" {
 					text = "The call was refused."
@@ -868,6 +916,21 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				}, OutcomeDenied)
 				return
 			}
+		}
+		// Keep lastJobsPollKey and lastJobsInspectKey armed on bash
+		// wait-refusals so alternating jobs and bash no-ops cannot reset them.
+		if isWaitRefusal(plan.prepareErr) {
+			if plan.loneCall && owner.run != nil {
+				running := s.blockingJobsRunningFor(owner.id)
+				if len(running) == 0 {
+					s.resetWaitPolls(owner)
+				} else if autoWait, text := s.recordWaitRefusal(owner, call.Name, running); autoWait {
+					s.recordResult(owner, turn, handle, call.Name, call.CallID, ToolResult{Text: text}, OutcomeOK)
+					return
+				}
+			}
+		} else {
+			s.resetWaitPolls(owner)
 		}
 		// The failure is a recoverable error: the model sees the message
 		// and may correct the call.
@@ -918,6 +981,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		return
 	}
 	if decision.Denied {
+		s.resetWaitPolls(owner)
 		// A refused call is a model-visible error result, and it
 		// never becomes a job.
 		if !record(CallModeSync) {
@@ -934,6 +998,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		return
 	}
 	if decision.Result != nil {
+		s.resetWaitPolls(owner)
 		// A hook answered the call itself, and it never becomes a
 		// job.
 		if !record(CallModeSync) {
@@ -973,13 +1038,14 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if !s.startCall(owner, handle) {
 		return
 	}
+	_, isYield := prepared.(YieldResult)
 	if p, ok := prepared.(*jobPrepared); ok && (p.action == "list" || p.action == "inspect") {
 		if plan.poll != nil {
 			ordered := *p
 			ordered.poll = plan.poll
 			prepared = &ordered
 		}
-	} else {
+	} else if !isYield {
 		plan.poll.clear(s)
 	}
 
@@ -1068,12 +1134,31 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				Source: "tool:" + call.Name,
 				Text:   err.Error(),
 			}}
+		case isWaitRefusal(err):
+			if plan.loneCall && owner.run != nil {
+				running := s.blockingJobsRunningFor(owner.id)
+				if len(running) == 0 {
+					s.resetWaitPolls(owner)
+				} else if autoWait, text := s.recordWaitRefusal(owner, call.Name, running); autoWait {
+					result = ToolResult{Text: text}
+					outcome = OutcomeOK
+					break
+				}
+			}
+			result = ToolResult{Text: err.Error(), IsError: true}
+			outcome = OutcomeError
 		default:
+			if !isYield {
+				s.resetWaitPolls(owner)
+			}
 			// Any other error is recoverable: it goes back to the model
 			// and the run continues.
 			result = ToolResult{Text: err.Error(), IsError: true}
 			outcome = OutcomeError
 		}
+	}
+	if err == nil && outcome == OutcomeOK && !isYield {
+		s.resetWaitPolls(owner)
 	}
 
 	result.ScriptDeps = deps
@@ -1089,6 +1174,12 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				Text:   "the model called finish with a valid result",
 				Result: raw.FinishResult(),
 			}))
+		}
+		if y, ok := prepared.(YieldResult); ok {
+			s.mu.Lock()
+			owner.batchYielded = true
+			owner.batchYieldTimeout = y.YieldTimeout()
+			s.mu.Unlock()
 		}
 	}
 
@@ -1796,6 +1887,63 @@ const FinishToolName = "finish"
 type FinishResult interface {
 	// FinishResult returns the validated result.
 	FinishResult() json.RawMessage
+}
+
+// YieldResult is implemented by a prepared call that yields the turn
+// without requesting another model turn.
+type YieldResult interface {
+	// YieldTimeout returns the optional positive duration to wait before
+	// continuing, or 0 to wait for the next input.
+	YieldTimeout() time.Duration
+}
+
+// waitClassRunningJobs returns the run's active bounded jobs only for
+// wait-class calls: jobs list, jobs inspect targeting a running bounded
+// job (never a service or ended job), and bash wait refusals.
+func (s *Session) waitClassRunningJobs(owner *callOwner, p callPlan) []string {
+	if owner.run == nil || p.parent != "" {
+		return nil
+	}
+	if p.invalid && isWaitRefusal(p.prepareErr) {
+		return s.blockingJobsRunningFor(owner.id)
+	}
+	jp, ok := p.prepared.(*jobPrepared)
+	if !ok {
+		return nil
+	}
+	switch jp.action {
+	case "list":
+		return s.blockingJobsRunningFor(owner.id)
+	case "inspect":
+		running := s.blockingJobsRunningFor(owner.id)
+		if slices.Contains(running, jp.job) {
+			return running
+		}
+	}
+	return nil
+}
+
+func (s *Session) resetWaitPolls(owner *callOwner) {
+	if owner == nil || owner.run == nil {
+		return
+	}
+	s.mu.Lock()
+	owner.run.waitPolls = 0
+	s.mu.Unlock()
+}
+
+func (s *Session) recordWaitRefusal(owner *callOwner, tool string, running []string) (bool, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner.run.waitPolls++
+	count := owner.run.waitPolls
+	if count < AutoWaitThreshold {
+		return false, ""
+	}
+	owner.run.waitPolls = 0
+	owner.batchYielded = true
+	owner.batchYieldTimeout = 0
+	return true, formatAutoWaitText(tool, count, running)
 }
 
 // interruptNote adds the interrupt's note to a result's text.

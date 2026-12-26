@@ -340,6 +340,9 @@ type ToolCallInfo struct {
 	// BatchIndex is the call's position in its batch, counting from
 	// zero.
 	BatchIndex int
+	// RunningJobs lists the run's active bounded jobs when a wait-class
+	// call is evaluated by the permission policy.
+	RunningJobs []string
 }
 
 // ToolDecision is what a before-tool hook returns.

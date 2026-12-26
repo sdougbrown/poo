@@ -268,6 +268,18 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `feeds` with `action: "subs
 - **Budgets.** `feeds.ad_hoc.max_deliveries` (default `256`) and `feeds.ad_hoc.max_wakes` (default `0`, unlimited) bound deliveries and idle wakes across all ad-hoc sources in a session. When a configured budget is reached, the source stops and queues one notice. The session's `jobs.max_unattended_wakes` still bounds unattended wakes.
 - **Diagnosis.** `feed.ended` carries a `reason`: `expired`, `cancelled`, `command_failed`, `start_failed`, `malformed_output`, `cutoff`, `wake_limit` or `failed`.
 
+### Wait with `yield`
+
+Call `feeds` with `action: "yield"` alone (with no other tool calls) to wait for the next feed input, job result, or user message without requesting another model turn. The call stays visible in the session log and transcript.
+
+Pass an optional positive Go duration to wake at a deadline if nothing arrives first:
+
+```json
+{"action": "yield", "timeout": "10m"}
+```
+
+The first user message, job result, or feed input ends the wait and cancels its timeout. A timed wait persists its wake deadline in a `run.waiting` record, so a crash or restart resumes with the remaining deadline (or wakes immediately if expired). Separate timer subscriptions stay active either way.
+
 ### Timer feed (`timer`)
 
 The core supplies an optional `timer` feed. It is not declared in a manifest: every session offers it, and the model starts an instance with `feeds` with `action: "subscribe"`.

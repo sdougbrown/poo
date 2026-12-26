@@ -20,7 +20,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
-| `jobs` | `read_only` (list, inspect, cancel), `side_effecting` (detach) | — | No | List, inspect or stop jobs and feeds, or detach a local service |
+| `jobs` | `read_only` (list, inspect, cancel, yield), `side_effecting` (detach) | — | No | List, inspect, yield or stop jobs and feeds, or detach a local service |
 | `scripts` | `read_only` (list, inspect), `side_effecting` (save, remove) | — | No | Save, list, inspect and remove named scripts for this session |
 
 ## `bash`
@@ -293,12 +293,15 @@ Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed
 
 - **List** (`{}` or `{"action":"list"}`): Show running jobs, held results and feeds with their IDs, status and elapsed time.
 - **Inspect** (`{"action":"inspect","job":"j3"}`): Check a job’s status, command summary, elapsed time and timeout. When the tool exposes live output, you also get the last 40 lines, up to 4 KiB. Use a [feed ID](/capabilities/feeds-and-daemon) to check a subscription instead.
+- **Yield** (`{"action":"yield"}` or `{"action":"yield","timeout":"5m"}`): Wait for a running bounded job result, feed input, user message, or optional timeout. Call it alone, without other tools. It refuses when no bounded job is running and does not accept `job`.
 - **Cancel** (`{"action":"cancel","job":"j3"}`): Stop a job and receive its partial output. Use a feed ID such as `feed:inbox` to stop a running or suspended feed.
 - **Detach** (`{"action":"detach","job":"j3"}`): Release a running local service from the session and return its process ID (PID).
 
 ## `feeds`
 
 Use [`feeds`](/capabilities/feeds-and-daemon#managing-feeds) to list subscriptions and available sources. `list` is the default. For `inspect` or `cancel`, supply an `id` such as `feed:inbox`. Neither listing nor inspection consumes events or triggers the job polling guard.
+
+Use `action: "yield"` alone (with an optional positive Go duration `timeout`) to wait for the next feed input, job result, user message, or timeout.
 
 Use `action: "subscribe"` to start an optional feed. When `feeds.ad_hoc.enabled` permits it, you can supply a Bash `command` or `saved` script instead. Set `once` or `until_job` to stop the feed automatically.
 
@@ -330,11 +333,11 @@ Use a session job for bounded work such as builds or tests. In `bash`, `go test 
 **Job lifetime and delivery:**
 
 - The call returns immediately with a job handle (for example `j1`).
-- There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
+- To wait, call `jobs` with `action: "yield"` (with an optional `timeout` for a timed check-in) or end your turn with no tool calls. The job's result arrives later as an incoming message.
 - Bounded jobs use `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's `timeout` can extend this limit up to 4 hours but cannot shorten it.
-- To check on a job before it exits, the model subscribes the timer feed to it. Use `feeds` with `action: "subscribe"`, `until_job` and `once`. The timer stops when the job ends or the first input arrives. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
+- For recurring ticks or a check-in tied to one specific job when multiple jobs run, subscribe the timer feed with `until_job` and `once`. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
-- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` refuses consecutive `list` calls when the set of blocking jobs hasn't changed. It also refuses consecutive `inspect` calls on the same running bounded job unless its output changes. End the turn to wait for results, or use the timer feed for timed check-ins. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
+- While the current run has **blocking background jobs**, `bash` refuses leading `sleep` commands of 15 seconds or more and standalone no-ops. Examples include `sleep 60; tail …`, `true`, `:` and literal-only `echo` or `printf` without a redirect or pipe. A `sleep` inside a script, loop or pipeline is unaffected. `jobs` refuses consecutive `list` calls when the set of blocking jobs hasn't changed. It also refuses consecutive `inspect` calls on the same running bounded job unless its output changes. Two consecutive lone wait-refusals with no intervening work or job change emit an `[auto-wait]` result and enter `waiting` automatically, before the doom-loop threshold (3). Multi-call batches, `jobs` `cancel` and `detach`, service or ended jobs, and failing normal commands never trigger `[auto-wait]`. Wait-class calls that do hit doom-loop point to `jobs` `action: "yield"` instead of asking for a different approach. Non-blocking [service jobs](#service-jobs) alone trigger neither restriction.
 - Jobs belong to the session. They survive the end of a turn and run cancellation. Closing the session stops all jobs still under its control.
 
 ### Service jobs

@@ -131,7 +131,9 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 	if err != nil {
 		return HookToolObservation{}, err
 	}
-	if _, finish := prepared.(FinishResult); finish || callClass(tool, prepared) != ClassReadOnly {
+	_, finish := prepared.(FinishResult)
+	_, yield := prepared.(YieldResult)
+	if finish || yield || callClass(tool, prepared) != ClassReadOnly {
 		return HookToolObservation{}, InvalidArgsf("the tool %q cannot run as a read-only probe", name)
 	}
 

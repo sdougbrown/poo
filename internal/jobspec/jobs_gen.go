@@ -17,6 +17,8 @@ type JobsFields struct {
 	Job          *string "json:\"job,omitempty\""
 	JobTarget    *bool   "json:\"job_target,omitempty\""
 	List         *bool   "json:\"list,omitempty\""
+	Timeout      *string "json:\"timeout,omitempty\""
+	Yield        *bool   "json:\"yield,omitempty\""
 }
 
 // JobsConditions holds the conditions for Jobs availability checks.
@@ -34,6 +36,8 @@ type JobsAvailability struct {
 	Job          FieldStatus
 	JobTarget    FieldStatus
 	List         FieldStatus
+	Timeout      FieldStatus
+	Yield        FieldStatus
 }
 
 // FieldStatus mirrors the conformance expectedAvailability shape exactly.
@@ -86,12 +90,16 @@ func Check(f JobsFields, c JobsConditions, prev JobsFields) JobsAvailability {
 	DetachEffectSatisfied := f.DetachEffect != nil
 	InspectEnabled := true
 	InspectSatisfied := f.Inspect != nil
-	JobEnabled := !(f.List != nil)
+	JobEnabled := !(f.List != nil || f.Yield != nil)
 	JobSatisfied := func() bool { v := f.Job; return v != nil && *v != "" }()
 	JobTargetEnabled := f.Job != nil
 	JobTargetSatisfied := f.JobTarget != nil
 	ListEnabled := true
 	ListSatisfied := f.List != nil
+	TimeoutEnabled := f.Yield != nil
+	TimeoutSatisfied := func() bool { v := f.Timeout; return v != nil && *v != "" }()
+	YieldEnabled := true
+	YieldSatisfied := f.Yield != nil
 
 	return JobsAvailability{
 		Cancel: FieldStatus{
@@ -201,8 +209,8 @@ func Check(f JobsFields, c JobsConditions, prev JobsFields) JobsAvailability {
 			Fair:      true,
 			Reason: func() *string {
 				var reasons []string
-				if f.List != nil && "jobs action \"list\" does not accept a job identifier" != "" {
-					reasons = append(reasons, "jobs action \"list\" does not accept a job identifier")
+				if (f.List != nil || f.Yield != nil) && "jobs action \"list\" or \"yield\" does not accept a job identifier" != "" {
+					reasons = append(reasons, "jobs action \"list\" or \"yield\" does not accept a job identifier")
 				}
 				if len(reasons) == 0 {
 					return nil
@@ -211,8 +219,8 @@ func Check(f JobsFields, c JobsConditions, prev JobsFields) JobsAvailability {
 			}(),
 			Reasons: func() []string {
 				var reasons []string
-				if f.List != nil && "jobs action \"list\" does not accept a job identifier" != "" {
-					reasons = append(reasons, "jobs action \"list\" does not accept a job identifier")
+				if (f.List != nil || f.Yield != nil) && "jobs action \"list\" or \"yield\" does not accept a job identifier" != "" {
+					reasons = append(reasons, "jobs action \"list\" or \"yield\" does not accept a job identifier")
 				}
 				if reasons == nil {
 					reasons = []string{}
@@ -272,6 +280,56 @@ func Check(f JobsFields, c JobsConditions, prev JobsFields) JobsAvailability {
 			Valid: nil,
 			Error: "",
 		},
+		Timeout: FieldStatus{
+			Required:  TimeoutEnabled && false,
+			Enabled:   TimeoutEnabled,
+			Satisfied: TimeoutSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if !(f.Yield != nil) && "only jobs action \"yield\" accepts a timeout" != "" {
+					reasons = append(reasons, "only jobs action \"yield\" accepts a timeout")
+				}
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if !(f.Yield != nil) && "only jobs action \"yield\" accepts a timeout" != "" {
+					reasons = append(reasons, "only jobs action \"yield\" accepts a timeout")
+				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		Yield: FieldStatus{
+			Required:  YieldEnabled && false,
+			Enabled:   YieldEnabled,
+			Satisfied: YieldSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 	}
 }
 
@@ -293,6 +351,11 @@ func depSatisfied(f JobsFields, name string) bool {
 		return f.JobTarget != nil
 	case "List":
 		return f.List != nil
+	case "Timeout":
+		v := f.Timeout
+		return v != nil && *v != ""
+	case "Yield":
+		return f.Yield != nil
 	default:
 		return true
 	}
@@ -408,8 +471,9 @@ type RuleMetaEntry struct {
 var ruleMeta = []RuleMetaEntry{
 	{Field: "", RuleType: "enabledWhen", Expr: "c.CanDetach", Reason: "detaching services is not permitted in this environment"},
 	{Field: "", RuleType: "enabledWhen", Expr: "c.AllowSideEffects", Reason: "detach is a side-effecting action"},
-	{Field: "Job", RuleType: "disables", Expr: "f.List != nil", Reason: "jobs action \"list\" does not accept a job identifier"},
+	{Field: "Job", RuleType: "disables", Expr: "(f.List != nil || f.Yield != nil)", Reason: "jobs action \"list\" or \"yield\" does not accept a job identifier"},
 	{Field: "", RuleType: "enabledWhen", Expr: "f.Job != nil", Reason: "jobs action requires a non-empty job identifier"},
+	{Field: "Timeout", RuleType: "enabledWhen", Expr: "f.Yield != nil", Reason: "only jobs action \"yield\" accepts a timeout"},
 }
 
 // ChallengeResult holds the result of a Challenge call.
@@ -457,7 +521,7 @@ func Challenge(fieldName string, f JobsFields, c JobsConditions, prev JobsFields
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
-		explanations = append(explanations, "* disables: jobs action \"list\" does not accept a job identifier")
+		explanations = append(explanations, "* disables: jobs action \"list\" or \"yield\" does not accept a job identifier")
 	case "JobTarget", "job_target":
 		found = true
 		status = avail.JobTarget
@@ -468,6 +532,19 @@ func Challenge(fieldName string, f JobsFields, c JobsConditions, prev JobsFields
 	case "List", "list":
 		found = true
 		status = avail.List
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "Timeout", "timeout":
+		found = true
+		status = avail.Timeout
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+		explanations = append(explanations, "* enabledWhen: only jobs action \"yield\" accepts a timeout")
+	case "Yield", "yield":
+		found = true
+		status = avail.Yield
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
