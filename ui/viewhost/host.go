@@ -114,6 +114,8 @@ type RegistryCall struct {
 	// Args are the entry's arguments, mapped from the plugin's declaration
 	// and the person's typed text.
 	Args map[string]any
+	// RequireJSON requests the JSON value, with failed exits reported as errors.
+	RequireJSON bool
 }
 
 // systemClock is the wall clock.

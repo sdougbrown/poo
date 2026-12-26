@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -237,6 +238,8 @@ type SlashRun struct {
 	// Call is the registered command and its arguments, run when Handled is
 	// set and no error is returned.
 	Call SlashCall
+	// Commands replaces Call when a renderer consumes JSON results.
+	Commands []string
 	// Handled reports that the intent is a slash command's.
 	Handled bool
 	// Changed reports that the before-handler changed what a render reads:
@@ -264,7 +267,10 @@ func (s *Session) SlashIntent(id string, raw json.RawMessage, view View) (SlashR
 	if rerr != nil {
 		return SlashRun{Handled: true}, rerr
 	}
-	call := SlashCall{Command: decl.slash.command, Args: maps.Clone(decl.slash.fixed)}
+	if decl.slash.render != nil {
+		return SlashRun{Handled: true, Commands: slices.Clone(decl.slash.commands)}, nil
+	}
+	call := SlashCall{Command: decl.slash.commands[0], Args: maps.Clone(decl.slash.fixed)}
 	if call.Args == nil {
 		call.Args = map[string]any{}
 	}

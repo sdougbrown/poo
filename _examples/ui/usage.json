@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "tools": {
+    "agy_usage": {
+      "description": "Show remaining Antigravity quotas and reset times.",
+      "command": ["agy", "usage", "--json"],
+      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+      "env": {"SSH_CONNECTION": "env?:SSH_CONNECTION", "SSH_TTY": "env?:SSH_TTY"},
+      "background": "never",
+      "output": {"mode": "json"}
+    }
+  }
+}

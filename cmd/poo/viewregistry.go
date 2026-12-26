@@ -71,5 +71,11 @@ func (r *registryCommands) Run(ctx context.Context, call viewhost.RegistryCall) 
 	if err != nil {
 		return "", err
 	}
+	if call.RequireJSON {
+		if result.IsError {
+			return "", errors.New("registered command failed")
+		}
+		return string(result.Structured), nil
+	}
 	return result.Text, nil
 }
