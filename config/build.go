@@ -4435,10 +4435,27 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 		strategy = *settings.Context.Strategy
 	}
 	r.Options.Compactor = CompactorOf(settings)
+	if r.Options.Compactor != nil {
+		r.Options.CompactorFor = r.compactorFor
+	}
 	if strategy == native.Strategy {
 		return r.checkNativeCompaction()
 	}
 	return nil
+}
+
+func (r *Runtime) compactorFor(strategy string) (poo.Compactor, error) {
+	if strategy == "none" {
+		return nil, fmt.Errorf("%w: strategy %q disables compaction", poo.ErrCompactionUnavailable, strategy)
+	}
+	copied := *r.Settings
+	name := strategy
+	copied.Context.Strategy = &name
+	compactor := CompactorOf(&copied)
+	if compactor == nil {
+		return nil, &poo.ErrInvalidInput{Message: fmt.Sprintf("poo: unknown compaction strategy %q", strategy)}
+	}
+	return compactor, nil
 }
 
 // checkNativeCompaction reports that the resolved model and transport cannot

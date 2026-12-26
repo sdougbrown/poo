@@ -232,6 +232,7 @@ func TestEveryMethodHasAShape(t *testing.T) {
 		protocol.MethodSessionGet,
 		protocol.MethodSessionRename,
 		protocol.MethodSessionConfigure,
+		protocol.MethodSessionCompact,
 		protocol.MethodSessionFocus,
 		protocol.MethodSessionClose,
 		protocol.MethodSessionHistory,

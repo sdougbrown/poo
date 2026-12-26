@@ -27,8 +27,8 @@ import (
 // appended message is all the pass adds: the model knows what it was
 // doing, and the ask only asks it to name what the reconstruction must
 // keep.
-func pointerRequest() []core.Message {
-	return []core.Message{core.NewTextMessage(core.RoleUser, pointerPrompt)}
+func pointerRequest(instructions string) []core.Message {
+	return []core.Message{core.NewTextMessage(core.RoleUser, cut.FocusBlock(instructions)+pointerPrompt)}
 }
 
 // miningRequest builds the messages the mining request carries.
@@ -39,7 +39,7 @@ func pointerRequest() []core.Message {
 // they carry the same forgery risk as a tool result: one that emits a
 // closing tag would end its block early and write the rest as
 // instructions.
-func miningRequest(covered []core.Message, pointers, previous string) []core.Message {
+func miningRequest(covered []core.Message, pointers, previous, instructions string) []core.Message {
 	var b strings.Builder
 	b.WriteString("<transcript>\n")
 	b.WriteString(cut.Serialize(covered))
@@ -53,8 +53,10 @@ func miningRequest(covered []core.Message, pointers, previous string) []core.Mes
 		b.WriteString("<previous-context>\n")
 		b.WriteString(cut.EscapeTags(previous))
 		b.WriteString("\n</previous-context>\n\n")
+		b.WriteString(cut.FocusBlock(instructions))
 		b.WriteString(updatePrompt)
 	} else {
+		b.WriteString(cut.FocusBlock(instructions))
 		b.WriteString(minePrompt)
 	}
 	return []core.Message{

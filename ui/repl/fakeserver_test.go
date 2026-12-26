@@ -155,7 +155,10 @@ type fakeServer struct {
 	// script is the run the server plays for a prompt. A test sets it
 	// before pipeUp; a nil script plays run, the script the shared
 	// cases read.
-	script func(*fakeServer)
+	script        func(*fakeServer)
+	compacts      []protocol.CompactParams
+	compactResult protocol.CompactResult
+	compactErr    string
 
 	in *bufio.Reader
 	// w writes to the client.
@@ -544,6 +547,20 @@ func (s *fakeServer) line(line []byte) {
 		s.mu.Unlock()
 		s.signal()
 		s.reply(req.ID, map[string]any{})
+	case protocol.MethodSessionCompact:
+		var params protocol.CompactParams
+		json.Unmarshal(req.Params, &params)
+		s.mu.Lock()
+		s.compacts = append(s.compacts, params)
+		result := s.compactResult
+		compactErr := s.compactErr
+		s.mu.Unlock()
+		s.signal()
+		if compactErr != "" {
+			s.fail(req.ID, protocol.DataCompactionUnavailable, compactErr)
+			return
+		}
+		s.reply(req.ID, result)
 	case protocol.MethodSessionDetach:
 		s.mu.Lock()
 		s.exits = append(s.exits, "detach")

@@ -16,9 +16,11 @@ package handoff
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/compact/internal/cut"
 )
 
 // The defaults the plan fixes.
@@ -88,10 +90,13 @@ func (c *Compactor) ShouldCompact(view core.View, budget core.ContextBudget) boo
 // reply the output limit cut short is refused, because half a note
 // reads as a whole one and the continuation would follow it.
 func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Compaction, error) {
+	if in.Manual && len(cut.LiveTurns(in.View.Turns())) == 0 {
+		return core.Compaction{}, fmt.Errorf("%w: handoff: there are no turns to hand off", core.ErrNothingToCompact)
+	}
 	if in.Fork == nil {
 		return core.Compaction{}, errors.New("handoff: there is no fork to call")
 	}
-	msg := core.NewTextMessage(core.RoleUser, instruction)
+	msg := core.NewTextMessage(core.RoleUser, cut.FocusBlock(in.Instructions)+instruction)
 	reply, err := in.Fork(ctx, []core.Message{msg}, c.maxTokens, core.ForkOptions{})
 	if err != nil {
 		return core.Compaction{}, err

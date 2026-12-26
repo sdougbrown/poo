@@ -390,3 +390,72 @@ func TestANativeCompactionDeclinesWhileTheCompactedInputIsShort(t *testing.T) {
 		t.Error("the log holds no usage record for the compaction's own request")
 	}
 }
+
+// TestSessionCompactIdleNativeWindow covers explicit idle compaction for the
+// native (window) form: record persistence, compaction-origin usage accounting,
+// live-state usage/compaction updates, and the next request carrying the window.
+func TestSessionCompactIdleNativeWindow(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{text: "first answer", usage: &core.UsageReport{InputTokens: 100, OutputTokens: 10}},
+		{text: "second answer", usage: &core.UsageReport{InputTokens: 20, OutputTokens: 5}},
+	})
+	tr.SetWindow(nativeWindowOf(`{"encrypted_content":"abc"}`))
+	tr.SetWindowUsage(&core.UsageReport{InputTokens: 50, OutputTokens: 5})
+	sink := &recordingSink{}
+	s := newTestSession(t, nativeOptions(t, tr, "echoed", sink))
+
+	res := runSession(t, s, "do the thing")
+	if res.Reason != core.ReasonEndTurn {
+		t.Fatalf("first run settled %q, want end_turn", res.Reason)
+	}
+	beforeUsage := s.LiveState().Usage
+
+	rec, err := s.Compact(context.Background(), core.CompactOptions{})
+	if err != nil {
+		t.Fatalf("idle native Compact: %v", err)
+	}
+	if rec == nil || rec.Strategy != native.Strategy || rec.Form != "window" || rec.RunID != "" {
+		t.Fatalf("unexpected CompactionRecord: %+v", rec)
+	}
+	if got := tr.Compactions(); got != 1 {
+		t.Fatalf("transport served %d native compactions, want 1", got)
+	}
+
+	var foundUsage bool
+	for _, r := range sink.allRecords() {
+		u, ok := r.(*core.UsageRecord)
+		if !ok || u.Origin != core.OriginCompaction {
+			continue
+		}
+		foundUsage = true
+		if u.RunID != "" || u.InputTokens != 50 || u.OutputTokens != 5 {
+			t.Errorf("compaction usage record = %+v, want run_id='' input=50 output=5", u)
+		}
+	}
+	if !foundUsage {
+		t.Error("log holds no compaction-origin usage record for idle native compaction")
+	}
+
+	live := s.LiveState()
+	if live.Usage.Input != beforeUsage.Input+50 || live.Usage.Output != beforeUsage.Output+5 {
+		t.Errorf("live usage = %+v, want input=%d output=%d", live.Usage, beforeUsage.Input+50, beforeUsage.Output+5)
+	}
+	if live.Compaction == nil || live.Compaction.Strategy != native.Strategy {
+		t.Errorf("live compaction = %+v, want strategy=%q", live.Compaction, native.Strategy)
+	}
+
+	res = runSession(t, s, "continue")
+	if res.Reason != core.ReasonEndTurn {
+		t.Fatalf("second run settled %q, want end_turn", res.Reason)
+	}
+	reqs := tr.Requests()
+	if len(reqs) != 2 {
+		t.Fatalf("transport got %d requests, want 2", len(reqs))
+	}
+	if hasProviderBlock(reqs[0]) {
+		t.Error("first request carried a provider window before compaction")
+	}
+	if !hasProviderBlock(reqs[1]) {
+		t.Error("second request carried no provider window after idle native compaction")
+	}
+}

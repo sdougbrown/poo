@@ -1198,6 +1198,6 @@ func (s *Session) applyRecordedCompaction(c Compaction) error {
 	for handle, result := range view.results {
 		s.results[handle] = result
 	}
-	s.est.rebase(view.history)
+	s.est.rebase(s.modelMessagesLocked())
 	return nil
 }

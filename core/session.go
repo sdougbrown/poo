@@ -56,6 +56,14 @@ type Session struct {
 	// any strategy. The count lives here, not on the shared strategy
 	// instance, so the pacing a strategy reads is this session's own.
 	compactions int
+	// lastRendered is the snapshot of the last main request sent by this
+	// session, so an idle manual compaction can fork it.
+	lastRendered Rendered
+	// hasRendered reports that lastRendered holds a snapshot.
+	hasRendered bool
+	// compactCancel cancels an in-flight idle manual compaction when the
+	// session closes.
+	compactCancel context.CancelCauseFunc
 
 	// history is the model's view: what has been said so far.
 	history []Message
@@ -845,6 +853,9 @@ type Options struct {
 	// Compactor is the strategy that compacts the view. A session
 	// without one never enters the compacting state.
 	Compactor Compactor
+	// CompactorFor optionally constructs a compactor for a named strategy
+	// when Session.Compact overrides the session's default Compactor.
+	CompactorFor func(strategy string) (Compactor, error)
 	// HookTimeout bounds one hook call. It defaults to 30 seconds.
 	HookTimeout time.Duration
 	// FinishSchema is the JSON schema a finish tool validates its
@@ -1884,12 +1895,21 @@ func (s *Session) modelMessagesLocked() []Message {
 //
 // The caller holds the session's lock.
 func (s *Session) modelViewLocked() ([]Message, []int) {
-	messages := make([]Message, 0, len(s.history)+1)
-	index := make([]int, 0, len(s.history)+1)
+	return s.modelViewForLocked(s.history)
+}
+
+// modelViewForLocked renders history as the current model sees it: skipping
+// history system records, stripping foreign provider blocks, and stripping
+// unreadable attachments.
+//
+// The caller holds the session's lock.
+func (s *Session) modelViewForLocked(history []Message) ([]Message, []int) {
+	messages := make([]Message, 0, len(history)+1)
+	index := make([]int, 0, len(history)+1)
 	if s.run != nil && s.run.systemMessage != nil {
 		messages = append(messages, *s.run.systemMessage)
 	}
-	for _, msg := range s.history {
+	for _, msg := range history {
 		index = append(index, len(messages))
 		if msg.Role == RoleSystem {
 			continue
@@ -1904,6 +1924,36 @@ func (s *Session) modelViewLocked() ([]Message, []int) {
 	messages = stripForeignBlocks(messages, s.opts.Model.API)
 	messages = stripUnreadableAttachments(messages, s.opts.Model)
 	return CloneMessages(messages), index
+}
+
+// setLastRenderedLocked records the last main request's rendered snapshot on
+// both the active run and the session so in-run and idle forks stay in sync.
+//
+// The caller holds the session's lock.
+func (s *Session) setLastRenderedLocked(run *runState, rendered Rendered) {
+	if run != nil {
+		run.lastRendered = rendered
+		run.hasRendered = true
+	}
+	s.lastRendered = rendered
+	s.hasRendered = true
+}
+
+// clearLastRenderedLocked invalidates the cached rendered snapshot on both
+// the given/active run and the session.
+//
+// The caller holds the session's lock.
+func (s *Session) clearLastRenderedLocked(run *runState) {
+	if run != nil {
+		run.lastRendered = Rendered{}
+		run.hasRendered = false
+	}
+	if s.run != nil {
+		s.run.lastRendered = Rendered{}
+		s.run.hasRendered = false
+	}
+	s.lastRendered = Rendered{}
+	s.hasRendered = false
 }
 
 // stripUnreadableAttachments drops the blocks whose modality the model does

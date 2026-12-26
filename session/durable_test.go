@@ -231,6 +231,25 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 			},
 		},
 		{
+			name: "idle compaction record creates no pending run",
+			recs: []core.Record{
+				durableHeader("s1"), runStarted("r1"),
+				&core.RunSettledRecord{
+					RecordMeta: core.NewRecordMeta("run.settled"),
+					RunID:      "r1",
+					Reason:     core.ReasonEndTurn,
+					Detail:     core.SettleDetail{Source: "model"},
+					SettledAt:  "2026-10-20T00:00:01Z",
+				},
+				compacted(""),
+			},
+			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
+				if plan != nil {
+					t.Errorf("the plan is %+v, want nil after an idle compaction", plan)
+				}
+			},
+		},
+		{
 			name: "the run stopped in an after-turn hook",
 			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),

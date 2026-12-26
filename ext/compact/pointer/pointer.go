@@ -29,6 +29,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -249,9 +250,9 @@ func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Co
 		return c.fallback.Compact(ctx, in)
 	}
 	messages := in.View.Messages()
-	r, ok := cut.Select(messages, in.View.Turns(), in.Budget, c.keepRecent)
+	r, ok := cut.Select(messages, in.View.Turns(), in.Budget, c.keepRecent, in.Manual)
 	if !ok {
-		return core.Compaction{}, errors.New("pointer: the newest history fills the tail, so there is nothing older to reconstruct")
+		return core.Compaction{}, fmt.Errorf("%w: pointer: the newest history fills the tail, so there is nothing older to reconstruct", core.ErrNothingToCompact)
 	}
 	covered := messages[r.Start:r.End]
 
@@ -259,14 +260,14 @@ func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Co
 	notes := ""
 	fork := &core.ForkSide{}
 	if in.Fork != nil {
-		reply, err := in.Fork(ctx, pointerRequest(), c.forkNeed(in.Budget), core.ForkOptions{JSON: true})
+		reply, err := in.Fork(ctx, pointerRequest(in.Instructions), c.forkNeed(in.Budget), core.ForkOptions{JSON: true})
 		// The reply is asked for as JSON; an endpoint that cannot be
 		// asked gets one more fork without the ask, and the reply is
 		// parsed leniently either way.
 		if err != nil {
 			// The endpoint refused the response-format ask: one more fork
 			// without it, and the reply is parsed leniently either way.
-			reply, err = in.Fork(ctx, pointerRequest(), c.forkNeed(in.Budget), core.ForkOptions{})
+			reply, err = in.Fork(ctx, pointerRequest(in.Instructions), c.forkNeed(in.Budget), core.ForkOptions{})
 		}
 		if err != nil {
 			// Both passes failed: the record says so, the way the mine
@@ -297,7 +298,7 @@ func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Co
 	}
 
 	snippets := c.extract(ctx, in.History, c.queryLimit(queries))
-	request := composeRequest(seed(in.View), snippets, notes, cut.PreviousSummary(messages[:r.Start]))
+	request := composeRequest(seed(in.View), snippets, notes, cut.PreviousSummary(messages[:r.Start]), in.Instructions)
 	reply, err := in.Ask(ctx, request, c.maxTokens)
 	// A reconstruction the output limit cut short is not a context: the
 	// full-span strategy takes the run from here.

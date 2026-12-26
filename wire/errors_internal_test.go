@@ -19,6 +19,8 @@ func TestCodeOf(t *testing.T) {
 		want string
 	}{
 		{"busy", core.ErrBusy, protocol.DataBusy},
+		{"compaction unavailable", core.ErrCompactionUnavailable, protocol.DataCompactionUnavailable},
+		{"invalid compaction", core.ErrInvalidCompaction, protocol.DataCompactionFailed},
 		{"not running", core.ErrNotRunning, protocol.DataNotRunning},
 		{"call not backgroundable", core.ErrCallNotBackgroundable, protocol.DataCallNotBackgroundable},
 		{"closed", core.ErrSessionClosed, protocol.DataSessionClosed},

@@ -661,6 +661,9 @@ type testFactory struct {
 	skills []protocol.SkillInfo
 	// reasoningLevels overrides the test model's reasoning levels when non-empty.
 	reasoningLevels []string
+	// compactor and compactorFor configure session compaction for tests.
+	compactor    core.Compactor
+	compactorFor func(string) (core.Compactor, error)
 	// settings returns the settings the factory reports, when it is
 	// set.
 	settings func() (map[string]any, error)
@@ -775,18 +778,20 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 		workDir = f.dir
 	}
 	sess, err := core.New(core.Options{
-		Transport:  f.transport(),
-		Tools:      map[string]core.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
-		ToolOrder:  []string{"test"},
-		Sink:       sink,
-		SessionID:  id,
-		Model:      f.model(),
-		Profile:    "code",
-		Profiles:   []core.Profile{{Name: "code", Tools: f.pooTools()}},
-		Build:      core.BuildInfo{Name: "poo-test", Version: "test"},
-		WorkingDir: workDir,
-		ToolsMode:  "native",
-		Prompt:     f.prompt,
+		Transport:    f.transport(),
+		Tools:        map[string]core.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
+		ToolOrder:    []string{"test"},
+		Sink:         sink,
+		SessionID:    id,
+		Model:        f.model(),
+		Profile:      "code",
+		Profiles:     []core.Profile{{Name: "code", Tools: f.pooTools()}},
+		Build:        core.BuildInfo{Name: "poo-test", Version: "test"},
+		WorkingDir:   workDir,
+		ToolsMode:    "native",
+		Compactor:    f.compactor,
+		CompactorFor: f.compactorFor,
+		Prompt:       f.prompt,
 	}, core.WithObserver(env.Observer), core.WithPolicy(policy))
 	if err != nil {
 		_ = store.Close()

@@ -42,6 +42,8 @@ const (
 	MethodSessionList = "session/list"
 	// MethodSessionConfigure changes a session between its runs.
 	MethodSessionConfigure = "session/configure"
+	// MethodSessionCompact compacts an idle session on demand.
+	MethodSessionCompact = "session/compact"
 	// MethodSessionFocus sets the repository the session is working in.
 	MethodSessionFocus = "session/focus"
 	// MethodSessionClose closes a session.
@@ -194,6 +196,12 @@ const (
 	DataSessionIncompatible = "session_incompatible"
 	// DataBusy means the session already has a run.
 	DataBusy = "busy"
+	// DataCompactionUnavailable means compaction is disabled or unavailable
+	// for the session.
+	DataCompactionUnavailable = "compaction_unavailable"
+	// DataCompactionFailed means a compaction produced an invalid result or
+	// could not run for the active model or transport.
+	DataCompactionFailed = "compaction_failed"
 	// DataSessionBusy means a conditional close would disrupt another client or active work.
 	DataSessionBusy = "session_busy"
 	// DataSubmissionConflict means the ID is bound to different input.

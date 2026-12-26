@@ -1,6 +1,26 @@
 package core
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrCompactionUnavailable reports that compaction is disabled or not available
+// for the session (for example, no compactor is configured or the strategy is none).
+var ErrCompactionUnavailable = errors.New("poo: compaction is unavailable")
+
+// ErrNothingToCompact reports that a compaction found nothing eligible to compact.
+var ErrNothingToCompact = errors.New("poo: nothing to compact")
+
+// CompactOptions configures an explicit idle-session compaction.
+type CompactOptions struct {
+	// Instructions is an optional caller-supplied focus hint passed to
+	// strategies that compose a replacement (pointer, mine, summary, handoff).
+	Instructions string
+	// Strategy optionally overrides the session's configured compaction
+	// strategy for this call. Empty uses Options.Compactor.
+	Strategy string
+}
 
 // Compactor is a strategy that changes the model's view of the history.
 //
@@ -54,6 +74,12 @@ type CompactionEnv struct {
 	// cannot: it carries the window of the last main request, and that
 	// window cannot be reshaped.
 	Ask AskFunc
+	// Instructions is an optional caller-supplied focus hint for manual
+	// compaction. Strategies that compose a replacement include it.
+	Instructions string
+	// Manual reports an explicit idle-session compaction requested by a
+	// caller rather than the automatic in-run gate.
+	Manual bool
 }
 
 // ForkOptions is the fork's own request-side asks.

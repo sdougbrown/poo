@@ -51,8 +51,8 @@ var (
 //
 // The fork re-sends the window the model just worked in, so the
 // appended message is all the pass adds.
-func pointerRequest() []core.Message {
-	return []core.Message{core.NewTextMessage(core.RoleUser, pointerPrompt)}
+func pointerRequest(instructions string) []core.Message {
+	return []core.Message{core.NewTextMessage(core.RoleUser, cut.FocusBlock(instructions)+pointerPrompt)}
 }
 
 // composeRequest builds the messages the compose request carries.
@@ -61,7 +61,7 @@ func pointerRequest() []core.Message {
 // the notes are the fork's own words. The matches are the model's view
 // of its own history, but the lines are cut-rendered, so a forgery that
 // emits a closing tag is defanged the same way the transcript is.
-func composeRequest(seed []core.Message, matches []core.HistoryMatch, notes, previous string) []core.Message {
+func composeRequest(seed []core.Message, matches []core.HistoryMatch, notes, previous, instructions string) []core.Message {
 	var b strings.Builder
 	b.WriteString("<task>\n")
 	b.WriteString(seedText(seed))
@@ -80,8 +80,10 @@ func composeRequest(seed []core.Message, matches []core.HistoryMatch, notes, pre
 		b.WriteString("<previous-context>\n")
 		b.WriteString(cut.EscapeTags(previous))
 		b.WriteString("\n</previous-context>\n\n")
+		b.WriteString(cut.FocusBlock(instructions))
 		b.WriteString(updatePrompt)
 	} else {
+		b.WriteString(cut.FocusBlock(instructions))
 		b.WriteString(composePrompt)
 	}
 	return []core.Message{

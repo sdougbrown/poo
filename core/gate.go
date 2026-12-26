@@ -300,14 +300,93 @@ func (s *Session) offersHistoryTool() bool {
 	return offered && canRead
 }
 
-// compact asks the compactor to compact the view and applies what it
+// Compact runs an explicit compaction while the session is open and idle.
+//
+// It refuses with ErrBusy while a run or another compaction is active,
+// ErrSessionClosed when closed, ErrSessionBroken when the store failed, and
+// ErrCompactionUnavailable when no compactor is configured or the strategy
+// is none. It reuses the same validation, record persistence, view commit,
+// live-state updates, and compaction.started/compaction.ended events as
+// automatic in-run compaction.
+func (s *Session) Compact(ctx context.Context, opts CompactOptions) (*CompactionRecord, error) {
+	run, err := s.BeginCompact(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return run()
+}
+
+// BeginCompact checks admission, reserves the session, and resolves the
+// compactor for an explicit idle-session compaction. When err is nil, the
+// caller must invoke the returned function once to run the compaction and
+// release the reservation.
+func (s *Session) BeginCompact(ctx context.Context, opts CompactOptions) (func() (*CompactionRecord, error), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.Lock()
+	if err := s.admissionErrLocked(); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	defaultCompactor := s.opts.Compactor
+	compactorFor := s.opts.CompactorFor
+	s.reserveLocked("")
+	compactCtx, cancel := context.WithCancelCause(ctx)
+	s.compactCancel = cancel
+	s.mu.Unlock()
+	release := func() {
+		cancel(nil)
+		s.mu.Lock()
+		s.compactCancel = nil
+		s.releaseReservationLocked()
+		s.mu.Unlock()
+		// A job result queued while compacting was held off by the
+		// reservation; let the idle pump act on it now.
+		s.handleIdleJobResults()
+	}
+
+	compactor := defaultCompactor
+	if opts.Strategy != "" {
+		if opts.Strategy == "none" {
+			release()
+			return nil, fmt.Errorf("%w: strategy %q disables compaction", ErrCompactionUnavailable, opts.Strategy)
+		}
+		if compactorFor == nil {
+			release()
+			return nil, fmt.Errorf("%w: strategy override %q is not supported by this session", ErrCompactionUnavailable, opts.Strategy)
+		}
+		var err error
+		compactor, err = compactorFor(opts.Strategy)
+		if err != nil {
+			release()
+			return nil, err
+		}
+	}
+	if compactor == nil {
+		release()
+		return nil, fmt.Errorf("%w: no compactor is configured", ErrCompactionUnavailable)
+	}
+	return func() (*CompactionRecord, error) {
+		defer release()
+		rec, _, err := s.runCompaction(compactCtx, nil, compactor, opts, true)
+		return rec, err
+	}, nil
+}
+
+func (s *Session) compact(run *runState) (compactionOutcome, error) {
+	_, outcome, err := s.runCompaction(run.ctx, run, s.opts.Compactor, CompactOptions{}, false)
+	return outcome, err
+}
+
+// runCompaction asks the compactor to compact the view and applies what it
 // produced.
 //
-// The whole compaction is claimed against the run's seal, like a call
-// record: the finalization waits for it, a claim that arrives after the
-// seal is refused, and the seal ends an abandoned record write. The view
-// is committed only after the record landed, and never for a run the
-// seal owns.
+// For in-run compaction (run != nil), the whole compaction is claimed
+// against the run's seal, like a call record: the finalization waits for
+// it, a claim that arrives after the seal is refused, and the seal ends an
+// abandoned record write. The view is committed only after the record
+// landed, and never for a run the seal owns.
 //
 // The compaction is validated before it is applied: a compaction the
 // core cannot apply is a compactor failure, and the run carries on
@@ -316,56 +395,95 @@ func (s *Session) offersHistoryTool() bool {
 // The compaction's record is written after the new view is known, so the
 // record's tokens_after is the estimate of the new view at the plan's
 // rebased ratio.
-func (s *Session) compact(run *runState) (compactionOutcome, error) {
-	claimCtx, release, ok := s.beginCompactionWrite(run)
-	if !ok {
-		return compactionOutcome{}, errRunWindingDown
-	}
-	defer release()
-	if s.runWindingDown(&run.callOwner) {
-		return compactionOutcome{}, errRunWindingDown
+func (s *Session) runCompaction(ctx context.Context, run *runState, compactor Compactor, opts CompactOptions, manual bool) (*CompactionRecord, compactionOutcome, error) {
+	var (
+		claimCtx context.Context
+		release  func()
+		runID    string
+		actCtx   context.Context
+	)
+	if run != nil {
+		var ok bool
+		claimCtx, release, ok = s.beginCompactionWrite(run)
+		if !ok {
+			return nil, compactionOutcome{}, errRunWindingDown
+		}
+		defer release()
+		if s.runWindingDown(&run.callOwner) {
+			return nil, compactionOutcome{}, errRunWindingDown
+		}
+		runID = run.id
+	} else {
+		claimCtx = ctx
+		actCtx = ctx
 	}
 
-	s.events.emit(EventCompactionStarted, map[string]any{"run_id": run.id})
+	s.events.emit(EventCompactionStarted, map[string]any{"run_id": runID})
 
 	tokensBefore := s.estimatedInput()
 	s.mu.Lock()
 	compactions := s.compactions
 	s.mu.Unlock()
 	env := CompactionEnv{
-		View:        s.view(),
-		Budget:      s.budget(),
-		SessionID:   s.ID(),
-		HistoryTool: s.offersHistoryTool(),
-		History:     s.retainedHistory(),
-		Compactions: compactions,
-		Fork:        s.forkFunc(run),
-		Ask:         s.askFunc(run),
+		View:         s.view(),
+		Budget:       s.budget(),
+		SessionID:    s.ID(),
+		HistoryTool:  s.offersHistoryTool(),
+		History:      s.retainedHistory(),
+		Compactions:  compactions,
+		Fork:         s.forkFunc(run),
+		Ask:          s.askFunc(run),
+		Instructions: opts.Instructions,
+		Manual:       manual,
 	}
 
-	// The compaction runs under the run's activity context, so an
-	// interrupt cancels it and no compaction is applied.
-	actCtx, _ := s.startActivity(run)
-	defer s.endActivity(run)
+	if run != nil {
+		// The compaction runs under the run's activity context, so an
+		// interrupt cancels it and no compaction is applied.
+		actCtx, _ = s.startActivity(run)
+		defer s.endActivity(run)
+	}
 
-	compaction, err := s.opts.Compactor.Compact(actCtx, env)
-	if s.interruptPending(&run.callOwner) || errors.Is(context.Cause(actCtx), errInterrupted) {
-		// A cooperative compactor may return a value while it unwinds.
-		// The activity was interrupted, so the value is discarded.
-		if !s.runWindingDown(&run.callOwner) {
-			s.events.emit(EventCompactionEnded, map[string]any{"run_id": run.id, "error": errCompactionInterrupted.Error()})
+	closedNow := func() bool {
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		return closed
+	}
+	emitEndedError := func(err error) {
+		if run != nil {
+			if !s.runWindingDown(&run.callOwner) {
+				s.events.emit(EventCompactionEnded, map[string]any{"run_id": runID, "error": err.Error()})
+			}
+			return
 		}
-		return compactionOutcome{}, errCompactionInterrupted
+		if !closedNow() {
+			s.events.emit(EventCompactionEnded, map[string]any{"run_id": runID, "error": err.Error()})
+		}
 	}
-	// The run may have settled while the compactor was running. The
-	// compaction's own record is not written, and the ended event is
-	// not emitted, for a run that has already settled.
-	if s.runWindingDown(&run.callOwner) {
-		return compactionOutcome{}, errRunWindingDown
+
+	compaction, err := compactor.Compact(actCtx, env)
+	if run != nil {
+		if s.interruptPending(&run.callOwner) || errors.Is(context.Cause(actCtx), errInterrupted) {
+			// A cooperative compactor may return a value while it unwinds.
+			// The activity was interrupted, so the value is discarded.
+			emitEndedError(errCompactionInterrupted)
+			return nil, compactionOutcome{}, errCompactionInterrupted
+		}
+		// The run may have settled while the compactor was running. The
+		// compaction's own record is not written, and the ended event is
+		// not emitted, for a run that has already settled.
+		if s.runWindingDown(&run.callOwner) {
+			return nil, compactionOutcome{}, errRunWindingDown
+		}
+	} else if errors.Is(context.Cause(actCtx), ErrSessionClosed) || closedNow() {
+		return nil, compactionOutcome{}, ErrSessionClosed
+	} else if err == nil && actCtx.Err() != nil {
+		err = actCtx.Err()
 	}
 	if err != nil {
-		s.events.emit(EventCompactionEnded, map[string]any{"run_id": run.id, "error": err.Error()})
-		return compactionOutcome{}, err
+		emitEndedError(err)
+		return nil, compactionOutcome{}, err
 	}
 	// A provider window is the transport's own compacted state, so the
 	// core asks the transport for it. A strategy's items are never
@@ -379,22 +497,26 @@ func (s *Session) compact(run *runState) (compactionOutcome, error) {
 		// before the window is judged. A window this run discards still
 		// spent the tokens it spent. An answer that carried no window was
 		// billed all the same for what it did carry.
-		s.accountNativeCompaction(run, result, requestChars)
-		if s.interruptPending(&run.callOwner) || errors.Is(context.Cause(actCtx), errInterrupted) {
-			if !s.runWindingDown(&run.callOwner) {
-				s.events.emit(EventCompactionEnded, map[string]any{"run_id": run.id, "error": errCompactionInterrupted.Error()})
+		s.accountNativeCompaction(actCtx, run, result, requestChars)
+		if run != nil {
+			if s.interruptPending(&run.callOwner) || errors.Is(context.Cause(actCtx), errInterrupted) {
+				emitEndedError(errCompactionInterrupted)
+				return nil, compactionOutcome{}, errCompactionInterrupted
 			}
-			return compactionOutcome{}, errCompactionInterrupted
+		} else if errors.Is(context.Cause(actCtx), ErrSessionClosed) || closedNow() {
+			return nil, compactionOutcome{}, ErrSessionClosed
+		} else if werr == nil && actCtx.Err() != nil {
+			werr = actCtx.Err()
 		}
 		if werr != nil {
-			s.events.emit(EventCompactionEnded, map[string]any{"run_id": run.id, "error": werr.Error()})
-			return compactionOutcome{}, werr
+			emitEndedError(werr)
+			return nil, compactionOutcome{}, werr
 		}
 		compaction.Window = &result.Window
 	}
 	if err := s.validateCompaction(compaction); err != nil {
-		s.events.emit(EventCompactionEnded, map[string]any{"run_id": run.id, "error": err.Error()})
-		return compactionOutcome{}, err
+		emitEndedError(err)
+		return nil, compactionOutcome{}, err
 	}
 
 	outcome := compactionOutcome{}
@@ -405,19 +527,23 @@ func (s *Session) compact(run *runState) (compactionOutcome, error) {
 	if compaction.End == nil {
 		built, verr := s.buildCompactionView(compaction)
 		if verr != nil {
-			s.events.emit(EventCompactionEnded, map[string]any{"run_id": run.id, "error": verr.Error()})
-			return compactionOutcome{}, verr
+			emitEndedError(verr)
+			return nil, compactionOutcome{}, verr
 		}
 		change = &built
-		// The rebase uses the plan's whole-view ratio, and the record
-		// carries the estimate the next request will use.
-		tokensAfter = int(float64(estimateHistoryChars(built.history)) / CharsPerToken)
+		// Measure tokens_after through the same model-view filtering
+		// (skipping system records, foreign blocks, and unreadable
+		// attachments) that tokens_before and rebase use.
+		s.mu.Lock()
+		viewMsgs, _ := s.modelViewForLocked(built.history)
+		tokensAfter = int(float64(estimateHistoryChars(viewMsgs)) / CharsPerToken)
+		s.mu.Unlock()
 		outcome.applied = true
 	}
 
 	rec := &CompactionRecord{
 		RecordMeta:   NewRecordMeta("compaction"),
-		RunID:        run.id,
+		RunID:        runID,
 		Strategy:     compaction.Strategy,
 		Form:         compactionForm(compaction),
 		TokensBefore: tokensBefore,
@@ -429,15 +555,55 @@ func (s *Session) compact(run *runState) (compactionOutcome, error) {
 		rec.Cut = &cut
 		rec.Replacement = compaction.Replace.Messages
 	}
-	if err := s.appendRecord(claimCtx, rec, run, nil); err != nil {
-		if errors.Is(err, errCallRecordSealed) || s.runWindingDown(&run.callOwner) {
-			return compactionOutcome{}, errRunWindingDown
+	writeIdle := func(record Record) error {
+		s.mu.Lock()
+		closed, broken := s.closed, s.broken
+		if closed {
+			s.mu.Unlock()
+			return ErrSessionClosed
 		}
-		s.noteStoreError(&run.callOwner, err)
-		return compactionOutcome{}, errCompactionStore
+		if broken {
+			s.mu.Unlock()
+			return ErrSessionBroken
+		}
+		gate, ok := s.beginWriteLocked(record.Meta().Record)
+		s.mu.Unlock()
+		if !ok {
+			return ErrSessionClosed
+		}
+		if err := s.writeClaimed(claimCtx, record, gate); err != nil {
+			return fmt.Errorf("%w: %w", ErrSessionBroken, err)
+		}
+		return nil
+	}
+	var appendErr error
+	if run != nil {
+		appendErr = s.appendRecord(claimCtx, rec, run, nil)
+	} else {
+		appendErr = writeIdle(rec)
+	}
+	if appendErr != nil {
+		if run != nil {
+			if errors.Is(appendErr, errCallRecordSealed) || s.runWindingDown(&run.callOwner) {
+				return nil, compactionOutcome{}, errRunWindingDown
+			}
+			s.noteStoreError(&run.callOwner, appendErr)
+			return nil, compactionOutcome{}, errCompactionStore
+		}
+		emitEndedError(appendErr)
+		return nil, compactionOutcome{}, appendErr
 	}
 	if change != nil && !s.commitCompactionView(run, *change, rec) {
-		return compactionOutcome{}, errRunWindingDown
+		if run != nil {
+			return nil, compactionOutcome{}, errRunWindingDown
+		}
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		if closed {
+			return nil, compactionOutcome{}, ErrSessionClosed
+		}
+		return nil, compactionOutcome{}, ErrSessionBroken
 	}
 	// The count is the session's own, so a strategy that paces itself
 	// against the threshold reads what this session did, not what every
@@ -449,41 +615,58 @@ func (s *Session) compact(run *runState) (compactionOutcome, error) {
 	// The handoff is recorded on its own, so a consumer that carries
 	// the work on can read the note without reading the compaction.
 	if compaction.End != nil {
-		if err := s.appendRecord(claimCtx, &HandoffRecord{
+		handoffRec := &HandoffRecord{
 			RecordMeta: NewRecordMeta("handoff"),
-			RunID:      run.id,
+			RunID:      runID,
 			Strategy:   compaction.Strategy,
 			Handoff:    compaction.End.Handoff,
 			CreatedAt:  nowRFC3339(),
-		}, run, nil); err != nil {
-			if errors.Is(err, errCallRecordSealed) || s.runWindingDown(&run.callOwner) {
-				return compactionOutcome{}, errRunWindingDown
-			}
-			s.noteStoreError(&run.callOwner, err)
-			return compactionOutcome{}, errCompactionStore
 		}
-		outcome.candidate = &candidate{
-			reason: ReasonContextExhausted,
-			detail: SettleDetail{
-				Source:  "compactor:" + compaction.Strategy,
-				Text:    "the compactor refused to compact",
-				Handoff: compaction.End.Handoff,
-			},
+		var handoffErr error
+		if run != nil {
+			handoffErr = s.appendRecord(claimCtx, handoffRec, run, nil)
+		} else {
+			handoffErr = writeIdle(handoffRec)
+		}
+		if handoffErr != nil {
+			if run != nil {
+				if errors.Is(handoffErr, errCallRecordSealed) || s.runWindingDown(&run.callOwner) {
+					return nil, compactionOutcome{}, errRunWindingDown
+				}
+				s.noteStoreError(&run.callOwner, handoffErr)
+				return nil, compactionOutcome{}, errCompactionStore
+			}
+			emitEndedError(handoffErr)
+			return nil, compactionOutcome{}, handoffErr
+		}
+		if run != nil {
+			outcome.candidate = &candidate{
+				reason: ReasonContextExhausted,
+				detail: SettleDetail{
+					Source:  "compactor:" + compaction.Strategy,
+					Text:    "the compactor refused to compact",
+					Handoff: compaction.End.Handoff,
+				},
+			}
 		}
 	}
 
 	// The run may have started finalizing while the record was written.
 	// The record is its own now, and its ended event is not emitted for
 	// a run that is going down.
-	if s.runWindingDown(&run.callOwner) {
-		return compactionOutcome{}, errRunWindingDown
+	if run != nil {
+		if s.runWindingDown(&run.callOwner) {
+			return nil, compactionOutcome{}, errRunWindingDown
+		}
+	} else if closedNow() {
+		return nil, compactionOutcome{}, ErrSessionClosed
 	}
 	s.events.emit(EventCompactionEnded, map[string]any{
-		"run_id":   run.id,
+		"run_id":   runID,
 		"strategy": compaction.Strategy,
 		"side":     compaction.Side,
 	})
-	return outcome, nil
+	return rec, outcome, nil
 }
 
 // compactionForm names the compaction's form.
@@ -512,8 +695,15 @@ func compactionForm(c Compaction) string {
 func (s *Session) forkFunc(run *runState) ForkFunc {
 	return func(ctx context.Context, appended []Message, maxTokens int, opts ForkOptions) (Reply, error) {
 		s.mu.Lock()
-		rendered := run.lastRendered
-		has := run.hasRendered
+		var rendered Rendered
+		var has bool
+		if run != nil {
+			rendered = run.lastRendered
+			has = run.hasRendered
+		} else {
+			rendered = s.lastRendered
+			has = s.hasRendered
+		}
 		model := s.opts.Model
 		// The fork's own size is the view it re-sends plus what it
 		// appends, measured the way the run's requests are.
@@ -590,7 +780,13 @@ func (s *Session) askFunc(run *runState) AskFunc {
 // and so in the same unit: a fork re-sends the whole conversation, so
 // counting it as free would hide the cost of compacting.
 func (s *Session) readSideReply(ctx context.Context, run *runState, reader StreamReader, requestChars int, api API) (Reply, error) {
-	resp, err := readResponse(ctx, reader, nil, run.id, 0, run.requests, api, nil)
+	runID := ""
+	requests := 0
+	if run != nil {
+		runID = run.id
+		requests = run.requests
+	}
+	resp, err := readResponse(ctx, reader, nil, runID, 0, requests, api, nil)
 	if err != nil {
 		return Reply{}, err
 	}
@@ -600,7 +796,7 @@ func (s *Session) readSideReply(ctx context.Context, run *runState, reader Strea
 		// request a compaction made.
 		reply.Usage = *resp.usage
 	}
-	s.chargeSideRequest(run, resp.usage, reply.Message, requestChars)
+	s.chargeSideRequest(ctx, run, resp.usage, reply.Message, requestChars)
 	return reply, nil
 }
 

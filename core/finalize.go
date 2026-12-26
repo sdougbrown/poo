@@ -1357,6 +1357,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	s.closed = true
 	s.endLimitWaitLocked()
 	run := s.run
+	compactCancel := s.compactCancel
 	s.publishRunLocked()
 	// The lease watcher ends with the session: the lease it watched is
 	// gone with the close.
@@ -1364,6 +1365,9 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	s.leaseStop = nil
 	lost := s.leaseLost
 	s.mu.Unlock()
+	if compactCancel != nil {
+		compactCancel(ErrSessionClosed)
+	}
 	if stopWatch != nil {
 		close(stopWatch)
 	}
