@@ -3,7 +3,7 @@ package core_test
 import (
 	"context"
 	"encoding/json"
-	"strings"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -11,7 +11,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 )
 
-func TestDurationBudgetWarningFiresOnceAt90Percent(t *testing.T) {
+func TestDurationNotices(t *testing.T) {
 	var mu sync.Mutex
 	cur := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	advance := func(d time.Duration) {
@@ -26,14 +26,13 @@ func TestDurationBudgetWarningFiresOnceAt90Percent(t *testing.T) {
 		callNum++
 		switch callNum {
 		case 1:
-			// 80% elapsed: below the 90% threshold, no warning yet.
-			advance(8 * time.Minute)
+			advance(5 * time.Minute)
 		case 2:
-			// 92% elapsed (9m12s of 10m): crosses 90%, warning fires once.
-			advance(1*time.Minute + 12*time.Second)
+			advance(150 * time.Second)
 		case 3:
-			// 96% elapsed: already warned, must not warn again.
-			advance(24 * time.Second)
+			advance(90 * time.Second)
+		case 4:
+			advance(time.Second)
 		}
 		return core.ToolResult{Text: "ok"}, nil
 	}
@@ -50,7 +49,7 @@ func TestDurationBudgetWarningFiresOnceAt90Percent(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		callTurn("c1"),
 		callTurn("c2"),
-		callTurn("c3"),
+		callTurn("c3"), callTurn("c4"),
 		{text: "wrapped up"},
 	})
 
@@ -68,36 +67,10 @@ func TestDurationBudgetWarningFiresOnceAt90Percent(t *testing.T) {
 		t.Fatalf("settled %q, want %q", res.Reason, core.ReasonEndTurn)
 	}
 
-	reqs := tr.Requests()
-	if len(reqs) != 4 {
-		t.Fatalf("got %d requests, want 4", len(reqs))
-	}
-
-	countNotices := func(msgs []core.Message) int {
-		n := 0
-		for _, m := range msgs {
-			if m.Role == core.RoleUser && m.Origin == core.OriginNotice && strings.Contains(m.Text(), "Time budget notice:") {
-				n++
-			}
-		}
-		return n
-	}
-
-	if got := countNotices(reqs[0].Messages); got != 0 {
-		t.Errorf("turn 1 saw %d budget notices, want 0", got)
-	}
-	if got := countNotices(reqs[1].Messages); got != 0 {
-		t.Errorf("turn 2 (80%% elapsed) saw %d budget notices, want 0", got)
-	}
-	if got := countNotices(reqs[2].Messages); got != 1 {
-		t.Errorf("turn 3 (92%% elapsed) saw %d budget notices, want 1", got)
-	}
-	if got := countNotices(reqs[3].Messages); got != 1 {
-		t.Errorf("turn 4 (96%% elapsed) saw %d budget notices, want 1 (fired once)", got)
-	}
+	checkNotices(t, tr.Requests(), "Run time limit: 10m0s.", "5m0s remaining of 10m0s.", "2m30s remaining of 10m0s.", "1m0s remaining of 10m0s.", "")
 }
 
-func TestDurationBudgetWarningFiresOnceAt90PercentOfContextDeadline(t *testing.T) {
+func TestDurationNoticesCoalesceAtContextDeadline(t *testing.T) {
 	var mu sync.Mutex
 	// Base the fake clock on the current wall clock so context.WithDeadline
 	// stays 10 minutes in the future in real time while the fake clock jumps.
@@ -162,29 +135,27 @@ func TestDurationBudgetWarningFiresOnceAt90PercentOfContextDeadline(t *testing.T
 		t.Fatalf("settled %q, want %q", res.Reason, core.ReasonEndTurn)
 	}
 
-	reqs := tr.Requests()
-	if len(reqs) != 4 {
-		t.Fatalf("got %d requests, want 4", len(reqs))
+	checkNotices(t, tr.Requests(), "Run time limit: 10m0s.", "2m0s remaining of 10m0s.", "48s remaining of 10m0s.", "")
+}
+
+func checkNotices(t *testing.T, reqs []core.ChatRequest, want ...string) {
+	t.Helper()
+	if len(reqs) != len(want) {
+		t.Fatalf("got %d requests, want %d", len(reqs), len(want))
 	}
-	countNotices := func(msgs []core.Message) int {
-		n := 0
-		for _, m := range msgs {
-			if m.Role == core.RoleUser && m.Origin == core.OriginNotice && strings.Contains(m.Text(), "Time budget notice:") {
-				n++
+	var history []string
+	for i, r := range reqs {
+		if want[i] != "" {
+			history = append(history, want[i])
+		}
+		var got []string
+		for _, m := range r.Messages {
+			if m.Origin == core.OriginNotice {
+				got = append(got, m.Text())
 			}
 		}
-		return n
-	}
-	if got := countNotices(reqs[0].Messages); got != 0 {
-		t.Errorf("turn 1 saw %d budget notices, want 0", got)
-	}
-	if got := countNotices(reqs[1].Messages); got != 0 {
-		t.Errorf("turn 2 (80%% elapsed) saw %d budget notices, want 0", got)
-	}
-	if got := countNotices(reqs[2].Messages); got != 1 {
-		t.Errorf("turn 3 (92%% elapsed) saw %d budget notices, want 1", got)
-	}
-	if got := countNotices(reqs[3].Messages); got != 1 {
-		t.Errorf("turn 4 (96%% elapsed) saw %d budget notices, want 1 (fired once)", got)
+		if !slices.Equal(got, history) {
+			t.Errorf("turn %d: got %q, want %q", i+1, got, history)
+		}
 	}
 }

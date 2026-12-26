@@ -154,7 +154,7 @@ PYTHONPATH=evals/harbor harbor run \
 | `profile` | `code` | `poo` profile (`--profile`) |
 | `context_strategy` | none | Compaction strategy (`--context-strategy`) |
 | `context_keep_recent` | none | Compaction verbatim tail in tokens (`--context-keep-recent`) |
-| `timeout` | none | Wall-clock limit, e.g. `15m` (`--timeout`) |
+| `timeout` | Harbor trial limit minus 5s for log collection, when available | Override the run limit, e.g. `15m` (`--timeout`). |
 | `append_system_prompt` | none | Extra system prompt text (`--append-system-prompt`) |
 
 ## Adapter unit tests

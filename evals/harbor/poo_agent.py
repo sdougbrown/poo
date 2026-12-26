@@ -507,7 +507,29 @@ class PooAgent(BaseAgent):
             flags.extend(["--tools-mode", self.tools_mode])
         return flags
 
-    def build_run_args(self) -> list[str]:
+    def _trial_timeout(self, environment_dir: Path | None) -> str | None:
+        """Mirror Harbor's single-task deadline, leaving time to collect logs."""
+        try:
+            config = json.loads((self.logs_dir.parent / "config.json").read_text())
+            agent = config.get("agent") or {}
+            seconds = agent.get("override_timeout_sec")
+            if seconds is None:
+                import tomllib
+
+                root = environment_dir.parent if environment_dir else Path(config["task"]["path"])
+                task = root / "task.toml"
+                with task.open("rb") as f:
+                    seconds = tomllib.load(f)["agent"]["timeout_sec"]
+            multiplier = config.get("agent_timeout_multiplier")
+            if multiplier is None:
+                multiplier = config.get("timeout_multiplier", 1)
+            limit = min(float(seconds), float(agent.get("max_timeout_sec") or seconds))
+            available = int(limit * float(multiplier)) - 5
+            return f"{available}s" if available > 0 else None
+        except (ImportError, OSError, KeyError, AttributeError, TypeError, ValueError, OverflowError):
+            return None
+
+    def build_run_args(self, environment_dir: Path | None = None) -> list[str]:
         """Build the `poo run` CLI argument list (excluding the instruction)."""
         args: list[str] = [
             DEFAULT_BIN_TARGET,
@@ -538,8 +560,9 @@ class PooAgent(BaseAgent):
             args.extend(["--context-strategy", self.context_strategy])
         if self.context_keep_recent is not None and self.context_keep_recent > 0:
             args.extend(["--context-keep-recent", str(self.context_keep_recent)])
-        if self.timeout:
-            args.extend(["--timeout", self.timeout])
+        timeout = self.timeout or self._trial_timeout(environment_dir)
+        if timeout:
+            args.extend(["--timeout", timeout])
         if self.append_system_prompt:
             args.extend(["--append-system-prompt", self.append_system_prompt])
 
@@ -627,7 +650,8 @@ class PooAgent(BaseAgent):
             target_path=container_instruction,
         )
 
-        cmd_args = [*self.build_run_args(), "--prompt-file", container_instruction]
+        args = self.build_run_args(getattr(environment, "environment_dir", None))
+        cmd_args = [*args, "--prompt-file", container_instruction]
         shell_cmd = " ".join(shlex.quote(arg) for arg in cmd_args)
 
         result = await environment.exec(

@@ -5269,8 +5269,10 @@ limits:
 
 These two controls are distinct:
 
-- **`limits.max_duration_s`** is a run budget. The session checks elapsed time at turn boundaries and settles cleanly with `budget_exhausted` (exit code `14`, detail source `max_duration`). Once 90% of the budget has elapsed, the session appends a single time-budget notice before the next turn so the model can wrap up.
-- **`poo run --timeout <duration>`** sets a Go context deadline on the invocation. Once 90% of the deadline has elapsed, the session appends the same single time-budget notice before the next turn. When the deadline expires, the in-flight request or tool call is cancelled immediately and the run settles with `cancelled` (exit code `130`, detail source `cancel:deadline`).
+The model sees the shorter active time limit at the start of a run. It sees the remaining time at the next request after 50%, 75%, and 90% of that limit. If a tool spans several milestones, the model gets one update.
+
+- **`limits.max_duration_s`** is a run budget. The session checks elapsed time at turn boundaries and settles cleanly with `budget_exhausted` (exit code `14`, detail source `max_duration`).
+- **`poo run --timeout <duration>`** sets a Go context deadline on the invocation. When the deadline expires, the in-flight request or tool call is cancelled immediately and the run settles with `cancelled` (exit code `130`, detail source `cancel:deadline`).
 
 ## Settle-Reason Exit Codes (`poo run`)
 
@@ -9732,7 +9734,7 @@ Results and raw `session.jsonl` transcripts are written under Harbor's `jobs/` d
 | `profile` | `code` | `poo` profile (`--profile`) |
 | `context_strategy` | none | Compaction strategy (`--context-strategy`) |
 | `context_keep_recent` | none | Compaction verbatim tail in tokens (`--context-keep-recent`) |
-| `timeout` | none | Wall-clock limit, e.g. `15m` (`--timeout`) |
+| `timeout` | Harbor trial limit minus 5s for log collection, when available | Override the run limit, e.g. `15m` (`--timeout`). |
 | `append_system_prompt` | none | Extra system prompt text (`--append-system-prompt`) |
 
 A `--ak` key not in the table is refused before the trial starts: the adapter declares its options, and an unknown one fails validation instead of running with defaults.

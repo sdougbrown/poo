@@ -630,13 +630,8 @@ func (s *Session) now() time.Time {
 	return time.Now()
 }
 
-// maybeWarnDuration appends a single calm notice once 90% of the effective run
-// time budget (the shorter of MaxDuration and run.ctx's deadline) has elapsed,
-// giving the model a sense of the deadline before the hard limit hits.
-func (s *Session) maybeWarnDuration(run *runState, turn int) error {
-	if turn <= 1 {
-		return nil
-	}
+// Report only the latest milestone if a tool crossed several between requests.
+func (s *Session) noteDuration(run *runState, turn int) error {
 	budget := s.opts.MaxDuration
 	if deadline, ok := run.ctx.Deadline(); ok {
 		if d := deadline.Sub(run.startedAt); d > 0 && (budget <= 0 || d < budget) {
@@ -646,35 +641,37 @@ func (s *Session) maybeWarnDuration(run *runState, turn int) error {
 	if budget <= 0 {
 		return nil
 	}
-	s.mu.Lock()
-	if run.durationWarned {
-		s.mu.Unlock()
+	remaining := budget - s.now().Sub(run.startedAt)
+	if remaining <= 0 {
 		return nil
 	}
-	elapsed := s.now().Sub(run.startedAt)
-	threshold := budget * 9 / 10
-	if elapsed < threshold || elapsed >= budget {
-		s.mu.Unlock()
+	milestone := 1
+	switch {
+	case remaining <= budget/10:
+		milestone = 4
+	case remaining <= budget/4:
+		milestone = 3
+	case remaining <= budget/2:
+		milestone = 2
+	}
+	if milestone <= run.durationMilestone {
 		return nil
 	}
-	run.durationWarned = true
-	s.mu.Unlock()
+	run.durationMilestone = milestone
+	if milestone == 1 {
+		return s.appendModelNote(run, turn, fmt.Sprintf("Run time limit: %s.", noticeDuration(budget)))
+	}
+	return s.appendModelNote(run, turn, fmt.Sprintf("%s remaining of %s.", noticeDuration(remaining), noticeDuration(budget)))
+}
 
-	remaining := budget - elapsed
-	if remaining >= time.Second {
-		remaining = remaining.Round(time.Second)
-	} else {
-		remaining = remaining.Round(time.Millisecond)
+func noticeDuration(d time.Duration) time.Duration {
+	if d >= time.Second {
+		return d.Round(time.Second)
 	}
-	limit := budget
-	if limit >= time.Second {
-		limit = limit.Round(time.Second)
-	} else {
-		limit = limit.Round(time.Millisecond)
+	if d >= time.Millisecond {
+		return d.Round(time.Millisecond)
 	}
-	note := fmt.Sprintf("Time budget notice: about %s remaining of the %s run limit. Focus on wrapping up and verifying your work.",
-		remaining, limit)
-	return s.appendModelNote(run, turn, note)
+	return d
 }
 
 // loop drives the requesting/executing cycle and returns the candidates
@@ -727,13 +724,19 @@ func (s *Session) loop(run *runState) []candidate {
 		// span it occupies in the view begins.
 		run.globalTurn = s.openTurn(turn)
 
-		if err := s.maybeWarnDuration(run, turn); err != nil {
+		previousMilestone := run.durationMilestone
+		if err := s.noteDuration(run, turn); err != nil {
 			return []candidate{newCandidate(ReasonStoreError, SettleDetail{
 				Source: "store",
 				Text:   err.Error(),
 			})}
 		}
 
+		if previousMilestone != run.durationMilestone {
+			if gate := s.requestGate(run); gate.held || len(gate.candidates) > 0 {
+				return gate.candidates
+			}
+		}
 		s.events.emit(EventTurnStarted, map[string]any{"run_id": run.id, "turn": turn})
 
 		resp, rendered, requestChars, err := s.request(run, turn)

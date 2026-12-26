@@ -493,6 +493,25 @@ class PooAgentMetadataTests(unittest.TestCase):
             self.assertEqual(ctx.metadata["return_code"], 0)
 
 class PooAgentFlagTests(unittest.TestCase):
+    def test_harbor_deadline_and_explicit_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            agent = self._agent(root, model_name="openai/gpt-4o")
+            self.assertNotIn("--timeout", agent.build_run_args())
+            (root / "task.toml").write_text("[agent]\ntimeout_sec = 120\n")
+            config = {"task": {"path": tmp}, "agent": {"max_timeout_sec": 90},
+                      "agent_timeout_multiplier": 2, "timeout_multiplier": 3}
+            (root / "config.json").write_text(json.dumps(config))
+            args = agent.build_run_args()
+            self.assertEqual(args[args.index("--timeout") + 1], "175s")
+            config["task"] = {"name": "registry-task", "path": None}
+            (root / "config.json").write_text(json.dumps(config))
+            args = agent.build_run_args(root / "environment")
+            self.assertEqual(args[args.index("--timeout") + 1], "175s")
+            agent.timeout = "30s"
+            args = agent.build_run_args()
+            self.assertEqual(args[args.index("--timeout") + 1], "30s")
+
     """The flags the run is given, and the ones it must never be given."""
 
     def _agent(self, tmp_path: Path, **kwargs: Any) -> PooAgent:
