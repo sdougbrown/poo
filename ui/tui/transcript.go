@@ -169,6 +169,20 @@ func (t *transcript) notice(format string, args ...any) {
 	t.blocks = append(t.blocks, block{kind: blockNotice, text: fmt.Sprintf(format, args...)})
 }
 
+// settleNotice returns the line body for a run.settled notice.
+// Provider failures use only local descriptions because provider text and
+// codes can contain credentials. Local failure and truncation reasons
+// include their sanitized detail text when present.
+func settleNotice(reason string, detail protocol.SettleDetail) string {
+	if protocol.SettleReasonCarriesText(reason) {
+		if text := strings.TrimSpace(sanitize.Text(detail.Text)); text != "" {
+			return reason + " — " + text
+		}
+		return reason
+	}
+	return settleReason(reason, detail.Provider)
+}
+
 // settleReason uses only local descriptions: provider text and codes can
 // contain credentials. The event does not identify the credential owner.
 func settleReason(reason string, provider *protocol.ProviderDetail) string {

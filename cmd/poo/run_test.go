@@ -972,3 +972,79 @@ func TestTheRunsAnswerGoesToTheAppsWriter(t *testing.T) {
 		t.Errorf("the writer got %q, want the run's answer", out.String())
 	}
 }
+
+func TestSettleSummaryIncludesLocalFailureDetail(t *testing.T) {
+	const cause = "write /tmp/session.jsonl: no space left on device"
+	for _, tc := range []struct {
+		name string
+		res  core.Result
+		want string
+	}{
+		{
+			name: "store_error with cause",
+			res:  core.Result{Reason: core.ReasonStoreError, Turns: 1, Detail: core.SettleDetail{Source: "store", Text: cause}},
+			want: "poo: settled store_error after 1 turn(s): " + cause,
+		},
+		{
+			name: "store_error empty",
+			res:  core.Result{Reason: core.ReasonStoreError, Turns: 1, Detail: core.SettleDetail{Source: "store"}},
+			want: "poo: settled store_error after 1 turn(s)",
+		},
+		{
+			name: "store_error whitespace",
+			res:  core.Result{Reason: core.ReasonStoreError, Turns: 1, Detail: core.SettleDetail{Source: "store", Text: " \t\n"}},
+			want: "poo: settled store_error after 1 turn(s)",
+		},
+		{
+			name: "store_error escape only",
+			res:  core.Result{Reason: core.ReasonStoreError, Turns: 1, Detail: core.SettleDetail{Source: "store", Text: "\x1b[31m\x1b[0m"}},
+			want: "poo: settled store_error after 1 turn(s)",
+		},
+		{
+			name: "store_error sanitized",
+			res:  core.Result{Reason: core.ReasonStoreError, Turns: 1, Detail: core.SettleDetail{Source: "store", Text: "write \x1b[31mdisk\x1b]0;title\x07 full"}},
+			want: "poo: settled store_error after 1 turn(s): write disk full",
+		},
+		{
+			name: "hook_error with cause",
+			res:  core.Result{Reason: core.ReasonHookError, Turns: 2, Detail: core.SettleDetail{Source: "before_tool", Text: "hook exited 1"}},
+			want: "poo: settled hook_error after 2 turn(s): hook exited 1",
+		},
+		{
+			name: "tool_fatal with cause",
+			res:  core.Result{Reason: core.ReasonToolFatal, Turns: 2, Detail: core.SettleDetail{Source: "tool:bash", Text: "sandbox unavailable"}},
+			want: "poo: settled tool_fatal after 2 turn(s): sandbox unavailable",
+		},
+		{
+			name: "output_truncated with cause",
+			res:  core.Result{Reason: core.ReasonOutputTruncated, Turns: 1, Detail: core.SettleDetail{Source: "output_truncated:default", Text: "stopped at max_tokens 8192"}},
+			want: "poo: settled output_truncated after 1 turn(s): stopped at max_tokens 8192",
+		},
+		{
+			name: "provider_error hides raw text",
+			res:  core.Result{Reason: core.ReasonProviderError, Turns: 1, Detail: core.SettleDetail{Source: "provider:auth_failed", Text: "sk-secret"}},
+			want: "poo: settled provider_error after 1 turn(s)",
+		},
+		{
+			name: "provider_limit hides raw text",
+			res:  core.Result{Reason: core.ReasonProviderLimit, Turns: 1, Detail: core.SettleDetail{Source: "provider:usage_limit", Text: "sk-secret"}},
+			want: "poo: settled provider_limit after 1 turn(s)",
+		},
+		{
+			name: "cancelled hides raw text",
+			res:  core.Result{Reason: core.ReasonCancelled, Turns: 1, Detail: core.SettleDetail{Source: "cancel:context", Text: "sk-secret"}},
+			want: "poo: settled cancelled after 1 turn(s)",
+		},
+		{
+			name: "end_turn hides raw text",
+			res:  core.Result{Reason: core.ReasonEndTurn, Turns: 1, Detail: core.SettleDetail{Source: "end_turn", Text: "ignored"}},
+			want: "poo: settled end_turn after 1 turn(s)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := settleSummary(tc.res); got != tc.want {
+				t.Errorf("settleSummary() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -355,6 +355,31 @@ func TestATruncatedRunsExplanationReachesTheScreenOverTheWire(t *testing.T) {
 	t.Errorf("the settle line never reached the screen:\n%s", ansi.Strip(out))
 }
 
+func TestAStoreErrorsCauseReachesTheScreenOverTheWire(t *testing.T) {
+	const cause = "write /tmp/session.jsonl: no space left on device"
+	server := &fakeServer{t: t}
+	server.script = func(s *fakeServer) {
+		s.event("turn.started", map[string]any{"run_id": "r1", "turn": 1})
+		s.event("turn.ended", map[string]any{"run_id": "r1", "turn": 1})
+		s.event("run.settled", map[string]any{
+			"run_id": "r1", "reason": "store_error", "turns": 1,
+			"detail": map[string]any{"source": "store", "text": cause},
+		})
+	}
+	out, _ := startReplServer(t, "hello\n/quit\n", server)
+
+	lines := strings.Split(ansi.Strip(out), "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "✓ store_error") {
+			if i+1 >= len(lines) || lines[i+1] != "⚠ "+cause {
+				t.Fatalf("the line under the settle is not the warning with the cause:\n%s", ansi.Strip(out))
+			}
+			return
+		}
+	}
+	t.Errorf("the settle line never reached the screen:\n%s", ansi.Strip(out))
+}
+
 // TestAServerThatDiesMidMessageEndsTheSession covers the loop's exit on
 // a lost server: the session ends with the failure code rather than
 // waiting on a wire nothing will answer.

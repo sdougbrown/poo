@@ -38,8 +38,46 @@ func TestExitCodeMapsTheV1Table(t *testing.T) {
 // the core to, so the two literals are kept apart and this test is what
 // keeps them together.
 func TestTheProtocolSettleReasonMatchesTheCore(t *testing.T) {
-	if core.ReasonOutputTruncated != protocol.ReasonOutputTruncated {
-		t.Errorf("the core's reason is %q, the protocol's is %q",
-			core.ReasonOutputTruncated, protocol.ReasonOutputTruncated)
+	for _, pair := range []struct {
+		core     core.Reason
+		protocol string
+	}{
+		{core.ReasonOutputTruncated, protocol.ReasonOutputTruncated},
+		{core.ReasonStoreError, protocol.ReasonStoreError},
+		{core.ReasonHookError, protocol.ReasonHookError},
+		{core.ReasonToolFatal, protocol.ReasonToolFatal},
+	} {
+		if string(pair.core) != pair.protocol {
+			t.Errorf("the core's reason is %q, the protocol's is %q",
+				pair.core, pair.protocol)
+		}
+	}
+
+	for _, tc := range []struct {
+		reason core.Reason
+		want   bool
+	}{
+		{core.ReasonCancelled, false},
+		{core.ReasonStoreError, true},
+		{core.ReasonHookError, true},
+		{core.ReasonToolFatal, true},
+		{core.ReasonProviderLimit, false},
+		{core.ReasonProviderError, false},
+		{core.ReasonContextExhausted, false},
+		{core.ReasonHookContinueLimit, false},
+		{core.ReasonMaxTurns, false},
+		{core.ReasonBudgetExhausted, false},
+		{core.ReasonInvalidTurns, false},
+		{core.ReasonRefusal, false},
+		{core.ReasonFinished, false},
+		{core.ReasonStopRequested, false},
+		{core.ReasonOutputTruncated, true},
+		{core.ReasonEndTurn, false},
+		{core.ReasonInterrupted, false},
+		{core.ReasonBacklog, false},
+	} {
+		if got := protocol.SettleReasonCarriesText(string(tc.reason)); got != tc.want {
+			t.Errorf("SettleReasonCarriesText(%q) = %v, want %v", tc.reason, got, tc.want)
+		}
 	}
 }
