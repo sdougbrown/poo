@@ -772,6 +772,9 @@ func (s *Session) loop(run *runState) []candidate {
 				if !s.accountInterruptedRequest(run, turn, resp) {
 					return nil
 				}
+				if resp != nil && resp.repetitive {
+					resp = nil
+				}
 				s.interruptedActivityTurn(run, turn, resp, false)
 				continue
 			}

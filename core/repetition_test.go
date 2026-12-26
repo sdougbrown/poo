@@ -93,3 +93,59 @@ func TestRepetitionRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestInterruptDoesNotReplayRepetitiveReasoning(t *testing.T) {
+	tr := &repetitionInterruptTransport{
+		itemScriptTransport: &itemScriptTransport{scripts: [][]core.StreamItem{
+			{{Kind: "delta", Delta: &core.Delta{Kind: "thinking", Text: strings.Repeat("repeat this passage. ", 200)}}},
+			{{Kind: "delta", Delta: &core.Delta{Kind: "text", Text: "done"}}},
+		}},
+		ready: make(chan struct{}),
+	}
+	opts := testOptions(t, tr, &echoTool{}, &recordingSink{})
+	opts.RecoverRepetition = func(context.Context, core.Repetition) string { return "retry" }
+	s := newTestSession(t, opts)
+	if _, err := s.Prompt(context.Background(), "start"); err != nil {
+		t.Fatal(err)
+	}
+	<-tr.ready
+	if _, err := s.Send("change direction", core.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil || res.Reason != core.ReasonEndTurn || tr.Requests() != 2 {
+		t.Fatalf("settled %v, err %v, requests %d", res.Reason, err, tr.Requests())
+	}
+	for _, msg := range tr.requests[1].Messages {
+		for _, block := range msg.Content {
+			if block.Kind == core.ContentThinking {
+				t.Fatal("interrupt replayed repetitive reasoning")
+			}
+		}
+	}
+}
+
+type repetitionInterruptTransport struct {
+	*itemScriptTransport
+	ready chan struct{}
+}
+
+func (tr *repetitionInterruptTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	r, rendered, err := tr.itemScriptTransport.Stream(ctx, req)
+	if err == nil && tr.Requests() == 1 {
+		r = &lateRepetitionReader{StreamReader: r, ctx: ctx, ready: tr.ready}
+	}
+	return r, rendered, err
+}
+
+type lateRepetitionReader struct {
+	core.StreamReader
+	ctx   context.Context
+	ready chan struct{}
+}
+
+func (r *lateRepetitionReader) Next() (core.StreamItem, error) {
+	close(r.ready)
+	<-r.ctx.Done()
+	return r.StreamReader.Next()
+}
