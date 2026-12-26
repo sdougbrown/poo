@@ -140,6 +140,60 @@ func TestAdHocFeedIsRefusedWhenDisabled(t *testing.T) {
 	}
 }
 
+func TestAdHocFeedRefusalWithoutBashOrRunner(t *testing.T) {
+	cases := []struct {
+		name      string
+		hasBash   bool
+		hasRunner bool
+		want      string
+	}{
+		{
+			name:      "no bash and nil runner",
+			hasBash:   false,
+			hasRunner: false,
+			want:      "ad-hoc feeds need the bash tool, and this session does not offer it",
+		},
+		{
+			name:      "no bash with runner",
+			hasBash:   false,
+			hasRunner: true,
+			want:      "ad-hoc feeds need the bash tool, and this session does not offer it",
+		},
+		{
+			name:      "bash present and nil runner",
+			hasBash:   true,
+			hasRunner: false,
+			want:      "this binary runs no ad-hoc feed command",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := scripted([]fakeResponse{
+				{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","command":"echo hi"}`)}}},
+				{text: "done"},
+			})
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			if tc.hasBash {
+				opts.Tools["bash"] = &bash.Tool{}
+				opts.ToolOrder = append(opts.ToolOrder, "bash")
+			}
+			opts.AdHoc = core.AdHocFeedOptions{Enabled: true}
+			if tc.hasRunner {
+				opts.AdHoc.Runner = (&adHocRunner{}).runner
+			}
+			// Include the timer feed so the session exposes feeds/subscribe
+			// even when ad-hoc feeds are unavailable.
+			s := newTestSession(t, opts, core.WithFeeds(core.TimerFeed()))
+			runSession(t, s, "try an ad-hoc feed")
+			results := toolResults(sink, core.FeedsToolName)
+			if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, tc.want) {
+				t.Fatalf("result = %+v, want single error containing %q", results, tc.want)
+			}
+		})
+	}
+}
+
 func TestAdHocFeedDeliveryBudgetCutsOffAFlood(t *testing.T) {
 	runner := &adHocRunner{started: make(chan adHocStart, 1), lines: make(chan string, 64)}
 	for i := 0; i < 30; i++ {

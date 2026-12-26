@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/sdougbrown/poo/config/profile/code"
 	"github.com/sdougbrown/poo/config/profile/search"
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 )
 
 func buildAdHocProfile(t *testing.T, p profile.Profile, settingsYAML string) *config.Runtime {
@@ -85,6 +88,70 @@ func TestTheAdHocGateAgreesWithTheProfile(t *testing.T) {
 			}
 			if got := runtime.Options.AdHoc.Runner != nil; got != c.wantRun {
 				t.Errorf("ad-hoc runner present = %v, want %v", got, c.wantRun)
+			}
+		})
+	}
+}
+
+func TestAdHocFeedWithoutBashReportsMissingBashTool(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile profile.Profile
+		extra   string
+	}{
+		{
+			name:    "bash disabled",
+			profile: code.Profile(),
+			extra:   "tools:\n  disabled: [bash]\n",
+		},
+		{
+			name:    "profile without bash",
+			profile: search.Profile(),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := buildAdHocProfile(t, tc.profile, theModelSettings+
+				"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"+
+				"feeds:\n  ad_hoc:\n    enabled: true\n"+tc.extra)
+			defer runtime.Store.Close()
+			if runtime.Options.AdHoc.Runner != nil {
+				t.Fatalf("ad-hoc runner unexpectedly set without bash")
+			}
+			args := json.RawMessage(`{"action":"subscribe","command":"echo hi"}`)
+			runtime.Options.Transport = pootest.NewTransport(
+				pootest.Turn{Calls: []pootest.Call{{Name: core.FeedsToolName, Arguments: args, ID: "c1"}}},
+				pootest.Turn{Text: "done"},
+			)
+			workDir := t.TempDir()
+			created := runtime.CreatedRecord("logged", workDir, "s1")
+			sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
+			if err != nil {
+				t.Fatalf("creating session: %v", err)
+			}
+			defer sess.Close()
+			if _, err := sess.Prompt(context.Background(), "try ad-hoc feed"); err != nil {
+				t.Fatalf("starting run: %v", err)
+			}
+			if _, err := sess.Wait(context.Background()); err != nil {
+				t.Fatalf("waiting for run: %v", err)
+			}
+			loaded, err := runtime.Store.Load(context.Background(), "s1")
+			if err != nil {
+				t.Fatalf("loading session: %v", err)
+			}
+			var got *core.ToolResultRecord
+			for _, rec := range loaded.Records {
+				if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == core.FeedsToolName {
+					got = r
+				}
+			}
+			if got == nil {
+				t.Fatalf("no %s tool result recorded", core.FeedsToolName)
+			}
+			const want = "ad-hoc feeds need the bash tool, and this session does not offer it"
+			if !got.IsError || !strings.Contains(got.Text, want) {
+				t.Fatalf("result = (isError=%v, text=%q), want error containing %q", got.IsError, got.Text, want)
 			}
 		})
 	}
