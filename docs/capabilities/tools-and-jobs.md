@@ -356,7 +356,7 @@ Use a session job for bounded work such as builds or tests. In `bash`, `go test 
 **Job lifetime and delivery:**
 
 - The call returns immediately with a job handle (for example `j1`).
-- To wait, call `jobs` with `action: "yield"` (with an optional `timeout` for a timed check-in) or end your turn with no tool calls. The job's result arrives later as an incoming message.
+- To wait, call `jobs` with `action: "yield"` (with an optional `timeout` for a timed check-in) or end your turn with no tool calls. The job's result arrives later as an incoming message. A timed yield also works with no running job; the timeout wakes the next turn.
 - Bounded jobs use `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's `timeout` can extend this limit up to 4 hours but cannot shorten it.
 - For recurring ticks or a check-in tied to one specific job when multiple jobs run, subscribe the timer feed with `until_job` and `once`. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
