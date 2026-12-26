@@ -48,7 +48,7 @@ func TestPromptToolPreviews(t *testing.T) {
 	}
 	for _, flags := range [][]string{{"--include-tools"}, {"--include-tools", "--pretty"}} {
 		prompt, tools, ok := strings.Cut(preview(flags...), "\n--- tools ---\n")
-		if !ok || strings.TrimSpace(prompt) == "" || tools != raw {
+		if !ok || !strings.Contains(prompt, "Saved scripts:") || tools != raw {
 			t.Errorf("%v: expected prompt followed by tool definitions", flags)
 		}
 	}

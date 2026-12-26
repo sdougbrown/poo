@@ -287,7 +287,7 @@ poo roles --model local/qwen3-8b
 
 ### `poo prompt`
 
-Print the rendered system prompt a session would send to the model, from the binary's and profile's tools. The core tools a session registers at construction (`jobs`, `feeds`, `scripts`) and their prompt sections are not in the preview. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+Print the rendered system prompt a session would send to the model, from the binary's and profile's tools. By default the preview omits session tools such as `jobs`, `feeds` and `scripts`. `--include-tools` adds their prompt sections and lists the full inventory. Does not require a configured chat model. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 

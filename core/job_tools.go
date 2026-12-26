@@ -36,16 +36,17 @@ func nestedCallable(name string, spec ToolSpec) bool {
 	return nestedRefusal(name, spec) == ""
 }
 
-// PreviewTools returns the session tool definitions before provider conversion.
+// PreviewTools returns prompt options and tool definitions from the same registration.
+// Use the returned options for rendering only, not to start a session.
 // Registration mutates the tool inventory, so preview it on a private copy.
-func PreviewTools(opts Options) ([]ToolSpec, error) {
+func PreviewTools(opts Options) (Options, []ToolSpec, error) {
 	opts.Tools = maps.Clone(opts.Tools)
 	opts.ToolOrder = slices.Clone(opts.ToolOrder)
 	s := Session{opts: opts}
 	if err := s.registerJobTools(); err != nil {
-		return nil, err
+		return Options{}, nil, err
 	}
-	return s.toolSpecs(), nil
+	return s.opts, s.toolSpecs(), nil
 }
 
 // registerJobTools adds the core's own job tools, checks that every

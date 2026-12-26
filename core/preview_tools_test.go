@@ -8,7 +8,7 @@ import (
 )
 
 func TestPreviewToolsIncludesOptionalFeedSubscription(t *testing.T) {
-	specs, err := core.PreviewTools(core.Options{Feeds: []core.FeedSpec{{Name: "alerts", Optional: true}}})
+	_, specs, err := core.PreviewTools(core.Options{Feeds: []core.FeedSpec{{Name: "alerts", Optional: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}

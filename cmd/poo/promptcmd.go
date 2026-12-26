@@ -45,8 +45,7 @@ func (o *promptOptions) bind(inv clicontract.Invocation) {
 
 // handlePrompt executes `poo prompt`.
 //
-// The prompt text omits sections for tools registered at session startup.
-// The JSON from --include-tools and --tools-only includes those tools.
+// With --include-tools, the prompt and JSON share the session tool inventory.
 func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o promptOptions
 	o.bind(inv)
@@ -86,7 +85,8 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	reportSettingsWarnings(stderr, "poo prompt", settings)
 	var definitions []byte
 	if o.toolsOnly || o.includeTools {
-		specs, err := core.PreviewTools(runtime.Options)
+		var specs []core.ToolSpec
+		runtime.Options, specs, err = core.PreviewTools(runtime.Options)
 		if err == nil {
 			definitions, err = json.MarshalIndent(specs, "", "  ")
 		}
