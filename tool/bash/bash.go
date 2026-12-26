@@ -470,6 +470,12 @@ func parseFiniteNumber(s string) (float64, bool) {
 
 // Prepare validates the arguments.
 func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
+	// Sandboxed executors may use the working directory as a writable mount.
+	if env.Workspace != nil {
+		if _, local := t.executor().(*Local); !local {
+			return nil, core.InvalidArgsf("bash: workspace selection requires the local executor")
+		}
+	}
 	var a args
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, core.InvalidArgsf("bash: %v", err)
