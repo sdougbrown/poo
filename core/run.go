@@ -724,6 +724,7 @@ func (s *Session) loop(run *runState) []candidate {
 		// span it occupies in the view begins.
 		run.globalTurn = s.openTurn(turn)
 
+		previousMilestone := run.durationMilestone
 		if err := s.noteDuration(run, turn); err != nil {
 			return []candidate{newCandidate(ReasonStoreError, SettleDetail{
 				Source: "store",
@@ -731,6 +732,11 @@ func (s *Session) loop(run *runState) []candidate {
 			})}
 		}
 
+		if previousMilestone != run.durationMilestone {
+			if blocked, source, text := s.budget().RequestBlocked(); blocked {
+				return []candidate{newCandidate(ReasonContextExhausted, SettleDetail{Source: source, Text: text})}
+			}
+		}
 		s.events.emit(EventTurnStarted, map[string]any{"run_id": run.id, "turn": turn})
 
 		resp, rendered, requestChars, err := s.request(run, turn)
