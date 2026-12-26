@@ -40,12 +40,24 @@ type Gate struct {
 // the real path of the descriptor it opened.
 func (g Gate) Verify(given, real string) error {
 	resolvedGiven, guarded := g.Protected.Check(given)
-	resolvedReal, guardedReal := g.Protected.Check(real)
-	if guarded || guardedReal {
+	if guarded {
 		return fmt.Errorf("%w: %s", ErrProtected, given)
 	}
+	return g.VerifyResolved(given, resolvedGiven, real)
+}
+
+// VerifyResolved checks a path whose given spelling has already been resolved
+// against the protected set and allowed roots, alongside the descriptor's
+// already-resolved real path.
+func (g Gate) VerifyResolved(given, resolvedGiven, real string) error {
+	realClean := absPath(real)
+	if g.Protected != nil && len(g.Protected.patterns) > 0 {
+		if g.Protected.match(absPath(given), resolvedGiven) || (realClean != resolvedGiven && g.Protected.match(realClean, realClean)) {
+			return fmt.Errorf("%w: %s", ErrProtected, given)
+		}
+	}
 	if g.Reachable != nil {
-		if !g.Reachable(resolvedGiven) || !g.Reachable(resolvedReal) {
+		if !g.Reachable(resolvedGiven) || (realClean != resolvedGiven && !g.Reachable(realClean)) {
 			return fmt.Errorf("%w: %s", ErrOutside, given)
 		}
 	}

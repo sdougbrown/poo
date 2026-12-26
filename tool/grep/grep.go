@@ -309,7 +309,9 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		// A protected file is skipped, and the count is reported. The
 		// path is matched under the root's spelling as well as its
 		// target's: a glob written through a symlinked root matches.
-		if _, guarded := gate.Protected.Check(protect.Respell(p.spelling, p.root, abs)); guarded {
+		respelled := protect.Respell(p.spelling, p.root, abs)
+		resolved, guarded := gate.Protected.Check(respelled)
+		if guarded {
 			s.protected++
 			continue
 		}
@@ -319,10 +321,12 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			continue
 		}
 		check := func(given, real string) error {
-			if err := gate.Verify(protect.Respell(p.spelling, p.root, given), real); err != nil {
-				return err
+			if respelled != given {
+				if err := gate.VerifyResolved(respelled, resolved, real); err != nil {
+					return err
+				}
 			}
-			return gate.Verify(given, real)
+			return gate.VerifyResolved(given, resolved, real)
 		}
 		f, _, err := protect.OpenChecked(abs, check)
 		if err != nil {

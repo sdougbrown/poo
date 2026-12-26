@@ -27,10 +27,7 @@ func CallGate(env core.PrepareEnv, protectedPaths []string, restrict, readRoots 
 		return g, nil
 	}
 	g.Reachable = func(resolved string) bool {
-		if env.WorkingDir == "" {
-			return true
-		}
-		return protect.Within(protect.Resolve(env.WorkingDir), resolved)
+		return workingDirReachable(env, resolved)
 	}
 	return g, nil
 }
