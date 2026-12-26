@@ -168,6 +168,12 @@ type Settings struct {
 	roleLayers *roleLayers
 	// piKeyed are the endpoints a pi models file's literal key added.
 	piKeyed map[string]bool
+	// builtinEndpoints are the endpoints the built-in layer contributed that
+	// no later file layer replaced, by name.
+	builtinEndpoints map[string]bool
+	// builtinModels are the models the built-in layer contributed that no
+	// later file layer replaced, by name.
+	builtinModels map[string]bool
 	// credentialPath is the resolved path of the file the Codex credential is
 	// read from, empty when a Settings built by hand named none.
 	credentialPath string
@@ -232,6 +238,23 @@ type Endpoint struct {
 	// question asks and rejects a request-level instructions field, so a
 	// decision call folds its framing into the questions.
 	InstructionsPerQuestion bool `json:"instructions_per_question,omitempty"`
+}
+
+// catalogEndpoint turns the settings endpoint into the catalog's view of it.
+func (e Endpoint) catalogEndpoint() catalog.EndpointSettings {
+	return catalog.EndpointSettings{
+		Endpoint:      e.Endpoint,
+		Command:       e.Command,
+		APIKeyEnv:     e.APIKeyEnv,
+		APIKey:        e.APIKey,
+		SessionHeader: e.SessionHeader,
+		// An endpoint whose models are declared is not asked what it serves:
+		// it has no model list, and a probe would reach it with no
+		// credential. The models file declares its own, and the built-in
+		// Codex provider is one of them.
+		SkipProbe:               e.SkipProbe,
+		InstructionsPerQuestion: e.InstructionsPerQuestion,
+	}
 }
 
 // Model is one model in the settings.

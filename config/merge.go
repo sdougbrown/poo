@@ -392,6 +392,7 @@ func (s *Settings) importModelsLayers(models []modelsRef) error {
 			return err
 		}
 	}
+	s.gateBuiltinEndpoints()
 	s.ModelsFile = named
 	return nil
 }

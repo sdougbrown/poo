@@ -113,7 +113,7 @@ Each model in the catalog is assembled from four layers merged in order. Later l
 
    A probe does not load a model, and sessions read the cached result. Run `poo models` while the model is loaded to record its window. A later probe of the unloaded model records the advertised maximum again. To fix the window, set `OLLAMA_CONTEXT_LENGTH` on the server or `context_limit` on the model.
 3. **`models_file`** — endpoints and models declared in a models file, assembled in two steps:
-   - First, the embedded `builtin-models.yaml` (or the file named by `POO_BUILTIN_MODELS`) when a credential file exists, gated to endpoints whose credentials are present.
+   - First, the embedded `builtin-models.yaml` (or `POO_BUILTIN_MODELS`) loads when a credential file exists. Each built-in endpoint is gated by the merged credential the session resolves after settings and models-file overrides apply.
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
