@@ -86,3 +86,15 @@ func TestSharedDisconnectPrintsReconnectHint(t *testing.T) {
 		t.Fatalf("exit %d; exits %v; transcript %s", code, s.exits, buf.String())
 	}
 }
+
+func TestSharedDisconnectDuringPromptPrintsReconnectHint(t *testing.T) {
+	s := &fakeServer{t: t, shared: true, dropOnPrompt: true}
+	in, out := pipeUp(t, s)
+	var buf bytes.Buffer
+	code := Run(Options{WorkingDir: t.TempDir(), Attached: true, In: strings.NewReader("hi\n"), Out: &buf, StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) { return in, out, nil, nil }})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if code != 1 || len(s.exits) != 0 || !strings.Contains(buf.String(), "poo --attach --resume") {
+		t.Fatalf("exit %d; exits %v; transcript %s", code, s.exits, buf.String())
+	}
+}

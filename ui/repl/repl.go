@@ -923,10 +923,10 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 		return 0, false
 	}
 	if err := m.startRun(line); err != nil {
-		m.r.failure(err.Error())
 		if isShutdown(err) {
-			return 1, true
+			return m.gone(), true
 		}
+		m.r.failure(err.Error())
 	}
 	return 0, false
 }

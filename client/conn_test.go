@@ -208,6 +208,54 @@ func TestACallCarriesTheRefusalItGot(t *testing.T) {
 	}
 }
 
+// gatedReader holds its data until released, then delivers the data and
+// an immediate end of input without blocking between them.
+type gatedReader struct {
+	release chan struct{}
+	data    []byte
+	off     int
+}
+
+func (r *gatedReader) Read(p []byte) (int, error) {
+	if r.off == 0 {
+		<-r.release
+	}
+	if r.off >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[r.off:])
+	r.off += n
+	return n, nil
+}
+
+// TestAReplyThatLandedBeforeTheServerLeftStillAnswers covers a reply
+// and a hang-up arriving together: the reader delivers the answer and
+// then sees the end of input before the call wakes. A call whose answer
+// already landed returns it instead of ErrServerClosed.
+func TestAReplyThatLandedBeforeTheServerLeftStillAnswers(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		h := newWireHarness(t)
+		stdout := &gatedReader{
+			release: make(chan struct{}),
+			data:    []byte(`{"jsonrpc":"2.0","id":1,"result":{"run_id":"r1"}}` + "\n"),
+		}
+		conn := Start(stdout, h.stdin)
+		go func() {
+			h.taken()
+			close(stdout.release)
+		}()
+		var res struct {
+			RunID string `json:"run_id"`
+		}
+		if err := conn.Call("run/prompt", map[string]any{}, &res); err != nil {
+			t.Fatalf("iteration %d: the call failed with %v, want the reply that landed first", i, err)
+		}
+		if res.RunID != "r1" {
+			t.Fatalf("iteration %d: result read back as %+v", i, res)
+		}
+	}
+}
+
 // TestAConnFailsWhenTheServerLeaves covers the reader's end: a server
 // that closed its output fails every call that is still waiting with the
 // connection's own sentinel — repl classifies the failure with
