@@ -200,7 +200,11 @@ func (p processInspection) render(w io.Writer) {
 		fmt.Fprintf(w, "%s %q  pid=%d run=%s model=%q\n", s.SessionID, s.WorkingDir, p.PID, s.RunID, s.Model)
 		fmt.Fprintf(w, "  state=%s wait=%s (%s) pending=%v permissions=%d\n", s.State, s.Wait, age(s.Since), s.PendingInputs, s.PendingPermissions)
 		for _, tool := range s.Tools {
-			fmt.Fprintf(w, "  tool=%q started=%s\n", tool.Tool, age(tool.StartedAt))
+			fmt.Fprintf(w, "  tool=%q started=%s", tool.Tool, age(tool.StartedAt))
+			if tool.JobID != "" {
+				fmt.Fprintf(w, " job=%s", tool.JobID)
+			}
+			fmt.Fprintln(w)
 		}
 		for _, r := range s.Requests {
 			fmt.Fprintf(w, "  turn=%d %s started=%s attempt=%d HTTP=%d\n", r.Turn, r.Outcome, age(r.StartedAt), r.Attempt, r.Status)

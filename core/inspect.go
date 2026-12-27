@@ -25,6 +25,7 @@ type Inspection struct {
 }
 
 type InspectedTool struct {
+	JobID     string    `json:"job_id,omitempty"`
 	Tool      string    `json:"tool"`
 	StartedAt time.Time `json:"started_at,omitzero"`
 }
@@ -97,6 +98,20 @@ func (s *Session) Inspect() Inspection {
 			}
 		}
 	}
+	for _, id := range slices.Sorted(maps.Keys(b.live.Jobs)) {
+		job := b.live.Jobs[id]
+		if job.Status != JobRunning {
+			continue
+		}
+		if _, foreground := b.live.Calls[job.Handle]; foreground {
+			continue
+		}
+		started, ok := d.started[job.Handle]
+		if !ok {
+			started, _ = time.Parse(time.RFC3339Nano, job.StartedAt)
+		}
+		v.Tools = append(v.Tools, InspectedTool{Tool: job.Tool, JobID: id, StartedAt: started})
+	}
 	return v
 }
 
@@ -121,9 +136,6 @@ func (b *eventBus) inspectState(state State) {
 		d.finish("cancelled")
 	}
 	switch state {
-	case StateSettled:
-		clear(d.started)
-		d.wait(string(state))
 	case StateExecuting:
 		if d.phase != "dispatch" {
 			d.wait("dispatch")
@@ -154,25 +166,23 @@ func (d *inspection) input(name EventName, payload map[string]any) {
 	d.note(string(name) + ":" + mode)
 }
 
-func (b *eventBus) toolStarted(handle string) func() {
+func (b *eventBus) toolStarted(handle string) {
 	b.mu.Lock()
 	d := &b.inspect
 	if d.started == nil {
 		d.started = make(map[string]time.Time)
 	}
-	started := time.Now().UTC()
-	d.started[handle] = started
+	d.started[handle] = time.Now().UTC()
 	d.note("tool.started")
 	b.mu.Unlock()
-	return func() {
-		b.mu.Lock()
-		if d.started[handle] == started {
-			delete(d.started, handle)
-			if d.state == StateExecuting {
-				d.wait("tool_result")
-			}
-		}
-		b.mu.Unlock()
+}
+
+func (b *eventBus) toolEnded(handle, runID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.inspect.started, handle)
+	if r := b.live.Run; r != nil && r.ID == runID && b.inspect.state == StateExecuting {
+		b.inspect.wait("tool_result")
 	}
 }
 

@@ -244,6 +244,7 @@ func moveHeldCommand(t *testing.T, tool core.Tool, callArgs string) {
 			runID = r.RunID
 		}
 	}
+	before := s.Inspect()
 	jobID, err := s.BackgroundCall(runID, "r1")
 	if err != nil {
 		t.Fatalf("moving the held call: %v", err)
@@ -259,6 +260,15 @@ func moveHeldCommand(t *testing.T, tool core.Tool, callArgs string) {
 	}
 	if !started {
 		t.Error("the foreground run did not record the started receipt")
+	}
+	after := s.Inspect()
+	if len(before.Tools) != 1 || before.Tools[0].StartedAt.IsZero() || len(after.Tools) != 1 || after.Tools[0].JobID != jobID || after.Tools[0].StartedAt != before.Tools[0].StartedAt {
+		t.Errorf("call start lost at promotion: before=%+v after=%+v", before.Tools, after.Tools)
+	}
+	for _, transition := range after.Transitions {
+		if transition.Phase == "tool_result" {
+			t.Error("promotion counted as tool completion")
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
 		t.Fatal(err)
