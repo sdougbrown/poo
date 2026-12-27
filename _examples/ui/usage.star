@@ -21,7 +21,7 @@ def render(self, ui, results):
         plan = codex.value.get("plan")
         groups.append({"name": "Codex" + (" · " + plan if plan else ""), "buckets": codex.value["windows"]})
     elif codex:
-        groups.append({"name": "Codex unavailable · check codex login status", "buckets": []})
+        groups.append({"name": "Codex · no quota windows" if codex.ok else "Codex unavailable", "buckets": []})
     if claude and claude.ok and claude.value["windows"]:
         groups.append({"name": "Claude · snapshot " + duration(claude.value["age"]) + " ago", "buckets": claude.value["windows"]})
     elif claude:
@@ -29,6 +29,8 @@ def render(self, ui, results):
     if agy and agy.ok and agy.value.get("status") == "SUCCESS":
         for group in agy.value["command"]["data"]["groups"]:
             groups.append({"name": "Antigravity · " + group["name"], "buckets": group["buckets"]})
+    elif agy:
+        groups.append({"name": "Antigravity unavailable · check agy usage --json", "buckets": []})
     rows = []
     for group in groups:
         rows.append(line([seg("  " + group["name"], bold = True)]))
