@@ -11,11 +11,28 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	clicontract "github.com/sdougbrown/cli-contract"
 	"github.com/sdougbrown/poo/core"
 )
+
+func TestInspectWatchWaitsForMissingSession(t *testing.T) {
+	observerHome(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var out bytes.Buffer
+		done := make(chan error, 1)
+		go func() { done <- inspect(ctx, inspectQuery{}, true, true, &out) }()
+		synctest.Wait()
+		cancel()
+		if err := <-done; err != context.Canceled || out.Len() != 0 {
+			t.Fatalf("watch without a session: %v, output %q", err, &out)
+		}
+	})
+}
 
 func TestInspectStalledServe(t *testing.T) {
 	root := observerHome(t)

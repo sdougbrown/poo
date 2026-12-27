@@ -110,6 +110,8 @@ With --watch --json, each line is a new array of process snapshots.`,
 	}
 }
 
+var errNoSessions = errors.New("no matching live sessions; start or restart poo serve or poo server with inspection support")
+
 func inspect(ctx context.Context, q inspectQuery, asJSON, watch bool, out io.Writer) error {
 	root, err := config.UserConfigDir()
 	if err != nil {
@@ -117,12 +119,15 @@ func inspect(ctx context.Context, q inspectQuery, asJSON, watch bool, out io.Wri
 	}
 	for {
 		rows, err := inspectProcesses(ctx, filepath.Join(root, "inspect"), q)
-		if err != nil {
+		switch {
+		case watch && (errors.Is(err, errNoSessions) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+			errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, context.DeadlineExceeded)):
+			err = nil
+		case err != nil:
 			return err
-		}
-		if asJSON {
+		case asJSON:
 			err = json.NewEncoder(out).Encode(rows)
-		} else {
+		default:
 			var text strings.Builder
 			for _, p := range rows {
 				p.render(&text)
@@ -168,7 +173,7 @@ func inspectProcesses(ctx context.Context, root string, q inspectQuery) ([]proce
 		if failure != nil {
 			return nil, failure
 		}
-		return nil, errors.New("no matching live sessions; start or restart poo serve or poo server with inspection support")
+		return nil, errNoSessions
 	}
 	return rows, nil
 }
