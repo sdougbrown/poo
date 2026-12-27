@@ -599,6 +599,8 @@ type runState struct {
 	waitDuration string
 	// waitTimed reports that the current wait has a deadline.
 	waitTimed bool
+	// waking counts the deliveries that have not yet published their wake.
+	waking int
 	// orphaned signals a wait with no deadline that nothing can end it.
 	orphaned chan struct{}
 	// waitPolls counts consecutive lone wait-refusal calls while bounded

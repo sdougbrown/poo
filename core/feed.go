@@ -1600,6 +1600,9 @@ func (s *Session) cancelFeed(instanceID string) error {
 	// waits for nothing, so a goroutine it wakes settles after the unlock.
 	f.cancelled = true
 	f.cancel(ErrJobCancelled)
+	// A runner may be slow to return, and a cancelled feed already counts
+	// as no wake source.
+	s.noteWakeSourceLostLocked()
 	s.mu.Unlock()
 	return nil
 }
