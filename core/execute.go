@@ -1080,15 +1080,17 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		}
 	}
 	var result ToolResult
-	defer s.events.toolStarted(handle)()
-	if owner.run != nil && s.backgroundableCall(call.Name, plan.parent) {
-		var moved bool
-		result, err, moved = s.runLiveCall(owner, turn, plan, tool, env, callCtx)
-		if moved {
-			return
+	var moved bool
+	func() {
+		defer s.events.toolStarted(handle)()
+		if owner.run != nil && s.backgroundableCall(call.Name, plan.parent) {
+			result, err, moved = s.runLiveCall(owner, turn, plan, tool, env, callCtx)
+		} else {
+			result, err = tool.Call(callCtx, prepared, env)
 		}
-	} else {
-		result, err = tool.Call(callCtx, prepared, env)
+	}()
+	if moved {
+		return
 	}
 	// The outcome is decided by the core, not by the tool.
 	deps := cloneScriptRefs(result.ScriptDeps)

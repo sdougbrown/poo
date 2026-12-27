@@ -171,7 +171,9 @@ func (b *eventBus) toolStarted(handle string) func() {
 		b.mu.Lock()
 		if d.started[handle] == started {
 			delete(d.started, handle)
-			d.note("tool.ended")
+			if d.state == StateExecuting {
+				d.wait("tool_result")
+			}
 		}
 		b.mu.Unlock()
 	}

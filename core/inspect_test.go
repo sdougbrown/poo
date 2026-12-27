@@ -60,7 +60,13 @@ func TestInspectDispatchAndExecution(t *testing.T) {
 	}}, preparing: make(chan struct{}), dispatch: make(chan struct{})}
 	opts := testOptions(t, scripted([]fakeResponse{{calls: []core.ToolCall{{CallID: "c", Name: "echo", Arguments: []byte(`{"text":"hello"}`)}}}, {text: "done"}}), tool.echoTool, nil)
 	opts.Tools["echo"] = tool
-	s := newTestSession(t, opts)
+	var s *core.Session
+	var after core.Inspection
+	opts.AfterTool = []core.AfterToolHook{afterToolFunc(func(core.HookContext, core.ToolCallInfo, core.ToolResult) (core.ResultDecision, error) {
+		after = s.Inspect()
+		return core.Keep(), nil
+	})}
+	s = newTestSession(t, opts)
 	out := startRun(t, s)
 	select {
 	case <-tool.preparing:
@@ -77,6 +83,9 @@ func TestInspectDispatchAndExecution(t *testing.T) {
 	during := s.Inspect()
 	close(finish)
 	awaitRun(t, out)
+	if after.Wait != "tool_result" {
+		t.Fatalf("after-tool hook still counted as execution: %+v", after)
+	}
 	if before.Wait != "dispatch" || len(before.Requests) != 1 || before.Requests[0].Outcome != "completed" || before.Requests[0].OutputKind != "tool_call" {
 		t.Fatalf("before dispatch: %+v", before)
 	}
