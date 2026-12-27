@@ -318,6 +318,11 @@ type SessionRow struct {
 	// RFC 3339 in UTC. It is empty when the session has no timestamped
 	// record.
 	LastActivity string `json:"last_activity,omitempty"`
+	// LastRunID, LastReason and LastSettledAt describe the last run to settle,
+	// even when another run is active. The timestamp is RFC 3339 in UTC.
+	LastRunID     string `json:"last_run_id,omitempty"`
+	LastReason    string `json:"last_reason,omitempty"`
+	LastSettledAt string `json:"last_settled_at,omitempty"`
 	// Open reports a store lock or lease held by any process, or a live
 	// ephemeral session (which has no store lease).
 	Open bool `json:"open"`

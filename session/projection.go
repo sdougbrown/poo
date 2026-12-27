@@ -110,6 +110,9 @@ type Listing struct {
 	Runs int
 	// LastReason is the settle reason of the session's last run.
 	LastReason string
+	// LastRunID and LastSettledAt identify the same settled run as LastReason.
+	LastRunID     string
+	LastSettledAt time.Time
 	// Size is the size of the session's file, in bytes.
 	Size int64
 	// Locked reports that a process holds the session's lock, whether it
@@ -134,6 +137,7 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 		switch r := rec.(type) {
 		case *core.RunSettledRecord:
 			line.Reason = string(r.Reason)
+			line.RunID = r.RunID
 		case *core.SessionCreatedRecord:
 			line.CreatedAt = r.CreatedAt
 			line.Mode = r.Mode
@@ -144,16 +148,18 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 		scan.add(line)
 	}
 	sum := Listing{
-		ID:           meta.SessionID,
-		Name:         scan.name,
-		CreatedAt:    meta.CreatedAt,
-		Mode:         meta.Mode,
-		WorkingDir:   meta.WorkingDir,
-		Profile:      meta.Profile,
-		Build:        meta.Build,
-		Runs:         scan.runs,
-		LastReason:   scan.lastReason,
-		LastActivity: scan.lastActivity,
+		ID:            meta.SessionID,
+		Name:          scan.name,
+		CreatedAt:     meta.CreatedAt,
+		Mode:          meta.Mode,
+		WorkingDir:    meta.WorkingDir,
+		Profile:       meta.Profile,
+		Build:         meta.Build,
+		Runs:          scan.runs,
+		LastReason:    scan.lastReason,
+		LastRunID:     scan.lastRunID,
+		LastSettledAt: scan.lastSettledAt,
+		LastActivity:  scan.lastActivity,
 	}
 	return sum
 }
@@ -166,6 +172,7 @@ type summaryLine struct {
 	TS string `json:"ts"`
 	// Reason is the settle reason of a run.settled record.
 	Reason string `json:"reason"`
+	RunID  string `json:"run_id"`
 	// CreatedAt is the creation time of a session.created record.
 	CreatedAt string `json:"created_at"`
 	// Mode is the persistence mode of a session.created record.
@@ -199,7 +206,9 @@ type scanned struct {
 	// runs is the number of runs the session had.
 	runs int
 	// lastReason is the settle reason of the session's last run.
-	lastReason string
+	lastReason    string
+	lastRunID     string
+	lastSettledAt time.Time
 	// lastActivity is when the session's last record was written.
 	lastActivity time.Time
 }
@@ -217,6 +226,8 @@ func (s *scanned) add(line summaryLine) {
 		s.runs++
 	case "run.settled":
 		s.lastReason = line.Reason
+		s.lastRunID = line.RunID
+		s.lastSettledAt = parseTime(line.TS)
 	case "session.named":
 		// The latest record wins, and an empty name clears it.
 		s.name = line.Name
