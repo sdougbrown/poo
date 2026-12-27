@@ -1088,23 +1088,44 @@ func steering(t *testing.T, sent chan string) (*machine, *bytes.Buffer, input) {
 // the new model and its window.
 func TestAModelSwitchTakesTheNewModelAndItsWindow(t *testing.T) {
 	// The run after the switch gives the statusline a token count to
-	// fill the new window against.
-	out, server := startRepl(t, "/model qwen\nsay hi\n/quit\n")
+	// fill the new window against. The typed harness waits for the fill
+	// before /quit, so teardown cannot race the live-state pull.
+	server := &fakeServer{t: t, holdSettle: true}
+	out, typeLine, code := startTypedRepl(t, server)
+	typeLine("/model qwen\n")
+	waitFor(t, out, "model → qwen")
+	typeLine("say hi\n")
+	waitFor(t, out, "allow bash?")
+	typeLine("y\n")
+	// The held settle fires only after the fill's snapshot reply is on
+	// the wire, so wait for the settle and the frame it drew.
+	waitFor(t, out, "end_turn")
+	waitFor(t, out, "ctx 12k/131k")
+	typeLine("/quit\n")
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Errorf("the repl exited %d, want 0", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the repl did not exit after /quit")
+	}
 
-	if !strings.Contains(out, "model → qwen") {
-		t.Errorf("the transcript shows no switch:\n%s", out)
+	transcript := ansi.Strip(out.String())
+	if !strings.Contains(transcript, "model → qwen") {
+		t.Errorf("the transcript shows no switch:\n%s", transcript)
 	}
 	// A footerless host rides the statusline in the prompt: the switch
 	// names qwen beside the window the run filled, and a switch that
 	// kept the old model's name or window would read them here.
 	found := false
-	for _, line := range strings.Split(ansi.Strip(out), "\n") {
+	for _, line := range strings.Split(transcript, "\n") {
 		if strings.Contains(line, "ctx 12k/131k") && strings.Contains(line, "qwen") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("no prompt names qwen beside its window:\n%s", out)
+		t.Errorf("no prompt names qwen beside its window:\n%s", transcript)
 	}
 
 	server.mu.Lock()
