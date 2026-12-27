@@ -85,8 +85,12 @@ func (s *Session) Inspect() Inspection {
 		v.RunID = r.ID
 	}
 	for _, handle := range slices.Sorted(maps.Keys(b.live.Calls)) {
+		name := b.live.Calls[handle].Tool
+		if _, known := s.opts.Tools[name]; !known {
+			continue
+		}
 		started := d.started[handle]
-		v.Tools = append(v.Tools, InspectedTool{Tool: b.live.Calls[handle].Tool, StartedAt: started})
+		v.Tools = append(v.Tools, InspectedTool{Tool: name, StartedAt: started})
 		if !started.IsZero() && d.state == StateExecuting {
 			if v.Wait != "tool" || started.Before(v.Since) {
 				v.Wait, v.Since = "tool", started
