@@ -289,7 +289,7 @@ func prepareFeedSubscription(raw json.RawMessage, env PrepareEnv) (Prepared, err
 // Call manages a feed without polling jobs or draining pending inputs.
 func (t *FeedsTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error) {
 	if _, ok := in.(*feedsYieldPrepared); ok {
-		if !t.session.hasWakeSource(env.RunID) {
+		if !t.session.runCanBeWoken(env.RunID) {
 			return ToolResult{}, InvalidArgsf("feeds: nothing can wake this run: no feed is running and no bounded job is running; end your turn instead")
 		}
 		return ToolResult{Text: "Yielded until the next feed input, job result, or user message."}, nil

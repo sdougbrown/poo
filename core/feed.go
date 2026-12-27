@@ -781,6 +781,13 @@ func (s *Session) runFeed(f *feedState) {
 	// that re-arms a stopped instance hands it a new one.
 	done := f.done
 	defer close(done)
+	// The supervisor returns when the feed has no further attempt, after
+	// any report it queues.
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.noteWakeSourceLostLocked()
+	}()
 	var wait time.Duration
 	for {
 		runAt, attempt, ok := s.beginFeedAttempt(f)

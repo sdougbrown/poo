@@ -183,7 +183,7 @@ func TestFeedsYieldRefusedWithoutWakeSource(t *testing.T) {
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
-	if res := runSession(t, s, "wait"); res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 2 {
+	if res := runBounded(t, s, "wait"); res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 2 {
 		t.Fatalf("feeds yield settled %s after %d requests, want end_turn after 2", res.Reason, len(tr.Requests()))
 	}
 	results := toolResults(sink, core.FeedsToolName)
@@ -216,10 +216,7 @@ func TestFeedsYieldWaitsWhileAFeedRuns(t *testing.T) {
 	if _, err := s.Send("wake up", core.Steer); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	res, err := s.Wait(context.Background())
-	if err != nil {
-		t.Fatalf("Wait: %v", err)
-	}
+	res := waitSettled(t, s)
 	if res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 2 {
 		t.Fatalf("settled %s after %d requests, want end_turn after 2", res.Reason, len(tr.Requests()))
 	}
@@ -581,4 +578,92 @@ func TestResumeWaitingHonorsPersistedDeadline(t *testing.T) {
 			}
 		})
 	})
+}
+
+func waitSettled(t *testing.T, s *core.Session) core.Result {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := s.Wait(ctx)
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	return res
+}
+
+func runBounded(t *testing.T, s *core.Session, text string) core.Result {
+	t.Helper()
+	if _, err := s.Prompt(context.Background(), text); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	return waitSettled(t, s)
+}
+
+func TestAWaitEndsWhenItsLastFeedStops(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		beforeEntry bool
+		cancel      bool
+	}{
+		{name: "exits while waiting"},
+		{name: "exits before the wait starts", beforeEntry: true},
+		{name: "cancelled while waiting", cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := scripted([]fakeResponse{
+				{calls: []core.ToolCall{feedsCall("y1", `{"action":"yield"}`)}},
+				{text: "nothing left"},
+			})
+			sink := &recordingSink{}
+			exit := make(chan struct{})
+			inbox := core.FeedSpec{Name: "inbox", Run: func(ctx context.Context, _ core.FeedIO) error {
+				select {
+				case <-exit:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}}
+			s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(inbox))
+			if tc.beforeEntry {
+				defer s.SetJobRaceHooks(&core.JobRaceHooks{BeforeWaiting: func(core.WaitForResult) {
+					close(exit)
+					waitFor(t, "the feed ends", func() bool { return sink.count("feed.ended") == 1 })
+				}})()
+			}
+			if _, err := s.Prompt(context.Background(), "wait"); err != nil {
+				t.Fatalf("Prompt: %v", err)
+			}
+			if !tc.beforeEntry {
+				waitFor(t, "the run waits", func() bool { return s.State() == core.StateWaiting })
+				if tc.cancel {
+					if err := s.CancelJob("feed:inbox"); err != nil {
+						t.Fatalf("CancelJob: %v", err)
+					}
+				} else {
+					close(exit)
+				}
+			}
+			if res := waitSettled(t, s); res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 2 {
+				t.Fatalf("settled %s after %d requests, want end_turn after 2", res.Reason, len(tr.Requests()))
+			}
+			if text, _, ok := deliveredMessage(sink); !ok || !strings.Contains(text, "Nothing can wake this run") {
+				t.Errorf("delivered message = %q, want the notice", text)
+			}
+		})
+	}
+}
+
+func TestACustomYieldWithNoWakeSourceSettles(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "p1", Name: "pause", Arguments: []byte(`{}`)}}},
+		{text: "unused"},
+	})
+	opts := testOptions(t, tr, &echoTool{}, &recordingSink{})
+	opts.Tools["pause"] = renamedYieldTool{}
+	opts.ToolOrder = append(opts.ToolOrder, "pause")
+	s := newTestSession(t, opts)
+	if res := runBounded(t, s, "pause"); res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 1 {
+		t.Fatalf("settled %s after %d requests, want end_turn after 1", res.Reason, len(tr.Requests()))
+	}
 }

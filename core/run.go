@@ -149,6 +149,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		startedAt: s.now(),
 		trigger:   trigger,
 		wake:      make(chan struct{}, 1),
+		orphaned:  make(chan struct{}, 1),
 	}
 	run.callOwner.run = run
 	s.run = run
@@ -1112,10 +1113,10 @@ func (s *Session) turnEnd(run *runState, turn int, batch batchOutcome, resp *res
 		settleDetail = resp.truncation
 	}
 
-	// A job started by this run that is still running, or an explicit
-	// yield, holds the run open: the run goes to the waiting state, and
-	// the settle hooks do not run, because the run is not ending.
-	if yielded || s.runHasRunningJob(run) {
+	// A running job the run started holds the run open, and so does a yield
+	// that has a deadline or a wake source. The run goes to the waiting
+	// state, and the settle hooks do not run, because the run is not ending.
+	if yielded && (timeout > 0 || s.hasWakeSource(run)) || s.runHasRunningJob(run) {
 		waiting, drained := s.enterWaiting(run, turn, timeout)
 		if waiting || drained {
 			// Waiting holds the run; a drained message goes to the

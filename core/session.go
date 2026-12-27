@@ -597,6 +597,10 @@ type runState struct {
 	// wall-clock wake deadline and original duration label. Protected by s.mu.
 	waitDeadline time.Time
 	waitDuration string
+	// waitTimed reports that the current wait has a deadline.
+	waitTimed bool
+	// orphaned signals a wait with no deadline that nothing can end it.
+	orphaned chan struct{}
 	// waitPolls counts consecutive lone wait-refusal calls while bounded
 	// jobs are running. Reset on any real call, job state/output change, or
 	// entering waiting. Protected by s.mu.
@@ -1533,6 +1537,7 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 		cancel:    cancel,
 		startedAt: s.now(),
 		wake:      make(chan struct{}, 1),
+		orphaned:  make(chan struct{}, 1),
 	}
 	run.callOwner.run = run
 
@@ -2199,6 +2204,7 @@ func (s *Session) signalGatesLocked() {
 // The caller holds the session's lock.
 func (s *Session) endJobCompletionLocked() {
 	s.jobCompletions--
+	s.noteWakeSourceLostLocked()
 	if s.jobCompletionsDone == nil {
 		return
 	}
