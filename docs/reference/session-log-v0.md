@@ -534,7 +534,7 @@ A turn hook's start or end. Each hook records its start and end. A crash can lea
 |---|---|---|
 | `run_id` | string | The run the hook belongs to. |
 | `turn` | integer | The turn the hook runs in. |
-| `phase` | string | The hook's phase: `"after_turn"` or `"before_settle"`. |
+| `phase` | string | The hook phase: `"after_turn"`, `"before_settle"`, or `"recover_repetition"`. |
 | `status` | string | The record's status: `"started"`, `"ended"`, or `"skipped"` for a hook a resumed turn left out because it is not safe to run twice. |
 | `hook_index` | integer | The hook's position in the chain, counting from 0. |
 | `reason` | string | The settle reason a `before_settle` hook runs for. Absent on `after_turn` records and on logs written before the field. |

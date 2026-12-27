@@ -491,7 +491,7 @@ type TurnHookRecord struct {
 	RunID string `json:"run_id"`
 	// Turn is the turn the hook runs in.
 	Turn int `json:"turn"`
-	// Phase is the hook's phase: "after_turn" or "before_settle".
+	// Phase is "after_turn", "before_settle", or "recover_repetition".
 	Phase string `json:"phase"`
 	// Status is the record's status: "started", "ended", or "skipped"
 	// for a hook a resumed turn left out.

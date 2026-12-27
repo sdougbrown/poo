@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -685,6 +686,8 @@ func noticeDuration(d time.Duration) time.Duration {
 // compacting, settling. Every path to a new request goes through the
 // next-request gate.
 func (s *Session) loop(run *runState) []candidate {
+	var recovery string
+	var recoveryUsed bool
 	for {
 		// A cancellation of the run's own context ends the run.
 		if err := run.ctx.Err(); err != nil {
@@ -739,7 +742,8 @@ func (s *Session) loop(run *runState) []candidate {
 		}
 		s.events.emit(EventTurnStarted, map[string]any{"run_id": run.id, "turn": turn})
 
-		resp, rendered, requestChars, err := s.request(run, turn)
+		resp, rendered, requestChars, err := s.request(run, turn, recovery)
+		recovery = ""
 		// The run may have settled while the request was in flight.
 		// What the request produced then is a late completion: it
 		// never mutates the history, the records or the events. The
@@ -767,6 +771,9 @@ func (s *Session) loop(run *runState) []candidate {
 				// interrupted turn's budget check.
 				if !s.accountInterruptedRequest(run, turn, resp) {
 					return nil
+				}
+				if resp != nil && resp.repetitive {
+					resp = nil
 				}
 				s.interruptedActivityTurn(run, turn, resp, false)
 				continue
@@ -836,6 +843,47 @@ func (s *Session) loop(run *runState) []candidate {
 				continue
 			}
 			return []candidate{settle}
+		}
+
+		if resp.repetitive {
+			s.clearForcedCompaction(run)
+			s.resetInterruptedStreams(run)
+			if !s.accountInterruptedRequest(run, turn, resp) {
+				return nil
+			}
+			if s.interruptPending(&run.callOwner) {
+				s.interruptedActivityTurn(run, turn, nil, false)
+				continue
+			}
+			var note turnNote
+			if !recoveryUsed {
+				recoveryUsed = true
+				var interrupted bool
+				recovery, note.bound, interrupted = s.recoverRepetition(run, turn)
+				if interrupted || s.interruptPending(&run.callOwner) {
+					recovery = ""
+					if s.interruptPending(&run.callOwner) {
+						s.interruptedActivityTurn(run, turn, nil, false)
+					}
+					continue
+				}
+			}
+			note.continued = recovery != ""
+			if !note.continued && note.bound == nil {
+				settle := newCandidate(ReasonInvalidTurns, SettleDetail{
+					Source: "repetitive_output",
+					Text:   "the model repeated the same reasoning passage without progress",
+				})
+				note.bound = &settle
+			}
+			_, cands, interrupted := s.turnEndSteps(run, turn, note)
+			if interrupted {
+				recovery = ""
+			}
+			if len(cands) > 0 {
+				return cands
+			}
+			continue
 		}
 
 		// A request that went out ends the request-length refusal before it:
@@ -1620,8 +1668,8 @@ func originForMode(mode InputMode) Origin {
 // The request's own size comes back with it. A failure that carries the
 // endpoint's prompt count can then calibrate the estimate against what the
 // endpoint measured.
-func (s *Session) request(run *runState, turn int) (*response, Rendered, int, error) {
-	res := s.requestOnce(run, turn, 0, 0)
+func (s *Session) request(run *runState, turn int, recovery string) (*response, Rendered, int, error) {
+	res := s.requestOnce(run, turn, 0, 0, recovery)
 	reportLast := func(retried bool) (Attempt, bool) {
 		attempt, ok := res.last.take()
 		if !ok {
@@ -1640,7 +1688,7 @@ func (s *Session) request(run *runState, turn int) (*response, Rendered, int, er
 	if attempt, ok := reportLast(true); ok {
 		base = attempt.Number
 	}
-	res = s.requestOnce(run, turn, base, resend)
+	res = s.requestOnce(run, turn, base, resend, recovery)
 	reportLast(false)
 	return res.resp, res.rendered, res.requestChars, res.err
 }
@@ -1859,7 +1907,7 @@ type requestResult struct {
 // attempts carry on the same numbering. A maxTokens other than zero is the
 // limit the resend was told to ask for, and replaces the one the window and
 // the model compute.
-func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens int) requestResult {
+func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens int, recovery string) requestResult {
 	// The model is read once, here: the request's body, its token limit and
 	// every model info-derived decision come from this one value, so a
 	// switch between runs cannot reach a request half way.
@@ -1869,7 +1917,19 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 	messages := s.modelMessagesLocked()
 	tools := s.toolSpecs()
 	requestChars := s.historyCharsLocked()
-	limit := model.OutputLimit(s.estimatedInputLocked())
+	inputTokens := s.estimatedInputLocked()
+	if recovery != "" {
+		instruction := NewTextMessage(RoleSystem, recovery)
+		i := 0
+		for i < len(messages) && messages[i].Role == RoleSystem {
+			i++
+		}
+		messages = slices.Insert(messages, i, instruction)
+		chars := estimateMessageChars(instruction)
+		requestChars += chars
+		inputTokens += s.tokensForCharsLocked(chars)
+	}
+	limit := model.OutputLimit(inputTokens)
 	if maxTokens == 0 {
 		maxTokens = limit.Tokens
 	}
@@ -1918,7 +1978,7 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 	// message is recorded: a delivery note may name a message that is
 	// still streaming.
 	ids := s.messageIDs
-	resp, err := readResponse(actCtx, reader, ids, run.id, turn, run.requests, model.API, func(name EventName, payload map[string]any) {
+	resp, err := readResponse(actCtx, reader, ids, run.id, turn, run.requests, model.API, s.opts.RecoverRepetition != nil, func(name EventName, payload map[string]any) {
 		// A stream that outlives the run is a late completion: what it
 		// carries never reaches the history, the records or the
 		// events.
@@ -1931,7 +1991,7 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 		resp.requestChars = requestChars
 		resp.truncation = limit.Truncation(model, rendered.MaxTokens)
 	}
-	if err != nil && resp != nil && resp.usage == nil {
+	if resp != nil && (err != nil || resp.repetitive) && resp.usage == nil {
 		if reporter, ok := reader.(UsageReporter); ok {
 			if usage := reporter.ReportUsage(); usage != nil {
 				resp.usage = usage
@@ -2704,6 +2764,7 @@ func (s *Session) settleForError(err error) (Reason, SettleDetail, error) {
 
 // response is what one provider request produced.
 type response struct {
+	repetitive bool
 	// content is the assistant message's blocks.
 	content []ContentBlock
 	// calls are the tool calls the model asked for.
@@ -2781,10 +2842,11 @@ type callSlot struct {
 //
 // A stream that fails part way through returns the response it managed to
 // read along with the failure, so the caller can still write the usage.
-func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, runID string, turn, request int, api API, emit func(EventName, map[string]any)) (*response, error) {
+func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, runID string, turn, request int, api API, detectRepetition bool, emit func(EventName, map[string]any)) (*response, error) {
 	resp := &response{finish: FinishStop}
 	var text strings.Builder
 	var thinking strings.Builder
+	nextRepetitionCheck := 2048
 	calls := make(map[int]*ToolCall)
 	var order []int
 	// current maps a provider index to the call its latest fragment
@@ -2839,6 +2901,14 @@ func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, run
 			switch kind {
 			case "thinking":
 				thinking.WriteString(ev.Delta.Text)
+				if detectRepetition && text.Len() == 0 && len(calls) == 0 && thinking.Len() >= nextRepetitionCheck {
+					if repeatingReasoning(thinking.String()) {
+						resp.repetitive = true
+						resp.collect("", thinking.String(), calls, order)
+						return resp, ctx.Err()
+					}
+					nextRepetitionCheck = thinking.Len() + 256
+				}
 			default:
 				text.WriteString(ev.Delta.Text)
 			}

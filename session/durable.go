@@ -35,8 +35,7 @@ const (
 	PlanReasonNotStarted = "not_started"
 )
 
-// hookPhaseAfterTurn and hookPhaseBeforeSettle are the two hook phases a
-// run records.
+// Only these hook phases can resume after a crash.
 const (
 	hookPhaseAfterTurn    = "after_turn"
 	hookPhaseBeforeSettle = "before_settle"

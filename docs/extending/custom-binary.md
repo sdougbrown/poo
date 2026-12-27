@@ -258,6 +258,22 @@ For manifest-driven capabilities that do not require linking custom Go tools, se
 - [MCP Servers](/capabilities/mcp-servers)
 - [Manifests Reference](/reference/manifests)
 
+### Recovering from repetitive reasoning
+
+Set `core.Options.RecoverRepetition` to supply a recovery instruction from your Go binary.
+With `server.New`, set `runtime.Options.RecoverRepetition` in `server.Options.SessionTools`.
+Leave the hook unset to keep the default streaming behavior.
+
+Poo detects exact repeated passages across reasoning chunks before the response emits any answer text or tool calls.
+It closes that response and passes the run ID and turn number to the hook, without passing the reasoning text.
+Return a system instruction for the next turn, or an empty string to decline recovery.
+The hook uses the session's hook timeout. An interrupt discards its decision.
+A hook that misses its deadline settles the run as `hook_error`.
+
+Poo preserves prior tool results and does not replay the interrupted reasoning.
+The instruction applies only to the recovery turn and does not replace the session's system prompt.
+If the hook declines or repetition recurs, the run settles `invalid_turns` with detail source `repetitive_output`.
+
 ### Permission askers
 
 `permission.askers` distinguishes between an absent list and an explicit empty list:

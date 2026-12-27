@@ -786,7 +786,7 @@ func (s *Session) readSideReply(ctx context.Context, run *runState, reader Strea
 		runID = run.id
 		requests = run.requests
 	}
-	resp, err := readResponse(ctx, reader, nil, runID, 0, requests, api, nil)
+	resp, err := readResponse(ctx, reader, nil, runID, 0, requests, api, false, nil)
 	if err != nil {
 		return Reply{}, err
 	}

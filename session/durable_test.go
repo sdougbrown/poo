@@ -290,6 +290,14 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 			phase: core.StateRequesting,
 		},
 		{
+			name: "an unfinished repetition recovery hook resumes at the request gate",
+			recs: []core.Record{
+				durableHeader("s1"), runStarted("r1"),
+				turnHookRecord("r1", 1, "recover_repetition", "started", 0, false),
+			},
+			phase: core.StateRequesting,
+		},
+		{
 			name: "a job holds the run open",
 			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
