@@ -4086,7 +4086,7 @@ The [usage example](https://github.com/sdougbrown/poo/tree/main/_examples/ui) sh
 - **Antigravity:** Install `jq` and sign in with `agy`. Its Claude and GPT groups use Antigravity quotas, not separate subscriptions.
 - **Claude Code:** Install `jq` and copy `claude-usage.sh` into `~/.config/poo/`. In your Bash status line, pass the original JSON to `bash ~/.config/poo/claude-usage.sh <<< "$input"` after reading it into `input`. The helper saves only quota windows and their observation time in `~/.cache/poo/claude-usage.json`. Only Claude Code activity refreshes this snapshot.
 
-Restart poo and type `/usage`. The `dougpro.star` example also binds **Alt+A** to a live list of children from the `avenor-status` feed.
+Restart poo and type `/usage`.
 
 ## Naming the session
 
@@ -4154,6 +4154,8 @@ A slot is a named region of the chrome. The built-in slots are `footer.left` and
 A client also draws its own welcome in the `header` position while the conversation has not begun. A plugin that renders `header` replaces it: the slot is yours to fill. The client's welcome yields to whatever you render there, or leaves the position empty when your render returns none. The built-in chrome itself renders no `header`.
 
 ### Named panels
+
+Copy `avenor.star` into the UI directory to use **Alt+A** with any theme. The panel reads the `avenor-status` feed. Register `avenor_status` in the CLI registry to inspect a child with `/child <runtime-id>`.
 
 Use `panel` for a live view or `slash` for a snapshot. Both open over the transcript without adding a message. Arrow keys and Page Up or Page Down scroll. **Esc** returns to your draft or jobs. Permission prompts take priority.
 
