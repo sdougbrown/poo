@@ -4,11 +4,14 @@ package main
 
 import (
 	"net"
+	"os"
 
 	"github.com/sdougbrown/poo/client"
 )
 
 type serverSocket struct{}
+
+func serverOwned(os.FileInfo) bool { return false }
 
 func listenServer(string) (*serverSocket, error) {
 	return nil, client.ErrServerUnsupported

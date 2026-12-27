@@ -157,6 +157,7 @@ func (p Policy) backoffWait(attempt int) time.Duration {
 // A cancelled wait ends the request: the caller sees the context's
 // error, and the run settles as cancelled.
 func WaitFor(ctx context.Context, d time.Duration) error {
+	core.RequestTraceFrom(ctx).Retry()
 	if d <= 0 {
 		return ctx.Err()
 	}
@@ -296,6 +297,7 @@ func (s *Retrying) Next() (core.StreamItem, error) {
 				continue
 			}
 			s.current = reader
+			core.RequestTraceFrom(s.ctx).Streaming()
 			s.counted = nil
 		}
 

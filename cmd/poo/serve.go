@@ -99,6 +99,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	// A profile the settings make observable opens the socket at once; a
 	// feed that asks for it opens it when the feed first starts.
 	openObserveOrWarn(srv, observe, "poo serve", stderr)
+	defer openInspector(fleet, "poo serve", stderr)()
 	err = wire.Serve(wire.Options{
 		Observe:   fleet,
 		In:        os.Stdin,

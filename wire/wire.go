@@ -159,7 +159,8 @@ type Options struct {
 	// connection. Nil links none: the server announces no view, and the
 	// view/* methods are methods it does not have.
 	View func(ViewConn) ViewHost
-	// Observe receives visible openings independently of the client's view.
+	// Observe tracks openings for local inspection. Only observable openings
+	// reach the observer stream.
 	Observe *Fleet
 	// Extension adds to the protocol: methods of its own, capability keys,
 	// result fields, and notifications. Nil links none, and the server is

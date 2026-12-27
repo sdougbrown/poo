@@ -808,6 +808,7 @@ func TestEveryCommandWithItsOwnFlagsHasABindingTest(t *testing.T) {
 		"run":            "TestTheRunFlagsReachTheOptions",
 		"serve":          "TestEveryOtherCommandBindsItsFlags/serve",
 		"server":         "TestServerCommands",
+		"inspect":        "TestInspectStalledServe",
 		"daemon":         "TestEveryOtherCommandBindsItsFlags/daemon",
 		"prompt":         "TestEveryOtherCommandBindsItsFlags/prompt",
 		"models":         "TestEveryOtherCommandBindsItsFlags/models",

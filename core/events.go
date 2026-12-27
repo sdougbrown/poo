@@ -47,6 +47,7 @@ type eventBus struct {
 	// under mu too, so a client that takes the revision and the channel in
 	// one look cannot miss a commit that lands before it waits.
 	live        LiveState
+	inspect     inspection
 	liveChanged chan struct{}
 	// afterLiveRead is a test seam. When it is set, the revision read calls it
 	// after one look has taken the revision and the channel, and before the
@@ -441,6 +442,10 @@ func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 		Payload: payload,
 	}
 	b.log = append(b.log, ev)
+	switch name {
+	case EventInputQueued, EventInputDropped, EventInputDelivered:
+		b.inspect.input(name, payload)
+	}
 	observers := make([]*observerSlot, len(b.observers))
 	copy(observers, b.observers)
 	// The delivery happens under the bus's lock: the sends are

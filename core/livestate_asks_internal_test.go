@@ -52,6 +52,14 @@ func askTestSession(sink RecordSink) (*Session, *runState) {
 	return s, run
 }
 
+func TestInspectionOmitsUnregisteredToolNames(t *testing.T) {
+	s, run := askTestSession(nil)
+	s.publishCall(&run.callOwner, "handle", "model-supplied-secret", false)
+	if got := s.Inspect(); len(got.Tools) != 0 {
+		t.Fatalf("unknown call reached inspection: %+v", got.Tools)
+	}
+}
+
 // askRow returns the live state's row for the ask, and whether it is shown.
 func askRow(s *Session, id string) (LiveAsk, bool) {
 	row, ok := s.LiveState().Asks[id]

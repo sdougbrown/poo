@@ -246,6 +246,7 @@ func pooApp(stdout io.Writer) *clicontract.App {
 				},
 			},
 			serverCommand(stdout),
+			inspectCommand(stdout),
 			{
 				Name:  "daemon",
 				Short: "Host a long-lived feed-driven session",

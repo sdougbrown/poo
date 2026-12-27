@@ -261,6 +261,11 @@ profiles:
 		return msg.Params.Sessions
 	}
 	next(0)
+	create("hidden")
+	inspections, err := inspectProcesses(t.Context(), filepath.Join(root, "inspect"), inspectQuery{})
+	if err != nil || len(inspections) != 1 || len(inspections[0].Sessions) != 3 {
+		t.Fatalf("private sessions before and after observer attachment: %+v %v", inspections, err)
+	}
 	id := create("visible")
 	row := next(1)[0]
 	if row["session_id"] != id || row["admission"] != "open" || row["working_dir"] != dir {

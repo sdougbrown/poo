@@ -115,6 +115,10 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	// The request is timed from the moment it goes out, so the time to the
 	// first token includes the endpoint's own latency.
 	started := time.Now()
+	trace := core.RequestTraceFrom(ctx)
+	deadline, _ := ctx.Deadline()
+	idle, bound := resolveIdleTimeout(opts.IdleTimeout), resolveProgressTimeout(opts.ProgressTimeout)
+	trace.Sent(deadline, idle, bound)
 
 	resp, err := opts.Client.Do(req)
 	if err != nil {
@@ -127,6 +131,10 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 		}
 		release()
 		return zero, perr
+	}
+	trace.Headers(resp.StatusCode)
+	if trace != nil {
+		resp.Body = tracedBody{resp.Body, trace}
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
@@ -143,10 +151,11 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	//
 	// The progress bound is armed here, so it covers the wait for that byte
 	// as well as the stream behind it.
-	body, progress := newProgressReader(
-		newIdleTimeoutReader(resp.Body, resolveIdleTimeout(opts.IdleTimeout)),
-		resolveProgressTimeout(opts.ProgressTimeout),
-	)
+	body, progress := newProgressReader(newIdleTimeoutReader(resp.Body, idle), bound)
+	if trace != nil {
+		mark := progress
+		progress = func() { mark.Mark(); trace.Event() }
+	}
 	br := bufio.NewReader(body)
 	first, err := PeekFirstByte(br)
 	if err != nil {
@@ -184,6 +193,19 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 		TTFT:     NewTTFT(started),
 		Progress: progress,
 	}), nil
+}
+
+type tracedBody struct {
+	io.ReadCloser
+	trace *core.RequestTrace
+}
+
+func (b tracedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.trace.ReadBytes(n)
+	}
+	return n, err
 }
 
 // classifyFailure reads a send's failure with the transport's own rule, or the

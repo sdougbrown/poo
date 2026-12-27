@@ -3,11 +3,13 @@ package wire
 import (
 	"context"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -40,8 +42,18 @@ func (f *Fleet) notifyLocked() {
 	f.changed = make(chan struct{})
 }
 
-// track records an opening as observable until markClosed removes it. It
-// watches the opening right away only when an observer is connected.
+// Inspect includes private openings. Only the local inspector may read it.
+func (f *Fleet) Inspect() []core.Inspection {
+	f.mu.Lock()
+	entries := slices.Collect(maps.Keys(f.entries))
+	f.mu.Unlock()
+	rows := make([]core.Inspection, 0, len(entries))
+	for _, entry := range entries {
+		rows = append(rows, entry.sess.Inspect())
+	}
+	return rows
+}
+
 func (f *Fleet) track(entry *session) {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
@@ -50,7 +62,7 @@ func (f *Fleet) track(entry *session) {
 	}
 	f.mu.Lock()
 	f.entries[entry] = struct{}{}
-	watching := f.observers > 0
+	watching := entry.info.Observable && f.observers > 0
 	if watching {
 		f.rows[entry] = activityOf(entry)
 		f.startWatchLocked(entry)
@@ -119,7 +131,9 @@ func (f *Fleet) addObserver() {
 	if first {
 		entries = make([]*session, 0, len(f.entries))
 		for entry := range f.entries {
-			entries = append(entries, entry)
+			if entry.info.Observable {
+				entries = append(entries, entry)
+			}
 		}
 	}
 	f.mu.Unlock()

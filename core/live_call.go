@@ -300,6 +300,7 @@ resolve:
 }
 
 func (s *Session) finishLiveJob(job *jobState, c *liveCall) {
+	defer s.events.toolEnded(job.handle, "")
 	defer c.cancel(nil)
 	defer s.armTimeout(c.promotedTimeout, c.cancel)()
 	<-c.done

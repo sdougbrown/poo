@@ -161,6 +161,7 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	defer s.endActivity(run)
 
 	s.runBatch(&run.callOwner, turn, plans, false)
+	s.events.batchPhase(run.id, "turn_end")
 	s.mu.Lock()
 	out := batchOutcome{
 		processed:    processed,
@@ -220,6 +221,9 @@ func (s *Session) runBatch(owner *callOwner, turn int, plans []callPlan, paralle
 		if s.batchStopped(owner) {
 			s.skipPlans(owner, turn, plans, SkippedSettlingText)
 			return
+		}
+		if owner.run != nil {
+			s.events.batchPhase(owner.id, "dispatch")
 		}
 		s.decideCall(owner, turn, &p)
 		s.executeOne(owner, turn, p)
@@ -574,6 +578,7 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcom
 	s.startActivity(run)
 	defer s.endActivity(run)
 	s.runBatch(&run.callOwner, turn, plans, false)
+	s.events.batchPhase(run.id, "turn_end")
 	s.mu.Lock()
 	out := batchOutcome{
 		processed:    true,
@@ -1078,14 +1083,24 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		}
 	}
 	var result ToolResult
-	if owner.run != nil && s.backgroundableCall(call.Name, plan.parent) {
-		var moved bool
-		result, err, moved = s.runLiveCall(owner, turn, plan, tool, env, callCtx)
-		if moved {
-			return
+	var moved bool
+	func() {
+		if owner.run != nil {
+			s.events.toolStarted(handle)
+			defer func() {
+				if !moved {
+					s.events.toolEnded(handle, owner.id)
+				}
+			}()
 		}
-	} else {
-		result, err = tool.Call(callCtx, prepared, env)
+		if owner.run != nil && s.backgroundableCall(call.Name, plan.parent) {
+			result, err, moved = s.runLiveCall(owner, turn, plan, tool, env, callCtx)
+		} else {
+			result, err = tool.Call(callCtx, prepared, env)
+		}
+	}()
+	if moved {
+		return
 	}
 	// The outcome is decided by the core, not by the tool.
 	deps := cloneScriptRefs(result.ScriptDeps)

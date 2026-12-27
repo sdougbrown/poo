@@ -97,14 +97,31 @@ func (o *observeSocket) Close() {
 	}
 }
 
-// Each serve process owns a private directory inside the shared observe/
-// parent, including while it binds.
 func listenObserve(fleet *wire.Fleet) (string, func(), error) {
+	return listenLocal("observe", func(ctx context.Context, conn net.Conn) {
+		client, disconnect := context.WithCancel(ctx)
+		defer disconnect()
+		// This connection only sends notifications. EOF or any input ends it.
+		var reader sync.WaitGroup
+		reader.Go(func() {
+			var b [1]byte
+			conn.Read(b[:])
+			disconnect()
+		})
+		stop := context.AfterFunc(client, func() { conn.Close() })
+		defer stop()
+		fleet.Observe(client, conn)
+		conn.Close()
+		reader.Wait()
+	})
+}
+
+func listenLocal(name string, serve func(context.Context, net.Conn)) (string, func(), error) {
 	root, err := config.UserConfigDir()
 	if err != nil {
 		return "", nil, err
 	}
-	parent := filepath.Join(root, "observe")
+	parent := filepath.Join(root, name)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", nil, err
 	}
@@ -136,17 +153,9 @@ func listenObserve(fleet *wire.Fleet) (string, func(), error) {
 			}
 			wg.Go(func() {
 				defer conn.Close()
-				client, disconnect := context.WithCancel(ctx)
-				defer disconnect()
-				stop := context.AfterFunc(client, func() { conn.Close() })
+				stop := context.AfterFunc(ctx, func() { conn.Close() })
 				defer stop()
-				// This connection only sends notifications. EOF or any input ends it.
-				wg.Go(func() {
-					var b [1]byte
-					conn.Read(b[:])
-					disconnect()
-				})
-				fleet.Observe(client, conn)
+				serve(ctx, conn)
 			})
 		}
 	})
