@@ -219,14 +219,15 @@ func (b *eventBus) beginRequest(ctx context.Context, runID string, turn, attempt
 	if r := b.live.Run; r == nil || r.ID != runID || d.state == StateSettling || d.state == StateSettled {
 		return ctx
 	}
-	started := time.Now().UTC()
 	if i := len(d.requests) - 1; i >= 0 && d.requests[i].RunID == runID && d.requests[i].Turn == turn {
-		started = d.requests[i].StartedAt
-		d.requests = d.requests[:i]
-	} else if len(d.requests) == 4 {
-		d.requests = slices.Delete(d.requests, 0, 1)
+		row := &d.requests[i]
+		row.EndedAt, row.Outcome, row.Attempt = time.Time{}, "active", attemptBase
+	} else {
+		if len(d.requests) == 4 {
+			d.requests = slices.Delete(d.requests, 0, 1)
+		}
+		d.requests = append(d.requests, InspectedRequest{RunID: runID, Turn: turn, StartedAt: time.Now().UTC(), Outcome: "active"})
 	}
-	d.requests = append(d.requests, InspectedRequest{RunID: runID, Turn: turn, StartedAt: started, Attempt: attemptBase, Outcome: "active"})
 	d.active = &RequestTrace{bus: b}
 	d.wait("provider")
 	return context.WithValue(ctx, traceKey{}, d.active)
