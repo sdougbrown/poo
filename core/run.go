@@ -1113,7 +1113,7 @@ func (s *Session) turnEnd(run *runState, turn int, batch batchOutcome, resp *res
 	// A job started by this run that is still running (or an explicit
 	// timed yield) holds the run open: the run goes to the waiting state,
 	// and the settle hooks do not run, because the run is not ending.
-	if timeout > 0 || s.runHasRunningJob(run) {
+	if timeout > 0 || s.runHasRunningJob(run) || batch.yielded && s.runHasPendingResult(run) {
 		waiting, drained := s.enterWaiting(run, turn, timeout)
 		if waiting || drained {
 			// Waiting holds the run; a drained message goes to the

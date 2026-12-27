@@ -176,7 +176,7 @@ func (s *Session) resetRepeats(owner *callOwner, handle string) {
 
 // noteProgress clears the repeat streaks that a successful call shows
 // are not a loop. A yield waited for something, so it starts its own
-// streak over. A file change starts the other tools' streaks over.
+// streak over. A file change starts the non-writing tools' streaks over.
 //
 // Only the model's own calls count, as in the counters themselves.
 func (s *Session) noteProgress(owner *callOwner, plan callPlan, yielded bool) {
@@ -187,9 +187,19 @@ func (s *Session) noteProgress(owner *callOwner, plan callPlan, yielded bool) {
 	}
 	if yielded {
 		owner.repeats.reset(plan.call.Name)
-	} else if _, changed := plan.prepared.(TargetLister); changed {
-		owner.repeats.resetOthers(plan.call.Name)
+	} else if changedFile(plan.prepared) {
+		owner.repeats.wrote(plan.call.Name)
 	}
+}
+
+// changedFile reports that a successful call changed a file: it writes to
+// paths, and it did not report that it left them as they were.
+func changedFile(prepared Prepared) bool {
+	if _, writes := prepared.(TargetLister); !writes {
+		return false
+	}
+	noop, ok := prepared.(interface{ Unchanged() bool })
+	return !ok || !noop.Unchanged()
 }
 
 // cloneArguments returns a copy of a call's arguments.

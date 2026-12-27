@@ -1190,7 +1190,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		}
 	}
 
-	if outcome == OutcomeOK {
+	if outcome == OutcomeOK && !result.IsError {
 		s.noteProgress(owner, plan, isYield)
 	}
 
@@ -2036,6 +2036,8 @@ func Fatalf(format string, args ...any) error {
 type repeatCounter struct {
 	// streaks are the per-tool streaks.
 	streaks map[string]*toolStreak
+	// writers holds the tools that have changed a file.
+	writers map[string]bool
 	// calls counts the calls the counter has seen.
 	calls int
 }
@@ -2073,7 +2075,7 @@ type repeatCounts struct {
 
 // newRepeatCounter returns an empty counter.
 func newRepeatCounter() *repeatCounter {
-	return &repeatCounter{streaks: map[string]*toolStreak{}}
+	return &repeatCounter{streaks: map[string]*toolStreak{}, writers: map[string]bool{}}
 }
 
 // count records a call and returns the counts it had.
@@ -2117,14 +2119,15 @@ func (c *repeatCounter) reset(tool string) {
 	delete(c.streaks, tool)
 }
 
-// resetOthers clears every streak except one tool's.
+// wrote records that a tool changed a file, and clears the streaks of
+// the tools that change none.
 //
-// A call that changed a file makes the next run of another tool a new
-// observation. The changing tool keeps its streak, so the same write
-// made over and over is still counted.
-func (c *repeatCounter) resetOthers(tool string) {
+// The next run of those tools is a new observation. A writer keeps its
+// streak, so writes repeated in turns are still counted.
+func (c *repeatCounter) wrote(tool string) {
+	c.writers[tool] = true
 	for name := range c.streaks {
-		if name != tool {
+		if !c.writers[name] {
 			delete(c.streaks, name)
 		}
 	}

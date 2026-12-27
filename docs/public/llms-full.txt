@@ -4869,7 +4869,7 @@ permission:
 | `near_threshold` | `5` | Near repeat count (same call shape) that triggers the doom-loop action. |
 | `action` | `ask` | Action taken when either threshold is reached: `allow`, `ask`, or `deny`. |
 
-A successful file change (`edit`, `write` or `patch`) restarts the streaks of the other tools. An edit, test, edit cycle is therefore not a loop. A successful yield restarts its own streak. Changes made through `bash` are not detected.
+A successful file change (`edit`, `write` or `patch`) restarts the streaks of the tools that change no file. An edit, test, edit cycle is therefore not a loop. A successful yield restarts its own streak. A write of the content that the file already holds does not count as a change. Changes made through `bash` are not detected.
 
 For `edit`, near repeats use the same path spelling and old text. Edits to different text in one file start a new streak.
 

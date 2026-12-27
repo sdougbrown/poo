@@ -299,6 +299,9 @@ type jobState struct {
 	done chan struct{}
 	// ended reports that the job has a job.ended record.
 	ended bool
+	// resultPending reports that the job has ended and its result is not
+	// queued yet.
+	resultPending bool
 	// status is what the job's live row says: running while the job runs,
 	// and the outcome it ended with. The job list reports an ended job not
 	// at all, so the row is where a client reads how one ended.
@@ -1199,6 +1202,7 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	}
 	job.completing = false
 	job.ended = true
+	job.resultPending = cause != CauseDetached
 	job.endedAt = time.Now()
 	job.output.release()
 	// A panic or close may have bypassed the completion chain after commit.
@@ -1248,6 +1252,7 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	// its result is queued, so a waiter cannot slip through the gap.
 	defer func() {
 		s.mu.Lock()
+		job.resultPending = false
 		s.endJobCompletionLocked()
 		s.mu.Unlock()
 	}()
@@ -1675,6 +1680,9 @@ func (s *Session) queueJobResult(result jobResult) {
 	// the delivery table. A run that is open or waiting takes the
 	// result; only the idle decision (or the close) holds it.
 	s.jobQueue = append(s.jobQueue, jobQueueItem{result: result})
+	if job, ok := s.jobs[result.job]; ok {
+		job.resultPending = false
+	}
 	s.publishResultLocked(result, liveResultQueued)
 	queued := s.jobQueued
 	s.mu.Unlock()
@@ -2280,10 +2288,11 @@ func (s *Session) hasDeliverableJobLocked() bool {
 	return false
 }
 
-// queuedJobOutcomes names the finished jobs whose results the next drain
-// delivers, each with its outcome. Feed inputs and held results are not
-// listed.
-func (s *Session) queuedJobOutcomes() []string {
+// finishedJobOutcomes names the finished jobs whose results the run has
+// yet to read, each with its outcome: the queued results, and the run's
+// jobs whose results are still being recorded. Feed inputs and held
+// results are not listed.
+func (s *Session) finishedJobOutcomes(runID string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
@@ -2292,6 +2301,22 @@ func (s *Session) queuedJobOutcomes() []string {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s (%s)", item.result.job, item.result.outcome))
+	}
+	for _, id := range s.pendingResultsLocked(runID) {
+		out = append(out, fmt.Sprintf("%s (%s)", id, s.jobs[id].status))
+	}
+	return out
+}
+
+// pendingResultsLocked returns the run's bounded jobs that have ended and
+// have not queued their results.
+func (s *Session) pendingResultsLocked(runID string) []string {
+	var out []string
+	for _, id := range s.jobOrder {
+		job, ok := s.jobs[id]
+		if ok && job.resultPending && job.runID == runID && !job.service {
+			out = append(out, id)
+		}
 	}
 	return out
 }
@@ -2356,6 +2381,15 @@ func (s *Session) runningJobIDs() []string {
 // the session or are held, and they never keep a run open.
 func (s *Session) runHasRunningJob(run *runState) bool {
 	return len(s.blockingJobsRunningFor(run.id)) > 0
+}
+
+// runHasPendingResult reports that a bounded job the run started has ended
+// and has not queued its result. A yield waits for that result. A natural
+// stop does not: the run may settle before the job's end is recorded.
+func (s *Session) runHasPendingResult(run *runState) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.pendingResultsLocked(run.id)) > 0
 }
 
 // enterWaiting moves the run into the waiting state.
@@ -3028,7 +3062,7 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		if len(running) == 0 {
 			// A job can end while the model is writing this call. Its
 			// result is queued, and the turn end delivers it.
-			if finished := t.session.queuedJobOutcomes(); len(finished) > 0 {
+			if finished := t.session.finishedJobOutcomes(env.RunID); len(finished) > 0 {
 				return ToolResult{Text: fmt.Sprintf("Nothing to wait for: %s already finished. The results follow.", strings.Join(finished, ", "))}, nil
 			}
 			return ToolResult{}, InvalidArgsf("jobs: no bounded jobs are running; end your turn instead")
