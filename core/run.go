@@ -1957,7 +1957,6 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 				last.hold(a)
 				return
 			}
-			trace.retry()
 			s.reportAttempt(run, turn, a)
 		},
 	})

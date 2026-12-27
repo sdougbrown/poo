@@ -3,11 +3,38 @@ package core_test
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/provider/openai"
 )
+
+type unavailableEndpoint struct{}
+
+func (unavailableEndpoint) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("busy"))}, nil
+}
+
+func TestInspectDuringRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr := openai.New(openai.Options{Endpoint: "http://example.invalid", HTTPClient: &http.Client{Transport: unavailableEndpoint{}}})
+		s := newTestSession(t, testOptions(t, tr, &echoTool{}, nil))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if _, err := s.Prompt(ctx, "go"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := s.Inspect(); got.Wait != "retry" || len(got.Requests) != 1 || got.Requests[0].Status != 503 {
+			t.Fatalf("during backoff: %+v", got)
+		}
+	})
+}
 
 type inspectTool struct {
 	*echoTool

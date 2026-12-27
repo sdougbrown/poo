@@ -239,8 +239,16 @@ func (t *RequestTrace) Headers(status int) {
 	})
 }
 
-func (t *RequestTrace) retry() {
+func (t *RequestTrace) Retry() {
 	t.update(func(d *inspection, _ *InspectedRequest) { d.wait("retry") })
+}
+
+func (t *RequestTrace) Streaming() {
+	t.update(func(d *inspection, _ *InspectedRequest) {
+		if d.state == StateStreaming {
+			d.wait("streaming")
+		}
+	})
 }
 
 func (t *RequestTrace) ReadBytes(n int) {
