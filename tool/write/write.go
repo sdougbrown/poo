@@ -70,7 +70,13 @@ type prepared struct {
 	// abs is the path the call works on.
 	abs     string
 	content string
+	// unchanged reports that the call found the file already holding the
+	// content.
+	unchanged bool
 }
+
+// Unchanged reports that the call left the file as it was.
+func (p *prepared) Unchanged() bool { return p.unchanged }
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
@@ -176,6 +182,10 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 				Text:    fmt.Sprintf("write: %s is a directory", p.path),
 				IsError: true,
 			}, nil
+		}
+		if info.Size() == int64(len(p.content)) {
+			old, _, exists, _, err := target.ReadVerified(gate.Verify)
+			p.unchanged = err == nil && exists && old == p.content
 		}
 		if err := target.WriteAtomic(p.content, info.Mode().Perm()); err != nil {
 			return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
