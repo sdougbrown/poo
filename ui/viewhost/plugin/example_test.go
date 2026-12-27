@@ -250,6 +250,21 @@ func TestTheDougproFooterRendersAFreshSessionOutsideARepository(t *testing.T) {
 	}
 }
 
+func TestChildExampleInspectsTheTypedRuntime(t *testing.T) {
+	set := loadDougpro(t)
+	for _, entry := range set.Commands() {
+		if entry.Slash != "/child" {
+			continue
+		}
+		run, err := set.Session().SlashIntent(entry.Intent, []byte(`{"runtime":"rt_7"}`), plugin.View{})
+		if err != nil || !run.Handled || run.Call.Command != "avenor_status" || run.Call.Args["runtime"] != "rt_7" {
+			t.Fatalf("/child rt_7: call %+v, error %v", run.Call, err)
+		}
+		return
+	}
+	t.Fatal("missing /child command")
+}
+
 // TestTheRenameExampleNamesTheSessionFromItsBeforeHandler covers the rename
 // example's before-handler: the typed name lands both in the registered
 // call and in the session's renames, and nothing faults. It is the only
