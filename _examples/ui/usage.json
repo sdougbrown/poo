@@ -1,9 +1,23 @@
 {
   "version": 1,
   "tools": {
+    "claude_usage": {
+      "description": "Show unexpired quota windows last observed by the Claude Code status line.",
+      "command": ["sh", "-c", "exec jq -c '.windows |= map(select(.resets_at > now) | .reset_seconds = (.resets_at - now)) | .age = (now - (.observed | fromdate))' \"$HOME/.cache/poo/claude-usage.json\""],
+      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+      "background": "never",
+      "output": {"mode": "json"}
+    },
+    "codex_usage": {
+      "description": "Show remaining Codex quota and reset times for the signed-in CLI account.",
+      "command": ["sh", "-c", "exec python3 -I \"$HOME/.config/poo/codex_usage.py\""],
+      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+      "background": "never",
+      "output": {"mode": "json"}
+    },
     "agy_usage": {
       "description": "Show remaining Antigravity quotas and reset times.",
-      "command": ["agy", "usage", "--json"],
+      "command": ["sh", "-c", "agy usage --json | jq -ce '.command.data.groups[].buckets[] |= (.reset_seconds = (try ((.reset_time | fromdate) - now) catch null))'"],
       "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
       "env": {"SSH_CONNECTION": "env?:SSH_CONNECTION", "SSH_TTY": "env?:SSH_TTY"},
       "background": "never",
