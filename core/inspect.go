@@ -97,9 +97,6 @@ func (s *Session) Inspect() Inspection {
 			}
 		}
 	}
-	if v.PendingPermissions > 0 {
-		v.Wait = "permission"
-	}
 	return v
 }
 

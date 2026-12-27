@@ -252,7 +252,7 @@ Check `wait`, pending inputs and permissions, and the tools that have started:
 
 - `headers` and `body` indicate a wait for the HTTP response or its body.
 - During `streaming`, compare the last byte, [watchdog event](/configuration/reasoning-and-sampling#stream-watchdog) and model output. Keep-alive comments advance only the byte count. Events can arrive without text, reasoning or tool fragments.
-- `dispatch` means the model requested tools but none is running yet or the batch is between calls. Check `permission` for an unanswered request and `tool` for a running call.
+- `dispatch` means the model requested tools but none is running yet. Check `permissions` for unanswered requests, `tool` for execution and `tool_result` for result processing.
 
 The server keeps four recent main model requests, including cancellations, and 32 transitions in memory. HTTP details describe the latest attempt on supported SSE transports. Inspection does not change timeouts.
 

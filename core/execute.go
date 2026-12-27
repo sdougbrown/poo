@@ -1082,7 +1082,9 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	var result ToolResult
 	var moved bool
 	func() {
-		defer s.events.toolStarted(handle)()
+		if owner.run != nil {
+			defer s.events.toolStarted(handle)()
+		}
 		if owner.run != nil && s.backgroundableCall(call.Name, plan.parent) {
 			result, err, moved = s.runLiveCall(owner, turn, plan, tool, env, callCtx)
 		} else {
