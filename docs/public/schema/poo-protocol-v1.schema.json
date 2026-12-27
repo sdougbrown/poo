@@ -4422,6 +4422,15 @@
         "last_activity": {
           "type": "string"
         },
+        "last_reason": {
+          "type": "string"
+        },
+        "last_run_id": {
+          "type": "string"
+        },
+        "last_settled_at": {
+          "type": "string"
+        },
         "live": {
           "type": "boolean"
         },

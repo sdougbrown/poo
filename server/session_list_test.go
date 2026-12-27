@@ -2,12 +2,16 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"sort"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -107,5 +111,145 @@ func TestAListInTheEphemeralModeIsRefused(t *testing.T) {
 	var coded interface{ ErrorCode() string }
 	if !errors.As(err, &coded) || coded.ErrorCode() != "unsupported" {
 		t.Fatalf("the list in the ephemeral mode failed with %v, want the unsupported refusal", err)
+	}
+}
+
+// TestAListNamesTheLastSettledRun covers the settle fields a list row
+// carries: a session whose run settled names the run, its reason and
+// its settle time, and a session that never ran names none — the row's
+// JSON omits the empty fields and carries the settled ones.
+func TestAListNamesTheLastSettledRun(t *testing.T) {
+	ctx := context.Background()
+	settings := servedSettings(t, search.Name, `{"chat": "chat-model"}`)
+	dir := t.TempDir()
+	settings.Session.Dir = &dir
+	srv := newServer(t, settings)
+
+	// The settled session: a real run over the scripted transport,
+	// which stops on its own.
+	settled, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "logged", Name: "settled"}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating the settled session: %v", err)
+	}
+	settledID := settled.ID()
+	transport := pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	model := core.ModelInfo{
+		Name:         "chat-model",
+		ModelID:      "chat-model",
+		API:          core.APIChatCompletions,
+		Ops:          []core.Op{core.OpChat},
+		Inputs:       []core.Modality{core.ModalityText},
+		ContextLimit: 32768,
+		Tools:        core.ToolCalling{Mode: core.ToolsNative},
+	}
+	if _, err := settled.SetModel(model, transport); err != nil {
+		t.Fatalf("switching the model: %v", err)
+	}
+	runID, err := settled.Prompt(ctx, "hi")
+	if err != nil {
+		t.Fatalf("the prompt failed: %v", err)
+	}
+	if _, err := settled.Wait(ctx); err != nil {
+		t.Fatalf("the run failed: %v", err)
+	}
+	if err := settled.Close(); err != nil {
+		t.Fatalf("closing the settled session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the settled store: %v", err)
+	}
+
+	// The never-settled session: created and closed, with no run.
+	plain, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "logged", Name: "plain"}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating the plain session: %v", err)
+	}
+	plainID := plain.ID()
+	if err := plain.Close(); err != nil {
+		t.Fatalf("closing the plain session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the plain store: %v", err)
+	}
+
+	rows, err := srv.ListSessions(ctx, protocol.ListParams{Limit: protocol.DefaultSessionListLimit})
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	byID := map[string]protocol.SessionRow{}
+	for _, row := range rows.Sessions {
+		byID[row.SessionID] = row
+	}
+	settledRow, ok := byID[settledID]
+	if !ok {
+		t.Fatalf("the list holds no row for the settled session")
+	}
+	plainRow, ok := byID[plainID]
+	if !ok {
+		t.Fatalf("the list holds no row for the plain session")
+	}
+
+	// The settled row names the run, its reason and its settle time.
+	if settledRow.LastRunID != runID {
+		t.Errorf("the settled row names the run %q, want %q", settledRow.LastRunID, runID)
+	}
+	if settledRow.LastReason != "end_turn" {
+		t.Errorf("the settled row names the reason %q, want end_turn", settledRow.LastReason)
+	}
+	if settledRow.LastSettledAt == "" {
+		t.Error("the settled row names no settle time")
+	} else if _, err := time.Parse(time.RFC3339Nano, settledRow.LastSettledAt); err != nil {
+		t.Errorf("the settle time %q is not RFC 3339: %v", settledRow.LastSettledAt, err)
+	}
+
+	// The never-settled row names none.
+	if plainRow.LastRunID != "" {
+		t.Errorf("the plain row names the run %q, want none", plainRow.LastRunID)
+	}
+	if plainRow.LastReason != "" {
+		t.Errorf("the plain row names the reason %q, want none", plainRow.LastReason)
+	}
+	if plainRow.LastSettledAt != "" {
+		t.Errorf("the plain row names the time %q, want none", plainRow.LastSettledAt)
+	}
+
+	// The wire omits the empty fields and carries the settled ones.
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatalf("encoding the list: %v", err)
+	}
+	var decoded struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("decoding the list: %v", err)
+	}
+	byJSONID := map[string]map[string]any{}
+	for _, row := range decoded.Sessions {
+		if id, ok := row["session_id"].(string); ok {
+			byJSONID[id] = row
+		}
+	}
+	settledJSON, ok := byJSONID[settledID]
+	if !ok {
+		t.Fatalf("the encoded list holds no row for the settled session")
+	}
+	if got := settledJSON["last_run_id"]; got != runID {
+		t.Errorf("the encoded settled row names the run %v, want %q", got, runID)
+	}
+	if got := settledJSON["last_reason"]; got != "end_turn" {
+		t.Errorf("the encoded settled row names the reason %v, want end_turn", got)
+	}
+	if got, ok := settledJSON["last_settled_at"].(string); !ok || got != settledRow.LastSettledAt {
+		t.Errorf("the encoded settled row names the time %v, want %q", got, settledRow.LastSettledAt)
+	}
+	plainJSON, ok := byJSONID[plainID]
+	if !ok {
+		t.Fatalf("the encoded list holds no row for the plain session")
+	}
+	for _, key := range []string{"last_run_id", "last_reason", "last_settled_at"} {
+		if _, present := plainJSON[key]; present {
+			t.Errorf("the encoded plain row carries %s for a session that never settled", key)
+		}
 	}
 }

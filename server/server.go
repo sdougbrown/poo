@@ -1438,18 +1438,25 @@ func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (
 		// A session whose records carry no timestamp has no last
 		// activity, and the row says so with the empty string rather than
 		// the zero time.
+		lastSettledAt := ""
+		if !listing.LastSettledAt.IsZero() {
+			lastSettledAt = listing.LastSettledAt.UTC().Format(time.RFC3339Nano)
+		}
 		lastActivity := ""
 		if !listing.LastActivity.IsZero() {
 			lastActivity = listing.LastActivity.UTC().Format(time.RFC3339Nano)
 		}
 		result.Sessions = append(result.Sessions, protocol.SessionRow{
-			SessionID:    listing.ID,
-			Name:         listing.Name,
-			WorkingDir:   listing.WorkingDir,
-			Mode:         string(listing.Mode),
-			CreatedAt:    listing.CreatedAt.UTC().Format(time.RFC3339Nano),
-			LastActivity: lastActivity,
-			Open:         listing.Locked,
+			SessionID:     listing.ID,
+			Name:          listing.Name,
+			WorkingDir:    listing.WorkingDir,
+			Mode:          string(listing.Mode),
+			CreatedAt:     listing.CreatedAt.UTC().Format(time.RFC3339Nano),
+			LastActivity:  lastActivity,
+			LastRunID:     listing.LastRunID,
+			LastReason:    listing.LastReason,
+			LastSettledAt: lastSettledAt,
+			Open:          listing.Locked,
 		})
 	}
 	return result, nil

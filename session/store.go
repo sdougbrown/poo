@@ -876,6 +876,8 @@ func (s *FileStore) summarize(id string) (Listing, error) {
 	sum.Name = scan.name
 	sum.Runs = scan.runs
 	sum.LastReason = scan.lastReason
+	sum.LastRunID = scan.lastRunID
+	sum.LastSettledAt = scan.lastSettledAt
 	sum.LastActivity = scan.lastActivity
 	locked, err := Locked(LockPath(s.dir, id))
 	if err != nil {
