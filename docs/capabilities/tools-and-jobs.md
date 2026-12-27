@@ -324,7 +324,7 @@ Use the `jobs` tool to inspect or manage session jobs and feeds. The [timer feed
 
 Use [`feeds`](/capabilities/feeds-and-daemon#managing-feeds) to list subscriptions and available sources. `list` is the default. For `inspect` or `cancel`, supply an `id` such as `feed:inbox`. Neither listing nor inspection consumes events or triggers the job polling guard.
 
-Use `action: "yield"` alone (with no `timeout`) to wait for the next feed input, job result, or user message.
+Use `action: "yield"` alone to wait for the next feed input, job result, or user message.
 
 Use `action: "subscribe"` to start an optional feed. When `feeds.ad_hoc.enabled` permits it, you can supply a Bash `command` or `saved` script instead. Set `once` or `until_job` to stop the feed automatically.
 
