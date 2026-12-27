@@ -58,6 +58,8 @@ type Options struct {
 	// Plugins are the UI plugins the binary loaded when it started. Nil
 	// loads none, and the view is the built-in chrome.
 	Plugins *plugin.Set
+	// ReloadPlugins reads a fresh set for the requesting session. Nil disables /reload.
+	ReloadPlugins func() *plugin.Set
 	// Registry runs a plugin slash command's registered CLI command. Nil
 	// runs none: a slash command is then refused with a clear error.
 	Registry Registry
@@ -154,8 +156,7 @@ func New(opts Options) func(wire.ViewConn) wire.ViewHost {
 type Host struct {
 	conn wire.ViewConn
 	opts Options
-	// static is what every view of the connection shares: the theme, the
-	// keymap, the intents and the palette, the plugins' additions included.
+	// static supplies each session's initial view until it reloads.
 	static staticView
 
 	// catalog is the latest models/list result. catalogMu serializes the
@@ -188,7 +189,7 @@ func newHost(conn wire.ViewConn, opts Options) *Host {
 	h := &Host{
 		conn:        conn,
 		opts:        opts,
-		static:      newStaticView(opts.Plugins, opts.forms()),
+		static:      opts.staticView(opts.Plugins),
 		projections: map[string]*projection{},
 		rows:        map[string]plugin.Sibling{},
 	}

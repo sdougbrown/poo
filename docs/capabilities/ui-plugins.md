@@ -9,7 +9,13 @@ The view host renders built-in chrome: a footer with the model, tokens, context,
 
 ## Where plugins live
 
-The view host reads `*.star` files from the `ui` directory of poo's user config directory, in file-name order. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, falling back to `~/.config/poo/ui/`; on macOS it is `~/Library/Application Support/poo/ui/`, with `~/.config/poo/ui/` standing in when poo lives there. It loads the files once at host start; editing a file takes effect the next time a serve starts. A file that fails to load is named in the view's diagnostics, and the other plugins still run.
+The view host reads `*.star` files from the `ui` directory of poo's user config directory, in file-name order. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, falling back to `~/.config/poo/ui/`; on macOS it is `~/Library/Application Support/poo/ui/`, with `~/.config/poo/ui/` standing in when poo lives there. At startup, the host reports files that fail to load and runs the remaining plugins.
+
+### Reload UI plugins
+
+After editing a `*.star` file, type `/reload` in the TUI. The host rereads the UI directory for the current session without interrupting the conversation or an active run. It replaces the theme, commands, and key bindings and resets plugin state, published values, and timers. Other sessions keep their plugins.
+
+If a file fails to load or the first render fails, the TUI reports the error and keeps the previous plugins. Fix the file and run `/reload` again. This command does not reload registry entries, feeds, or settings.
 
 ```text
 ~/.config/poo/ui/

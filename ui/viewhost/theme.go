@@ -11,8 +11,7 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// staticView is what every view of a connection shares and nothing in a
-// session changes: the theme, the keymap, the intents and the palette.
+// staticView holds the theme, keymap, intents and palette for one plugin set.
 type staticView struct {
 	evaluator *client.IntentEvaluator
 	theme     protocol.Theme

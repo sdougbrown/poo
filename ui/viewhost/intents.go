@@ -112,6 +112,9 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataProtectedIntent,
 			"%s answers a permission ask: only the client's own ask UI answers one", params.Intent)
 	}
+	if params.Intent == reloadIntent && h.opts.ReloadPlugins != nil {
+		return p.reload(params.Args)
+	}
 	if strings.HasPrefix(params.Intent, plugin.IntentPrefix) {
 		return p.pluginIntent(params.Intent, params.Args)
 	}
@@ -165,6 +168,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 	var (
 		rerr     *protocol.Error
 		registry *plugin.SlashRun
+		owner    *plugin.Session
 		panel    *protocol.Panel
 		pending  []plugin.Rename
 		dir      string
@@ -183,6 +187,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 			}
 			if err == nil {
 				registry = &run
+				owner = p.plugins
 				dir = p.state.Session.WorkingDir
 				// The view's context ends the command with the view:
 				// a person who closes it stops what it started.
@@ -210,7 +215,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 	}
 	if registry != nil {
 		if len(registry.Commands) != 0 {
-			return p.renderCommands(ctx, id, dir, registry.Commands)
+			return p.renderCommands(ctx, id, dir, registry.Commands, owner)
 		}
 		answer, rerr := p.host.runRegistry(ctx, p.id, dir, registry.Call)
 		if rerr == nil {
@@ -256,7 +261,7 @@ func (h *Host) runRegistry(ctx context.Context, sessionID, dir string, call plug
 	return commandResult(protocol.CommandResult{Notice: text})
 }
 
-func (p *projection) renderCommands(ctx context.Context, id, dir string, commands []string) (json.RawMessage, *protocol.Error) {
+func (p *projection) renderCommands(ctx context.Context, id, dir string, commands []string, owner *plugin.Session) (json.RawMessage, *protocol.Error) {
 	registry := p.host.opts.Registry
 	if registry == nil {
 		return nil, unavailable("this process runs no CLI registry")
@@ -278,6 +283,10 @@ func (p *projection) renderCommands(ctx context.Context, id, dir string, command
 			return
 		}
 		p.refresh()
+		if owner != p.plugins {
+			rerr = unavailable("UI plugins changed while the command was running")
+			return
+		}
 		result, rerr = p.plugins.RenderSlash(id, p.pluginView(), results)
 		if rerr != nil {
 			p.view.stale = true
