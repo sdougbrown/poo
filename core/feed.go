@@ -781,6 +781,13 @@ func (s *Session) runFeed(f *feedState) {
 	// that re-arms a stopped instance hands it a new one.
 	done := f.done
 	defer close(done)
+	// The supervisor returns when the feed has no further attempt, after
+	// any report it queues.
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.noteWakeSourceLostLocked()
+	}()
 	var wait time.Duration
 	for {
 		runAt, attempt, ok := s.beginFeedAttempt(f)
@@ -1593,6 +1600,9 @@ func (s *Session) cancelFeed(instanceID string) error {
 	// waits for nothing, so a goroutine it wakes settles after the unlock.
 	f.cancelled = true
 	f.cancel(ErrJobCancelled)
+	// A runner may be slow to return, and a cancelled feed already counts
+	// as no wake source.
+	s.noteWakeSourceLostLocked()
 	s.mu.Unlock()
 	return nil
 }

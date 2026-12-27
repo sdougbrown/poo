@@ -1715,7 +1715,9 @@ func (s *Session) deliverJobResults() {
 		return
 	case s.state == StateWaiting:
 		run := s.run
+		run.waking++
 		s.mu.Unlock()
+		defer s.endWaking(run)
 		if !s.drainJobQueue(run) {
 			return
 		}
@@ -2383,13 +2385,55 @@ func (s *Session) runHasRunningJob(run *runState) bool {
 	return len(s.blockingJobsRunningFor(run.id)) > 0
 }
 
-// runHasPendingResult reports that a bounded job the run started has ended
-// and has not queued its result. A yield waits for that result. A natural
-// stop does not: the run may settle before the job's end is recorded.
-func (s *Session) runHasPendingResult(run *runState) bool {
+// runCanBeWoken reports whether the current run has that ID and something
+// can still wake it.
+func (s *Session) runCanBeWoken(runID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.pendingResultsLocked(run.id)) > 0
+	return s.run != nil && s.run.id == runID && s.hasWakeSourceLocked(s.run)
+}
+
+// hasWakeSource reports whether something can still wake the run.
+func (s *Session) hasWakeSource(run *runState) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasWakeSourceLocked(run)
+}
+
+// hasWakeSourceLocked counts the run's bounded jobs, the results and inputs
+// that are queued or on their way, and the model-facing feeds that are
+// running or waiting to restart. A suspended or cancelled feed delivers
+// nothing more, so it does not count.
+//
+// The caller holds the session's lock.
+func (s *Session) hasWakeSourceLocked(run *runState) bool {
+	if len(s.blockingJobsRunningForLocked(run.id)) > 0 || s.jobCompletions > 0 ||
+		run.waking > 0 || len(run.delivering) > 0 || len(run.deliveringJobs) > 0 ||
+		s.hasDrainableSteerLocked() || s.hasDeliverableJobLocked() {
+		return true
+	}
+	for _, f := range s.feedOrder {
+		if f.spec.targetsModel() && !f.cancelled && (f.status == feedRunning || f.status == feedRestarting) {
+			return true
+		}
+	}
+	return false
+}
+
+// noteWakeSourceLostLocked tells a run that waits with no deadline that
+// nothing can wake it any more. It is called wherever a wake source can
+// disappear.
+//
+// The caller holds the session's lock.
+func (s *Session) noteWakeSourceLostLocked() {
+	run := s.run
+	if run == nil || s.state != StateWaiting || run.waitTimed || s.closed || s.jobCtx.Err() != nil || s.hasWakeSourceLocked(run) {
+		return
+	}
+	select {
+	case run.orphaned <- struct{}{}:
+	default:
+	}
 }
 
 // enterWaiting moves the run into the waiting state.
@@ -2483,6 +2527,7 @@ func (s *Session) enterWaitingLocked(run *runState, deadline time.Time, label st
 	// it, or is seen here and drained.
 	run.waitDeadline = deadline
 	run.waitDuration = label
+	run.waitTimed = !deadline.IsZero()
 	s.transitionLocked(nil, StateWaiting)
 	// A wake that arrived before the run waited is stale, and it is
 	// dropped here: the run must wait for something new.
@@ -2490,6 +2535,12 @@ func (s *Session) enterWaitingLocked(run *runState, deadline time.Time, label st
 	case <-run.wake:
 	default:
 	}
+	select {
+	case <-run.orphaned:
+	default:
+	}
+	// A source can disappear between the yield and this transition.
+	s.noteWakeSourceLostLocked()
 	s.mu.Unlock()
 	return true, false
 }
@@ -2511,7 +2562,7 @@ func (s *Session) waitWhileWaiting(run *runState) {
 		s.mu.Unlock()
 		return
 	}
-	wake := run.wake
+	wake, orphaned := run.wake, run.orphaned
 	s.mu.Unlock()
 
 	if !deadline.IsZero() {
@@ -2529,9 +2580,17 @@ func (s *Session) waitWhileWaiting(run *runState) {
 			}
 		}
 	} else {
-		select {
-		case <-wake:
-		case <-run.ctx.Done():
+		for waiting := true; waiting; {
+			select {
+			case <-wake:
+				waiting = false
+			case <-run.ctx.Done():
+				waiting = false
+			case <-orphaned:
+				// A refused notice means something is on its way again: the
+				// run keeps waiting for it.
+				waiting = !s.queueNoWakeSourceNotice(run)
+			}
 		}
 	}
 	s.mu.Lock()
@@ -2542,16 +2601,46 @@ func (s *Session) waitWhileWaiting(run *runState) {
 	s.mu.Unlock()
 }
 
-// fireYieldTimeout queues one timeout wake for the current wait unless
-// another input or wake already won the race.
+// fireYieldTimeout queues one timeout wake for the current wait.
 func (s *Session) fireYieldTimeout(run *runState, wake <-chan struct{}, at time.Time, label string) {
 	if label == "" {
 		label = "timeout"
 	}
+	s.queueWaitNotice(run, wake, feedInstanceName(TimerFeedName, "yield"), timerText(at, label))
+}
+
+// NoWakeSourceText is what the model reads when a wait loses the last thing
+// that could have ended it.
+const NoWakeSourceText = "Nothing can wake this run any more: no feed is running and no bounded job is running. End your turn instead of yielding again."
+
+// queueNoWakeSourceNotice ends a wait that nothing can end, and reports that
+// it did. The check and the acceptance are one step, so a source that
+// appeared since the signal keeps the run waiting. A broken session accepts
+// nothing, so the wait ends without the notice.
+func (s *Session) queueNoWakeSourceNotice(run *runState) bool {
+	s.raceHook("no-wake")
+	admitted := false
+	err := s.queueFeedInput(feedInput{
+		instance: feedInstanceName("yield", "no-wake-source"),
+		text:     NoWakeSourceText,
+		onIdle:   OnIdleHold,
+		admit: func() bool {
+			admitted = s.run == run && !run.finalizing && !run.sealed && run.ctx.Err() == nil &&
+				len(run.wake) == 0 && !s.hasWakeSourceLocked(run)
+			return admitted
+		},
+	})
+	s.raceHook("no-wake-decided")
+	return admitted || errors.Is(err, ErrSessionBroken)
+}
+
+// queueWaitNotice queues the input that ends the current wait, unless
+// another input or wake already won the race.
+func (s *Session) queueWaitNotice(run *runState, wake <-chan struct{}, instance, text string) {
 	var pending bool
 	_ = s.queueFeedInput(feedInput{
-		instance: feedInstanceName(TimerFeedName, "yield"),
-		text:     timerText(at, label),
+		instance: instance,
+		text:     text,
 		onIdle:   OnIdleHold,
 		admit: func() bool {
 			pending = len(wake) > 0 || len(run.delivering) > 0 || len(run.deliveringJobs) > 0 ||
@@ -2620,6 +2709,9 @@ func (s *Session) deliverWaitingInput(run *runState, input queuedInput) {
 			break
 		}
 	}
+	if taken {
+		run.waking++
+	}
 	s.mu.Unlock()
 	if !taken {
 		// A drain or the finalization already took the input.
@@ -2628,6 +2720,16 @@ func (s *Session) deliverWaitingInput(run *runState, input queuedInput) {
 
 	s.deliverInput(run, input)
 	s.signalWake(run)
+	s.endWaking(run)
+}
+
+// endWaking retires a delivery's claim on waking a waiting run, after its
+// wake is published.
+func (s *Session) endWaking(run *runState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run.waking--
+	s.noteWakeSourceLostLocked()
 }
 
 // cancelJob stops one job.

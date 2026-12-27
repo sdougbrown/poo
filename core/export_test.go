@@ -329,3 +329,11 @@ func QueuedInputIDs(s *Session) []string {
 func ResumeAtTheReset(s *Session) {
 	s.limitResumeDelay = func() time.Duration { return 0 }
 }
+
+// WaitFeedSupervisorForTest blocks until a feed's supervisor has returned.
+func (s *Session) WaitFeedSupervisorForTest(id string) {
+	s.mu.Lock()
+	done := s.feeds[id].done
+	s.mu.Unlock()
+	<-done
+}
