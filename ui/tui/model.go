@@ -305,6 +305,15 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.MouseWheelMsg:
 		m.selection = nil
+		if m.focus() == scopeOverlayPanel {
+			switch msg.Button {
+			case tea.MouseWheelDown:
+				m.panelKey(tea.KeyPressMsg{Code: tea.KeyDown})
+			case tea.MouseWheelUp:
+				m.panelKey(tea.KeyPressMsg{Code: tea.KeyUp})
+			}
+			return m, nil
+		}
 		// The wheel scrolls what the body draws: with the jobs panel open
 		// that is the panel, the same surface the j/k keys move. A wheel
 		// tick is one row of movement: msg.Y is the pointer's row, not a

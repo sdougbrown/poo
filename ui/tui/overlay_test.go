@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -132,6 +133,14 @@ func TestPluginPanel(t *testing.T) {
 	shown := func(s string) bool { return strings.Contains(screenText(m), s) }
 	if !shown("first child") {
 		t.Fatal(m.overlayLines())
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if shown("first child") || !shown("another child") {
+		t.Fatal("wheel down did not scroll the panel")
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if !shown("first child") {
+		t.Fatal("wheel up did not restore the first row")
 	}
 	press(t, m, "down")
 	if shown("first child") || !shown("another child") {
