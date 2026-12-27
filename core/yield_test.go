@@ -176,23 +176,52 @@ func TestYieldResultWithTimeoutPersistsRecordAndWakes(t *testing.T) {
 	})
 }
 
-func TestFeedsYieldWaitsForNewInputAndTimeoutZeroSettles(t *testing.T) {
+func TestFeedsYieldRefusedWithoutWakeSource(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{feedsCall("y1", `{"action":"yield"}`)}},
+		{text: "nothing to wait for"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
+	if res := runSession(t, s, "wait"); res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 2 {
+		t.Fatalf("feeds yield settled %s after %d requests, want end_turn after 2", res.Reason, len(tr.Requests()))
+	}
+	results := toolResults(sink, core.FeedsToolName)
+	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "nothing can wake this run") {
+		t.Fatalf("feeds yield result = %+v, want a refusal naming the missing wake source", results)
+	}
+}
+
+func TestFeedsYieldWaitsWhileAFeedRuns(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		{calls: []core.ToolCall{feedsCall("y1", `{"action":"yield"}`)}},
 		{text: "awake"},
 	})
 	sink := &recordingSink{}
-	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(core.TimerFeed()))
-	if res := runSession(t, s, "wait"); res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 1 {
-		t.Fatalf("feeds yield settled %s after %d requests, want end_turn after 1", res.Reason, len(tr.Requests()))
+	inbox := core.FeedSpec{Name: "inbox", Run: waitingFeed}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), core.WithFeeds(inbox))
+	if _, err := s.Prompt(context.Background(), "wait"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	waitFor(t, "run enters waiting after feeds yield", func() bool {
+		return s.State() == core.StateWaiting
+	})
+	if got := len(tr.Requests()); got != 1 {
+		t.Fatalf("requests while waiting = %d, want 1 (no extra turn after yield)", got)
 	}
 	results := toolResults(sink, core.FeedsToolName)
-	if len(results) != 1 || results[0].Outcome != core.OutcomeOK || results[0].IsError {
+	if len(results) != 1 || results[0].IsError {
 		t.Fatalf("feeds yield result = %+v, want visible OK", results)
 	}
-	runSession(t, s, "continue")
-	if len(tr.Requests()) != 2 {
-		t.Fatalf("requests = %d, want 2 after follow-up prompt", len(tr.Requests()))
+	if _, err := s.Send("wake up", core.Steer); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if res.Reason != core.ReasonEndTurn || len(tr.Requests()) != 2 {
+		t.Fatalf("settled %s after %d requests, want end_turn after 2", res.Reason, len(tr.Requests()))
 	}
 }
 

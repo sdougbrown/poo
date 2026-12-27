@@ -273,7 +273,7 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `feeds` with `action: "subs
 
 Call `feeds` with `action: "yield"` alone to wait for the next feed input, job result, or user message without requesting another turn. The call stays visible in the session log and transcript.
 
-With no running bounded job, the run settles cleanly and the next `on_idle: wake` feed event starts a new run. For a timed wake or recurring check-in, subscribe the [`timer` feed](#timer-feed-timer).
+The run stays open in the `waiting` state until a feed input, a job result, or a user message arrives. The call refuses when nothing can wake the run: no model-facing feed is running or restarting, and no bounded job the run started is running. End the turn instead. For a timed wake or recurring check-in, subscribe the [`timer` feed](#timer-feed-timer).
 
 ### Timer feed (`timer`)
 

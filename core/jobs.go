@@ -2383,13 +2383,22 @@ func (s *Session) runHasRunningJob(run *runState) bool {
 	return len(s.blockingJobsRunningFor(run.id)) > 0
 }
 
-// runHasPendingResult reports that a bounded job the run started has ended
-// and has not queued its result. A yield waits for that result. A natural
-// stop does not: the run may settle before the job's end is recorded.
-func (s *Session) runHasPendingResult(run *runState) bool {
+// hasWakeSource reports whether something can still wake the run. That is a
+// bounded job the run started, a result or feed input that is not yet
+// delivered, or a model-facing feed that is running or waiting to restart. A
+// suspended feed delivers nothing, so it does not count.
+func (s *Session) hasWakeSource(runID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.pendingResultsLocked(run.id)) > 0
+	if len(s.blockingJobsRunningForLocked(runID)) > 0 || len(s.pendingResultsLocked(runID)) > 0 || s.hasDeliverableJobLocked() {
+		return true
+	}
+	for _, f := range s.feedOrder {
+		if f.spec.targetsModel() && (f.status == feedRunning || f.status == feedRestarting) {
+			return true
+		}
+	}
+	return false
 }
 
 // enterWaiting moves the run into the waiting state.

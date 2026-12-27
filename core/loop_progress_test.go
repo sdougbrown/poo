@@ -192,3 +192,30 @@ func TestYieldWaitsForAResultStillBeingRecorded(t *testing.T) {
 		t.Errorf("requests = %d, want 3: the run takes the result before it settles", got)
 	}
 }
+
+func TestFeedsYieldAcceptsAResultNotYetDelivered(t *testing.T) {
+	tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+	tr := &hookedScriptedTransport{
+		ChatTransport: scripted([]fakeResponse{
+			{calls: []core.ToolCall{jobCall("a", true)}},
+			{calls: []core.ToolCall{feedsCall("y1", `{"action":"yield"}`)}},
+			{text: "handled result"},
+		}),
+	}
+	sink := &recordingSink{}
+	s := newTestSession(t, jobOptions(t, tr, tool, sink), core.WithFeeds(core.TimerFeed()))
+	tr.beforeTurn = func(turn int) {
+		if turn == 2 {
+			tool.Release()
+			if !s.WaitForJobResult() {
+				t.Error("the job result was never queued")
+			}
+		}
+	}
+	runSession(t, s, "start")
+
+	results := toolResults(sink, core.FeedsToolName)
+	if len(results) != 1 || results[0].IsError {
+		t.Errorf("feeds yield result = %+v, want OK: the finished job's result still wakes the run", results)
+	}
+}
