@@ -1370,3 +1370,44 @@ func TestAListingCarriesTheSessionName(t *testing.T) {
 		t.Errorf("the cleared session is listed as %q, want no name", summaries[0].Name)
 	}
 }
+
+// TestAListingCarriesTheLastSettledRun covers the SQLite store's
+// projection: the listing names the session's last settled run, with
+// its reason and its settle time. The settle time is the record's
+// own, not the envelope's append time.
+func TestAListingCarriesTheLastSettledRun(t *testing.T) {
+	_, store := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if err := store.Append(ctx, runStarted("r5")); err != nil {
+		t.Fatalf("appending the run start: %v", err)
+	}
+	if err := store.Append(ctx, &core.RunSettledRecord{
+		RecordMeta: core.NewRecordMeta("run.settled"),
+		RunID:      "r5",
+		Reason:     core.ReasonEndTurn,
+		SettledAt:  "2026-10-20T12:00:02Z",
+	}); err != nil {
+		t.Fatalf("appending the settled run: %v", err)
+	}
+	summaries, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(summaries) != 1 {
+		t.Fatalf("the store lists %d sessions, want 1", len(summaries))
+	}
+	got := summaries[0]
+	if got.LastRunID != "r5" {
+		t.Errorf("the last run is %q, want r5", got.LastRunID)
+	}
+	if got.LastReason != "end_turn" {
+		t.Errorf("the last reason is %q, want end_turn", got.LastReason)
+	}
+	if !got.LastSettledAt.Equal(time.Date(2026, 10, 20, 12, 0, 2, 0, time.UTC)) {
+		t.Errorf("the last settled at is %s, want 2026-10-20T12:00:02Z", got.LastSettledAt)
+	}
+}

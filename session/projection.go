@@ -138,6 +138,7 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 		case *core.RunSettledRecord:
 			line.Reason = string(r.Reason)
 			line.RunID = r.RunID
+			line.SettledAt = r.SettledAt
 		case *core.SessionCreatedRecord:
 			line.CreatedAt = r.CreatedAt
 			line.Mode = r.Mode
@@ -173,6 +174,9 @@ type summaryLine struct {
 	// Reason is the settle reason of a run.settled record.
 	Reason string `json:"reason"`
 	RunID  string `json:"run_id"`
+	// SettledAt is the settle time of a run.settled record, and empty
+	// on a record that carries none.
+	SettledAt string `json:"settled_at"`
 	// CreatedAt is the creation time of a session.created record.
 	CreatedAt string `json:"created_at"`
 	// Mode is the persistence mode of a session.created record.
@@ -227,7 +231,13 @@ func (s *scanned) add(line summaryLine) {
 	case "run.settled":
 		s.lastReason = line.Reason
 		s.lastRunID = line.RunID
-		s.lastSettledAt = parseTime(line.TS)
+		if line.SettledAt != "" {
+			s.lastSettledAt = parseTime(line.SettledAt)
+		} else {
+			// A record with no settle time of its own is at the time
+			// its envelope stamped.
+			s.lastSettledAt = parseTime(line.TS)
+		}
 	case "session.named":
 		// The latest record wins, and an empty name clears it.
 		s.name = line.Name

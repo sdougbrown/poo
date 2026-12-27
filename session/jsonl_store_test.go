@@ -589,7 +589,8 @@ func TestAListingNamesTheWorkingDirectory(t *testing.T) {
 // shape of log: a large non-summary record sits between the records a
 // summary reads, and a newer line was cut short without its newline. The
 // listing keeps the fields before the large record, reads the fields
-// after it, and ignores the torn tail.
+// after it, and ignores the torn tail. The settled run's time is the
+// record's own settle time, not the envelope's append time.
 func TestAListingReadsPastLargeAndTornLines(t *testing.T) {
 	dir, store := newTestStore(t)
 	path := writeSession(t, dir, "s1", createdRecord("s1"))
@@ -597,7 +598,7 @@ func TestAListingReadsPastLargeAndTornLines(t *testing.T) {
 	appendBytes(t, path, []byte(`{"record":"run.started","seq":2,"ts":"2026-10-20T12:00:01Z"}`+"\n"))
 	appendBytes(t, path, []byte(`{"record":"tool.result","seq":3,"ts":"2026-10-20T12:00:05Z","text":"`+strings.Repeat("x", 200_000)+`"}`+"\n"))
 	appendBytes(t, path, []byte(`{"record":"session.named","seq":4,"ts":"2026-10-20T12:00:03Z","name":"after large"}`+"\n"))
-	appendBytes(t, path, []byte(`{"record":"run.settled","run_id":"r5","seq":5,"ts":"2026-10-20T12:00:03Z","reason":"end_turn"}`+"\n"))
+	appendBytes(t, path, []byte(`{"record":"run.settled","run_id":"r5","seq":5,"ts":"2026-10-20T12:00:03Z","reason":"end_turn","settled_at":"2026-10-20T12:00:02Z"}`+"\n"))
 	// This record's body is not matched by the summary, so its timestamp is
 	// the one the fast path folds in as the session's last activity.
 	appendBytes(t, path, []byte(`{"record":"tool.result","seq":6,"ts":"`+at.Format(time.RFC3339Nano)+`","text":"ok"}`+"\n"))
@@ -623,7 +624,7 @@ func TestAListingReadsPastLargeAndTornLines(t *testing.T) {
 	if got.Runs != 1 {
 		t.Errorf("the session has %d runs, want 1", got.Runs)
 	}
-	if got.LastRunID != "r5" || !got.LastSettledAt.Equal(at.Add(-2*time.Second)) {
+	if got.LastRunID != "r5" || !got.LastSettledAt.Equal(at.Add(-3*time.Second)) {
 		t.Fatalf("wrong settlement: %+v", got)
 	}
 	if got.LastReason != "end_turn" {
