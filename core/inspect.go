@@ -86,13 +86,12 @@ func (s *Session) Inspect() Inspection {
 		v.RunID = r.ID
 	}
 	for _, handle := range slices.Sorted(maps.Keys(b.live.Calls)) {
-		name := b.live.Calls[handle].Tool
-		if _, known := s.opts.Tools[name]; !known {
+		started, running := d.started[handle]
+		if !running {
 			continue
 		}
-		started := d.started[handle]
-		v.Tools = append(v.Tools, InspectedTool{Tool: name, StartedAt: started})
-		if !started.IsZero() && d.state == StateExecuting {
+		v.Tools = append(v.Tools, InspectedTool{Tool: b.live.Calls[handle].Tool, StartedAt: started})
+		if d.state == StateExecuting {
 			if v.Wait != "tool" || started.Before(v.Since) {
 				v.Wait, v.Since = "tool", started
 			}
@@ -136,6 +135,19 @@ func (b *eventBus) inspectState(state State) {
 		d.finish("cancelled")
 	}
 	switch state {
+	case StateSettled:
+		// Only jobs can outlive the run. A cancelled tool may never return.
+		var keep map[string]time.Time
+		for _, job := range b.live.Jobs {
+			if started, ok := d.started[job.Handle]; ok && job.Status == JobRunning {
+				if keep == nil {
+					keep = make(map[string]time.Time)
+				}
+				keep[job.Handle] = started
+			}
+		}
+		d.started = keep
+		d.wait(string(state))
 	case StateExecuting:
 		if d.phase != "dispatch" {
 			d.wait("dispatch")
@@ -186,11 +198,11 @@ func (b *eventBus) toolEnded(handle, runID string) {
 	}
 }
 
-func (b *eventBus) batchEnded(runID string) {
+func (b *eventBus) batchPhase(runID, phase string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if r := b.live.Run; r != nil && r.ID == runID && b.inspect.state == StateExecuting {
-		b.inspect.wait("turn_end")
+	if r := b.live.Run; r != nil && r.ID == runID && b.inspect.state == StateExecuting && b.inspect.phase != phase {
+		b.inspect.wait(phase)
 	}
 }
 

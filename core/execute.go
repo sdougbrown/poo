@@ -161,7 +161,7 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	defer s.endActivity(run)
 
 	s.runBatch(&run.callOwner, turn, plans, false)
-	s.events.batchEnded(run.id)
+	s.events.batchPhase(run.id, "turn_end")
 	s.mu.Lock()
 	out := batchOutcome{
 		processed:    processed,
@@ -575,7 +575,7 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcom
 	s.startActivity(run)
 	defer s.endActivity(run)
 	s.runBatch(&run.callOwner, turn, plans, false)
-	s.events.batchEnded(run.id)
+	s.events.batchPhase(run.id, "turn_end")
 	s.mu.Lock()
 	out := batchOutcome{
 		processed:    true,
@@ -717,6 +717,9 @@ func (s *Session) executeParallel(owner *callOwner, turn int, plans []callPlan) 
 func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if s.runWindingDown(owner) {
 		return
+	}
+	if owner.run != nil {
+		s.events.batchPhase(owner.id, "dispatch")
 	}
 	handle := plan.handle
 	call := plan.call
