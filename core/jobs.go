@@ -3017,7 +3017,10 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 	if y, ok := in.(*jobYieldPrepared); ok {
 		running := t.session.blockingJobsRunningFor(env.RunID)
 		if len(running) == 0 {
-			return ToolResult{}, InvalidArgsf("jobs: no bounded jobs are running; end your turn instead")
+			if y.timeout == 0 {
+				return ToolResult{}, InvalidArgsf("jobs: no bounded jobs are running; pass a timeout to wait anyway")
+			}
+			return ToolResult{Text: fmt.Sprintf("Yielded; waiting for the next input or %s timeout.", y.timeout)}, nil
 		}
 		if y.timeout > 0 {
 			return ToolResult{Text: fmt.Sprintf("Yielded; waiting for %s (timeout %s).", strings.Join(running, ", "), y.timeout)}, nil

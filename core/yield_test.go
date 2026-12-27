@@ -61,12 +61,11 @@ func TestJobsYieldWaitsForRunningJob(t *testing.T) {
 func TestJobsYieldRefusesInvalidCallsAndMissingBoundedJobs(t *testing.T) {
 	svc := newServiceTool()
 
-	// No bounded job (only a service job) refuses both plain and timed yield.
+	// No bounded job (only a service job) refuses a plain yield.
 	tr := &hookedScriptedTransport{
 		ChatTransport: scripted([]fakeResponse{
 			{calls: []core.ToolCall{jobCall("server", false)}},
 			{calls: []core.ToolCall{jobsCall("y-none", `{"action":"yield"}`)}},
-			{calls: []core.ToolCall{jobsCall("y-timed-none", `{"action":"yield","timeout":"5m"}`)}},
 			{calls: []core.ToolCall{jobsCall("y-bad-job", `{"action":"yield","job":"j1"}`)}},
 			{calls: []core.ToolCall{jobsCall("y-bad-dur", `{"action":"yield","timeout":"oops"}`)}},
 			{calls: []core.ToolCall{jobsCall("y-zero", `{"action":"yield","timeout":"0s"}`)}},
@@ -87,10 +86,10 @@ func TestJobsYieldRefusesInvalidCallsAndMissingBoundedJobs(t *testing.T) {
 	runSession(t, newTestSession(t, jobOptions(t, tr, svc, sink)), "check")
 
 	results := toolResults(sink, core.JobsToolName)
-	if len(results) != 10 {
-		t.Fatalf("got %d jobs results, want 10", len(results))
+	if len(results) != 9 {
+		t.Fatalf("got %d jobs results, want 9", len(results))
 	}
-	for i := 0; i < 9; i++ {
+	for i := 0; i < 8; i++ {
 		if results[i].Outcome != core.OutcomeError || !results[i].IsError {
 			t.Errorf("result %d (%s) = %+v, want error", i, results[i].CallID, results[i])
 		}
@@ -98,11 +97,11 @@ func TestJobsYieldRefusesInvalidCallsAndMissingBoundedJobs(t *testing.T) {
 	if !strings.Contains(results[0].Text, "no bounded jobs") {
 		t.Errorf("service-only yield error = %q, want 'no bounded jobs'", results[0].Text)
 	}
-	if !strings.Contains(results[1].Text, "no bounded jobs") {
-		t.Errorf("service-only timed yield error = %q, want 'no bounded jobs'", results[1].Text)
+	if strings.Contains(results[0].Text, "end your turn") {
+		t.Errorf("service-only yield error = %q, must not suggest ending the turn", results[0].Text)
 	}
-	if !strings.Contains(results[9].Text, "cancelled") {
-		t.Errorf("cancel result = %q", results[9].Text)
+	if !strings.Contains(results[8].Text, "cancelled") {
+		t.Errorf("cancel result = %q", results[8].Text)
 	}
 }
 
@@ -179,6 +178,36 @@ func TestJobsYieldWithTimeoutPersistsRecordAndWakes(t *testing.T) {
 		synctest.Wait()
 		if s.State() != core.StateSettled || len(tr.Requests()) != 4 {
 			t.Fatalf("after job completes: state=%s requests=%d, want settled and 4", s.State(), len(tr.Requests()))
+		}
+	})
+}
+
+func TestJobsYieldWithTimeoutWaitsWithoutRunningJob(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{jobsCall("y1", `{"action":"yield","timeout":"2m"}`)}},
+			{text: "checked in"},
+		})
+		sink := &recordingSink{}
+		s := newTestSession(t, jobOptions(t, tr, pootest.NewJobTool("job", core.BackgroundAllowed), sink))
+		if _, err := s.Prompt(context.Background(), "wait"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if s.State() != core.StateWaiting {
+			t.Fatalf("state = %s, want waiting", s.State())
+		}
+		results := toolResults(sink, core.JobsToolName)
+		if len(results) != 1 || results[0].Outcome != core.OutcomeOK || results[0].IsError {
+			t.Fatalf("yield result = %+v, want visible OK", results)
+		}
+		if !strings.Contains(results[0].Text, "2m0s") {
+			t.Errorf("yield result %q does not name the timeout", results[0].Text)
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if s.State() != core.StateSettled || len(tr.Requests()) != 2 {
+			t.Fatalf("after timeout wake: state=%s requests=%d, want settled and 2", s.State(), len(tr.Requests()))
 		}
 	})
 }
