@@ -230,6 +230,34 @@ Serve the JSON-RPC 2.0 wire protocol over stdin and stdout (one JSON object per 
 poo serve --profile code --working-dir /srv/project
 ```
 
+### `poo inspect`
+
+Find out why a live session stopped advancing. Run this command in another terminal while `poo serve` or `poo server` is running.
+
+```bash
+poo inspect
+poo inspect daywatch --watch
+poo inspect 01MAWP1S --json --goroutines
+```
+
+Without a selector, the command lists all local sessions. Supply a session ID prefix, working directory path or directory name to see all matches.
+
+| Flag | Description |
+|---|---|
+| `--json` | Print an array of process snapshots. Timestamps use UTC and timeout durations use nanoseconds. |
+| `--watch` | Repeat every second until interrupted. With `--json`, each snapshot occupies one line. |
+| `--goroutines` | Include function stacks for the entire matching process, not just the selected session. |
+
+Check `wait`, pending inputs and permissions, and the tools that have started:
+
+- `headers` and `body` indicate a wait for the HTTP response or its body.
+- During `streaming`, compare the last byte, [watchdog event](/configuration/reasoning-and-sampling#stream-watchdog) and model output. Keep-alive comments advance only the byte count. Events can arrive without text, reasoning or tool fragments.
+- `dispatch` means the model requested tools but none is running yet or the batch is between calls. Check `permission` for an unanswered request and `tool` for a running call.
+
+The server keeps four recent main model requests, including cancellations, and 32 transitions in memory. HTTP details describe the latest attempt on supported SSE transports. Inspection does not change timeouts.
+
+The read-only Unix socket uses a private directory under `inspect/` in the user configuration directory. The same user can inspect sessions even when the [observer stream](/extending/wire-protocol#observer-stream) is off. Snapshots omit prompts, model text, tool arguments and results. Restart older servers to enable inspection.
+
 ---
 
 ### `poo daemon`

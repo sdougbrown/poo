@@ -146,6 +146,7 @@ func runServer(ctx context.Context, o serverOptions, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "poo server: warning: %s\n", warning)
 	}
 	openObserveOrWarn(srv, observe, "poo server", stderr)
+	defer openInspector(fleet, "poo server", stderr)()
 	hub := wire.NewHub()
 	version := buildVersion().String()
 	opts := wire.Options{Hub: hub, Observe: fleet, Factory: srv, View: linkedView(srv), Extension: linkedExtension(), Build: protocol.Build{Name: "poo", Version: version, PooVersion: version}}

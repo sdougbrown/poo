@@ -1,0 +1,225 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	clicontract "github.com/sdougbrown/cli-contract"
+	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/wire"
+)
+
+type inspectQuery struct {
+	Selector   string `json:"selector"`
+	Goroutines bool   `json:"goroutines"`
+}
+
+type processInspection struct {
+	PID        int               `json:"pid"`
+	At         time.Time         `json:"at"`
+	Sessions   []core.Inspection `json:"sessions"`
+	Goroutines []string          `json:"goroutines,omitempty"`
+}
+
+func openInspector(fleet *wire.Fleet, prefix string, stderr io.Writer) func() {
+	_, closeSocket, err := listenLocal("inspect", func(_ context.Context, conn net.Conn) {
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		var q inspectQuery
+		if json.NewDecoder(io.LimitReader(conn, 8192)).Decode(&q) != nil {
+			return
+		}
+		p := processInspection{PID: os.Getpid(), Sessions: fleet.Inspect()}
+		p.At = time.Now().UTC()
+		p.Sessions = slices.DeleteFunc(p.Sessions, func(s core.Inspection) bool {
+			return q.Selector != "" && !strings.HasPrefix(s.SessionID, q.Selector) && s.WorkingDir != q.Selector && filepath.Base(s.WorkingDir) != q.Selector
+		})
+		slices.SortFunc(p.Sessions, func(a, b core.Inspection) int { return strings.Compare(a.SessionID, b.SessionID) })
+		if q.Goroutines && len(p.Sessions) > 0 {
+			p.Goroutines = goroutineFunctions()
+		}
+		json.NewEncoder(conn).Encode(p)
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: warning: inspect disabled: %v\n", prefix, err)
+		return func() {}
+	}
+	return closeSocket
+}
+
+// Keep function names only. A textual stack dump includes arguments and paths.
+func goroutineFunctions() []string {
+	records := make([]runtime.StackRecord, 1024)
+	n, ok := runtime.GoroutineProfile(records)
+	if !ok {
+		return []string{fmt.Sprintf("%d goroutines (over snapshot limit)", n)}
+	}
+	var stacks []string
+	for _, record := range records[:n] {
+		frames := runtime.CallersFrames(record.Stack())
+		var names []string
+		for len(names) < 24 {
+			frame, more := frames.Next()
+			names = append(names, frame.Function)
+			if !more {
+				break
+			}
+		}
+		stacks = append(stacks, strings.Join(names, " <- "))
+	}
+	return stacks
+}
+
+func inspectCommand(stdout io.Writer) *clicontract.Command {
+	return &clicontract.Command{
+		Name: "inspect", Short: "Show where live local sessions are waiting",
+		Long: `Read a snapshot from each running poo serve or poo server.
+Select by session ID prefix, working directory or project directory name.
+With --watch --json, each line is a new array of process snapshots.`,
+		Positionals: []clicontract.Positional{{Name: "session-or-project"}},
+		Flags: []clicontract.Flag{
+			{Name: "json", Kind: clicontract.Bool, Usage: "Print JSON"},
+			{Name: "watch", Kind: clicontract.Bool, Usage: "Repeat every second until interrupted"},
+			{Name: "goroutines", Kind: clicontract.Bool, Usage: "Include process-wide goroutine function stacks"},
+		},
+		Handle: func(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
+			ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			q := inspectQuery{Goroutines: inv.Bools["goroutines"]}
+			if len(inv.Args) > 0 {
+				q.Selector = inv.Args[0]
+			}
+			if err := inspect(ctx, q, inv.Bools["json"], inv.Bools["watch"], stdout); err != nil && ctx.Err() == nil {
+				fmt.Fprintf(stderr, "poo inspect: %v\n", err)
+				return exit{operationalExitCode}, nil
+			}
+			return exit{}, nil
+		},
+	}
+}
+
+func inspect(ctx context.Context, q inspectQuery, asJSON, watch bool, out io.Writer) error {
+	root, err := config.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	for {
+		rows, err := inspectProcesses(ctx, filepath.Join(root, "inspect"), q)
+		if err != nil {
+			return err
+		}
+		if asJSON {
+			err = json.NewEncoder(out).Encode(rows)
+		} else {
+			var text strings.Builder
+			for _, p := range rows {
+				p.render(&text)
+			}
+			_, err = io.WriteString(out, text.String())
+		}
+		if err != nil || !watch {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func inspectProcesses(ctx context.Context, root string, q inspectQuery) ([]processInspection, error) {
+	dirs, err := os.ReadDir(root)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	var rows []processInspection
+	var failure error
+	for _, dir := range dirs {
+		info, err := dir.Info()
+		if err != nil || !info.IsDir() || !serverOwned(info) || info.Mode()&0077 != 0 {
+			continue
+		}
+		p, err := readInspection(ctx, filepath.Join(root, dir.Name(), "wire.sock"), q)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
+				continue
+			}
+			failure = err
+			continue
+		}
+		if len(p.Sessions) > 0 {
+			rows = append(rows, p)
+		}
+	}
+	if len(rows) == 0 {
+		if failure != nil {
+			return nil, failure
+		}
+		return nil, errors.New("no matching live sessions; start or restart poo serve or poo server with inspection support")
+	}
+	return rows, nil
+}
+
+func readInspection(ctx context.Context, path string, q inspectQuery) (p processInspection, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	conn, err := new(net.Dialer).DialContext(ctx, "unix", path)
+	if err != nil {
+		return p, err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err = json.NewEncoder(conn).Encode(q); err == nil {
+		err = json.NewDecoder(io.LimitReader(conn, 8<<20)).Decode(&p)
+	}
+	return p, err
+}
+
+func (p processInspection) render(w io.Writer) {
+	age := func(at time.Time) string {
+		if at.IsZero() {
+			return "never"
+		}
+		return p.At.Sub(at).Round(time.Millisecond).String() + " ago"
+	}
+	for _, s := range p.Sessions {
+		fmt.Fprintf(w, "%s %q  pid=%d run=%s model=%q\n", s.SessionID, s.WorkingDir, p.PID, s.RunID, s.Model)
+		fmt.Fprintf(w, "  state=%s wait=%s (%s) pending=%v permissions=%d\n", s.State, s.Wait, age(s.Since), s.PendingInputs, s.PendingPermissions)
+		for _, tool := range s.Tools {
+			fmt.Fprintf(w, "  tool=%q started=%s\n", tool.Tool, age(tool.StartedAt))
+		}
+		for _, r := range s.Requests {
+			fmt.Fprintf(w, "  turn=%d %s started=%s attempt=%d HTTP=%d\n", r.Turn, r.Outcome, age(r.StartedAt), r.Attempt, r.Status)
+			fmt.Fprintf(w, "    bytes=%d (%s) events=%d (%s) output=%d %s (%s)\n", r.Bytes, age(r.LastByte), r.Events, age(r.LastEvent), r.Outputs, r.OutputKind, age(r.LastOutput))
+			if r.Attempt > 0 {
+				fmt.Fprintf(w, "    idle=%s progress=%s", r.IdleTimeout, r.ProgressTimeout)
+				if !r.Deadline.IsZero() {
+					fmt.Fprintf(w, " deadline=%s", r.Deadline.Format(time.RFC3339))
+				}
+				fmt.Fprintln(w)
+			}
+		}
+		fmt.Fprint(w, "  recent:")
+		for _, t := range s.Transitions[max(0, len(s.Transitions)-8):] {
+			fmt.Fprintf(w, " %s %s", t.At.Format("15:04:05Z"), t.Phase)
+		}
+		fmt.Fprintln(w)
+	}
+	for _, stack := range p.Goroutines {
+		fmt.Fprintf(w, "  goroutine: %s\n", stack)
+	}
+}

@@ -1941,6 +1941,8 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 	defer s.endActivity(run)
 
 	last := &pendingAttempt{}
+	actCtx = s.events.beginRequest(actCtx, run.id, turn)
+	trace := RequestTraceFrom(actCtx)
 	reader, rendered, err := s.opts.Transport.Stream(actCtx, ChatRequest{
 		Model:     model.ModelID,
 		ModelInfo: model,
@@ -1955,10 +1957,12 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 				last.hold(a)
 				return
 			}
+			trace.retry()
 			s.reportAttempt(run, turn, a)
 		},
 	})
 	if err != nil {
+		trace.end(actCtx, nil, err)
 		return requestResult{rendered: rendered, limit: limit, maxTokens: maxTokens, requestChars: requestChars, last: last, err: err}
 	}
 	defer reader.Close()
@@ -1987,6 +1991,7 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 		}
 		s.events.emit(name, payload)
 	})
+	trace.end(actCtx, resp, err)
 	if resp != nil {
 		resp.requestChars = requestChars
 		resp.truncation = limit.Truncation(model, rendered.MaxTokens)
@@ -2858,6 +2863,7 @@ func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, run
 	// starts above the text parser's calls, which are numbered from
 	// 1000, and skips any key a provider's own index has taken.
 	splitKey := splitKeyBase
+	trace := RequestTraceFrom(ctx)
 
 	for {
 		ev, err := reader.Next()
@@ -2884,6 +2890,9 @@ func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, run
 			kind := ev.Delta.Kind
 			if kind != "thinking" {
 				kind = "text"
+			}
+			if ev.Delta.Text != "" {
+				trace.output(kind)
 			}
 			if emit != nil && resp.messageID != "" {
 				attempt := ev.Attempt
@@ -2915,6 +2924,9 @@ func readResponse(ctx context.Context, reader StreamReader, ids *MessageIDs, run
 		case "tool_call":
 			if ev.ToolCall == nil {
 				continue
+			}
+			if ev.ToolCall.Name != "" || len(ev.ToolCall.Arguments) > 0 {
+				trace.output("tool_call")
 			}
 			// A provider may split one call across several events,
 			// and may send several calls in one event. The index

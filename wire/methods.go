@@ -160,7 +160,7 @@ func (s *server) answerNewSession(req protocol.Request, entry *session, obs *obs
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
 			"the hub or connection has closed")
 	}
-	if fleet := s.opts.Observe; fleet != nil && entry.info.Observable {
+	if fleet := s.opts.Observe; fleet != nil {
 		fleet.track(entry)
 	}
 	info := s.sessionInfoOf(entry)

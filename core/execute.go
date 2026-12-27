@@ -161,6 +161,7 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	defer s.endActivity(run)
 
 	s.runBatch(&run.callOwner, turn, plans, false)
+	s.events.batchEnded(run.id)
 	s.mu.Lock()
 	out := batchOutcome{
 		processed:    processed,
@@ -574,6 +575,7 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcom
 	s.startActivity(run)
 	defer s.endActivity(run)
 	s.runBatch(&run.callOwner, turn, plans, false)
+	s.events.batchEnded(run.id)
 	s.mu.Lock()
 	out := batchOutcome{
 		processed:    true,
@@ -1078,6 +1080,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		}
 	}
 	var result ToolResult
+	defer s.events.toolStarted(handle)()
 	if owner.run != nil && s.backgroundableCall(call.Name, plan.parent) {
 		var moved bool
 		result, err, moved = s.runLiveCall(owner, turn, plan, tool, env, callCtx)
