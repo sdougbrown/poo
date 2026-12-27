@@ -414,21 +414,7 @@ func (c *Conn) call(ctx context.Context, method string, params, result any) erro
 
 	select {
 	case r, ok := <-ch:
-		if !ok {
-			return c.closedFailure(method)
-		}
-		if r.err != nil {
-			// The refusal keeps its structured self: a caller that needs
-			// the machine-readable code finds it with errors.As, instead
-			// of matching the prose.
-			return fmt.Errorf("client: %s: %w", method, r.err)
-		}
-		if result != nil && len(r.raw) > 0 {
-			if err := json.Unmarshal(r.raw, result); err != nil {
-				return fmt.Errorf("client: %s: %w", method, err)
-			}
-		}
-		return nil
+		return c.callResult(method, r, ok, result)
 	case <-ctx.Done():
 		c.mu.Lock()
 		delete(c.pending, id)
@@ -440,8 +426,36 @@ func (c *Conn) call(ctx context.Context, method string, params, result any) erro
 		c.mu.Unlock()
 		return fmt.Errorf("client: %s: timed out", method)
 	case <-c.done:
+		// The reader may deliver the answer and close Done before this
+		// select wakes, leaving both ends ready. A reply that already
+		// landed is the call's answer; only a call still waiting fails
+		// with the closed connection.
+		select {
+		case r, ok := <-ch:
+			return c.callResult(method, r, ok, result)
+		default:
+			return c.closedFailure(method)
+		}
+	}
+}
+
+// callResult turns a delivered answer into the call's result.
+func (c *Conn) callResult(method string, r rpcResult, ok bool, result any) error {
+	if !ok {
 		return c.closedFailure(method)
 	}
+	if r.err != nil {
+		// The refusal keeps its structured self: a caller that needs
+		// the machine-readable code finds it with errors.As, instead
+		// of matching the prose.
+		return fmt.Errorf("client: %s: %w", method, r.err)
+	}
+	if result != nil && len(r.raw) > 0 {
+		if err := json.Unmarshal(r.raw, result); err != nil {
+			return fmt.Errorf("client: %s: %w", method, err)
+		}
+	}
+	return nil
 }
 
 // closedFailure names what ended the connection, for a call that was still

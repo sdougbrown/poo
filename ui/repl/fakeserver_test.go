@@ -77,6 +77,9 @@ type fakeServer struct {
 	cancelBase int
 	// refusePrompt makes run/prompt refuse, for the refusal tests.
 	refusePrompt bool
+	// dropOnPrompt makes the server hang up on run/prompt without
+	// answering, the way a server that died mid-call would.
+	dropOnPrompt bool
 	// refuseHistory makes session/history refuse, for the refusal tests.
 	refuseHistory bool
 	// refuseLoad makes session/load refuse, for the refusal tests.
@@ -523,6 +526,10 @@ func (s *fakeServer) line(line []byte) {
 		script := s.script
 		if script == nil {
 			script = (*fakeServer).run
+		}
+		if s.dropOnPrompt {
+			s.hangUp()
+			return
 		}
 		s.reply(req.ID, map[string]any{"run_id": "r1"})
 		go script(s)
