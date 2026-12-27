@@ -112,6 +112,11 @@ With --watch --json, each line is a new array of process snapshots.`,
 
 var errNoSessions = errors.New("no matching live sessions; start or restart poo serve or poo server with inspection support")
 
+func retryInspection(err error) bool {
+	return errors.Is(err, errNoSessions) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, context.DeadlineExceeded)
+}
+
 func inspect(ctx context.Context, q inspectQuery, asJSON, watch bool, out io.Writer) error {
 	root, err := config.UserConfigDir()
 	if err != nil {
@@ -120,8 +125,7 @@ func inspect(ctx context.Context, q inspectQuery, asJSON, watch bool, out io.Wri
 	for {
 		rows, err := inspectProcesses(ctx, filepath.Join(root, "inspect"), q)
 		switch {
-		case watch && (errors.Is(err, errNoSessions) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-			errors.Is(err, net.ErrClosed) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) || errors.Is(err, context.DeadlineExceeded)):
+		case watch && retryInspection(err):
 			err = nil
 		case err != nil:
 			return err
@@ -162,7 +166,9 @@ func inspectProcesses(ctx context.Context, root string, q inspectQuery) ([]proce
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 				continue
 			}
-			failure = err
+			if failure == nil || retryInspection(failure) {
+				failure = err
+			}
 			continue
 		}
 		if len(p.Sessions) > 0 {
