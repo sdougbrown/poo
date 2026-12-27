@@ -255,7 +255,7 @@ func (renamedYieldTool) Spec() core.ToolSpec {
 }
 
 func (t renamedYieldTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
-	return renamedYieldPrepared{timeout: t.timeout}, nil
+	return renamedYieldPrepared(t), nil
 }
 
 func (renamedYieldTool) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
