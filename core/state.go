@@ -96,7 +96,7 @@ func (s *Session) transitionLocked(tx *liveTx, to State) {
 		return
 	}
 	s.state = to
-	s.events.inspectState(to)
+	s.inspectStateLocked(to)
 	s.transitions = append(s.transitions, to)
 	if to == StateSettling && tx != nil {
 		s.stageRunLocked(tx)

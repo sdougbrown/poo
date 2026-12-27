@@ -222,6 +222,9 @@ func (s *Session) runBatch(owner *callOwner, turn int, plans []callPlan, paralle
 			s.skipPlans(owner, turn, plans, SkippedSettlingText)
 			return
 		}
+		if owner.run != nil {
+			s.events.batchPhase(owner.id, "dispatch")
+		}
 		s.decideCall(owner, turn, &p)
 		s.executeOne(owner, turn, p)
 	}
@@ -717,9 +720,6 @@ func (s *Session) executeParallel(owner *callOwner, turn int, plans []callPlan) 
 func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if s.runWindingDown(owner) {
 		return
-	}
-	if owner.run != nil {
-		s.events.batchPhase(owner.id, "dispatch")
 	}
 	handle := plan.handle
 	call := plan.call

@@ -126,7 +126,8 @@ func (d *inspection) wait(phase string) {
 	d.phase, d.since = phase, d.transitions[len(d.transitions)-1].At
 }
 
-func (b *eventBus) inspectState(state State) {
+func (s *Session) inspectStateLocked(state State) {
+	b := s.events
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	d := &b.inspect
@@ -136,14 +137,14 @@ func (b *eventBus) inspectState(state State) {
 	}
 	switch state {
 	case StateSettled:
-		// Only jobs can outlive the run. A cancelled tool may never return.
+		// A reserved job can outlive the run before its live row appears.
 		var keep map[string]time.Time
-		for _, job := range b.live.Jobs {
-			if started, ok := d.started[job.Handle]; ok && job.Status == JobRunning {
+		for _, job := range s.jobs {
+			if started, ok := d.started[job.handle]; ok && job.status == JobRunning {
 				if keep == nil {
 					keep = make(map[string]time.Time)
 				}
-				keep[job.Handle] = started
+				keep[job.handle] = started
 			}
 		}
 		d.started = keep
