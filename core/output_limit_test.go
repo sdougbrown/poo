@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
@@ -19,6 +20,7 @@ type reportingTransport struct {
 }
 
 func (t *reportingTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	core.RequestTraceFrom(ctx).Sent(time.Time{}, 0, 0)
 	reader, rendered, err := t.Transport.Stream(ctx, req)
 	if err != nil && req.OnAttempt != nil {
 		req.OnAttempt(core.Attempt{Number: 1, Err: err})
@@ -294,6 +296,9 @@ func TestARejectedAttemptAndItsResendShareOneRequestNumbering(t *testing.T) {
 	records := attemptRecords(sink)
 	if len(records) != 2 {
 		t.Fatalf("the sink kept %d attempt records, want 2", len(records))
+	}
+	if requests := s.Inspect().Requests; len(requests) != 1 || requests[0].Attempt != records[1].Attempt {
+		t.Fatalf("inspection and attempt records disagree on the resend: %+v", requests)
 	}
 	for i, rec := range records {
 		if rec.Request != 1 {

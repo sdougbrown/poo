@@ -212,17 +212,21 @@ func (b *eventBus) batchPhase(runID, phase string) {
 type RequestTrace struct{ bus *eventBus }
 type traceKey struct{}
 
-func (b *eventBus) beginRequest(ctx context.Context, runID string, turn int) context.Context {
+func (b *eventBus) beginRequest(ctx context.Context, runID string, turn, attemptBase int) context.Context {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	d := &b.inspect
 	if r := b.live.Run; r == nil || r.ID != runID || d.state == StateSettling || d.state == StateSettled {
 		return ctx
 	}
-	if len(d.requests) == 4 {
+	started := time.Now().UTC()
+	if i := len(d.requests) - 1; i >= 0 && d.requests[i].RunID == runID && d.requests[i].Turn == turn {
+		started = d.requests[i].StartedAt
+		d.requests = d.requests[:i]
+	} else if len(d.requests) == 4 {
 		d.requests = slices.Delete(d.requests, 0, 1)
 	}
-	d.requests = append(d.requests, InspectedRequest{RunID: runID, Turn: turn, StartedAt: time.Now().UTC(), Outcome: "active"})
+	d.requests = append(d.requests, InspectedRequest{RunID: runID, Turn: turn, StartedAt: started, Attempt: attemptBase, Outcome: "active"})
 	d.active = &RequestTrace{bus: b}
 	d.wait("provider")
 	return context.WithValue(ctx, traceKey{}, d.active)

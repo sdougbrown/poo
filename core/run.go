@@ -1941,7 +1941,7 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 	defer s.endActivity(run)
 
 	last := &pendingAttempt{}
-	actCtx = s.events.beginRequest(actCtx, run.id, turn)
+	actCtx = s.events.beginRequest(actCtx, run.id, turn, attemptBase)
 	trace := RequestTraceFrom(actCtx)
 	reader, rendered, err := s.opts.Transport.Stream(actCtx, ChatRequest{
 		Model:     model.ModelID,
