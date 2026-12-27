@@ -26,6 +26,7 @@ func TestInspectStalledServe(t *testing.T) {
 	const delta = "data: " + `{"choices":[{"index":0,"delta":{"content":"secret-output"}}]}` + "\n\n"
 	const comment = ": keepalive secret-comment\n\n"
 	heartbeat := make(chan struct{})
+	metadata := make(chan struct{})
 	stop := make(chan struct{})
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -37,6 +38,13 @@ func TestInspectStalledServe(t *testing.T) {
 		case <-heartbeat:
 		}
 		fmt.Fprint(w, comment)
+		w.(http.Flusher).Flush()
+		select {
+		case <-stop:
+			return
+		case <-metadata:
+		}
+		fmt.Fprint(w, "data: {\"choices\":[]}\n\n")
 		w.(http.Flusher).Flush()
 		select {
 		case <-stop:
@@ -92,6 +100,11 @@ func TestInspectStalledServe(t *testing.T) {
 	r := after.Requests[0]
 	if !r.LastByte.After(first.LastByte) || r.LastOutput != first.LastOutput || r.LastEvent != first.LastEvent || after.PendingInputs[core.Steer] != 1 {
 		t.Fatalf("heartbeat or steer: %+v", after)
+	}
+	close(metadata)
+	r = await(func(s core.Inspection) bool { return s.Requests[0].Events == 2 }).Requests[0]
+	if !r.LastEvent.After(first.LastEvent) || r.LastOutput != first.LastOutput || r.Outputs != 1 {
+		t.Fatalf("metadata changed output: %+v", r)
 	}
 	if got := cli(id[:12]); !strings.Contains(got, "wait=streaming") || !strings.Contains(got, "HTTP=200") {
 		t.Fatal(got)
