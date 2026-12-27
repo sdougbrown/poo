@@ -383,9 +383,9 @@ func (p *feedsPrepared) CallAction() string { return p.action }
 // Kept distinct from feedsPrepared so only yield implements YieldResult.
 type feedsYieldPrepared struct{}
 
-func (*feedsYieldPrepared) CallAction() string            { return "yield" }
-func (*feedsYieldPrepared) CallClass() ToolKind           { return ClassReadOnly }
-func (*feedsYieldPrepared) Summary() string               { return "yield" }
+func (*feedsYieldPrepared) CallAction() string          { return "yield" }
+func (*feedsYieldPrepared) CallClass() ToolKind         { return ClassReadOnly }
+func (*feedsYieldPrepared) Summary() string             { return "yield" }
 func (*feedsYieldPrepared) YieldTimeout() time.Duration { return 0 }
 
 // Summary describes the call.

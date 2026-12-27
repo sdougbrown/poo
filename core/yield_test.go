@@ -266,7 +266,7 @@ type renamedYieldPrepared struct {
 	timeout time.Duration
 }
 
-func (renamedYieldPrepared) Summary() string                 { return "pause" }
+func (renamedYieldPrepared) Summary() string               { return "pause" }
 func (p renamedYieldPrepared) YieldTimeout() time.Duration { return p.timeout }
 
 func TestYieldResultRefusedAsReadOnlyProbe(t *testing.T) {

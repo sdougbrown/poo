@@ -3121,9 +3121,9 @@ func (s *Session) checkJobsPoll(runID string) error {
 // Kept distinct from jobPrepared so only yield implements YieldResult.
 type jobYieldPrepared struct{}
 
-func (*jobYieldPrepared) CallClass() ToolKind           { return ClassReadOnly }
-func (*jobYieldPrepared) CallAction() string            { return "yield" }
-func (*jobYieldPrepared) Summary() string               { return "yield" }
+func (*jobYieldPrepared) CallClass() ToolKind         { return ClassReadOnly }
+func (*jobYieldPrepared) CallAction() string          { return "yield" }
+func (*jobYieldPrepared) Summary() string             { return "yield" }
 func (*jobYieldPrepared) YieldTimeout() time.Duration { return 0 }
 
 // jobPrepared is a prepared job-tool call.
