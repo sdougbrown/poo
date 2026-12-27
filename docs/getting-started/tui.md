@@ -80,7 +80,7 @@ The palette's **Toggle experimental drag receive** entry also lets tssh start an
 
 ## Slash commands
 
-Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL. A [UI plugin](/capabilities/ui-plugins#slash-commands) can add its own slash commands, which appear in completion and in `/help` beside the built-in ones.
+Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). Type [`/reload`](/capabilities/ui-plugins#reload-ui-plugins) to apply UI plugin edits to this session. `/less` is available only in the REPL. A [UI plugin](/capabilities/ui-plugins#slash-commands) can add its own slash commands, which appear in completion and in `/help` beside the built-in ones.
 
 A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. Once you type past the `/`, skills without a `-` or `_` in their name come before the rest, so `/principles` precedes `/principle-…` skills. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments, and so does `Tab`. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`.
 

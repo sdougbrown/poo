@@ -76,6 +76,7 @@ type projection struct {
 	// plugins is the session's run of the host's plugins: their self, the
 	// values they publish, their timers and their faults.
 	plugins *plugin.Session
+	static  staticView
 	// view is the open view, nil when none is open.
 	view *view
 
@@ -203,6 +204,7 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 		done:        make(chan struct{}),
 		exited:      make(chan struct{}),
 		plugins:     h.opts.Plugins.Session(),
+		static:      h.static,
 		renames:     make(chan plugin.Rename, renameQueueLen),
 	}
 }

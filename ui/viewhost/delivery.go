@@ -42,7 +42,7 @@ type renderedSlot struct {
 func (p *projection) render() rendering {
 	f := rendering{
 		slots:        map[string]renderedSlot{},
-		availability: p.host.static.availability(p.state),
+		availability: p.static.availability(p.state),
 	}
 	maps.Copy(f.availability, p.plugins.Availability())
 	slots := chrome(p.state)
@@ -79,7 +79,7 @@ func encodeState(state client.State) json.RawMessage {
 
 // snapshot is the full form of a rendering: everything view/open answers.
 func (p *projection) snapshot(f rendering) protocol.ViewSnapshot {
-	static := p.host.static
+	static := p.static
 	snapshot := protocol.ViewSnapshot{
 		View:         p.view.gen,
 		Rev:          p.view.rev,
@@ -151,11 +151,12 @@ func (p *projection) sendPartial() {
 }
 
 // sendFull sends the whole view: the recovery after the queue lost a line.
-func (p *projection) sendFull() {
+func (p *projection) sendFull() { p.deliverFull(p.render()) }
+
+func (p *projection) deliverFull(f rendering) {
 	v := p.view
-	f := p.render()
 	v.stale = false
-	static := p.host.static
+	static := p.static
 	theme := static.theme
 	p.deliver(protocol.ViewUpdate{
 		View:         v.gen,

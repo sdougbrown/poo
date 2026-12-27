@@ -20,7 +20,7 @@ import (
 // linkedView returns the view host `poo serve` links, or nil when the
 // factory publishes no live state: the host renders from a session's live
 // state, so a server without it has no view to serve. The person's UI plugins
-// load here, once, when the server starts.
+// load from the same directory at startup and on explicit reload.
 func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
 	if !srv.Capabilities().LiveState {
 		return nil
@@ -32,9 +32,14 @@ func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
 			return srv.RegistryFor(id), srv.ProbeEnvFor(id)
 		})
 	}
+	dir := pluginDir()
+	load := func() *plugin.Set {
+		return plugin.Load(dir, plugin.WithReserved(commands.Reserved()...), plugin.WithReserved(viewhost.ReloadSlash))
+	}
 	return viewhost.New(viewhost.Options{
 		Git:             gitRunner(probes),
-		Plugins:         plugin.Load(pluginDir(), plugin.WithReserved(commands.Reserved()...)),
+		Plugins:         load(),
+		ReloadPlugins:   load,
 		DisplaySettings: config.DisplaySettings,
 		Registry:        registry,
 	})
