@@ -174,6 +174,24 @@ func (s *Session) resetRepeats(owner *callOwner, handle string) {
 	owner.repeats.reset(owner.permissionTool)
 }
 
+// noteProgress clears the repeat streaks that a successful call shows
+// are not a loop. A yield waited for something, so it starts its own
+// streak over. A file change starts the other tools' streaks over.
+//
+// Only the model's own calls count, as in the counters themselves.
+func (s *Session) noteProgress(owner *callOwner, plan callPlan, yielded bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if plan.parent != "" || owner.repeats == nil {
+		return
+	}
+	if yielded {
+		owner.repeats.reset(plan.call.Name)
+	} else if _, changed := plan.prepared.(TargetLister); changed {
+		owner.repeats.resetOthers(plan.call.Name)
+	}
+}
+
 // cloneArguments returns a copy of a call's arguments.
 //
 // A hook gets its own copy, so neither the model's history nor another

@@ -2280,6 +2280,22 @@ func (s *Session) hasDeliverableJobLocked() bool {
 	return false
 }
 
+// queuedJobOutcomes names the finished jobs whose results the next drain
+// delivers, each with its outcome. Feed inputs and held results are not
+// listed.
+func (s *Session) queuedJobOutcomes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, item := range s.jobQueue {
+		if item.held || IsFeedOrigin(item.result.origin) {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s (%s)", item.result.job, item.result.outcome))
+	}
+	return out
+}
+
 // jobsRunningFor returns the jobs a run started that are still running.
 //
 // The jobs of an earlier run never hold a run open, so the list is the
@@ -3010,6 +3026,11 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 	if _, ok := in.(*jobYieldPrepared); ok {
 		running := t.session.blockingJobsRunningFor(env.RunID)
 		if len(running) == 0 {
+			// A job can end while the model is writing this call. Its
+			// result is queued, and the turn end delivers it.
+			if finished := t.session.queuedJobOutcomes(); len(finished) > 0 {
+				return ToolResult{Text: fmt.Sprintf("Nothing to wait for: %s already finished. The results follow.", strings.Join(finished, ", "))}, nil
+			}
 			return ToolResult{}, InvalidArgsf("jobs: no bounded jobs are running; end your turn instead")
 		}
 		return ToolResult{Text: fmt.Sprintf("Yielded; waiting for %s.", strings.Join(running, ", "))}, nil

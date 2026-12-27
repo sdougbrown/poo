@@ -1190,6 +1190,10 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		}
 	}
 
+	if outcome == OutcomeOK {
+		s.noteProgress(owner, plan, isYield)
+	}
+
 	// The call's writes landed, and now the focus reads the paths it
 	// touched. A call the policy denied never reaches here, and a write
 	// that failed says nothing about where the session works.
@@ -2111,6 +2115,19 @@ func (c *repeatCounter) count(tool, exactKey, nearKey string) repeatCounts {
 // clears them: the next call of the same shape starts the count over.
 func (c *repeatCounter) reset(tool string) {
 	delete(c.streaks, tool)
+}
+
+// resetOthers clears every streak except one tool's.
+//
+// A call that changed a file makes the next run of another tool a new
+// observation. The changing tool keeps its streak, so the same write
+// made over and over is still counted.
+func (c *repeatCounter) resetOthers(tool string) {
+	for name := range c.streaks {
+		if name != tool {
+			delete(c.streaks, name)
+		}
+	}
 }
 
 // primaryArgOf returns the name of a tool's primary argument.
