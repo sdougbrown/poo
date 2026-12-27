@@ -517,7 +517,7 @@ in, so a reader of the log sees where the run picked up.
 
 ## `run.waiting`
 
-A run entered the waiting state with a wall-clock wake deadline from a timed `yield`. A durable session restores the remaining deadline across a crash.
+A run entered the waiting state with a wall-clock wake deadline from a timed `YieldResult` (custom embedder tools or earlier logs). A durable session restores the remaining deadline across a crash.
 
 | Field | Type | Meaning |
 |---|---|---|
