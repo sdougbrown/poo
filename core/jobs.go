@@ -2289,9 +2289,9 @@ func (s *Session) hasDeliverableJobLocked() bool {
 }
 
 // finishedJobOutcomes names the finished jobs whose results the run has
-// yet to read, each with its outcome: the queued results, and the run's
-// jobs whose results are still being recorded. Feed inputs and held
-// results are not listed.
+// yet to read, each with its outcome. It lists the queued results and the
+// run's jobs whose results are still being recorded. It does not list
+// feed inputs or held results.
 func (s *Session) finishedJobOutcomes(runID string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

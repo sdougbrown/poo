@@ -192,8 +192,8 @@ func (s *Session) noteProgress(owner *callOwner, plan callPlan, yielded bool) {
 	}
 }
 
-// changedFile reports that a successful call changed a file: it writes to
-// paths, and it did not report that it left them as they were.
+// changedFile reports that a successful call changed a file. The call
+// writes to paths and did not report that it left them as they were.
 func changedFile(prepared Prepared) bool {
 	if _, writes := prepared.(TargetLister); !writes {
 		return false
