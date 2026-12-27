@@ -189,6 +189,7 @@ Use `feeds` to manage model feeds. A session with only always-on feeds and no ad
 | `list` (default) | `{}` | Shows active instances, optional sources and scope fields. It also shows whether you can supply a Bash source. |
 | `inspect` | `{"action":"inspect","id":"feed:inbox"}` | Shows status, stop conditions and the last error, if any. |
 | `subscribe` | `{"action":"subscribe","feed":"timer","scope":{"schedule":"5m"}}` | Starts an instance or returns the matching subscription. |
+| `yield` | `{"action":"yield"}` | Waits for the next feed input, job result, or user message without a timeout. |
 | `cancel` | `{"action":"cancel","id":"feed:inbox"}` | Stops that instance. |
 
 Listing and inspecting feeds never consume pending inputs. You can repeat either action while a bounded job runs.
@@ -270,15 +271,9 @@ When the operator sets `feeds.ad_hoc.enabled: true`, `feeds` with `action: "subs
 
 ### Wait with `yield`
 
-Call `feeds` with `action: "yield"` alone (with no other tool calls) to wait for the next feed input, job result, or user message without requesting another model turn. The call stays visible in the session log and transcript.
+Call `feeds` with `action: "yield"` alone to wait for the next feed input, job result, or user message without requesting another turn. The call stays visible in the session log and transcript.
 
-Pass an optional positive Go duration to wake at a deadline if nothing arrives first:
-
-```json
-{"action": "yield", "timeout": "10m"}
-```
-
-The first user message, job result, or feed input ends the wait and cancels its timeout. A timed wait persists its wake deadline in a `run.waiting` record, so a crash or restart resumes with the remaining deadline (or wakes immediately if expired). Separate timer subscriptions stay active either way.
+`feeds` `yield` takes no `timeout`. With no running bounded job, the run settles cleanly and the next `on_idle: wake` feed event starts a new run. For a timed wake or recurring check-in, subscribe the [`timer` feed](#timer-feed-timer).
 
 ### Timer feed (`timer`)
 

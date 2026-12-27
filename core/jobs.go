@@ -2964,13 +2964,12 @@ func (t *JobTool) Spec() ToolSpec {
 		jobDesc = "Required for inspect, cancel and detach, for example j3."
 	}
 	return ToolSpec{Name: JobsToolName, Class: JobsToolClass(canDetach),
-		Description: "List jobs and feeds, inspect one for new output, yield until a job result or optional timeout arrives, or cancel a job. Do not poll repeatedly to wait.",
+		Description: "List jobs and feeds, inspect one for new output, yield until a job result arrives, or cancel a job. Do not poll repeatedly to wait.",
 		Schema: json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "properties": {
     "action": {"type":"string", "enum":%s, "description":"Defaults to list."},
-    "job": {"type":"string", "description":%q},
-    "timeout": {"type":"string", "description":"Optional positive Go duration for yield, such as 5m. The wait ends at the timeout when no job result, feed input, or user message arrives first."}
+    "job": {"type":"string", "description":%q}
   },
   "additionalProperties":false
 }`, actions, jobDesc))}
@@ -2979,9 +2978,8 @@ func (t *JobTool) Spec() ToolSpec {
 // Prepare decodes the call's arguments.
 func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 	var a struct {
-		Action  *string         `json:"action"`
-		Job     *string         `json:"job"`
-		Timeout json.RawMessage `json:"timeout"`
+		Action *string `json:"action"`
+		Job    *string `json:"job"`
 	}
 	if len(raw) > 0 {
 		dec := json.NewDecoder(bytes.NewReader(raw))
@@ -2993,17 +2991,12 @@ func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 			return nil, InvalidArgsf("jobs: trailing data")
 		}
 	}
-	hasTimeout := len(bytes.TrimSpace(a.Timeout)) > 0
-	action, job, err := jobspec.ValidateWithTimeout(a.Action, a.Job, hasTimeout, t.canDetach())
+	action, job, err := jobspec.Validate(a.Action, a.Job, t.canDetach())
 	if err != nil {
 		return nil, InvalidArgsf("jobs: %v", err)
 	}
 	if action == "yield" {
-		timeout, err := parseYieldTimeout(a.Timeout, JobsToolName)
-		if err != nil {
-			return nil, err
-		}
-		return &jobYieldPrepared{timeout: timeout}, nil
+		return &jobYieldPrepared{}, nil
 	}
 	class := ClassReadOnly
 	if jobspec.ActionIsSideEffecting(action) {
@@ -3014,16 +3007,10 @@ func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 
 // Call runs the tool.
 func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error) {
-	if y, ok := in.(*jobYieldPrepared); ok {
+	if _, ok := in.(*jobYieldPrepared); ok {
 		running := t.session.blockingJobsRunningFor(env.RunID)
 		if len(running) == 0 {
-			if y.timeout == 0 {
-				return ToolResult{}, InvalidArgsf("jobs: no bounded jobs are running; pass a timeout to wait anyway")
-			}
-			return ToolResult{Text: fmt.Sprintf("Yielded; waiting for the next input or %s timeout.", y.timeout)}, nil
-		}
-		if y.timeout > 0 {
-			return ToolResult{Text: fmt.Sprintf("Yielded; waiting for %s (timeout %s).", strings.Join(running, ", "), y.timeout)}, nil
+			return ToolResult{}, InvalidArgsf("jobs: no bounded jobs are running; end your turn instead")
 		}
 		return ToolResult{Text: fmt.Sprintf("Yielded; waiting for %s.", strings.Join(running, ", "))}, nil
 	}
@@ -3132,14 +3119,12 @@ func (s *Session) checkJobsPoll(runID string) error {
 
 // jobYieldPrepared is a validated jobs(action:"yield") call.
 // Kept distinct from jobPrepared so only yield implements YieldResult.
-type jobYieldPrepared struct {
-	timeout time.Duration
-}
+type jobYieldPrepared struct{}
 
 func (*jobYieldPrepared) CallClass() ToolKind           { return ClassReadOnly }
 func (*jobYieldPrepared) CallAction() string            { return "yield" }
 func (*jobYieldPrepared) Summary() string               { return "yield" }
-func (p *jobYieldPrepared) YieldTimeout() time.Duration { return p.timeout }
+func (*jobYieldPrepared) YieldTimeout() time.Duration { return 0 }
 
 // jobPrepared is a prepared job-tool call.
 type jobPrepared struct {

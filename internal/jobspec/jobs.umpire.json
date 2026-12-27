@@ -12,8 +12,7 @@
     "detach_effect": { "isEmpty": "boolean" },
     "yield": { "isEmpty": "boolean" },
     "job": { "isEmpty": "string" },
-    "job_target": { "isEmpty": "boolean" },
-    "timeout": { "isEmpty": "string" }
+    "job_target": { "isEmpty": "boolean" }
   },
   "rules": [
     {
@@ -39,12 +38,6 @@
       },
       "targets": ["job"],
       "reason": "jobs action \"list\" or \"yield\" does not accept a job identifier"
-    },
-    {
-      "type": "enabledWhen",
-      "field": "timeout",
-      "when": { "op": "present", "field": "yield" },
-      "reason": "only jobs action \"yield\" accepts a timeout"
     },
     {
       "type": "requires",
