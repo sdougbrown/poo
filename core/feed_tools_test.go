@@ -83,7 +83,7 @@ func TestFeedsValidatesActionArguments(t *testing.T) {
 			}
 			prefix += `,"id":"feed:inbox"`
 		}
-		for _, field := range []string{`"feed":"a"`, `"scope":{}`, `"prompt":""`, `"min_no_probability":0.7`, `"data":[]`, `"until_job":""`, `"once":false`, `"command":""`, `"saved":"a"`, `"args":[]`, `"input":""`, `"timeout":"5m"`} {
+		for _, field := range []string{`"feed":"a"`, `"scope":{}`, `"prompt":""`, `"min_no_probability":0.7`, `"data":[]`, `"until_job":""`, `"once":false`, `"command":""`, `"saved":"a"`, `"args":[]`, `"input":""`} {
 			args := prefix + "," + field + "}"
 			if _, err := tool.Prepare([]byte(args), core.PrepareEnv{}); err == nil {
 				t.Errorf("accepted %s", args)
@@ -96,21 +96,8 @@ func TestFeedsValidatesActionArguments(t *testing.T) {
 			t.Errorf("yield accepted %s", args)
 		}
 	}
-	for _, args := range []string{
-		`{"action":"yield","timeout":"0s"}`,
-		`{"action":"yield","timeout":"-5m"}`,
-		`{"action":"yield","timeout":"oops"}`,
-		`{"action":"yield","timeout":5}`,
-		`{"action":"yield","timeout":null}`,
-	} {
-		if _, err := tool.Prepare([]byte(args), core.PrepareEnv{}); err == nil {
-			t.Errorf("yield accepted invalid timeout %s", args)
-		}
-	}
-	for _, args := range []string{`{"action":"yield"}`, `{"action":"yield","timeout":"5m"}`} {
-		if _, err := tool.Prepare([]byte(args), core.PrepareEnv{}); err != nil {
-			t.Errorf("yield rejected valid %s: %v", args, err)
-		}
+	if _, err := tool.Prepare([]byte(`{"action":"yield"}`), core.PrepareEnv{}); err != nil {
+		t.Errorf("yield rejected valid call: %v", err)
 	}
 }
 
