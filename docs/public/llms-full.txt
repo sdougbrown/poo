@@ -2297,7 +2297,7 @@ Call `feeds` with `action: "yield"` alone to wait for the next feed input, job r
 
 The run stays open in the `waiting` state until a feed input, a job result, or a steer or interrupt message arrives. A follow-up message does not end the wait.
 
-Something must be able to wake the run. It can be a model-facing feed that is running or restarting, or a bounded job the run started. A result not yet delivered also counts. Otherwise the call refuses, so end the turn instead. When the last of these disappears during a wait, the run receives a notice and continues.
+Something must be able to wake the run. It can be a model-facing feed that is running or restarting, or a bounded job the run started. A result not yet delivered also counts, as does a queued steer or interrupt message. Otherwise the call refuses, so end the turn instead. When the last of these disappears during a wait, the run receives a notice and continues.
 
 A wait on a feed alone does not survive a crash. The resumed run makes its next request at once. For a timed wake or recurring check-in, subscribe the [`timer` feed](#timer-feed-timer).
 
