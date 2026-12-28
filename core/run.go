@@ -1964,12 +1964,12 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 		},
 	})
 	if err != nil {
-		trace.sent(requestMeta(rendered.Body))
+		trace.sent(rendered.Meta)
 		trace.end(actCtx, nil, err)
 		return requestResult{rendered: rendered, limit: limit, maxTokens: maxTokens, requestChars: requestChars, last: last, err: err}
 	}
 	defer reader.Close()
-	meta := requestMeta(rendered.Body)
+	meta := rendered.Meta
 	trace.sent(meta)
 
 	s.raceHook("request-stream")

@@ -124,6 +124,7 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 		Messages:  len(req.Messages),
 		SessionID: req.SessionID,
 		MaxTokens: maxTokens(req, t.modelInfo(req)),
+		Meta:      transport.RequestMeta(body, "messages"),
 	}
 
 	open := func(ctx context.Context) (support.Reader, error) {
