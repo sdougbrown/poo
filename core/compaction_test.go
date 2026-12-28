@@ -709,6 +709,8 @@ func TestAReplacementDropsTheTextCompanion(t *testing.T) {
 	})
 	opts := testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{})
 	opts.Compactor = compactor
+	// The companion's API must match the model's. A request drops another API's
+	// block, which would hide a companion the replacement kept.
 	opts.Model.API = core.APIResponses
 	reply.Content[0].Provider.API = core.APIResponses
 	s := newTestSession(t, opts)
