@@ -56,6 +56,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionSubmission(req.Params)
 	case protocol.MethodSessionToolInput:
 		return s.sessionToolInput(req)
+	case protocol.MethodSessionFeedInput:
+		return s.sessionFeedInput(req)
 	case protocol.MethodSessionLiveState:
 		return s.sessionLiveState(req)
 	case protocol.MethodModelsList:

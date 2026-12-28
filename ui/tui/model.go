@@ -402,6 +402,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msg.call.FinishInput(msg.arguments, msg.err)
 		m.refreshViewport()
 		return m, nil
+	case feedInputMsg:
+		msg.feed.FinishInput(msg.text, msg.err)
+		m.refreshViewport()
+		return m, nil
 	case callDoneMsg:
 		if msg.err != nil {
 			m.fail(msg.err.Error())
@@ -1180,6 +1184,10 @@ func (m *model) event(evt protocol.Event) {
 	case "input.delivered":
 		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" {
 			m.deliverSteer(id)
+		}
+		if evt.Payload["mode"] == "feed" {
+			m.transcript.feedDelivered(feedDeliveryFromEvent(evt.Payload))
+			m.refreshViewport()
 		}
 	case "run.started":
 		if evt.Payload["trigger"] == "limit_reset" {

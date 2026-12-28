@@ -779,6 +779,18 @@ type ToolInputResult struct {
 	Arguments string `json:"arguments"`
 }
 
+// FeedInputParams are the params of session/feed_input.
+type FeedInputParams struct {
+	SessionID string `json:"session_id"`
+	InputID   string `json:"input_id"`
+}
+
+// FeedInputResult holds one recorded feed input's full rendered text, without
+// a preview cap.
+type FeedInputResult struct {
+	Text string `json:"text"`
+}
+
 // HistoryItem is one entry in a session's history.
 //
 // The item is a projection: it says what happened and where, and it

@@ -77,6 +77,9 @@ type fakeServer struct {
 	toolInput              string
 	toolInputFails         bool
 	toolInputAsks          []protocol.ToolInputParams
+	feedInput              string
+	feedInputFails         bool
+	feedInputAsks          []protocol.FeedInputParams
 	// refuseRefresh makes every models/list refresh refuse, the way an
 	// unreachable endpoint registry does.
 	refuseRefresh bool
@@ -365,6 +368,18 @@ func (s *fakeServer) line(line string) {
 			return
 		}
 		s.reply(request.ID, protocol.ToolInputResult{Arguments: arguments})
+	case protocol.MethodSessionFeedInput:
+		var params protocol.FeedInputParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.feedInputAsks = append(s.feedInputAsks, params)
+		failed, text := s.feedInputFails, s.feedInput
+		s.mu.Unlock()
+		if failed {
+			s.fail(request.ID, "input_unavailable", "input unavailable")
+			return
+		}
+		s.reply(request.ID, protocol.FeedInputResult{Text: text})
 	case protocol.MethodModelsList:
 		var params protocol.ModelsParams
 		_ = json.Unmarshal(request.Params, &params)

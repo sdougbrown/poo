@@ -1,8 +1,6 @@
 package wire
 
 import (
-	"encoding/json"
-
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -37,15 +35,11 @@ func (s *server) sessionToolInput(req protocol.Request) (any, *protocol.Error) {
 				continue
 			}
 			result := protocol.ToolInputResult{Arguments: string(record.Arguments)}
-			encoded, err := json.Marshal(result)
+			fits, err := fitsResponseLine(req, result, s.bounds.withDefaults().QueueBytes)
 			if err != nil {
 				return nil, failure(err)
 			}
-			line, err := json.Marshal(protocol.Response{JSONRPC: "2.0", ID: req.ID, Result: encoded})
-			if err != nil {
-				return nil, failure(err)
-			}
-			if len(line)+1 > halfQueueBudget(s.bounds.withDefaults().QueueBytes) {
+			if !fits {
 				return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 					"the full tool input does not fit one response line")
 			}

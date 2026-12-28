@@ -102,6 +102,21 @@ func (s *suite) feedWakesTheSession() {
 	if runID == "" {
 		s.t.Fatalf("the woken run names no id: %v", woken.Payload)
 	}
+	delivered := c.waitEvent("the feed's input delivered", func(e event) bool {
+		return e.Type == "input.delivered" && e.Payload["origin"] == feedOrigin(feedWakeName)
+	})
+	if mode, _ := delivered.Payload["mode"].(string); mode != "feed" {
+		s.t.Errorf("the delivered feed input mode = %q, want feed", mode)
+	}
+	if text, _ := delivered.Payload["text"].(string); !strings.Contains(text, `<feed name="`+feedWakeName+`" from="`+feedSender+`">`+feedText+`</feed>`) {
+		s.t.Errorf("the delivered feed input text = %q, want the rendered feed message", text)
+	}
+	inputID, _ := delivered.Payload["input_id"].(string)
+	var full protocol.FeedInputResult
+	c.call(protocol.MethodSessionFeedInput, map[string]any{"session_id": sessionID, "input_id": inputID}, &full)
+	if want := fmt.Sprintf(`<feed name="%s" from="%s">%s</feed>`, feedWakeName, feedSender, feedText); full.Text != want {
+		s.t.Errorf("the full feed input text = %q, want %q", full.Text, want)
+	}
 	s.settled(c, sessionID, runID)
 
 	// The woken run's request carries the feed's text, framed as the

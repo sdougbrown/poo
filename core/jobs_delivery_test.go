@@ -677,6 +677,9 @@ func TestAJobDeliveryCarriesNoOrigin(t *testing.T) {
 		if origin, ok := ev.Payload["origin"]; ok {
 			t.Errorf("the job delivery's event carries the origin %v, want none", origin)
 		}
+		if text, ok := ev.Payload["text"]; ok {
+			t.Errorf("the job delivery's event carries text %v, want none", text)
+		}
 	}
 	if events != 1 {
 		t.Errorf("the session emitted %d job delivery events, want 1", events)

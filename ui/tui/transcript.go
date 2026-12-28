@@ -30,6 +30,8 @@ const (
 	blockReasoning
 	// blockTool is a tool call and its result.
 	blockTool
+	// blockFeed is a feed input that reached the session.
+	blockFeed
 	// blockNotice is a line the client drew: a settle, a recovery, a failure.
 	blockNotice
 )
@@ -44,8 +46,16 @@ type block struct {
 	text string
 	// call is a tool block's call, with its result and nested calls.
 	call *toolview.Call
+	// feed is a feed block's input, with its expansion state.
+	feed *feedInput
 	// laid is the block as the transcript last laid it out.
 	laid layout
+}
+
+// transcriptHead is a drawn row a click toggles: a tool call or a feed input.
+type transcriptHead struct {
+	call *toolview.Call
+	feed *feedInput
 }
 
 // layout is a block's rows at one width, kept so that a frame that changed
@@ -54,9 +64,8 @@ type layout struct {
 	// width and size are the width the rows were laid out at and the length
 	// of the text they came from. A width of zero is a block never laid out.
 	width, size int
-	// heads are a tool block's head rows, by row, with the call each
-	// toggles.
-	heads map[int]*toolview.Call
+	// heads are a block's head rows, by row, with the head each toggles.
+	heads map[int]transcriptHead
 	// done is how much of a reply's source is committed: the paragraphs it
 	// finished, rendered once into committed. Only the block after them
 	// renders again as deltas land.
@@ -103,9 +112,9 @@ type transcript struct {
 	tools toolview.Calls
 	// latestTool is the newest call the model made, the one Ctrl-O toggles.
 	latestTool *toolview.Call
-	// toolHeads are the laid-out lines that are tool heads, by line, for a
-	// click to toggle.
-	toolHeads map[int]*toolview.Call
+	// heads are the laid-out lines that toggle a tool call or feed input, by
+	// line, for a click.
+	heads map[int]transcriptHead
 	// md renders the replies' markdown.
 	md       markdownRenderer
 	displays map[string]protocol.ToolDisplay
@@ -161,6 +170,12 @@ func (t *transcript) toolItem(item protocol.HistoryItem) {
 		t.latestTool = call
 		t.blocks = append(t.blocks, block{kind: blockTool, call: call})
 	}
+}
+
+// feedDelivered adds a feed input's message, live or replayed.
+func (t *transcript) feedDelivered(delivery feedDelivery) {
+	t.streaming = ""
+	t.blocks = append(t.blocks, block{kind: blockFeed, feed: newFeedInput(delivery)})
 }
 
 // notice adds a line the client draws itself.
@@ -291,7 +306,7 @@ func (t *transcript) setTheme(theme protocol.Theme) bool {
 // again, and a delta lays out only the reply it extends.
 func (t *transcript) lines(width int) []string {
 	var lines []string
-	clear(t.toolHeads)
+	clear(t.heads)
 	for i := range t.blocks {
 		block := &t.blocks[i]
 		rows := t.blockRows(block, width)
@@ -299,10 +314,10 @@ func (t *transcript) lines(width int) []string {
 			continue
 		}
 		for index, head := range block.laid.heads {
-			if t.toolHeads == nil {
-				t.toolHeads = make(map[int]*toolview.Call)
+			if t.heads == nil {
+				t.heads = make(map[int]transcriptHead)
 			}
-			t.toolHeads[len(lines)+index] = head
+			t.heads[len(lines)+index] = head
 		}
 		lines = append(lines, rows...)
 		lines = append(lines, "")
@@ -414,6 +429,9 @@ func (t *transcript) blockRows(block *block, width int) []string {
 	if block.call != nil {
 		size = block.call.Revision
 	}
+	if block.feed != nil {
+		size = block.feed.revision
+	}
 	if block.laid.width == width && block.laid.size == size {
 		return block.laid.rendered
 	}
@@ -422,7 +440,7 @@ func (t *transcript) blockRows(block *block, width int) []string {
 	case blockAssistant:
 		rows = t.reply(block, width)
 	case blockTool:
-		block.laid.heads = make(map[int]*toolview.Call)
+		block.laid.heads = make(map[int]transcriptHead)
 		style := toolview.Style{
 			Displays: t.displays,
 			Token: func(name, text string) string {
@@ -442,13 +460,17 @@ func (t *transcript) blockRows(block *block, width int) []string {
 		}
 		for i, row := range block.call.Rows(width, marker, style) {
 			if row.Head != nil {
-				block.laid.heads[i] = row.Head
+				block.laid.heads[i] = transcriptHead{call: row.Head}
 			}
 			block.laid.rows = append(block.laid.rows, row.Text)
 			block.laid.logical = append(block.laid.logical, row.Logical)
 			block.laid.continues = append(block.laid.continues, row.Continues)
 			rows = append(rows, toolPanel(t.md.tokens, row, width))
 		}
+	case blockFeed:
+		block.laid.heads = map[int]transcriptHead{0: {feed: block.feed}}
+		block.laid.rows, block.laid.source = t.feedRows(block.feed, width)
+		rows = block.laid.rows
 	default:
 		style, hang := t.blockStyle(block.kind), blockHang(block.kind)
 		for _, line := range blockPlain(*block) {
@@ -461,7 +483,9 @@ func (t *transcript) blockRows(block *block, width int) []string {
 	if block.kind != blockTool {
 		block.laid.rows = rows
 	}
-	block.laid.source = sourceRows(block)
+	if block.kind != blockFeed {
+		block.laid.source = sourceRows(block)
+	}
 	return rows
 }
 

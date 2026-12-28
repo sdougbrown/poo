@@ -1096,6 +1096,34 @@
       ],
       "type": "object"
     },
+    "FeedInputParams": {
+      "additionalProperties": false,
+      "properties": {
+        "input_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input_id",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "FeedInputResult": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "FeedStartedEvent": {
       "additionalProperties": false,
       "properties": {
@@ -1566,6 +1594,9 @@
             "null"
           ]
         },
+        "elided_chars": {
+          "type": "integer"
+        },
         "input_id": {
           "type": "string"
         },
@@ -1585,6 +1616,9 @@
           "type": "string"
         },
         "submission_id": {
+          "type": "string"
+        },
+        "text": {
           "type": "string"
         },
         "type": {
@@ -4027,6 +4061,27 @@
       ],
       "type": "object"
     },
+    "SessionFeedInputRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/feed_input"
+        },
+        "params": {
+          "$ref": "#/$defs/FeedInputParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
     "SessionFocusRequest": {
       "additionalProperties": false,
       "properties": {
@@ -5776,6 +5831,14 @@
           "$ref": "#/$defs/EventAttachmentsResult"
         }
       },
+      "session/feed_input": {
+        "params": {
+          "$ref": "#/$defs/FeedInputParams"
+        },
+        "result": {
+          "$ref": "#/$defs/FeedInputResult"
+        }
+      },
       "session/focus": {
         "params": {
           "$ref": "#/$defs/FocusParams"
@@ -5991,6 +6054,9 @@
     },
     {
       "$ref": "#/$defs/SessionEventAttachmentsRequest"
+    },
+    {
+      "$ref": "#/$defs/SessionFeedInputRequest"
     },
     {
       "$ref": "#/$defs/SessionFocusRequest"

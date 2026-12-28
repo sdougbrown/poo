@@ -9,7 +9,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/internal/markdown"
-	"github.com/sdougbrown/poo/internal/toolview"
 )
 
 // A selection holds the frame still while the button is down. Live updates
@@ -18,7 +17,7 @@ type selection struct {
 	frame      string
 	start, end image.Point
 	dragged    bool
-	tool       *toolview.Call
+	head       transcriptHead
 	cells      *uv.ScreenBuffer
 	bounds     image.Rectangle
 	// The visible transcript occupies frame rows [body, bodyEnd), starting
@@ -37,7 +36,7 @@ func (m *model) selectStart(msg tea.MouseClickMsg) {
 	}
 	s := &selection{start: p, end: p, bounds: image.Rect(0, 0, m.width, m.height)}
 	s.frame = m.renderFrame(s)
-	s.tool = m.toolAt(p.X, p.Y)
+	s.head = m.headAt(p.X, p.Y)
 	m.selection = s
 }
 
@@ -59,7 +58,7 @@ func (m *model) selectEnd(msg tea.MouseReleaseMsg) tea.Cmd {
 	}
 	if !s.dragged {
 		m.selection = nil
-		return m.toggleTool(s.tool)
+		return m.toggleHead(s.head)
 	}
 	m.selectMove(msg.X, msg.Y)
 	m.selection = nil
