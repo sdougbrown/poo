@@ -23,12 +23,24 @@ import (
 )
 
 type inspectQuery struct {
+	Memory     bool   `json:"memory"`
 	Selector   string `json:"selector"`
 	Goroutines bool   `json:"goroutines"`
 	Items      bool   `json:"items"`
 }
 
+type memoryInspection struct {
+	HeapBytes       uint64 `json:"heap_bytes"`
+	HeapObjects     uint64 `json:"heap_objects"`
+	TotalAllocBytes uint64 `json:"total_alloc_bytes"`
+	StackBytes      uint64 `json:"stack_bytes"`
+	IdleBytes       uint64 `json:"heap_idle_bytes"`
+	ReleasedBytes   uint64 `json:"heap_released_bytes"`
+	GCCycles        uint32 `json:"gc_cycles"`
+}
+
 type processInspection struct {
+	Memory     *memoryInspection `json:"memory,omitempty"`
 	PID        int               `json:"pid"`
 	At         time.Time         `json:"at"`
 	Sessions   []core.Inspection `json:"sessions"`
@@ -54,6 +66,11 @@ func openInspector(fleet *wire.Fleet, prefix string, stderr io.Writer) func() {
 					s.Requests[i].Sent = nil
 				}
 			}
+		}
+		if q.Memory && len(p.Sessions) > 0 {
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			p.Memory = &memoryInspection{HeapBytes: m.HeapAlloc, HeapObjects: m.HeapObjects, TotalAllocBytes: m.TotalAlloc, StackBytes: m.StackInuse, IdleBytes: m.HeapIdle, ReleasedBytes: m.HeapReleased, GCCycles: m.NumGC}
 		}
 		if q.Goroutines && len(p.Sessions) > 0 {
 			p.Goroutines = goroutineFunctions()
@@ -101,12 +118,13 @@ With --watch --json, each line is a new array of process snapshots.`,
 			{Name: "json", Kind: clicontract.Bool, Usage: "Print JSON"},
 			{Name: "watch", Kind: clicontract.Bool, Usage: "Repeat every second until interrupted"},
 			{Name: "items", Kind: clicontract.Bool, Usage: "Include each request's size, hash and last items, without their content"},
+			{Name: "memory", Kind: clicontract.Bool, Usage: "Include process-wide Go memory and garbage collection counters"},
 			{Name: "goroutines", Kind: clicontract.Bool, Usage: "Include process-wide goroutine function stacks"},
 		},
 		Handle: func(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
 			ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			q := inspectQuery{Goroutines: inv.Bools["goroutines"], Items: inv.Bools["items"]}
+			q := inspectQuery{Memory: inv.Bools["memory"], Goroutines: inv.Bools["goroutines"], Items: inv.Bools["items"]}
 			if len(inv.Args) > 0 {
 				q.Selector = inv.Args[0]
 			}
@@ -248,6 +266,11 @@ func (p processInspection) render(w io.Writer) {
 			fmt.Fprintf(w, " %s %s", t.At.Format("15:04:05Z"), t.Phase)
 		}
 		fmt.Fprintln(w)
+	}
+	if m := p.Memory; m != nil {
+		const mib = 1 << 20
+		fmt.Fprintf(w, "  memory pid=%d heap=%.1fMiB objects=%d total_alloc=%.1fMiB gc_cycles=%d\n", p.PID, float64(m.HeapBytes)/mib, m.HeapObjects, float64(m.TotalAllocBytes)/mib, m.GCCycles)
+		fmt.Fprintf(w, "    stacks=%.1fMiB heap_idle=%.1fMiB heap_released=%.1fMiB\n", float64(m.StackBytes)/mib, float64(m.IdleBytes)/mib, float64(m.ReleasedBytes)/mib)
 	}
 	for _, stack := range p.Goroutines {
 		fmt.Fprintf(w, "  goroutine: %s\n", stack)

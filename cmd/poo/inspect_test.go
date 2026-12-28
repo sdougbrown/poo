@@ -132,6 +132,20 @@ func TestInspectStalledServe(t *testing.T) {
 	if got := cli("--items", id); !strings.Contains(got, "sent items=2 ") || !strings.Contains(got, `role="user"`) {
 		t.Fatal(got)
 	}
+	if got := cli("--json", id); strings.Contains(got, `"memory":`) {
+		t.Fatal(got)
+	}
+	var snapshots []processInspection
+	body := cli("--memory", "--json", id)
+	if err := json.Unmarshal([]byte(body), &snapshots); err != nil || len(snapshots) != 1 {
+		t.Fatal(body)
+	}
+	if m := snapshots[0].Memory; m == nil || m.HeapBytes == 0 || m.TotalAllocBytes < m.HeapBytes || m.HeapObjects == 0 {
+		t.Fatal(body)
+	}
+	if got := cli("--memory", id); !strings.Contains(got, "memory pid=") || !strings.Contains(got, "total_alloc=") {
+		t.Fatal(got)
+	}
 	if got := cli("--goroutines", id); !strings.Contains(got, "goroutine:") {
 		t.Fatal("no goroutine snapshot")
 	}
