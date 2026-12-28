@@ -247,7 +247,12 @@ Without a selector, the command lists all local sessions. Supply a session ID pr
 | `--json` | Print an array of process snapshots. Timestamps use UTC and timeout durations use nanoseconds. |
 | `--watch` | Repeat every second until interrupted. With `--json`, each snapshot occupies one line. |
 | `--items` | Include each request's item count, size, hash and last five items. |
+| `--memory` | Show Go heap, stack, allocation and garbage collection counters once per matching server process. |
 | `--goroutines` | Include function stacks for the entire matching process, not just the selected session. |
+
+Use `poo inspect --memory --watch --json` to compare snapshots for the same PID. On a shared server, counters cover all sessions even when you select one. Restart older servers if the `memory` object is missing.
+
+`heap_bytes` includes objects awaiting collection. `total_alloc_bytes` counts all heap allocations since startup, including memory Go has freed. `heap_idle_bytes` includes `heap_released_bytes`, the portion Go returned to the OS. These counters do not measure resident memory.
 
 Check `wait`, pending inputs and permissions, and the tools that have started:
 
