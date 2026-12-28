@@ -978,8 +978,11 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if !strings.Contains(frame, "the view was compacted: the session was summarized") {
 		t.Errorf("the replayed transcript is missing the compaction line:\n%s", frame)
 	}
-	if strings.Contains(frame, "a feed line no prompt is") || strings.Contains(frame, "a job line no prompt is") || strings.Contains(frame, "a hook line no prompt is") {
-		t.Errorf("the transcript drew a user-role record a job, feed or hook wrote:\n%s", frame)
+	if strings.Contains(frame, "a job line no prompt is") || strings.Contains(frame, "a hook line no prompt is") {
+		t.Errorf("the transcript drew a user-role record a job or hook wrote:\n%s", frame)
+	}
+	if !strings.Contains(frame, "• feed ticker") || strings.Contains(frame, "a feed line no prompt is") {
+		t.Errorf("the transcript did not draw the replayed feed wake collapsed:\n%s", frame)
 	}
 	// A line that rode a run draws with the steer mark, not the prompt's.
 	for _, want := range []string{"» a line that rode the run", "» a line that followed up"} {

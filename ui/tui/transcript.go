@@ -173,9 +173,9 @@ func (t *transcript) toolItem(item protocol.HistoryItem) {
 }
 
 // feedDelivered adds a feed input's message, live or replayed.
-func (t *transcript) feedDelivered(origin, text string, attachments []protocol.AttachmentMeta, attachmentCount int) {
+func (t *transcript) feedDelivered(delivery feedDelivery) {
 	t.streaming = ""
-	t.blocks = append(t.blocks, block{kind: blockFeed, feed: newFeedInput(origin, text, attachments, attachmentCount)})
+	t.blocks = append(t.blocks, block{kind: blockFeed, feed: newFeedInput(delivery)})
 }
 
 // notice adds a line the client draws itself.

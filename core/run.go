@@ -1388,8 +1388,12 @@ func (s *Session) emitDeliveredLocked(run *runState, msg Message, inputID, submi
 		"attachments": metas,
 	}
 	if IsFeedOrigin(msg.Origin) {
+		text, elided := cutRuneHead(msg.Text(), SummaryCapChars)
 		payload["origin"] = string(msg.Origin)
-		payload["text"] = msg.Text()
+		payload["text"] = text
+		if elided > 0 {
+			payload["elided_chars"] = elided
+		}
 	}
 	if submissionID != "" {
 		payload["submission_id"] = submissionID

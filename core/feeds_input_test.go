@@ -89,6 +89,9 @@ func TestAFeedInputWakesAnIdleSession(t *testing.T) {
 		if ev.Name != core.EventInputDelivered {
 			continue
 		}
+		if ev.Payload["mode"] != string(core.InputModeFeed) {
+			t.Errorf("the delivered event's mode is %v, want feed", ev.Payload["mode"])
+		}
 		if ev.Payload["origin"] != string(core.FeedOrigin("inbox")) {
 			t.Errorf("the delivered event's origin is %v, want feed:inbox", ev.Payload["origin"])
 		}
@@ -125,6 +128,46 @@ func TestAFeedInputWakesAnIdleSession(t *testing.T) {
 	}
 	if want := `<feed name="inbox" from="alice">the message</feed>`; text != want {
 		t.Errorf("the delivered message is %q, want %q", text, want)
+	}
+}
+
+// TestAFeedDeliveryEventCapsItsPreview covers the bounded live preview: a
+// large feed input's event carries a transport-safe head and the count left
+// out, while the model still reads the whole text.
+func TestAFeedDeliveryEventCapsItsPreview(t *testing.T) {
+	body := strings.Repeat("a", core.SummaryCapChars+500)
+	tr := scripted([]fakeResponse{{text: "the answer"}})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
+
+	if err := core.QueueFeedInput(s, "inbox", "alice", body); err != nil {
+		t.Fatalf("queueing the feed's input: %v", err)
+	}
+	waitForSink(t, sink, "the woken run to settle", func() bool {
+		return sink.Settled() != nil
+	})
+	full := `<feed name="inbox" from="alice">` + body + `</feed>`
+	found := false
+	for _, ev := range s.Events() {
+		if ev.Name != core.EventInputDelivered {
+			continue
+		}
+		found = true
+		text, _ := ev.Payload["text"].(string)
+		if len([]rune(text)) != core.SummaryCapChars || !strings.HasPrefix(full, text) {
+			t.Errorf("the delivered preview is %d characters, want the first %d", len([]rune(text)), core.SummaryCapChars)
+		}
+		elided, _ := ev.Payload["elided_chars"].(int)
+		if want := len([]rune(full)) - core.SummaryCapChars; elided != want {
+			t.Errorf("the delivered event elided %d characters, want %d", elided, want)
+		}
+	}
+	if !found {
+		t.Error("the session emitted no input.delivered event")
+	}
+	text, _, ok := deliveredMessage(sink)
+	if !ok || text != full {
+		t.Errorf("the model read %d bytes, want the whole %d-byte feed input", len(text), len(full))
 	}
 }
 

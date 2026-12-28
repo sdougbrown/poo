@@ -66,6 +66,9 @@ const (
 	MethodSessionSubmission = "session/submission"
 	// MethodSessionToolInput returns one recorded tool call's full arguments.
 	MethodSessionToolInput = "session/tool_input"
+	// MethodSessionFeedInput returns one recorded feed input's full rendered
+	// text.
+	MethodSessionFeedInput = "session/feed_input"
 	// MethodSessionLiveState returns a session's live state snapshot.
 	MethodSessionLiveState = "session/live_state"
 	// MethodSessionLiveStateChanged is the server's invalidation hint
@@ -217,6 +220,8 @@ const (
 	DataRunNotFound = "run_not_found"
 	// DataToolCallNotFound means the run has no call with that handle.
 	DataToolCallNotFound = "tool_call_not_found"
+	// DataFeedInputNotFound means the session has no feed input with that id.
+	DataFeedInputNotFound = "feed_input_not_found"
 	// DataEventNotFound means the session does not retain the requested input event.
 	DataEventNotFound = "event_not_found"
 	// DataUnknownModel means the settings do not name that model.

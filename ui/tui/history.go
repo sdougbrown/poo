@@ -34,7 +34,7 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 				case client.LinePrompt:
 					t.user(item.Text)
 				case client.LineFeed:
-					t.feedDelivered(item.Origin, item.Text, item.Attachments, 0)
+					t.feedDelivered(feedDelivery{origin: item.Origin, text: item.Text, attachments: item.Attachments})
 				}
 			case "assistant":
 				id := fmt.Sprintf("history:%d", item.Seq)

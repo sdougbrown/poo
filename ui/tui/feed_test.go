@@ -11,17 +11,17 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-func clickText(t *testing.T, m *model, text string) {
+func clickText(t *testing.T, m *model, text string) tea.Cmd {
 	t.Helper()
 	for y, line := range screen(m) {
 		if strings.Contains(ansi.Strip(line), text) {
 			mouse := tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft}
 			feed(m, tea.MouseClickMsg(mouse))
-			feed(m, tea.MouseReleaseMsg(mouse))
-			return
+			return feed(m, tea.MouseReleaseMsg(mouse))
 		}
 	}
 	t.Fatalf("no visible row containing %q:\n%s", text, screenText(m))
+	return nil
 }
 
 func feedDelivered(m *model, payload map[string]any) {
@@ -93,6 +93,27 @@ func TestAFeedWakeFormatsItsFieldsEscapesAndAttachments(t *testing.T) {
 	}
 }
 
+func TestAFeedWakeKeepsMetadataPastControlCharacters(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	m.mouse = true
+	size(t, m, 100, 30)
+	feedDelivered(m, map[string]any{
+		"origin": "feed:inbox",
+		"text":   "<feed name=\"inbox\" from=\"al\x1b]52;c;ZQ==\x07ice\">before \x1b]52;c;ZQ==\x07 after</feed>",
+	})
+	clickText(t, m, "• feed inbox")
+	raw := m.render()
+	if strings.Contains(raw, "\x1b]52;") || strings.Contains(raw, "ZQ==") {
+		t.Errorf("a feed wake leaked an escape sequence into the frame: %q", raw)
+	}
+	frame := ansi.Strip(raw)
+	for _, want := range []string{"• feed inbox · from alice", "from: alice", "message:", "before", "after"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("feed wake missing %q:\n%s", want, frame)
+		}
+	}
+}
+
 func TestAFeedWakeStripsEscapesFromItsText(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
 	m.mouse = true
@@ -108,6 +129,35 @@ func TestAFeedWakeStripsEscapesFromItsText(t *testing.T) {
 	}
 	if frame := ansi.Strip(raw); !strings.Contains(frame, "before") || !strings.Contains(frame, "after") {
 		t.Errorf("the feed wake's own text is gone:\n%s", frame)
+	}
+}
+
+func TestAFeedWakeShowsAttachmentCountWhenMetadataIsCompacted(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	m.mouse = true
+	size(t, m, 100, 30)
+	feedDelivered(m, map[string]any{
+		"origin":           "feed:inbox",
+		"text":             `<feed name="inbox">see attached</feed>`,
+		"attachment_count": float64(2),
+	})
+	clickText(t, m, "• feed inbox")
+	if frame := screenText(m); !strings.Contains(frame, "attachments: 2") {
+		t.Fatalf("compacted attachment count missing:\n%s", frame)
+	}
+}
+
+func TestAFeedWakeWithoutTextStillDrawsItsHead(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	m.mouse = true
+	size(t, m, 80, 24)
+	feedDelivered(m, map[string]any{"origin": "feed:inbox"})
+	if frame := screenText(m); !strings.Contains(frame, "• feed inbox") {
+		t.Fatalf("feed wake head missing:\n%s", frame)
+	}
+	clickText(t, m, "• feed inbox")
+	if expanded := screenText(m); !strings.Contains(expanded, "• feed inbox") || strings.Contains(expanded, "message:") {
+		t.Fatalf("textless feed wake rendered unexpected details:\n%s", expanded)
 	}
 }
 
@@ -138,11 +188,122 @@ func TestAReplayedFeedWakeDrawsCollapsedAndExpands(t *testing.T) {
 	}
 }
 
+func TestExpandFetchesFullFeedInput(t *testing.T) {
+	const full = `<feed name="inbox" from="worker-1">the full feed body recovered</feed>`
+	server := &fakeServer{t: t, feedInput: full}
+	m, _ := openTestModel(t, server, nil)
+	m.mouse = true
+	size(t, m, 100, 30)
+	feedDelivered(m, map[string]any{
+		"origin":       "feed:inbox",
+		"text":         `<feed name="inbox" from="worker-1">partial preview`,
+		"elided_chars": float64(100),
+	})
+	if frame := screenText(m); !strings.Contains(frame, "• feed inbox · from worker-1") || strings.Contains(frame, "more characters") {
+		t.Fatalf("collapsed feed preview wrong:\n%s", frame)
+	}
+	cmd := clickText(t, m, "• feed inbox")
+	if cmd == nil {
+		t.Fatal("expanding a capped feed preview returned no fetch command")
+	}
+	if frame := screenText(m); !strings.Contains(frame, "Loading full input") || !strings.Contains(frame, "… 100 more characters") {
+		t.Fatalf("missing loading state:\n%s", frame)
+	}
+	runCmd(t, m, cmd)
+	frame := screenText(m)
+	if !strings.Contains(frame, "the full feed body recovered") || strings.Contains(frame, "Loading full input") || strings.Contains(frame, "more characters") {
+		t.Fatalf("full feed text did not replace the preview:\n%s", frame)
+	}
+	server.mu.Lock()
+	asks := append([]protocol.FeedInputParams(nil), server.feedInputAsks...)
+	server.mu.Unlock()
+	if len(asks) != 1 || asks[0].SessionID != m.sessionID || asks[0].InputID != "i1" {
+		t.Fatalf("wrong feed input lookup: %#v", asks)
+	}
+	clickText(t, m, "• feed inbox")
+	if cmd := clickText(t, m, "• feed inbox"); cmd != nil {
+		t.Fatal("cached full feed text was fetched again")
+	}
+}
+
+func TestFeedInputFailureRetriesOnReopen(t *testing.T) {
+	server := &fakeServer{t: t, feedInputFails: true, feedInput: `<feed name="inbox" from="worker-1">recovered text</feed>`}
+	m, _ := openTestModel(t, server, nil)
+	m.mouse = true
+	size(t, m, 100, 30)
+	feedDelivered(m, map[string]any{
+		"origin":       "feed:inbox",
+		"text":         `<feed name="inbox" from="worker-1">partial preview`,
+		"elided_chars": float64(99),
+	})
+	cmd := clickText(t, m, "• feed inbox")
+	if cmd == nil {
+		t.Fatal("expanding a capped feed preview returned no fetch")
+	}
+	runCmd(t, m, cmd)
+	frame := screenText(m)
+	if !strings.Contains(frame, "Full input unavailable") || !strings.Contains(frame, "99 more characters") {
+		t.Fatalf("failure lost preview or retry notice:\n%s", frame)
+	}
+	server.mu.Lock()
+	server.feedInputFails = false
+	server.mu.Unlock()
+	clickText(t, m, "• feed inbox")
+	cmd = clickText(t, m, "• feed inbox")
+	if cmd == nil {
+		t.Fatal("reopening a failed feed input returned no retry")
+	}
+	runCmd(t, m, cmd)
+	if frame := screenText(m); !strings.Contains(frame, "recovered text") || strings.Contains(frame, "Full input unavailable") {
+		t.Fatalf("retry did not update input:\n%s", frame)
+	}
+}
+
+func TestFeedWakeKeepsItsPlaceInTheConversation(t *testing.T) {
+	t.Run("live", func(t *testing.T) {
+		m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+		size(t, m, 80, 24)
+		feed(m, eventMsg{event: protocol.Event{Type: "message.delta", Payload: map[string]any{
+			"run_id": "r1", "message_id": "m1", "text": "before the feed",
+		}}})
+		feedDelivered(m, map[string]any{
+			"origin": "feed:ticker",
+			"text":   `<feed name="ticker" from="cron">the wake</feed>`,
+		})
+		feed(m, eventMsg{event: protocol.Event{Type: "message.delta", Payload: map[string]any{
+			"run_id": "r1", "message_id": "m2", "text": "after the feed",
+		}}})
+		frame := screenText(m)
+		before, head, after := strings.Index(frame, "before the feed"), strings.Index(frame, "• feed ticker"), strings.Index(frame, "after the feed")
+		if before < 0 || head < 0 || after < 0 || !(before < head && head < after) {
+			t.Fatalf("live feed wake is out of order:\n%s", frame)
+		}
+	})
+	t.Run("replay", func(t *testing.T) {
+		server := &fakeServer{
+			t:                t,
+			historyBeforeSeq: 4,
+			history: []protocol.HistoryItem{
+				{Seq: 1, Type: "message", Role: "assistant", Text: "before the feed"},
+				{Seq: 2, Type: "message", Role: "user", Origin: "feed:ticker", Text: `<feed name="ticker" from="cron">the wake</feed>`},
+				{Seq: 3, Type: "message", Role: "assistant", Text: "after the feed"},
+			},
+		}
+		m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
+		size(t, m, 80, 24)
+		frame := screenText(m)
+		before, head, after := strings.Index(frame, "before the feed"), strings.Index(frame, "• feed ticker"), strings.Index(frame, "after the feed")
+		if before < 0 || head < 0 || after < 0 || !(before < head && head < after) {
+			t.Fatalf("replayed feed wake is out of order:\n%s", frame)
+		}
+	})
+}
+
 func TestACopyOfAWrappedFeedRowUsesItsSource(t *testing.T) {
 	var transcript transcript
 	transcript.setTheme(baseTheme())
 	const body = "a feed body line long enough to wrap at twenty columns"
-	transcript.feedDelivered("feed:inbox", `<feed name="inbox" from="alice">`+body+`</feed>`, nil, 0)
+	transcript.feedDelivered(feedDelivery{origin: "feed:inbox", text: `<feed name="inbox" from="alice">` + body + `</feed>`})
 	transcript.blocks[0].feed.toggle()
 
 	lines := transcript.lines(20)

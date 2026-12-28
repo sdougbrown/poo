@@ -67,9 +67,20 @@ func (m *model) toggleFeed(feed *feedInput) tea.Cmd {
 		return nil
 	}
 	feed.toggle()
+	var cmd tea.Cmd
+	if feed.expanded && m.conn != nil {
+		if params, ok := feed.BeginInput(m.sessionID); ok {
+			conn := m.conn
+			cmd = func() tea.Msg {
+				var result protocol.FeedInputResult
+				err := conn.Call(protocol.MethodSessionFeedInput, params, &result)
+				return feedInputMsg{feed: feed, text: result.Text, err: err}
+			}
+		}
+	}
 	m.refreshViewport()
 	m.revealHead(func(head transcriptHead) bool { return head.feed == feed })
-	return nil
+	return cmd
 }
 
 // revealHead scrolls a head into view when the change left it outside the
