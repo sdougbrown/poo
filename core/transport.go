@@ -280,6 +280,33 @@ type Rendered struct {
 	// zero, and the endpoint's own limit is the one a truncated response
 	// hit.
 	MaxTokens int
+	// Meta describes the body's history items without their content. A
+	// transport that renders no body leaves it nil.
+	Meta *RequestMeta
+}
+
+// RequestMeta describes a request body without its content, so a reader can
+// check what a request carried. Its size does not grow with the history.
+type RequestMeta struct {
+	// Items is the number of history items the body carried.
+	Items int `json:"items"`
+	// Bytes is the length of the body.
+	Bytes int `json:"bytes"`
+	// Hash identifies the body's exact bytes.
+	Hash string `json:"hash"`
+	// Tail describes the last items, oldest first.
+	Tail []RequestItem `json:"tail,omitempty"`
+}
+
+// RequestItem describes one history item of a request body.
+type RequestItem struct {
+	// Type, Role and Phase are the item's own fields, and empty when the
+	// wire API gives the item none.
+	Type  string `json:"type,omitempty"`
+	Role  string `json:"role,omitempty"`
+	Phase string `json:"phase,omitempty"`
+	Bytes int    `json:"bytes"`
+	Hash  string `json:"hash"`
 }
 
 // ChatTransport sends a chat request to a provider.

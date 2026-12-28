@@ -43,6 +43,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/responses"
 	"github.com/sdougbrown/poo/provider/internal/support"
+	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
 // DefaultEndpoint is the endpoint the Codex requests go to when the
@@ -211,6 +212,7 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 		Messages:  len(req.Messages),
 		Inputs:    responses.ModalitiesOf(t.modelInfo(req)).Inputs(),
 		SessionID: session,
+		Meta:      transport.RequestMeta(body, "input"),
 	}
 
 	var recovery credentialRecovery

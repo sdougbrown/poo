@@ -56,6 +56,8 @@ type InspectedRequest struct {
 	Outputs         int64         `json:"outputs"`
 	LastOutput      time.Time     `json:"last_output,omitzero"`
 	OutputKind      string        `json:"output_kind,omitempty"`
+	// Sent describes the request body, once the transport has returned.
+	Sent *RequestMeta `json:"sent,omitempty"`
 }
 
 // The event bus owns the counters alongside live state. Sampling them never
@@ -221,7 +223,7 @@ func (b *eventBus) beginRequest(ctx context.Context, runID string, turn, attempt
 	}
 	if i := len(d.requests) - 1; i >= 0 && d.requests[i].RunID == runID && d.requests[i].Turn == turn {
 		row := &d.requests[i]
-		row.EndedAt, row.Outcome, row.Attempt = time.Time{}, "active", attemptBase
+		row.EndedAt, row.Outcome, row.Attempt, row.Sent = time.Time{}, "active", attemptBase, nil
 	} else {
 		if len(d.requests) == 4 {
 			d.requests = slices.Delete(d.requests, 0, 1)
@@ -254,9 +256,15 @@ func (t *RequestTrace) update(fn func(*inspection, *InspectedRequest)) {
 func (t *RequestTrace) Sent(deadline time.Time, idle, progress time.Duration) {
 	t.update(func(d *inspection, r *InspectedRequest) {
 		*r = InspectedRequest{RunID: r.RunID, Turn: r.Turn, StartedAt: r.StartedAt, Outcome: "active", Attempt: r.Attempt + 1,
-			SentAt: time.Now().UTC(), Deadline: deadline.UTC(), IdleTimeout: idle, ProgressTimeout: progress}
+			SentAt: time.Now().UTC(), Deadline: deadline.UTC(), IdleTimeout: idle, ProgressTimeout: progress,
+			// A retry inside the stream resends the body already described.
+			Sent: r.Sent}
 		d.wait("headers")
 	})
+}
+
+func (t *RequestTrace) sent(meta *RequestMeta) {
+	t.update(func(_ *inspection, r *InspectedRequest) { r.Sent = meta })
 }
 
 func (t *RequestTrace) Headers(status int) {

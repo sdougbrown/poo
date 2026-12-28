@@ -661,6 +661,9 @@ The token accounting of one provider request. Each request whose stream started 
 | `cache_read_tokens` | integer | The prompt tokens served from the provider's cache. **Absent** when the endpoint does not report it. |
 | `ttft_ms` | number | The time to the first streamed token, in milliseconds. Measured by the transport, not reported by the endpoint. |
 | `origin` | string | Absent for the run's own turn. `compaction` when a compaction strategy made the request: a fork that wrote a handoff, or the request that wrote a summary. |
+| `sent` | object | What the request body carried, without its content. **Absent** for a compaction's request and for a CLI-agent transport, which renders no body. |
+
+The `sent` object holds `items` (the number of history items), `bytes`, `hash` (the first 12 hex digits of the body's SHA-256) and `tail`. `tail` describes the last five items, oldest first. Each has `bytes` and `hash`, plus `type`, `role` and `phase` when the wire item has them.
 
 The time to the first token is the time to the first *token*: a non-empty
 text delta, a thinking delta or a tool call. A chunk that only announces

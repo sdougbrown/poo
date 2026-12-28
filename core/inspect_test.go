@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -117,5 +119,48 @@ func TestInspectRecentRuns(t *testing.T) {
 	got := s.Inspect()
 	if len(got.Requests) != 4 || got.Requests[0].RunID != ids[6] || got.Requests[3].RunID != ids[9] || len(got.Transitions) != 32 || got.Transitions[31].Phase != "settled" {
 		t.Fatalf("recent runs: %+v", got)
+	}
+}
+
+// TestInspectKeepsTheRequestMetaAcrossAnInStreamRetry covers the retry that
+// reopens the stream: the request row is rewritten, and its metadata stays.
+func TestInspectKeepsTheRequestMetaAcrossAnInStreamRetry(t *testing.T) {
+	var requests atomic.Int32
+	var bodyLength atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodyLength.Store(int64(len(raw)))
+		w.Header().Set("Content-Type", "text/event-stream")
+		if requests.Add(1) == 1 {
+			// The stream opens, then the connection drops before it carries
+			// a delta.
+			_, _ = io.WriteString(w, "data: {\"choices\":[]}\n\n")
+			w.(http.Flusher).Flush()
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					conn.Close()
+				}
+			}
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	tr := openai.New(openai.Options{
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 2, BackoffMS: []int{1}}},
+	})
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, nil))
+	runSession(t, s, "hi")
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("the endpoint received %d requests, want 2", got)
+	}
+	requestsSeen := s.Inspect().Requests
+	if len(requestsSeen) != 1 || requestsSeen[0].Sent == nil {
+		t.Fatalf("inspect holds %+v, want one request with its metadata", requestsSeen)
+	}
+	if requestsSeen[0].Sent.Bytes != int(bodyLength.Load()) || requestsSeen[0].Sent.Items != 2 {
+		t.Errorf("metadata is %+v, want 2 items in %d bytes", requestsSeen[0].Sent, bodyLength.Load())
 	}
 }

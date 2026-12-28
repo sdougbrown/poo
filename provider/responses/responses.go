@@ -23,6 +23,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/responses"
 	"github.com/sdougbrown/poo/provider/internal/support"
+	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
 // Attempt is one attempt of a request that failed.
@@ -123,6 +124,7 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 		Inputs:    responses.ModalitiesOf(t.modelInfo(req)).Inputs(),
 		SessionID: req.SessionID,
 		MaxTokens: maxTokens(req, t.modelInfo(req)),
+		Meta:      transport.RequestMeta(body, "input"),
 	}
 
 	open := func(ctx context.Context) (support.Reader, error) {
