@@ -3020,6 +3020,26 @@ func (r *response) tagThinkingProvenance(api API) {
 	}
 }
 
+// attachTextCompanion gives the text block its reported companion and returns
+// the other blocks. A response with no text drops the companion.
+func (r *response) attachTextCompanion(reported []ProviderBlock) []ProviderBlock {
+	var rest []ProviderBlock
+	for _, block := range reported {
+		if block.Type != ProviderBlockTextCompanion {
+			rest = append(rest, block)
+			continue
+		}
+		for i := range r.content {
+			if r.content[i].Kind == ContentText {
+				companion := block
+				r.content[i].Provider = &companion
+				break
+			}
+		}
+	}
+	return rest
+}
+
 // collectProviderBlocks records the opaque blocks the response produced.
 //
 // The blocks join the assistant message in the order the response produced
@@ -3032,7 +3052,7 @@ func (r *response) collectProviderBlocks(reader StreamReader) {
 	if !ok {
 		return
 	}
-	blocks := reporter.ReportProviderBlocks()
+	blocks := r.attachTextCompanion(reporter.ReportProviderBlocks())
 	if len(blocks) == 0 {
 		return
 	}

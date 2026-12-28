@@ -238,6 +238,11 @@ type ProviderBlock struct {
 	Required bool `json:"required,omitempty"`
 }
 
+// ProviderBlockTextCompanion is the type of a reported provider block that
+// describes the response's text. The core attaches it to the text block as
+// its companion, so it does not ride alone.
+const ProviderBlockTextCompanion = "text_companion"
+
 // ContentBlock is one piece of a message's content.
 type ContentBlock struct {
 	Kind ContentKind `json:"kind"`
