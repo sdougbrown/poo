@@ -91,6 +91,9 @@ func TestCodemodeStoreDiscardsWritesFromFailedRun(t *testing.T) {
 	if len(results) != 2 || !results[0].IsError || results[1].IsError {
 		t.Fatalf("codemode results = %+v", results)
 	}
+	if !strings.Contains(results[0].Text, "boom") {
+		t.Errorf("the failed run did not reach fail(): %q", results[0].Text)
+	}
 	if !strings.Contains(results[1].Text, `returned: true`) {
 		t.Errorf("the failed run left a stored value: %q", results[1].Text)
 	}
