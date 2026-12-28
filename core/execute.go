@@ -1308,6 +1308,7 @@ func (s *Session) prepareEnv() PrepareEnv {
 		RestrictWrite:  s.opts.RestrictWrite,
 		RestrictPatch:  s.opts.RestrictPatch,
 		Scripts:        s,
+		CodemodeStore:  s,
 	}
 }
 

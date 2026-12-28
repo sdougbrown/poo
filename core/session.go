@@ -272,8 +272,12 @@ type Session struct {
 	scriptMu chan struct{}
 	// scriptsNoticeQueued marks a pending library refresh for the next run.
 	scriptsNoticeQueued bool
-	workspaces          map[string]Workspace
-	workspaceNotice     bool
+	// codemodeStore holds this session's codemode values, by key.
+	codemodeStore map[string]json.RawMessage
+	// codemodeStoreMu serializes store commits with their record writes.
+	codemodeStoreMu chan struct{}
+	workspaces      map[string]Workspace
+	workspaceNotice bool
 	// adHocDeliveries counts queued inputs from agent-supplied feeds,
 	// across all such sources, for the session's delivery budget.
 	adHocDeliveries int
@@ -1065,6 +1069,8 @@ func constructSession(opts Options) (*Session, error) {
 		feeds:               map[string]*feedState{},
 		scripts:             map[string]*scriptDef{},
 		scriptMu:            make(chan struct{}, 1),
+		codemodeStore:       map[string]json.RawMessage{},
+		codemodeStoreMu:     make(chan struct{}, 1),
 		pendingFaultReports: map[Origin]pendingFaultReport{},
 		feedDelay:           feedRestartDelay,
 		jobQueued:           make(chan struct{}, 1),

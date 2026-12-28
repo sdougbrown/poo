@@ -121,6 +121,7 @@ var recordTypes = map[string]func() core.Record{
 	"workspace.removed":      func() core.Record { return &core.WorkspaceRemovedRecord{} },
 	"script.saved":           func() core.Record { return &core.ScriptSavedRecord{} },
 	"script.removed":         func() core.Record { return &core.ScriptRemovedRecord{} },
+	"codemode.store":         func() core.Record { return &core.CodemodeStoreRecord{} },
 }
 
 // String returns the codec's format.

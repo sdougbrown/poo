@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -65,6 +66,11 @@ func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
 			Reason:     core.AskReasonPolicy,
 			Deadline:   "2026-01-01T00:00:00.000000001Z",
 			Fallback:   "deny",
+		},
+		&core.CodemodeStoreRecord{
+			RecordMeta: core.NewRecordMeta("codemode.store"),
+			Set:        map[string]json.RawMessage{"cursor": json.RawMessage(`3`)},
+			Delete:     []string{"old"},
 		},
 	}
 	for _, want := range records {
