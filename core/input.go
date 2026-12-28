@@ -161,6 +161,9 @@ type InputQueuedRecord struct {
 	// Data is the object the feed delivered beside the text, so a held
 	// input is still a structured record after a restart.
 	Data json.RawMessage `json:"data,omitempty"`
+	// OnIdle is what a feed's input does when the session is idle. It is
+	// kept so a restored input acts as it would have live.
+	OnIdle OnIdle `json:"on_idle,omitempty"`
 	// QueuedAt is the RFC 3339 time the input was accepted, in UTC.
 	QueuedAt string `json:"queued_at"`
 }
