@@ -83,6 +83,7 @@ endpoints:
 | `ops` | `string[]` | No | Supported operations: `chat`, `systemone`, `decisions`, `compact`. Defaults to `[chat]` if no layer sets it. |
 | `inputs` | `string[]` | No | Supported input modalities: `text`, `image`, `audio`. Unknown modality names fail load. |
 | `context_limit` | `int` | No | Total context window in tokens. |
+| `compact_at` | `int` | No | Compact after the first request when estimated input reaches this many tokens. Does not cap requests. |
 | `input_limit` | `int` | No | Maximum prompt tokens accepted by the endpoint when smaller than `context_limit`. |
 | `max_output` | `int` | No | Maximum output tokens per response. |
 | `reasoning` | `object` | No | Reasoning control object with `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (dot-path string). See [Reasoning & Sampling](/configuration/reasoning-and-sampling). |

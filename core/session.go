@@ -491,6 +491,7 @@ type callOwner struct {
 }
 
 type runState struct {
+	compactAtTried bool
 	// callOwner holds the claims, records and asks of the run's calls.
 	callOwner
 	// cancel stops the run's work, with a cause.
@@ -2052,6 +2053,7 @@ func budgetFor(model ModelInfo, estimated int) ContextBudget {
 	return ContextBudget{
 		ContextLimit:   model.ContextLimit,
 		InputLimit:     model.InputLimit,
+		CompactAt:      model.CompactAt,
 		EstimatedInput: estimated,
 		OutputLimit:    min(model.OutputCeiling(), DefaultMaxOutputFor(model.ContextLimit)),
 	}

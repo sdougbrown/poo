@@ -65,7 +65,7 @@ func (c *Compactor) ShouldCompact(view core.View, budget core.ContextBudget) boo
 			return false
 		}
 	}
-	return budget.RoomShort(budget.OutputLimit)
+	return budget.CompactEarly(0) || budget.RoomShort(budget.OutputLimit)
 }
 
 // Compact asks the core for a provider window.

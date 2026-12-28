@@ -134,6 +134,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.ops` | `string[]` | Model default | Operations the model serves (e.g., `compact` for native compaction). |
 | `models.<name>.inputs` | `string[]` | Model default | Input modalities the model accepts (e.g., `text`, `image`). |
 | `models.<name>.context_limit` | `int` | Model default | Total context window size in tokens (prompt plus output). |
+| `models.<name>.compact_at` | `int` | Unset | Compact after the first request when estimated input reaches this many tokens. Does not cap requests. |
 | `models.<name>.input_limit` | `int` | Model default | Maximum prompt tokens accepted when smaller than `context_limit`. |
 | `models.<name>.max_output` | `int` | Model default | Maximum tokens the model writes in one response. |
 | `models.<name>.embedding_prefixes` | `object` | No prefixes | Literal `query` and `document` strings prepended to search embeddings. Include any trailing space in the value. |

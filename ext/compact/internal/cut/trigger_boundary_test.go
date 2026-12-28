@@ -142,6 +142,28 @@ func TestTheStrategyDoesNotCompactAOneMillionWindowAt86Percent(t *testing.T) {
 	}
 }
 
+func TestModelThresholdCompactsWithoutBlocking(t *testing.T) {
+	for _, f := range factories {
+		s := f.withRatio(0)
+		b := core.ContextBudget{ContextLimit: 400000, CompactAt: 180000, Turns: 1, EstimatedInput: 179999, OutputLimit: 8192, CharsPerToken: 4}
+		if s.ShouldCompact(triggerView(), b) {
+			t.Errorf("%s compacted below the threshold", f.name)
+		}
+		b.EstimatedInput++
+		b.Turns = 0
+		if s.ShouldCompact(triggerView(), b) {
+			t.Errorf("%s compacted before the first request", f.name)
+		}
+		b.Turns = 1
+		if !s.ShouldCompact(triggerView(), b) {
+			t.Errorf("%s skipped the model threshold", f.name)
+		}
+		if blocked, _, why := b.RequestBlocked(); blocked {
+			t.Fatal(why)
+		}
+	}
+}
+
 // TestAnExplicitRatioCompactsEarly covers the override: a configured
 // ratio fires at that share of the prompt limit even when the next
 // answer still fits.

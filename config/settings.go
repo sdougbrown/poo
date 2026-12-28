@@ -283,6 +283,8 @@ type Model struct {
 	// InputLimit is the largest prompt the endpoint accepts, for a model
 	// whose endpoint takes less than its window.
 	InputLimit int `json:"input_limit,omitempty"`
+	// CompactAt triggers early compaction at this many estimated input tokens.
+	CompactAt int `json:"compact_at,omitempty"`
 	// MaxOutput is the most tokens the model writes in one response.
 	MaxOutput int `json:"max_output,omitempty"`
 	// EmbeddingPrefixes are the task prefixes used for search embeddings.
