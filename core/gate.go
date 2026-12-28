@@ -60,7 +60,13 @@ requestGateLoop:
 			// A forced compaction skips the strategy's decision. The endpoint
 			// has already said the prompt is too long, and that guess is what
 			// the strategy's guard exists to make.
-			if !forced && !s.opts.Compactor.ShouldCompact(s.view(), s.budget()) {
+			budget := s.budget()
+			if budget.EstimatedInput < budget.CompactAt {
+				run.compactAtTried = false
+			} else if run.compactAtTried {
+				budget.CompactAt = 0
+			}
+			if !forced && !s.opts.Compactor.ShouldCompact(s.view(), budget) {
 				break
 			}
 			s.transition(StateCompacting)
@@ -110,6 +116,9 @@ requestGateLoop:
 				// The compactor refused to compact: the run ends with
 				// the handoff it wrote.
 				return requestGateResult{candidates: []candidate{*outcome.candidate}}
+			}
+			if budget.CompactAt > 0 {
+				run.compactAtTried = s.budget().EstimatedInput >= budget.CompactAt
 			}
 			s.transition(StateRequesting)
 		}

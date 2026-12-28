@@ -112,8 +112,7 @@ func (b ContextBudget) CompactEarly(ratio float64) bool {
 	if ratio > 0 && b.Reached(ratio) {
 		return true
 	}
-	// Avoid repeating a compaction that left the input above the threshold.
-	return b.Turns > 0 && b.CompactAt > 0 && b.EstimatedInput >= b.CompactAt && b.CompactedInput < b.CompactAt
+	return b.Turns > 0 && b.CompactAt > 0 && b.EstimatedInput >= b.CompactAt
 }
 
 // Reached reports that the estimated input is at or above the share of

@@ -53,7 +53,7 @@ models:
     compact_at: 180000
 ```
 
-Unlike `input_limit`, this threshold never blocks a request. If the first usage report after compaction still meets the threshold, poo skips this trigger until another compaction reduces the input. The strategy ratio and fit rule still apply.
+Unlike `input_limit`, this threshold never blocks a request. If compaction leaves the estimate at or above the threshold, poo skips this trigger until the estimate falls below it or a new run starts. The strategy ratio and fit rule still apply.
 
 ### Optional early trigger (`ratio`)
 

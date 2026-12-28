@@ -161,10 +161,6 @@ func TestModelThresholdCompactsWithoutBlocking(t *testing.T) {
 		if blocked, _, why := b.RequestBlocked(); blocked {
 			t.Fatal(why)
 		}
-		b.CompactedInput = b.EstimatedInput
-		if s.ShouldCompact(triggerView(), b) {
-			t.Errorf("%s repeated a compaction that left input at the threshold", f.name)
-		}
 	}
 }
 

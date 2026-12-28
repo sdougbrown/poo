@@ -310,6 +310,21 @@ func TestCompactionStoreErrorPreventsRequest(t *testing.T) {
 	}
 }
 
+func TestModelThresholdDoesNotRepeatAboveTheThreshold(t *testing.T) {
+	tr := scripted([]fakeResponse{toolCallTurn(), toolCallTurn(), {text: "done"}})
+	opts := testOptions(t, tr, &echoTool{result: "ok"}, &recordingSink{})
+	opts.Model.CompactAt = 1
+	c := &compactionCompactor{
+		should:     func(_ core.View, b core.ContextBudget) bool { return b.CompactEarly(0) },
+		compaction: func(core.View) (core.Compaction, error) { return summaryCompaction(), nil },
+	}
+	opts.Compactor = c
+	res := runSession(t, newTestSession(t, opts), "start")
+	if res.Turns != 3 || c.calls != 1 {
+		t.Fatalf("got %d turns and %d compactions, want 3 and 1", res.Turns, c.calls)
+	}
+}
+
 // TestTheRebaseUsesTheCharRatio covers the rule that the rebase uses 3.5
 // chars/token over the whole view until the next usage report.
 func TestTheRebaseUsesTheCharRatio(t *testing.T) {

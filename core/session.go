@@ -491,6 +491,7 @@ type callOwner struct {
 }
 
 type runState struct {
+	compactAtTried bool
 	// callOwner holds the claims, records and asks of the run's calls.
 	callOwner
 	// cancel stops the run's work, with a cause.
