@@ -320,17 +320,8 @@ func payloadAttachments(payload map[string]any) ([]protocol.AttachmentMeta, int)
 	return metas, payloadInt(payload, "attachment_count")
 }
 
-// payloadInt reads a numeric event field, whether it arrived from JSON or a
-// test's Go payload.
+// payloadInt reads a numeric event field as JSON decoded it.
 func payloadInt(payload map[string]any, key string) int {
-	switch value := payload[key].(type) {
-	case float64:
-		return int(value)
-	case int:
-		return value
-	case json.Number:
-		number, _ := value.Int64()
-		return int(number)
-	}
-	return 0
+	value, _ := payload[key].(float64)
+	return int(value)
 }
