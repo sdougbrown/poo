@@ -145,7 +145,7 @@ Backgrounds are optional. `tool_header_bg` colors the header, even when collapse
 
 Use `theme(...)` to color the header with `tool_name`, `tool_summary`, `tool_success`, and `tool_error`. Details use `tool_label`, `tool_prompt`, `tool_added`, and `tool_removed`. `tool_code` colors source when syntax highlighting is unavailable.
 
-Feed wakes use `transcript_feed`, `transcript_feed_summary`, `transcript_feed_label`, and `transcript_feed_body`. Override them to restyle feed wakes apart from tool calls and user messages.
+Feed wakes use `transcript_feed`, `transcript_feed_summary`, `transcript_feed_label`, and `transcript_feed_body`. Override them to restyle feed wakes apart from tool calls and user messages. `theme(feed_marker = "→ ")` sets the feed wake prefix. It defaults to `⇢ `, including the space. Set it to `""` to hide the prefix.
 
 Field names must be unique within a declaration. Unknown roles, unknown dictionary keys, and non-string values fail the plugin's load.
 

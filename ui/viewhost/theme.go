@@ -29,7 +29,7 @@ func newStaticView(plugins *plugin.Set, forms []string) staticView {
 	if err != nil {
 		panic(fmt.Sprintf("viewhost: %v", err))
 	}
-	theme := protocol.Theme{Tokens: client.ResolveTheme(plugins.Theme()), ToolDisplays: plugins.ToolDisplays()}
+	theme := protocol.Theme{Tokens: client.ResolveTheme(plugins.Theme()), ToolDisplays: plugins.ToolDisplays(), FeedMarker: plugins.FeedMarker()}
 	var keymap struct {
 		Bindings []protocol.KeyBinding `json:"bindings"`
 	}

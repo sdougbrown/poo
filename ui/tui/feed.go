@@ -25,9 +25,9 @@ type feedDelivery struct {
 	elided          int
 }
 
-// feedHeadPrefix marks a feed wake head. It is distinct from the tool
-// bullet and the user chevron.
-const feedHeadPrefix = "⇢ feed"
+// defaultFeedMarker marks a feed wake head when the theme sets no feed_marker.
+// It is distinct from the tool bullet and the user chevron.
+const defaultFeedMarker = "⇢ "
 
 // feedInput is one feed message the transcript draws: collapsed to a head
 // line, expanded to the message the model read.
@@ -211,10 +211,20 @@ func parseFeedElement(text string) feedElement {
 	return element
 }
 
+// feedPrefix is the prefix a feed wake head draws: the theme's feed marker
+// plus the word "feed".
+func (t *transcript) feedPrefix() string {
+	marker := defaultFeedMarker
+	if t.feedMarkerSet {
+		marker = sanitize.Line(t.feedMarker)
+	}
+	return marker + "feed"
+}
+
 // feedHeadText is the collapsed head before styling: the feed instance and
 // the sender or fault it names.
-func feedHeadText(input *feedInput, element feedElement, width int) string {
-	head := feedHeadPrefix
+func (t *transcript) feedHeadText(input *feedInput, element feedElement, width int) string {
+	head := t.feedPrefix()
 	if input.instance != "" {
 		head += " " + sanitize.Line(input.instance)
 	}
@@ -228,8 +238,9 @@ func feedHeadText(input *feedInput, element feedElement, width int) string {
 }
 
 func (t *transcript) styleFeedHead(text string) string {
-	if rest, ok := strings.CutPrefix(text, feedHeadPrefix); ok {
-		return tokenStyle(t.md.tokens, "transcript_feed").Render(feedHeadPrefix) +
+	prefix := t.feedPrefix()
+	if rest, ok := strings.CutPrefix(text, prefix); ok {
+		return tokenStyle(t.md.tokens, "transcript_feed").Render(prefix) +
 			tokenStyle(t.md.tokens, "transcript_feed_summary").Render(rest)
 	}
 	return tokenStyle(t.md.tokens, "transcript_feed").Render(text)
@@ -239,7 +250,7 @@ func (t *transcript) styleFeedHead(text string) string {
 // when expanded. source holds the unwrapped lines a copy maps back onto.
 func (t *transcript) feedRows(input *feedInput, width int) (rows, source []string) {
 	element := input.element
-	head := feedHeadText(input, element, width)
+	head := t.feedHeadText(input, element, width)
 	rows = append(rows, t.styleFeedHead(head))
 	source = append(source, head)
 	if !input.expanded {

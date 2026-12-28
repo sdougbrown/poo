@@ -117,6 +117,32 @@ func TestFeedWakeThemeRolesRestyle(t *testing.T) {
 	}
 }
 
+func TestFeedWakeMarkerThemeOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	for _, tc := range []struct{ doc, want string }{
+		{`{"feed_marker":"» "}`, "» feed inbox"},
+		{`{"feed_marker":""}`, "feed inbox"},
+	} {
+		if err := os.WriteFile(path, []byte(tc.doc), 0600); err != nil {
+			t.Fatal(err)
+		}
+		theme, err := loadTheme(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tr transcript
+		tr.setTheme(theme)
+		tr.feedDelivered(feedDelivery{origin: "feed:inbox", text: `<feed name="inbox">the message</feed>`})
+		line := ansi.Strip(tr.lines(80)[0])
+		if !strings.HasPrefix(line, tc.want) {
+			t.Errorf("%s: head = %q, want prefix %q", tc.doc, line, tc.want)
+		}
+		if tc.want == "feed inbox" && strings.Contains(line, "⇢") {
+			t.Errorf("%s: hidden marker still drew: %q", tc.doc, line)
+		}
+	}
+}
+
 func TestThemeRoleOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "theme.json")
 	if err := os.WriteFile(path, []byte(`{"green":0,"tool_added":"#123456","blue":12,"markdown_link_text":42}`), 0600); err != nil {
@@ -203,6 +229,8 @@ func TestThemeFileIsOptionalAndRejectsBadOverrides(t *testing.T) {
 	for _, tc := range []struct{ doc, want string }{
 		{`{"not-a-token":16}`, `unknown token "not-a-token"`},
 		{`{"tool_marker":null}`, "tool_marker needs a string"},
+		{`{"feed_marker":null}`, "feed_marker needs a string"},
+		{`{"feed_marker":42}`, "feed_marker needs a string"},
 		{`{"accent":`, "theme.json"},
 		{`{"muted":"green"}`, "0–255"},
 	} {

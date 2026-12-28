@@ -56,6 +56,14 @@ func loadTheme(paths ...string) (protocol.Theme, error) {
 				}
 				theme.ToolDisplays = map[string]protocol.ToolDisplay{"": {Marker: sanitize.Line(*marker)}}
 				continue
+			case "feed_marker":
+				var marker *string
+				if err := json.Unmarshal(overrides[name], &marker); err != nil || marker == nil {
+					return protocol.Theme{}, fmt.Errorf("invalid theme %s: feed_marker needs a string", path)
+				}
+				clean := sanitize.Line(*marker)
+				theme.FeedMarker = &clean
+				continue
 			case toolview.HeaderBackground, toolview.InputBackground, toolview.OutputBackground, toolview.ErrorBackground:
 			default:
 				if _, ok := theme.Tokens[name]; !ok {

@@ -17,7 +17,7 @@ func TestToolDisplaysReachTheViewAsStaticDeclarations(t *testing.T) {
 		"10-first.star": `plugin(name="first")
 tool_display("custom", fields=[{"name":"source", "label":"Source", "role":"code"}], marker="old")`,
 		"20-last.star": `plugin(name="last")
-theme(tool_marker="> ", tool_output_bg=234)
+theme(tool_marker="> ", feed_marker="-> ", tool_output_bg=234)
 tool_display("custom", fields=[{"name":"query", "role":"summary"}, {"name":"title", "label":"Title", "role":"label"}, {"name":"prompt", "role":"prompt"}], marker="?")`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(source), 0600); err != nil {
@@ -39,6 +39,9 @@ tool_display("custom", fields=[{"name":"query", "role":"summary"}, {"name":"titl
 	}
 	if got := decoded.Theme.ToolDisplays[""].Marker; got != "> " {
 		t.Fatalf("default marker = %q", got)
+	}
+	if got := decoded.Theme.FeedMarker; got == nil || *got != "-> " {
+		t.Fatalf("feed marker = %v", got)
 	}
 	want := protocol.ToolDisplay{Fields: []protocol.ToolField{{Name: "query", Role: "summary"}, {Name: "title", Label: "Title", Role: "label"}, {Name: "prompt", Role: "prompt"}}, Marker: "?"}
 	if got := decoded.Theme.ToolDisplays["custom"]; !reflect.DeepEqual(got, want) {

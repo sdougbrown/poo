@@ -1,10 +1,29 @@
 package plugin_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/ui/viewhost/plugin"
 )
+
+func TestFeedMarkerSanitizesAndRefusesNonString(t *testing.T) {
+	set := loadFiles(t, testLimits, map[string]string{"theme.star": `plugin(name="theme")
+theme(feed_marker="\x1b[2J→ \n")
+`})
+	if d := set.Diagnostics(); len(d) != 0 {
+		t.Fatalf("load: %+v", d)
+	}
+	if got := set.FeedMarker(); got == nil || *got != "→ " {
+		t.Fatalf("feed marker = %v", got)
+	}
+	bad := loadFiles(t, testLimits, map[string]string{"theme.star": `plugin(name="theme")
+theme(feed_marker=1)
+`})
+	if d := bad.Diagnostics(); len(d) != 1 || !strings.Contains(d[0].Message, "feed_marker needs a string") {
+		t.Fatalf("diagnostics = %+v", d)
+	}
+}
 
 func TestToolDisplayCannotDeclareDuringRender(t *testing.T) {
 	set := loadFiles(t, testLimits, map[string]string{"display.star": `plugin(name="display")

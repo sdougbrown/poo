@@ -448,7 +448,7 @@ When a provider request fails, the live transcript adds a short explanation and 
 
 A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expand a call to read its inputs and result. For example, a delegation shows the prompt sent to the agent. If the preview cuts off, the TUI requests the full input from the session. If that fails, the preview stays visible. Close and reopen the call to retry. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
 
-A feed input that reaches the session starts collapsed as `⇢ feed <instance>`, with the sender or fault beside it. Click the line to expand the formatted message: sender, fault, log path, message text and attachments. Click it again to collapse. A long feed input loads its full text when expanded. Replayed history draws feed inputs the same way. The `transcript_feed`, `transcript_feed_summary`, `transcript_feed_label` and `transcript_feed_body` theme roles style feed wakes, so a [UI plugin](/capabilities/ui-plugins) or `theme.json` can restyle them.
+A feed input that reaches the session starts collapsed as `⇢ feed <instance>`, with the sender or fault beside it. Click the line to expand the formatted message: sender, fault, log path, message text and attachments. Click it again to collapse. A long feed input loads its full text when expanded. Replayed history draws feed inputs the same way. The `transcript_feed`, `transcript_feed_summary`, `transcript_feed_label` and `transcript_feed_body` theme roles style feed wakes, so a [UI plugin](/capabilities/ui-plugins) or `theme.json` can restyle them. The `feed_marker` theme setting changes or hides the `⇢` prefix.
 
 A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
 
@@ -816,7 +816,7 @@ The view host reads `*.star` UI plugins from `ui/` in the user config directory,
 
 Against a server with no view host, [the TUI](/getting-started/tui) reads an optional `theme.json` from the user config directory at startup. On Linux that is `$XDG_CONFIG_HOME/poo/theme.json`, with `~/.config/poo/` as the fallback. On macOS it is the native directory, with `~/.config/poo/theme.json` standing in when the native file is absent. A server with a view host draws the host's theme, and the TUI ignores the file.
 
-The file is a JSON object. Except for `tool_marker`, each value names a color. A color is a 0–255 palette index or a `#rrggbb` string. Override a palette color to change all roles that inherit it. Override a role to change just that role and its descendants:
+The file is a JSON object. Except for `tool_marker` and `feed_marker`, each value names a color. A color is a 0–255 palette index or a `#rrggbb` string. Override a palette color to change all roles that inherit it. Override a role to change just that role and its descendants:
 
 ```json
 {"green": 39, "tool_added": "#7a7a7a", "footer_cwd": 214}
@@ -831,6 +831,8 @@ You can also set the [tool marker and optional backgrounds](/capabilities/ui-plu
 ```json
 {"tool_marker": "› ", "tool_input_bg": 235, "tool_output_bg": 234}
 ```
+
+`feed_marker` sets the prefix for feed wakes. It defaults to `⇢ `, including the space. Set it to `""` to hide the prefix.
 
 Only the base table defines references. Use concrete colors in your file or a [UI plugin](/capabilities/ui-plugins). An unknown token, a malformed color, or invalid JSON stops the TUI with an error that names the file.
 
@@ -4147,7 +4149,7 @@ Backgrounds are optional. `tool_header_bg` colors the header, even when collapse
 
 Use `theme(...)` to color the header with `tool_name`, `tool_summary`, `tool_success`, and `tool_error`. Details use `tool_label`, `tool_prompt`, `tool_added`, and `tool_removed`. `tool_code` colors source when syntax highlighting is unavailable.
 
-Feed wakes use `transcript_feed`, `transcript_feed_summary`, `transcript_feed_label`, and `transcript_feed_body`. Override them to restyle feed wakes apart from tool calls and user messages.
+Feed wakes use `transcript_feed`, `transcript_feed_summary`, `transcript_feed_label`, and `transcript_feed_body`. Override them to restyle feed wakes apart from tool calls and user messages. `theme(feed_marker = "→ ")` sets the feed wake prefix. It defaults to `⇢ `, including the space. Set it to `""` to hide the prefix.
 
 Field names must be unique within a declaration. Unknown roles, unknown dictionary keys, and non-string values fail the plugin's load.
 
