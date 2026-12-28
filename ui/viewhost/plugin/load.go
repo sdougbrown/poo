@@ -134,6 +134,7 @@ type plugin struct {
 	commands     []protocol.PaletteEntry
 	theme        map[string]protocol.ThemeToken
 	toolDisplays map[string]protocol.ToolDisplay
+	feedMarker   *string
 }
 
 // owner is a slot and the plugin that renders it.
@@ -419,6 +420,20 @@ func (s *Set) Theme() map[string]protocol.ThemeToken {
 		}
 	}
 	return out
+}
+
+// FeedMarker returns the feed wake marker override, or nil when no plugin
+// changed it. As with theme tokens, the last declaration in file-name order
+// wins.
+func (s *Set) FeedMarker() *string {
+	var marker *string
+	for _, p := range s.plugins {
+		if p.feedMarker != nil {
+			value := *p.feedMarker
+			marker = &value
+		}
+	}
+	return marker
 }
 
 // ToolDisplays returns static declarations by exact tool name. As with theme
@@ -856,6 +871,15 @@ func themeBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 				return nil, errors.New("tool_marker needs a string")
 			}
 			p.setToolDisplay("", protocol.ToolDisplay{Fields: []protocol.ToolField{}, Marker: sanitize.Line(marker)})
+			continue
+		}
+		if name == "feed_marker" {
+			marker, ok := starlark.AsString(kwarg[1])
+			if !ok {
+				return nil, errors.New("feed_marker needs a string")
+			}
+			clean := sanitize.Line(marker)
+			p.feedMarker = &clean
 			continue
 		}
 		color, err := colorOf(kwarg[1])

@@ -419,12 +419,15 @@ func isRGB(text string) bool {
 	return true
 }
 
-// Theme holds colors and static tool presentation declarations.
+// Theme holds colors and static presentation declarations.
 type Theme struct {
 	// Tokens are the theme's tokens, by name.
 	Tokens map[string]ThemeToken `json:"tokens"`
 	// ToolDisplays override tool presentation by exact tool name.
 	ToolDisplays map[string]ToolDisplay `json:"tool_displays,omitempty"`
+	// FeedMarker overrides the feed wake prefix. Nil uses the client
+	// default; an empty string hides the prefix.
+	FeedMarker *string `json:"feed_marker,omitempty"`
 }
 
 // ToolDisplay declares how a client presents a tool's input fields.

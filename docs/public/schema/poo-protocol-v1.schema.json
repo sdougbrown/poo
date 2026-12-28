@@ -4755,6 +4755,12 @@
     "Theme": {
       "additionalProperties": false,
       "properties": {
+        "feed_marker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tokens": {
           "additionalProperties": {
             "$ref": "#/$defs/ThemeToken"

@@ -118,6 +118,10 @@ type transcript struct {
 	// md renders the replies' markdown.
 	md       markdownRenderer
 	displays map[string]protocol.ToolDisplay
+	// feedMarkerSet reports that feedMarker holds a theme override, even
+	// when the override is empty to hide the prefix.
+	feedMarkerSet bool
+	feedMarker    string
 }
 
 // user adds a line the person sent.
@@ -279,17 +283,24 @@ func (t *transcript) lastReply() (string, bool) {
 	return sanitize.Text(text.String()), true
 }
 
-// setTheme updates transcript colors and tool displays, invalidating cached
-// rows when either changes.
+// setTheme updates transcript colors, tool displays and the feed marker,
+// invalidating cached rows when any of them changes.
 func (t *transcript) setTheme(theme protocol.Theme) bool {
 	colors := t.md.setTheme(theme)
 	displays := !maps.EqualFunc(t.displays, theme.ToolDisplays, func(a, b protocol.ToolDisplay) bool {
 		return a.Marker == b.Marker && slices.Equal(a.Fields, b.Fields)
 	})
-	if !colors && !displays {
+	markerSet := theme.FeedMarker != nil
+	marker := ""
+	if markerSet {
+		marker = *theme.FeedMarker
+	}
+	markers := t.feedMarkerSet != markerSet || t.feedMarker != marker
+	if !colors && !displays && !markers {
 		return false
 	}
 	t.displays = theme.ToolDisplays
+	t.feedMarkerSet, t.feedMarker = markerSet, marker
 	for i := range t.blocks {
 		t.blocks[i].laid = layout{}
 	}
