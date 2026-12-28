@@ -1496,6 +1496,7 @@ func (s *Session) queueFeedInputWrite(in feedInput, claim *feedInputClaim) error
 		// is still one after a restart.
 		Attachments: cloneAttachments(in.attachments),
 		Data:        cloneRaw(in.data),
+		OnIdle:      in.onIdle,
 		QueuedAt:    nowRFC3339(),
 	}, claim.gate); err != nil {
 		// The store refused the input's acceptance. The session is broken

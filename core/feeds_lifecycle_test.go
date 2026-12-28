@@ -917,3 +917,40 @@ func TestTheSessionRefusesAFeedKindOrTargetItCannotRun(t *testing.T) {
 		})
 	}
 }
+
+// TestARestoredFeedInputKeepsItsIdlePolicy covers a held input restored into
+// a session that wakes by default: the restore must hold it again. The
+// restored session declares no feed, so the policy comes from the records.
+func TestARestoredFeedInputKeepsItsIdlePolicy(t *testing.T) {
+	liveSink := &recordingSink{}
+	live := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, liveSink), core.WithFeeds(core.FeedSpec{
+		Name:   "inbox",
+		OnIdle: core.OnIdleHold,
+		Run: func(ctx context.Context, io core.FeedIO) error {
+			if err := io.Emit("", "the message", nil, nil); err != nil {
+				return err
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}))
+	waitForSink(t, liveSink, "the input to be held", func() bool {
+		return liveSink.count("input.held") >= 1
+	})
+	records := append([]core.Record{header("s1")}, liveSink.allRecords()...)
+	if err := live.Close(); err != nil {
+		t.Fatalf("closing the live session: %v", err)
+	}
+
+	sink := &recordingSink{}
+	opts := restoreOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink)
+	restored, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatalf("restoring the session: %v", err)
+	}
+	t.Cleanup(func() { restored.Close() })
+	// The restore queues its pending inputs before it returns.
+	if held, runs := sink.count("input.held"), sink.count("run.started"); held != 1 || runs != 0 {
+		t.Errorf("the restore wrote %d input.held and %d run.started records, want 1 and 0", held, runs)
+	}
+}

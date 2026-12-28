@@ -701,6 +701,7 @@ func pendingJobResults(records []Record) []jobResult {
 				data:        cloneRaw(r.Data),
 				attachments: r.Attachments,
 				origin:      r.Origin,
+				onIdle:      r.OnIdle,
 			})
 		}
 	}
