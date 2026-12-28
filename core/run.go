@@ -1389,6 +1389,7 @@ func (s *Session) emitDeliveredLocked(run *runState, msg Message, inputID, submi
 	}
 	if IsFeedOrigin(msg.Origin) {
 		payload["origin"] = string(msg.Origin)
+		payload["text"] = msg.Text()
 	}
 	if submissionID != "" {
 		payload["submission_id"] = submissionID

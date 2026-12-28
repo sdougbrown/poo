@@ -109,12 +109,15 @@ type InputDelivered struct {
 	RunID string `json:"run_id"`
 	// InputID identifies the delivered input.
 	InputID string `json:"input_id"`
-	// Mode says how the input was delivered: "steer", "interrupt" or
-	// "follow_up".
+	// Mode says how the input was delivered: "steer", "interrupt",
+	// "follow_up", "job" or "feed".
 	Mode string `json:"mode"`
 	// Origin is the feed instance the input came from, for a feed's
 	// input.
 	Origin string `json:"origin,omitempty"`
+	// Text is the rendered feed input the model read, for a feed's
+	// input.
+	Text string `json:"text,omitempty"`
 	// Attachments are the files the input carried, described by their
 	// media type, size and hash. Absent if empty or replaced by AttachmentCount.
 	Attachments []AttachmentMeta `json:"attachments,omitempty"`

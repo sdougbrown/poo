@@ -27,12 +27,14 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 			switch item.Role {
 			case "user":
 				// The origin says how the line reads: the person's own
-				// prompt, or a line that rode a run.
+				// prompt, a line that rode a run, or a feed's input.
 				switch client.LineKindOf(item.Origin) {
 				case client.LineSteer:
 					t.steer(item.Text)
 				case client.LinePrompt:
 					t.user(item.Text)
+				case client.LineFeed:
+					t.feedDelivered(item.Origin, item.Text, item.Attachments, 0)
 				}
 			case "assistant":
 				id := fmt.Sprintf("history:%d", item.Seq)

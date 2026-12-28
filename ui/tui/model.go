@@ -1181,6 +1181,13 @@ func (m *model) event(evt protocol.Event) {
 		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" {
 			m.deliverSteer(id)
 		}
+		if evt.Payload["mode"] == "feed" {
+			origin, _ := evt.Payload["origin"].(string)
+			text, _ := evt.Payload["text"].(string)
+			attachments, count := payloadAttachments(evt.Payload)
+			m.transcript.feedDelivered(origin, text, attachments, count)
+			m.refreshViewport()
+		}
 	case "run.started":
 		if evt.Payload["trigger"] == "limit_reset" {
 			m.transcript.notice("the provider limit reset; continuing")

@@ -102,6 +102,12 @@ func (s *suite) feedWakesTheSession() {
 	if runID == "" {
 		s.t.Fatalf("the woken run names no id: %v", woken.Payload)
 	}
+	delivered := c.waitEvent("the feed's input delivered", func(e event) bool {
+		return e.Type == "input.delivered" && e.Payload["origin"] == feedOrigin(feedWakeName)
+	})
+	if text, _ := delivered.Payload["text"].(string); !strings.Contains(text, `<feed name="`+feedWakeName+`" from="`+feedSender+`">`+feedText+`</feed>`) {
+		s.t.Errorf("the delivered feed input text = %q, want the rendered feed message", text)
+	}
 	s.settled(c, sessionID, runID)
 
 	// The woken run's request carries the feed's text, framed as the

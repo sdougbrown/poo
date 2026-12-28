@@ -1587,6 +1587,9 @@
         "submission_id": {
           "type": "string"
         },
+        "text": {
+          "type": "string"
+        },
         "type": {
           "const": "input.delivered"
         }

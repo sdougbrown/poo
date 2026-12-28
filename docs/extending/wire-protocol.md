@@ -384,6 +384,8 @@ Fetch pages while the event is retained. The server returns `event_not_found` if
 
 A `tool.call` event carries the call's `arguments` as the same capped text its `session/history` item holds, so a live client and a replay draw the call alike. A nested call's event names its parent call's handle in `parent`.
 
+A feed's `input.delivered` event carries its rendered `<feed>` text in `text`, so a live client and a replay draw the feed input alike. Other inputs omit it.
+
 When the preview omits input, both the event and the history item report the count in `elided_chars`. Clients request full recorded arguments only on demand through `session/tool_input`, identifying the call by `(session_id, run_id, handle)`. Its `arguments` is a string containing the recorded JSON, including the JSON-string wrapper used for malformed tool input. The method reads active and reloaded sessions alike. History, events, and live-state previews remain bounded; fetching full input does not widen them.
 
 Clients should ignore unknown event types for forward compatibility within protocol version 1.

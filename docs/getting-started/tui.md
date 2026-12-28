@@ -31,6 +31,8 @@ When a provider request fails, the live transcript adds a short explanation and 
 
 A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expand a call to read its inputs and result. For example, a delegation shows the prompt sent to the agent. If the preview cuts off, the TUI requests the full input from the session. If that fails, the preview stays visible. Close and reopen the call to retry. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
 
+A feed input that reaches the session starts collapsed as `• feed <instance>`, with the sender or fault beside it. Click the line to expand the formatted message: sender, fault, log path, message text and attachments. Click it again to collapse. Replayed history draws feed inputs the same way.
+
 A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
 
 Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines stay plain text. [UI plugins](/capabilities/ui-plugins) can label tool fields and style calls without reading the inputs or results. The transcript wraps to the terminal's width, and a resize wraps every block again.

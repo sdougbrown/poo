@@ -82,6 +82,25 @@ func TestAFeedInputWakesAnIdleSession(t *testing.T) {
 		t.Error("the session emitted no run.started event")
 	}
 
+	// The delivery event carries the rendered text the model read, so a live
+	// client draws the feed input without reading history back.
+	deliveredFound := false
+	for _, ev := range s.Events() {
+		if ev.Name != core.EventInputDelivered {
+			continue
+		}
+		if ev.Payload["origin"] != string(core.FeedOrigin("inbox")) {
+			t.Errorf("the delivered event's origin is %v, want feed:inbox", ev.Payload["origin"])
+		}
+		if want := `<feed name="inbox" from="alice">the message</feed>`; ev.Payload["text"] != want {
+			t.Errorf("the delivered event's text is %q, want %q", ev.Payload["text"], want)
+		}
+		deliveredFound = true
+	}
+	if !deliveredFound {
+		t.Error("the session emitted no input.delivered event")
+	}
+
 	requests := tr.Requests()
 	if len(requests) != 1 {
 		t.Fatalf("got %d model requests, want 1", len(requests))
