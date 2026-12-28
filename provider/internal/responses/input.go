@@ -37,6 +37,7 @@ type outputMessage struct {
 	Content []outputPart `json:"content"`
 	ID      string       `json:"id"`
 	Status  string       `json:"status"`
+	Phase   string       `json:"phase,omitempty"`
 }
 
 // inputPart is one content part an input item carries.
@@ -305,18 +306,21 @@ func assistantItems(m core.Message, next *int) ([]json.RawMessage, error) {
 			if c.Text == "" {
 				continue
 			}
-			raw, err := json.Marshal(outputMessage{
-				Type:    "message",
-				Role:    "assistant",
-				ID:      fmt.Sprintf("msg_poo_%d", *next),
-				Status:  "completed",
-				Content: []outputPart{{Type: "output_text", Text: c.Text, Annotations: []any{}}},
-			})
-			if err != nil {
-				return nil, encodeError("an assistant message")
+			for _, m := range splitMessages(c.Text, c.Provider) {
+				raw, err := json.Marshal(outputMessage{
+					Type:    "message",
+					Role:    "assistant",
+					ID:      fmt.Sprintf("msg_poo_%d", *next),
+					Status:  "completed",
+					Phase:   m.phase,
+					Content: []outputPart{{Type: "output_text", Text: m.text, Annotations: []any{}}},
+				})
+				if err != nil {
+					return nil, encodeError("an assistant message")
+				}
+				*next = *next + 1
+				items = append(items, raw)
 			}
-			*next = *next + 1
-			items = append(items, raw)
 		case core.ContentToolCall:
 			arguments := strings.TrimSpace(string(c.Arguments))
 			if arguments == "" {

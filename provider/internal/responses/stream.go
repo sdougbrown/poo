@@ -33,6 +33,7 @@ type event struct {
 // item is the output item an event adds or completes.
 type item struct {
 	Type             string `json:"type"`
+	Phase            string `json:"phase"`
 	CallID           string `json:"call_id"`
 	Name             string `json:"name"`
 	Arguments        string `json:"arguments"`
@@ -128,6 +129,12 @@ type Reader struct {
 	// reasoning block with the response's thinking block, and a deadline
 	// is not that block's companion.
 	timing []core.ProviderBlock
+	// messages holds the length and phase of each message item's text, in
+	// order. textBytes counts the text emitted so far, and messageBytes
+	// the part of it those items cover.
+	messages     []textMessage
+	textBytes    int
+	messageBytes int
 	// captureOutput reports that the reader keeps the response's output
 	// items whole. A compaction reads them back; a turn's reader does not
 	// hold a second copy of its answer.
@@ -320,7 +327,11 @@ func (r *Reader) ReportedUsage() *core.UsageReport {
 func (r *Reader) ReportProviderBlocks() []core.ProviderBlock {
 	out := make([]core.ProviderBlock, 0, len(r.reasoning)+len(r.timing))
 	out = append(out, r.reasoning...)
-	return append(out, r.timing...)
+	out = append(out, r.timing...)
+	if block, ok := phaseBlock(r.messages); ok {
+		out = append(out, block)
+	}
+	return out
 }
 
 // capture records an output item when the reader was asked to keep the
@@ -415,6 +426,9 @@ func (r *Reader) textDelta(ev event, kind string) []core.StreamItem {
 	}
 	r.ttft.Mark()
 	slot.text.WriteString(ev.Delta)
+	if kind == "text" {
+		r.textBytes += len(ev.Delta)
+	}
 	return []core.StreamItem{{
 		Kind:  "delta",
 		Delta: &core.Delta{Kind: kind, Text: ev.Delta},
@@ -513,19 +527,20 @@ func (r *Reader) itemDone(ev event) []core.StreamItem {
 			Delta: &core.Delta{Kind: "thinking", Text: text},
 		}}
 	case "message":
+		var items []core.StreamItem
 		slot := r.slotFor(ev.OutputIndex, "text")
-		if slot == nil || slot.text.Len() > 0 {
-			return nil
+		if slot != nil && slot.text.Len() == 0 {
+			if text := partsText(it.Content); text != "" {
+				slot.text.WriteString(text)
+				r.textBytes += len(text)
+				items = []core.StreamItem{{
+					Kind:  "delta",
+					Delta: &core.Delta{Kind: "text", Text: text},
+				}}
+			}
 		}
-		text := partsText(it.Content)
-		if text == "" {
-			return nil
-		}
-		slot.text.WriteString(text)
-		return []core.StreamItem{{
-			Kind:  "delta",
-			Delta: &core.Delta{Kind: "text", Text: text},
-		}}
+		r.endMessage(it.Phase)
+		return items
 	case "function_call":
 		return r.finishCall(ev.OutputIndex, it)
 	}
