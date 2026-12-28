@@ -26,25 +26,41 @@ type textMessages struct {
 	Messages []textMessage `json:"messages"`
 }
 
-// endMessage records the text emitted since the message item before.
-func (r *Reader) endMessage(phase string) {
-	n := r.textBytes - r.messageBytes
-	if n == 0 {
+// textSpan is a run of text one output index emitted.
+type textSpan struct {
+	index int
+	bytes int
+}
+
+// addText records text an output index emitted.
+func (r *Reader) addText(index, n int) {
+	if last := len(r.spans) - 1; last >= 0 && r.spans[last].index == index {
+		r.spans[last].bytes += n
 		return
 	}
-	r.messageBytes = r.textBytes
-	r.messages = append(r.messages, textMessage{Bytes: n, Phase: phase})
+	r.spans = append(r.spans, textSpan{index: index, bytes: n})
+}
+
+// setPhase records the phase a finished message item named.
+func (r *Reader) setPhase(index int, phase string) {
+	if phase == "" {
+		return
+	}
+	if r.phases == nil {
+		r.phases = map[int]string{}
+	}
+	r.phases[index] = phase
 }
 
 // phaseBlock returns the text companion for a response's messages, and whether
 // any of them named a phase.
-func phaseBlock(messages []textMessage) (core.ProviderBlock, bool) {
-	named := false
-	for _, m := range messages {
-		named = named || m.Phase != ""
-	}
-	if !named {
+func phaseBlock(spans []textSpan, phases map[int]string) (core.ProviderBlock, bool) {
+	if len(phases) == 0 {
 		return core.ProviderBlock{}, false
+	}
+	messages := make([]textMessage, len(spans))
+	for i, span := range spans {
+		messages[i] = textMessage{Bytes: span.bytes, Phase: phases[span.index]}
 	}
 	data, err := json.Marshal(textMessages{Messages: messages})
 	if err != nil {
@@ -61,9 +77,8 @@ type messageText struct {
 
 // splitMessages cuts a text block into the messages its companion records.
 //
-// Text past the recorded messages is a message with no phase: a stream that
-// broke never finished its last item. A companion that does not fit the text
-// leaves it whole.
+// Text past the recorded messages is a message with no phase. A companion that
+// does not fit the text leaves it whole.
 func splitMessages(text string, p *core.ProviderBlock) []messageText {
 	whole := []messageText{{text: text}}
 	if p == nil || p.API != core.APIResponses || p.Type != core.ProviderBlockTextCompanion {

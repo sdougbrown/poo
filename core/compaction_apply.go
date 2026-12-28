@@ -310,6 +310,7 @@ func (s *Session) replaceViewLocked(r RangeReplacement) (compactionView, error) 
 		m.Origin = OriginCompaction
 		m.ID = ""
 		m.DeliveryNote = nil
+		m.Content = withoutTextCompanion(m.Content)
 		replacement = append(replacement, m)
 	}
 	// A replacement whose cut starts at the earliest turn still in the
@@ -378,6 +379,18 @@ func (s *Session) replaceViewLocked(r RangeReplacement) (compactionView, error) 
 		}
 	}
 	return compactionView{history: out, spans: newSpans}, nil
+}
+
+// withoutTextCompanion returns a copy of the blocks without the companions
+// that describe an assistant reply's text, which a replacement is not.
+func withoutTextCompanion(blocks []ContentBlock) []ContentBlock {
+	out := append([]ContentBlock(nil), blocks...)
+	for i := range out {
+		if out[i].Provider != nil && out[i].Provider.Type == ProviderBlockTextCompanion {
+			out[i].Provider = nil
+		}
+	}
+	return out
 }
 
 // rewriteViewLocked computes a rewrite's view.

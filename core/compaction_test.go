@@ -685,6 +685,51 @@ func TestTheReplacementIsAppliedAndTheOriginalsAreKept(t *testing.T) {
 	}
 }
 
+// TestAReplacementDropsTheTextCompanion covers a compactor that hands back a
+// reply as it arrived. The companion describes an assistant reply, and left on
+// the replacement it would keep a later compaction from superseding it.
+func TestAReplacementDropsTheTextCompanion(t *testing.T) {
+	reply := core.NewTextMessage(core.RoleAssistant, "the summary")
+	reply.Content[0].Provider = &core.ProviderBlock{Type: core.ProviderBlockTextCompanion}
+	compactor := &compactionCompactor{
+		should: afterTurns(1),
+		compaction: func(view core.View) (core.Compaction, error) {
+			return core.Compaction{
+				Strategy: "summarize",
+				Replace: &core.RangeReplacement{
+					Cut:      core.TurnRange{First: 1, Last: 1},
+					Messages: []core.Message{reply},
+				},
+			}, nil
+		},
+	}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
+		{text: "the answer"},
+	})
+	opts := testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{})
+	opts.Compactor = compactor
+	opts.Model.API = core.APIResponses
+	reply.Content[0].Provider.API = core.APIResponses
+	s := newTestSession(t, opts)
+
+	runSession(t, s, "do the thing")
+
+	found := false
+	for _, m := range tr.Requests()[1].Messages {
+		if m.Origin != core.OriginCompaction {
+			continue
+		}
+		found = true
+		if m.Content[0].Provider != nil {
+			t.Errorf("the replacement kept the companion: %+v", m.Content[0].Provider)
+		}
+	}
+	if !found {
+		t.Error("the second request holds no compaction message")
+	}
+}
+
 // TestAnEmptyCompactionIsRejected covers the rule: a compaction
 // carries exactly one form, and a compaction that carries none is
 // rejected.

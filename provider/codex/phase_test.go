@@ -68,3 +68,69 @@ func TestAssistantPhaseSurvivesReplay(t *testing.T) {
 		expectJSON(t, input[3], answerItem)
 	}
 }
+
+// replayedMessages sends a turn's stream through a session and returns the
+// assistant message items the next request carries.
+func replayedMessages(t *testing.T, stream string) []map[string]any {
+	t.Helper()
+	srv := newServer(t, stream, completedStream)
+	session, err := core.New(sessionOptions(t, srv.URL, nil))
+	if err != nil {
+		t.Fatalf("building the session: %v", err)
+	}
+	t.Cleanup(func() { session.Close() })
+	for _, prompt := range []string{"do the thing", "and then?"} {
+		if _, err := session.Prompt(context.Background(), prompt); err != nil {
+			t.Fatalf("starting the run: %v", err)
+		}
+		if _, err := session.Wait(context.Background()); err != nil {
+			t.Fatalf("waiting for the run: %v", err)
+		}
+	}
+	last := srv.request(t, srv.count()-1)
+	var out []map[string]any
+	for _, item := range field[[]map[string]any](t, last, "input") {
+		if item["role"] == "assistant" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// TestPhaseStaysWithItsOwnMessage covers a message the stream never finished:
+// it goes back with no phase, whether the response ended or broke, and a
+// finished message keeps its own.
+func TestPhaseStaysWithItsOwnMessage(t *testing.T) {
+	delta := func(index, text string) string {
+		return frame(`{"type":"response.output_text.delta","output_index":` + index + `,"delta":"` + text + `"}`)
+	}
+	finished := func(index, phase string) string {
+		return frame(`{"type":"response.output_item.done","output_index":` + index + `,"item":{"type":"message","phase":"` + phase + `"}}`)
+	}
+	for name, tc := range map[string]struct {
+		stream string
+		phases []any
+	}{
+		"skipped completion": {
+			delta("0", "looking") + delta("1", "done") + finished("1", "final_answer") +
+				frame(`{"type":"response.completed","response":{"status":"completed"}}`),
+			[]any{nil, "final_answer"},
+		},
+		"broken stream": {
+			delta("0", "looking") + finished("0", "commentary") + delta("1", "done"),
+			[]any{"commentary", nil},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := replayedMessages(t, tc.stream)
+			if len(got) < len(tc.phases) {
+				t.Fatalf("the request replays %v", got)
+			}
+			for i, want := range tc.phases {
+				if got[i]["phase"] != want {
+					t.Errorf("message %d replays with phase %v, want %v: %v", i, got[i]["phase"], want, got)
+				}
+			}
+		})
+	}
+}
