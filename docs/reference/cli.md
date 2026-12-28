@@ -246,6 +246,7 @@ Without a selector, the command lists all local sessions. Supply a session ID pr
 |---|---|
 | `--json` | Print an array of process snapshots. Timestamps use UTC and timeout durations use nanoseconds. |
 | `--watch` | Repeat every second until interrupted. With `--json`, each snapshot occupies one line. |
+| `--items` | Include each request's item count, size, hash and last five items. |
 | `--goroutines` | Include function stacks for the entire matching process, not just the selected session. |
 
 Check `wait`, pending inputs and permissions, and the tools that have started:
@@ -253,6 +254,13 @@ Check `wait`, pending inputs and permissions, and the tools that have started:
 - `headers` and `body` indicate a wait for the HTTP response or its body.
 - During `streaming`, compare the last byte, [watchdog event](/configuration/reasoning-and-sampling#stream-watchdog) and model output. Keep-alive comments advance only the byte count. Events can arrive without text, reasoning or tool fragments.
 - `dispatch` means the model requested tools but none is running yet. Check `permissions` for unanswered requests, `tool` for execution and `tool_result` for result processing.
+
+With `--items`, each request also shows what its body carried:
+
+- the number of history items, the body size in bytes and a short SHA-256 hash
+- the type, role, `phase`, size and hash of each of the last five items
+
+The values appear after the transport returns the response stream. The [session log](/reference/session-log-v0#usage) keeps them in each `usage` record, so you can check a request after the server exits.
 
 The server keeps four recent main model requests, including cancellations, and 32 transitions in memory. HTTP details describe the latest attempt on supported SSE transports. Inspection does not change timeouts.
 

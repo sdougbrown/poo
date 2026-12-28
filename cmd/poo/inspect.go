@@ -25,6 +25,7 @@ import (
 type inspectQuery struct {
 	Selector   string `json:"selector"`
 	Goroutines bool   `json:"goroutines"`
+	Items      bool   `json:"items"`
 }
 
 type processInspection struct {
@@ -47,6 +48,13 @@ func openInspector(fleet *wire.Fleet, prefix string, stderr io.Writer) func() {
 			return q.Selector != "" && !strings.HasPrefix(s.SessionID, q.Selector) && s.WorkingDir != q.Selector && filepath.Base(s.WorkingDir) != q.Selector
 		})
 		slices.SortFunc(p.Sessions, func(a, b core.Inspection) int { return strings.Compare(a.SessionID, b.SessionID) })
+		if !q.Items {
+			for _, s := range p.Sessions {
+				for i := range s.Requests {
+					s.Requests[i].Sent = nil
+				}
+			}
+		}
 		if q.Goroutines && len(p.Sessions) > 0 {
 			p.Goroutines = goroutineFunctions()
 		}
@@ -92,12 +100,13 @@ With --watch --json, each line is a new array of process snapshots.`,
 		Flags: []clicontract.Flag{
 			{Name: "json", Kind: clicontract.Bool, Usage: "Print JSON"},
 			{Name: "watch", Kind: clicontract.Bool, Usage: "Repeat every second until interrupted"},
+			{Name: "items", Kind: clicontract.Bool, Usage: "Include each request's size, hash and last items, without their content"},
 			{Name: "goroutines", Kind: clicontract.Bool, Usage: "Include process-wide goroutine function stacks"},
 		},
 		Handle: func(ctx context.Context, inv clicontract.Invocation, stderr io.Writer) (any, error) {
 			ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			q := inspectQuery{Goroutines: inv.Bools["goroutines"]}
+			q := inspectQuery{Goroutines: inv.Bools["goroutines"], Items: inv.Bools["items"]}
 			if len(inv.Args) > 0 {
 				q.Selector = inv.Args[0]
 			}
@@ -226,6 +235,12 @@ func (p processInspection) render(w io.Writer) {
 					fmt.Fprintf(w, " deadline=%s", r.Deadline.Format(time.RFC3339))
 				}
 				fmt.Fprintln(w)
+			}
+			if m := r.Sent; m != nil {
+				fmt.Fprintf(w, "    sent items=%d bytes=%d hash=%s\n", m.Items, m.Bytes, m.Hash)
+				for _, item := range m.Tail {
+					fmt.Fprintf(w, "      type=%q role=%q phase=%q bytes=%d hash=%s\n", item.Type, item.Role, item.Phase, item.Bytes, item.Hash)
+				}
 			}
 		}
 		fmt.Fprint(w, "  recent:")

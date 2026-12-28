@@ -126,6 +126,12 @@ func TestInspectStalledServe(t *testing.T) {
 	if got := cli(id[:12]); !strings.Contains(got, "wait=streaming") || !strings.Contains(got, "HTTP=200") {
 		t.Fatal(got)
 	}
+	if before.Requests[0].Sent != nil {
+		t.Fatalf("request items shown without --items: %+v", before.Requests[0].Sent)
+	}
+	if got := cli("--items", id); !strings.Contains(got, "sent items=2 ") || !strings.Contains(got, `role="user"`) {
+		t.Fatal(got)
+	}
 	if got := cli("--goroutines", id); !strings.Contains(got, "goroutine:") {
 		t.Fatal("no goroutine snapshot")
 	}

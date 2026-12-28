@@ -635,6 +635,9 @@ type UsageRecord struct {
 	CacheReadTokens *int `json:"cache_read_tokens,omitempty"`
 	// TTFTMS is the time to the first streamed token, in milliseconds.
 	TTFTMS float64 `json:"ttft_ms"`
+	// Sent describes the request body. It is absent for a request a
+	// compaction made.
+	Sent *RequestMeta `json:"sent,omitempty"`
 }
 
 // ProviderAttemptRecord is the record of one attempt of a request that

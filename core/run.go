@@ -798,7 +798,7 @@ func (s *Session) loop(run *runState) []candidate {
 			// The request failed, but the usage it produced is still
 			// written: every request gets a usage record.
 			if resp != nil && resp.usage != nil {
-				s.writeUsage(run, turn, resp.usage, resp.requestChars)
+				s.writeUsage(run, turn, resp)
 			}
 			settle := newCandidate(reason, detail)
 			// An endpoint that refused the prompt's own length is the
@@ -903,7 +903,7 @@ func (s *Session) loop(run *runState) []candidate {
 		}
 
 		if resp.usage != nil {
-			if !s.writeUsage(run, turn, resp.usage, resp.requestChars) {
+			if !s.writeUsage(run, turn, resp) {
 				// The refused record is the run's candidate; the
 				// finalization settles it.
 				return nil
@@ -1964,10 +1964,13 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 		},
 	})
 	if err != nil {
+		trace.sent(requestMeta(rendered.Body))
 		trace.end(actCtx, nil, err)
 		return requestResult{rendered: rendered, limit: limit, maxTokens: maxTokens, requestChars: requestChars, last: last, err: err}
 	}
 	defer reader.Close()
+	meta := requestMeta(rendered.Body)
+	trace.sent(meta)
 
 	s.raceHook("request-stream")
 	// A run that was finalized while the request was in flight starts no
@@ -1996,6 +1999,7 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 	trace.end(actCtx, resp, err)
 	if resp != nil {
 		resp.requestChars = requestChars
+		resp.sent = meta
 		resp.truncation = limit.Truncation(model, rendered.MaxTokens)
 	}
 	if resp != nil && (err != nil || resp.repetitive) && resp.usage == nil {
@@ -2416,7 +2420,8 @@ func (s *Session) toolSpecs() []ToolSpec {
 // A refused write follows the failure table: it is the store_error
 // candidate, and the session is broken. The call reports whether the
 // record was written.
-func (s *Session) writeUsage(run *runState, turn int, usage *UsageReport, requestChars int) bool {
+func (s *Session) writeUsage(run *runState, turn int, resp *response) bool {
+	usage := resp.usage
 	s.mu.Lock()
 	s.chargeUsageLocked(run, usage)
 	if hasReportedUsage(usage) {
@@ -2427,7 +2432,7 @@ func (s *Session) writeUsage(run *runState, turn int, usage *UsageReport, reques
 		tx.commitLocked()
 	}
 	s.mu.Unlock()
-	return s.recordUsage(run.ctx, run, NewRecordMeta("usage"), turn, run.requests, usage, requestChars)
+	return s.recordUsage(run.ctx, run, NewRecordMeta("usage"), turn, run.requests, usage, resp.requestChars, resp.sent)
 }
 
 // writeCompactionUsage writes the usage of a request a compaction made.
@@ -2465,7 +2470,7 @@ func (s *Session) writeCompactionUsage(ctx context.Context, run *runState, turn 
 		wctx, cancel = s.recordContext(ctx)
 		defer cancel()
 	}
-	return s.recordUsage(wctx, run, NewRecordMetaFrom("usage", OriginCompaction), turn, 0, usage, requestChars)
+	return s.recordUsage(wctx, run, NewRecordMetaFrom("usage", OriginCompaction), turn, 0, usage, requestChars, nil)
 }
 
 // accountNativeCompaction charges the request a native compaction made.
@@ -2542,7 +2547,7 @@ func (s *Session) chargeUsageLocked(run *runState, usage *UsageReport) {
 // The charge has already landed; this is what a reader and a subscriber
 // see. A turn's request says nothing about its origin, so the event keeps
 // the shape it had, and a request a compaction made says what it was for.
-func (s *Session) recordUsage(ctx context.Context, run *runState, meta RecordMeta, turn, request int, usage *UsageReport, requestChars int) bool {
+func (s *Session) recordUsage(ctx context.Context, run *runState, meta RecordMeta, turn, request int, usage *UsageReport, requestChars int, sent *RequestMeta) bool {
 	s.observeUsage(usage, requestChars)
 	s.noteCompactedInput(meta, usage)
 	runID := ""
@@ -2558,6 +2563,7 @@ func (s *Session) recordUsage(ctx context.Context, run *runState, meta RecordMet
 		OutputTokens:    usage.OutputTokens,
 		CacheReadTokens: usage.CacheReadTokens,
 		TTFTMS:          usage.TTFTMS,
+		Sent:            sent,
 	}); err != nil {
 		if run != nil {
 			s.noteStoreError(&run.callOwner, err)
@@ -2616,7 +2622,7 @@ func (s *Session) accountInterruptedRequest(run *runState, turn int, resp *respo
 		return true
 	}
 	if resp.usage != nil {
-		return s.writeUsage(run, turn, resp.usage, resp.requestChars)
+		return s.writeUsage(run, turn, resp)
 	}
 	// The estimate is the one a completed turn would have received:
 	// the request plus the assistant message the response would have
@@ -2772,6 +2778,8 @@ func (s *Session) settleForError(err error) (Reason, SettleDetail, error) {
 // response is what one provider request produced.
 type response struct {
 	repetitive bool
+	// sent describes the request this response answers.
+	sent *RequestMeta
 	// content is the assistant message's blocks.
 	content []ContentBlock
 	// calls are the tool calls the model asked for.
