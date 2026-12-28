@@ -360,7 +360,7 @@ func (t Trigger) ShouldCompact(view core.View, budget core.ContextBudget) bool {
 	if budget.OverWindow() {
 		return true
 	}
-	if t.Ratio > 0 && budget.Reached(t.Ratio) {
+	if budget.CompactEarly(t.Ratio) {
 		return true
 	}
 	return t.restoresOutputRoom(view, budget)

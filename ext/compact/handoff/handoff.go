@@ -76,7 +76,7 @@ func (c *Compactor) MaxTokens() int { return c.maxTokens }
 // A configured ratio is an explicit override: when it is set, the strategy
 // also acts at that share of the prompt limit.
 func (c *Compactor) ShouldCompact(view core.View, budget core.ContextBudget) bool {
-	if c.ratio > 0 && budget.Reached(c.ratio) {
+	if budget.CompactEarly(c.ratio) {
 		return true
 	}
 	return budget.RoomShort(max(budget.OutputLimit, c.maxTokens))

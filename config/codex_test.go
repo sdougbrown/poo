@@ -407,6 +407,7 @@ models:
     model_id: gpt
     context_limit: 400000
     input_limit: 272000
+    compact_at: 180000
 roles:
   chat: home/gpt
 `)
@@ -417,6 +418,9 @@ roles:
 	model := catalogModel(t, settings, "home/gpt")
 	if model.ContextLimit != 400000 || model.InputLimit != 272000 {
 		t.Errorf("the limits are %d window / %d input, want 400000 / 272000", model.ContextLimit, model.InputLimit)
+	}
+	if model.CompactAt != 180000 {
+		t.Errorf("compact_at = %d, want 180000", model.CompactAt)
 	}
 	if model.Source["input_limit"] != catalog.LayerSettings {
 		t.Errorf("the input limit comes from %q, want the settings", model.Source["input_limit"])

@@ -2052,6 +2052,7 @@ func budgetFor(model ModelInfo, estimated int) ContextBudget {
 	return ContextBudget{
 		ContextLimit:   model.ContextLimit,
 		InputLimit:     model.InputLimit,
+		CompactAt:      model.CompactAt,
 		EstimatedInput: estimated,
 		OutputLimit:    min(model.OutputCeiling(), DefaultMaxOutputFor(model.ContextLimit)),
 	}

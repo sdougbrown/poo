@@ -55,7 +55,7 @@ func (c *Compactor) Ratio() float64 { return c.ratio }
 // the input the last compaction left is still short, the strategy declines:
 // the run settles no_output_room in the gate instead.
 func (c *Compactor) ShouldCompact(view core.View, budget core.ContextBudget) bool {
-	if c.ratio > 0 && budget.Reached(c.ratio) {
+	if budget.CompactEarly(c.ratio) {
 		return true
 	}
 	if budget.CompactedInput > 0 {

@@ -40,6 +40,8 @@ type ModelInfo struct {
 	// InputLimit is the largest prompt the endpoint accepts, in tokens. Zero
 	// means the endpoint takes a prompt as large as the window.
 	InputLimit int `json:"input_limit,omitempty"`
+	// CompactAt triggers early compaction at this many estimated input tokens.
+	CompactAt int `json:"compact_at,omitempty"`
 	// MaxOutput is the most tokens the model writes in one response. Zero
 	// means unknown, and the computed max_tokens is then capped at
 	// DefaultMaxOutputFor the context window, never left to the

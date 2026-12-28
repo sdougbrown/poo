@@ -41,9 +41,23 @@ Additional guards:
 - **Must restore room:** Block strategies check whether the replacement (plus its marker, file list, and retention pointer) would actually end the shortage. On a window too small for the verbatim tail plus replacement to recover room, compaction is skipped rather than looping every turn. Similarly, `native` declines to repeat if the provider's last compacted input already left the window short, letting the request gate settle `no_output_room`.
 - **Small-window tail cap:** The verbatim tail (`keep_recent_tokens`) is automatically capped at 50% of `PromptLimit` so small-window models can still compact.
 
+### Early compaction for one model
+
+Set `compact_at` on a model in `settings.yaml` to compact when the estimated input reaches that many tokens. Like `ratio`, this trigger applies after the first request of a run. For example:
+
+```yaml
+models:
+  home/gpt:
+    endpoint: home
+    model_id: gpt
+    compact_at: 180000
+```
+
+Unlike `input_limit`, this threshold never blocks a request. If the first usage report after compaction still meets the threshold, poo skips this trigger until another compaction reduces the input. The strategy ratio and fit rule still apply.
+
 ### Optional early trigger (`ratio`)
 
-Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.pointer`, `context.summary`, or `context.handoff` adds an earlier trigger when `estimated_input >= ratio * PromptLimit` (after at least one turn). When unset, the fit rule alone decides.
+Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.pointer`, `context.summary`, or `context.handoff` adds an earlier trigger when `estimated_input >= ratio * PromptLimit` (after at least one turn).
 
 ::: warning Removed keys: `notice_ratio` and `hard_ratio`
 `context.notice_ratio` and `context.hard_ratio` have been removed and have no effect. A settings file that still sets them loads with a warning. Use the fit rule (default) or a strategy-specific `ratio` instead.

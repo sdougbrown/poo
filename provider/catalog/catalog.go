@@ -48,6 +48,7 @@ const (
 	fieldInputs          = "inputs"
 	fieldContextLimit    = "context_limit"
 	fieldInputLimit      = "input_limit"
+	fieldCompactAt       = "compact_at"
 	fieldMaxOutput       = "max_output"
 	fieldSampling        = "sampling"
 	fieldPrefixCache     = "prefix_cache"
@@ -414,6 +415,7 @@ func (c *Catalog) Explain(name string) (core.ModelInfo, []Explanation, error) {
 		{Field: fieldInputs, Value: joinInputs(info.Inputs), Layer: source[fieldInputs]},
 		{Field: fieldContextLimit, Value: itoa(info.ContextLimit), Layer: source[fieldContextLimit]},
 		{Field: fieldInputLimit, Value: itoa(info.InputLimit), Layer: source[fieldInputLimit]},
+		{Field: fieldCompactAt, Value: itoa(info.CompactAt), Layer: source[fieldCompactAt]},
 		{Field: fieldMaxOutput, Value: itoa(info.MaxOutput), Layer: source[fieldMaxOutput]},
 		{Field: "sampling.temperature", Value: ftoa(info.Sampling.Temperature), Layer: source["sampling.temperature"]},
 		{Field: "sampling.top_p", Value: ftoa(info.Sampling.TopP), Layer: source["sampling.top_p"]},
@@ -861,6 +863,10 @@ func applyLayer(dst *core.ModelInfo, source map[string]string, layer string, src
 	if src.InputLimit > 0 {
 		dst.InputLimit = src.InputLimit
 		source[fieldInputLimit] = layer
+	}
+	if src.CompactAt > 0 {
+		dst.CompactAt = src.CompactAt
+		source[fieldCompactAt] = layer
 	}
 	if src.MaxOutput > 0 {
 		dst.MaxOutput = src.MaxOutput

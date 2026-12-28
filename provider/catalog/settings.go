@@ -83,6 +83,8 @@ type ModelSettings struct {
 	ContextLimit int
 	// InputLimit is the largest prompt the endpoint accepts.
 	InputLimit int
+	// CompactAt triggers early compaction at this many estimated input tokens.
+	CompactAt int
 	// MaxOutput is the model's output limit.
 	MaxOutput int
 	// EmbeddingPrefixes are the task prefixes used for search embeddings.
@@ -124,6 +126,7 @@ func (m ModelSettings) layer(name, endpointURL string) core.ModelInfo {
 		Inputs:            m.Inputs,
 		ContextLimit:      m.ContextLimit,
 		InputLimit:        m.InputLimit,
+		CompactAt:         m.CompactAt,
 		MaxOutput:         m.MaxOutput,
 		EmbeddingPrefixes: m.EmbeddingPrefixes,
 		PrefixCache:       m.PrefixCache,

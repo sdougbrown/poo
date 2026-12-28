@@ -12,7 +12,7 @@ poo resolves every model through a single catalog that merges built-in family ru
 Configuration splits model setup into three blocks in `settings.yaml` (see [Settings Reference](/reference/settings)):
 
 - **`endpoints`** — where a server lives and how to reach it (`endpoint` base URL, optional `command` for a `cli_agent` CLI, `api_key_env` or `api_key`, optional `session_header`, `skip_probe`, `instructions_per_question`).
-- **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`, `embedding_prefixes`).
+- **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `compact_at`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`, `embedding_prefixes`).
 - **`roles`** — assigns a catalog model name to each job a session performs.
 
 ```yaml
@@ -134,6 +134,7 @@ poo distinguishes three token limits on a model:
 | Field | Meaning | Effect |
 | :--- | :--- | :--- |
 | `context_limit` | Total context window shared by prompt and response | Sizes the output room (`max_tokens`) and bounds prompt size when `input_limit` is unset |
+| `compact_at` | Estimated input tokens that trigger early compaction | Leaves the prompt and output limits unchanged |
 | `input_limit` | Largest prompt the endpoint accepts (when smaller than `context_limit`) | Caps the prompt budget used by compaction and model-switch checks (`min(context_limit, input_limit)`), while leaving `max_tokens` sized from `context_limit` |
 | `max_output` | Maximum tokens the model writes in one response | Sets the request's `max_tokens` ceiling |
 

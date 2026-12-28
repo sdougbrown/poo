@@ -3041,6 +3041,7 @@ func (s *Settings) CatalogSettings() catalog.Settings {
 			Inputs:            modalities(model.Inputs),
 			ContextLimit:      model.ContextLimit,
 			InputLimit:        model.InputLimit,
+			CompactAt:         model.CompactAt,
 			MaxOutput:         model.MaxOutput,
 			EmbeddingPrefixes: model.EmbeddingPrefixes,
 			Reasoning:         model.Reasoning,
