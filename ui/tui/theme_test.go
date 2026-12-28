@@ -85,6 +85,38 @@ func TestToolErrorUsesOutputBackground(t *testing.T) {
 	}
 }
 
+func TestFeedWakeThemeRolesRestyle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	if err := os.WriteFile(path, []byte(`{"transcript_feed":42,"transcript_feed_summary":43,"transcript_feed_label":44,"transcript_feed_body":45}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := loadTheme(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tr transcript
+	tr.setTheme(theme)
+	tr.feedDelivered(feedDelivery{origin: "feed:inbox", text: `<feed name="inbox" from="alice">the message</feed>`})
+	tr.blocks[0].feed.toggle()
+	rows := tr.lines(80)
+	if len(rows) < 4 {
+		t.Fatalf("too few rows: %q", rows)
+	}
+	for _, want := range []struct {
+		row   int
+		color string
+	}{
+		{0, "38;5;42"},
+		{0, "38;5;43"},
+		{1, "38;5;44"},
+		{3, "38;5;45"},
+	} {
+		if !strings.Contains(rows[want.row], want.color) {
+			t.Errorf("row %d lacks theme color %s: %q", want.row, want.color, rows[want.row])
+		}
+	}
+}
+
 func TestThemeRoleOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "theme.json")
 	if err := os.WriteFile(path, []byte(`{"green":0,"tool_added":"#123456","blue":12,"markdown_link_text":42}`), 0600); err != nil {

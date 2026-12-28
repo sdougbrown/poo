@@ -25,6 +25,10 @@ type feedDelivery struct {
 	elided          int
 }
 
+// feedHeadPrefix marks a feed wake head. It is distinct from the tool
+// bullet and the user chevron.
+const feedHeadPrefix = "⇢ feed"
+
 // feedInput is one feed message the transcript draws: collapsed to a head
 // line, expanded to the message the model read.
 type feedInput struct {
@@ -210,7 +214,7 @@ func parseFeedElement(text string) feedElement {
 // feedHeadText is the collapsed head before styling: the feed instance and
 // the sender or fault it names.
 func feedHeadText(input *feedInput, element feedElement, width int) string {
-	head := "• feed"
+	head := feedHeadPrefix
 	if input.instance != "" {
 		head += " " + sanitize.Line(input.instance)
 	}
@@ -224,12 +228,11 @@ func feedHeadText(input *feedInput, element feedElement, width int) string {
 }
 
 func (t *transcript) styleFeedHead(text string) string {
-	const prefix = "• feed"
-	if rest, ok := strings.CutPrefix(text, prefix); ok {
-		return tokenStyle(t.md.tokens, "tool_name").Render(prefix) +
-			tokenStyle(t.md.tokens, "tool_summary").Render(rest)
+	if rest, ok := strings.CutPrefix(text, feedHeadPrefix); ok {
+		return tokenStyle(t.md.tokens, "transcript_feed").Render(feedHeadPrefix) +
+			tokenStyle(t.md.tokens, "transcript_feed_summary").Render(rest)
 	}
-	return tokenStyle(t.md.tokens, "tool_name").Render(text)
+	return tokenStyle(t.md.tokens, "transcript_feed").Render(text)
 }
 
 // feedRows draws a feed input at a width: its head, and the formatted message
@@ -243,8 +246,8 @@ func (t *transcript) feedRows(input *feedInput, width int) (rows, source []strin
 		return rows, source
 	}
 	const indent = "  "
-	labelStyle := tokenStyle(t.md.tokens, "muted")
-	bodyStyle := tokenStyle(t.md.tokens, "fg")
+	labelStyle := tokenStyle(t.md.tokens, "transcript_feed_label")
+	bodyStyle := tokenStyle(t.md.tokens, "transcript_feed_body")
 	addRow := func(line string, style lipgloss.Style) {
 		source = append(source, line)
 		for _, row := range wrapRow(line, width, len(indent)) {

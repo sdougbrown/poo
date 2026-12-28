@@ -45,22 +45,22 @@ func TestAFeedWakeDrawsCollapsedAndExpandsOnClick(t *testing.T) {
 	})
 
 	frame := screenText(m)
-	if !strings.Contains(frame, "• feed avenor-inbox · from worker-1") {
+	if !strings.Contains(frame, "⇢ feed avenor-inbox · from worker-1") {
 		t.Fatalf("collapsed feed wake head missing:\n%s", frame)
 	}
 	if strings.Contains(frame, body) || strings.Contains(frame, "from: worker-1") {
 		t.Fatalf("collapsed feed wake printed its contents:\n%s", frame)
 	}
 
-	clickText(t, m, "• feed avenor-inbox")
+	clickText(t, m, "⇢ feed avenor-inbox")
 	expanded := screenText(m)
-	for _, want := range []string{"• feed avenor-inbox · from worker-1", "from: worker-1", "message:", body} {
+	for _, want := range []string{"⇢ feed avenor-inbox · from worker-1", "from: worker-1", "message:", body} {
 		if !strings.Contains(expanded, want) {
 			t.Errorf("expanded feed wake missing %q:\n%s", want, expanded)
 		}
 	}
 
-	clickText(t, m, "• feed avenor-inbox")
+	clickText(t, m, "⇢ feed avenor-inbox")
 	if collapsed := screenText(m); strings.Contains(collapsed, body) {
 		t.Errorf("feed wake did not collapse again:\n%s", collapsed)
 	}
@@ -78,10 +78,10 @@ func TestAFeedWakeFormatsItsFieldsEscapesAndAttachments(t *testing.T) {
 			"modality": "image", "media_type": "image/png", "size": float64(1234), "hash": "abc",
 		}},
 	})
-	clickText(t, m, "• feed inbox")
+	clickText(t, m, "⇢ feed inbox")
 	frame := screenText(m)
 	for _, want := range []string{
-		"• feed inbox · from a&b · ⚑ filter_exited",
+		"⇢ feed inbox · from a&b · ⚑ filter_exited",
 		"from: a&b",
 		"fault: filter_exited",
 		"log: /tmp/log",
@@ -105,13 +105,13 @@ func TestAFeedWakeKeepsMetadataPastControlCharacters(t *testing.T) {
 		"origin": "feed:inbox",
 		"text":   "<feed name=\"inbox\" from=\"al\x1b]52;c;ZQ==\x07ice\">before \x1b]52;c;ZQ==\x07 after</feed>",
 	})
-	clickText(t, m, "• feed inbox")
+	clickText(t, m, "⇢ feed inbox")
 	raw := m.render()
 	if strings.Contains(raw, "\x1b]52;") || strings.Contains(raw, "ZQ==") {
 		t.Errorf("a feed wake leaked an escape sequence into the frame: %q", raw)
 	}
 	frame := ansi.Strip(raw)
-	for _, want := range []string{"• feed inbox · from alice", "from: alice", "message:", "before", "after"} {
+	for _, want := range []string{"⇢ feed inbox · from alice", "from: alice", "message:", "before", "after"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("feed wake missing %q:\n%s", want, frame)
 		}
@@ -126,7 +126,7 @@ func TestAFeedWakeStripsEscapesFromItsText(t *testing.T) {
 		"origin": "feed:inbox",
 		"text":   "before \x1b]52;c;ZQ==\x07 after",
 	})
-	clickText(t, m, "• feed inbox")
+	clickText(t, m, "⇢ feed inbox")
 	raw := m.render()
 	if strings.Contains(raw, "\x1b]52;") || strings.Contains(raw, "ZQ==") {
 		t.Errorf("a feed wake leaked an escape sequence into the frame: %q", raw)
@@ -225,10 +225,10 @@ func TestAFeedWakeParsesCoreEscaping(t *testing.T) {
 			m.mouse = true
 			size(t, m, 100, 30)
 			feedDelivered(m, map[string]any{"origin": "feed:inbox", "text": text})
-			if frame := screenText(m); !strings.Contains(frame, "• feed inbox · from "+tc.from) {
+			if frame := screenText(m); !strings.Contains(frame, "⇢ feed inbox · from "+tc.from) {
 				t.Fatalf("collapsed head lost the sender:\n%s", frame)
 			}
-			clickText(t, m, "• feed inbox")
+			clickText(t, m, "⇢ feed inbox")
 			frame := screenText(m)
 			for _, want := range []string{"from: " + tc.from, "message:", tc.body} {
 				if !strings.Contains(frame, want) {
@@ -248,7 +248,7 @@ func TestAFeedWakeShowsAttachmentCountWhenMetadataIsCompacted(t *testing.T) {
 		"text":             `<feed name="inbox">see attached</feed>`,
 		"attachment_count": float64(2),
 	})
-	clickText(t, m, "• feed inbox")
+	clickText(t, m, "⇢ feed inbox")
 	if frame := screenText(m); !strings.Contains(frame, "attachments: 2") {
 		t.Fatalf("compacted attachment count missing:\n%s", frame)
 	}
@@ -259,11 +259,11 @@ func TestAFeedWakeWithoutTextStillDrawsItsHead(t *testing.T) {
 	m.mouse = true
 	size(t, m, 80, 24)
 	feedDelivered(m, map[string]any{"origin": "feed:inbox"})
-	if frame := screenText(m); !strings.Contains(frame, "• feed inbox") {
+	if frame := screenText(m); !strings.Contains(frame, "⇢ feed inbox") {
 		t.Fatalf("feed wake head missing:\n%s", frame)
 	}
-	clickText(t, m, "• feed inbox")
-	if expanded := screenText(m); !strings.Contains(expanded, "• feed inbox") || strings.Contains(expanded, "message:") {
+	clickText(t, m, "⇢ feed inbox")
+	if expanded := screenText(m); !strings.Contains(expanded, "⇢ feed inbox") || strings.Contains(expanded, "message:") {
 		t.Fatalf("textless feed wake rendered unexpected details:\n%s", expanded)
 	}
 }
@@ -282,13 +282,13 @@ func TestAReplayedFeedWakeDrawsCollapsedAndExpands(t *testing.T) {
 	size(t, m, 80, 24)
 
 	frame := screenText(m)
-	if !strings.Contains(frame, "• feed ticker · from cron") {
+	if !strings.Contains(frame, "⇢ feed ticker · from cron") {
 		t.Fatalf("replayed feed wake head missing:\n%s", frame)
 	}
 	if strings.Contains(frame, "a feed line no prompt is") {
 		t.Fatalf("replayed feed wake printed its contents collapsed:\n%s", frame)
 	}
-	clickText(t, m, "• feed ticker")
+	clickText(t, m, "⇢ feed ticker")
 	expanded := screenText(m)
 	if !strings.Contains(expanded, "from: cron") || !strings.Contains(expanded, "a feed line no prompt is") {
 		t.Fatalf("replayed feed wake did not expand:\n%s", expanded)
@@ -306,10 +306,10 @@ func TestExpandFetchesFullFeedInput(t *testing.T) {
 		"text":         `<feed name="inbox" from="worker-1">partial preview`,
 		"elided_chars": float64(100),
 	})
-	if frame := screenText(m); !strings.Contains(frame, "• feed inbox · from worker-1") || strings.Contains(frame, "more characters") {
+	if frame := screenText(m); !strings.Contains(frame, "⇢ feed inbox · from worker-1") || strings.Contains(frame, "more characters") {
 		t.Fatalf("collapsed feed preview wrong:\n%s", frame)
 	}
-	cmd := clickText(t, m, "• feed inbox")
+	cmd := clickText(t, m, "⇢ feed inbox")
 	if cmd == nil {
 		t.Fatal("expanding a capped feed preview returned no fetch command")
 	}
@@ -327,8 +327,8 @@ func TestExpandFetchesFullFeedInput(t *testing.T) {
 	if len(asks) != 1 || asks[0].SessionID != m.sessionID || asks[0].InputID != "i1" {
 		t.Fatalf("wrong feed input lookup: %#v", asks)
 	}
-	clickText(t, m, "• feed inbox")
-	if cmd := clickText(t, m, "• feed inbox"); cmd != nil {
+	clickText(t, m, "⇢ feed inbox")
+	if cmd := clickText(t, m, "⇢ feed inbox"); cmd != nil {
 		t.Fatal("cached full feed text was fetched again")
 	}
 }
@@ -343,7 +343,7 @@ func TestFeedInputFailureRetriesOnReopen(t *testing.T) {
 		"text":         `<feed name="inbox" from="worker-1">partial preview`,
 		"elided_chars": float64(99),
 	})
-	cmd := clickText(t, m, "• feed inbox")
+	cmd := clickText(t, m, "⇢ feed inbox")
 	if cmd == nil {
 		t.Fatal("expanding a capped feed preview returned no fetch")
 	}
@@ -355,8 +355,8 @@ func TestFeedInputFailureRetriesOnReopen(t *testing.T) {
 	server.mu.Lock()
 	server.feedInputFails = false
 	server.mu.Unlock()
-	clickText(t, m, "• feed inbox")
-	cmd = clickText(t, m, "• feed inbox")
+	clickText(t, m, "⇢ feed inbox")
+	cmd = clickText(t, m, "⇢ feed inbox")
 	if cmd == nil {
 		t.Fatal("reopening a failed feed input returned no retry")
 	}
@@ -381,7 +381,7 @@ func TestFeedWakeKeepsItsPlaceInTheConversation(t *testing.T) {
 			"run_id": "r1", "message_id": "m2", "text": "after the feed",
 		}}})
 		frame := screenText(m)
-		before, head, after := strings.Index(frame, "before the feed"), strings.Index(frame, "• feed ticker"), strings.Index(frame, "after the feed")
+		before, head, after := strings.Index(frame, "before the feed"), strings.Index(frame, "⇢ feed ticker"), strings.Index(frame, "after the feed")
 		if before < 0 || head < 0 || after < 0 || !(before < head && head < after) {
 			t.Fatalf("live feed wake is out of order:\n%s", frame)
 		}
@@ -399,7 +399,7 @@ func TestFeedWakeKeepsItsPlaceInTheConversation(t *testing.T) {
 		m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
 		size(t, m, 80, 24)
 		frame := screenText(m)
-		before, head, after := strings.Index(frame, "before the feed"), strings.Index(frame, "• feed ticker"), strings.Index(frame, "after the feed")
+		before, head, after := strings.Index(frame, "before the feed"), strings.Index(frame, "⇢ feed ticker"), strings.Index(frame, "after the feed")
 		if before < 0 || head < 0 || after < 0 || !(before < head && head < after) {
 			t.Fatalf("replayed feed wake is out of order:\n%s", frame)
 		}
