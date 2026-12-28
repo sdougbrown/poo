@@ -260,7 +260,7 @@ With `--items`, each request also shows what its body carried:
 - the number of history items, the body size in bytes and a short SHA-256 hash
 - the type, role, `phase`, size and hash of each of the last five items
 
-The values appear after the transport returns the response stream. The [session log](/reference/session-log-v0#usage) keeps them in each `usage` record, so you can check a request after the server exits.
+The values appear after the transport returns the response stream. A compaction's request and a CLI-agent transport, which renders no body, show none. The [session log](/reference/session-log-v0#usage) keeps them in each `usage` record, so you can check a request after the server exits.
 
 The server keeps four recent main model requests, including cancellations, and 32 transitions in memory. HTTP details describe the latest attempt on supported SSE transports. Inspection does not change timeouts.
 
