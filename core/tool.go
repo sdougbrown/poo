@@ -108,6 +108,9 @@ type PrepareEnv struct {
 	RunningJobs []string
 	// Scripts resolves a saved script name for a tool preparing a call.
 	Scripts ScriptResolver
+	// CodemodeStore is the session's codemode value store, or nil when
+	// the tool has none.
+	CodemodeStore CodemodeStore
 }
 
 // ToolEnv is the environment a tool sees while running.

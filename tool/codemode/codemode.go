@@ -11,6 +11,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -66,9 +67,9 @@ func (t *Tool) language() string {
 
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
-	script := `"A Starlark script. It can call(name, args), gather([(name, args), ...]), call_script(name, args, input), print(x) and exit(value)."`
+	script := `"A Starlark script. It can call(name, args), gather([(name, args), ...]), call_script(name, args, input), load_value(key), store_value(key, value), print(x) and exit(value)."`
 	if t.language() == "quickjs" {
-		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args) and saved codemode scripts with await scripts.call(name, args, input). Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
+		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args) and saved codemode scripts with await scripts.call(name, args, input). Use load(key) and store(key, value) for JSON values kept across codemode calls. Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
 	}
 	return core.ToolSpec{
 		Name: "codemode",
@@ -194,15 +195,28 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		limits.ExecSteps = env.Settings.CodemodeExecSteps
 	}
 
+	var store map[string]json.RawMessage
+	if env.CodemodeStore != nil {
+		store = env.CodemodeStore.SnapshotStore()
+	}
 	result, err := t.Engine.Run(ctx, codemode.RunOptions{
 		Script:  p.script,
 		Args:    p.argVal,
 		Input:   p.input,
 		Nested:  env.Nested,
 		Scripts: env.Scripts,
+		Store:   store,
 		Tools:   env.Tools,
 		Limits:  limits,
 	})
+	if err == nil && env.CodemodeStore != nil && result.StoreWrites != nil && !result.StoreWrites.Empty() {
+		if cerr := env.CodemodeStore.CommitStore(*result.StoreWrites); cerr != nil {
+			if errors.Is(cerr, core.ErrSessionClosed) || errors.Is(cerr, core.ErrSessionBroken) {
+				return core.ToolResult{}, cerr
+			}
+			err = fmt.Errorf("saving the codemode store: %w", cerr)
+		}
+	}
 	text := resultText(result, err)
 	cap := env.Settings.ObservationCapChars
 	if cap <= 0 {

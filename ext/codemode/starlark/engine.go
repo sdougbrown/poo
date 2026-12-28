@@ -64,6 +64,7 @@ type state struct {
 	feedback script.Feedback
 	calls    int
 	scripts  script.Scripts
+	store    *script.Store
 }
 
 // Run executes one script.
@@ -76,7 +77,7 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 		limits.ExecSteps = DefaultExecSteps
 	}
 
-	st := &state{nested: opts.Nested, scripts: script.Scripts{Resolver: opts.Scripts, Limits: limits}}
+	st := &state{nested: opts.Nested, scripts: script.Scripts{Resolver: opts.Scripts, Limits: limits}, store: script.NewStore(opts.Store)}
 	thread := &starlark.Thread{
 		Name: "codemode",
 		Print: func(_ *starlark.Thread, msg string) {
@@ -113,6 +114,7 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 	if err != nil {
 		return result, fmt.Errorf("the script failed: %w", err)
 	}
+	result.StoreWrites = st.store.Writes()
 	return result, nil
 }
 
@@ -130,6 +132,8 @@ func (st *state) exec(thread *starlark.Thread, source string, args, input json.R
 		"call":        starlark.NewBuiltin("call", st.callBuiltin),
 		"gather":      starlark.NewBuiltin("gather", st.gatherBuiltin),
 		"exit":        starlark.NewBuiltin("exit", st.exitBuiltin),
+		"store_value": starlark.NewBuiltin("store_value", st.storeBuiltin),
+		"load_value":  starlark.NewBuiltin("load_value", st.loadBuiltin),
 		// The json module is pure and deterministic, so a script can
 		// decode a result's structured payload with json.decode.
 		"json":  jsonmod.Module,
@@ -299,6 +303,47 @@ func (st *state) exitBuiltin(thread *starlark.Thread, b *starlark.Builtin, args 
 		return nil, &scriptExit{value: raw}
 	}
 	return nil, &scriptExit{}
+}
+
+// loadBuiltin reads one value from the session's codemode store:
+// `load_value("cursor")`.
+func (st *state) loadBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var key string
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "key", &key); err != nil {
+		return nil, err
+	}
+	value, ok, err := st.store.Load(key)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return starlark.None, nil
+	}
+	return starlarkFromJSON(thread, value)
+}
+
+// storeBuiltin writes one JSON value to the session's codemode store:
+// `store_value("cursor", 3)`. Storing None deletes the key.
+func (st *state) storeBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var key string
+	var value starlark.Value = starlark.None
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "key", &key, "value?", &value); err != nil {
+		return nil, err
+	}
+	if value == starlark.None {
+		if err := st.store.Delete(key); err != nil {
+			return nil, err
+		}
+		return starlark.None, nil
+	}
+	raw, err := marshal(thread, value)
+	if err != nil {
+		return nil, fmt.Errorf("the store value: %w", err)
+	}
+	if err := st.store.Set(key, raw); err != nil {
+		return nil, err
+	}
+	return starlark.None, nil
 }
 
 // marshal turns a Starlark value into JSON.

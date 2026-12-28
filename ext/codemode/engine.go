@@ -43,6 +43,9 @@ type RunOptions struct {
 	Nested core.NestedCaller
 	// Scripts resolves saved codemode scripts for this run, if available.
 	Scripts core.ScriptResolver
+	// Store is the committed codemode value store at the start of the
+	// run, by key. Nil means an empty store.
+	Store map[string]json.RawMessage
 	// Tools are the session's tools, in offer order. An engine that
 	// surfaces the tools to the script by name uses the list; one that
 	// takes names as strings ignores it.
@@ -87,4 +90,7 @@ type RunResult struct {
 	FailureSamples []string
 	// ScriptDeps lists distinct nested script revisions in first-use order.
 	ScriptDeps []core.ScriptRef
+	// StoreWrites lists the net changes a successful run made to the
+	// codemode value store. Nil when the run changed nothing or failed.
+	StoreWrites *core.CodemodeStoreWrites
 }

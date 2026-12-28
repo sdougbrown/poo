@@ -72,6 +72,7 @@ A record that someone produced also carries an `origin`:
 | `feed.subscribed` | Once per feed instance, when it subscribes, and again when a call changes the prompt it screens its records with. |
 | `script.saved` | Once per saved script definition revision. |
 | `script.removed` | Once per removed script name. |
+| `codemode.store` | Once per successful codemode run that changed the store. |
 | `feed.unsubscribed` | Once per feed instance, when it unsubscribes. |
 | `observer.dropped` | Once a second at most, per observer whose buffer could not take the events. |
 | `turn.interrupted` | Once per turn an interrupt cut short. |
@@ -593,6 +594,15 @@ A named script was removed. The name keeps its revision count, so a later save c
 |---|---|---|
 | `name` | string | The removed script's name. |
 | `revision` | integer | The revision that was current when it was removed. |
+
+## `codemode.store`
+
+One successful codemode run changed the session's codemode value store. A failed run writes no record. Records replay in log order: `delete` removes keys, then `set` writes JSON values. A resumed session sees the restored store.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `set` | object | JSON values stored by the run, by key. |
+| `delete` | array of strings | Keys removed by the run. |
 
 ## `observer.dropped`
 

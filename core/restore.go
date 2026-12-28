@@ -835,6 +835,8 @@ func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, e
 			s.applyScriptRecord(rec)
 		case *ScriptRemovedRecord:
 			s.applyScriptRecord(rec)
+		case *CodemodeStoreRecord:
+			s.applyCodemodeStoreRecord(r)
 		}
 	}
 	// The turns that produced no message stand where the view stands

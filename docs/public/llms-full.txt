@@ -3795,6 +3795,7 @@ Key primitives:
   Use `await tools.bash({ command: "git status --short" }).then(text)` for a short result.
   For large JSON results, select the data you need. Return it as JSON or pass its `JSON.stringify` output to `text`.
 - `print(value)` appends a line to the script's output; `return value` returns a JSON value.
+- `load(key)` returns the JSON value stored under a non-empty string key in the session's codemode store, or `undefined` when the key is missing. `store(key, value)` keeps a JSON value for later codemode calls; storing `undefined` deletes the key.
 - Batches run in submission order, with at most 16 calls per batch.
 
 ### Starlark
@@ -3815,8 +3816,17 @@ Starlark builtins:
 - `call(name, args)` runs one tool call and returns a dict with `handle`, `tool`, `outcome`, `text`, `is_error`, `ok`, and `structured`.
 - `gather([(name, args), ...])` runs a batch of up to 16 calls in list order (concurrently when all calls are read-only, sequentially otherwise).
 - `json.decode(text)` and `json.encode(value)` convert between JSON strings and Starlark values.
+- `load_value(key)` returns the JSON value stored under a non-empty string key in the session's codemode store, or `None` when the key is missing. `store_value(key, value)` keeps a JSON value for later codemode calls; storing `None` deletes the key.
 - `print(x)` records an output line.
 - `exit(value)` ends the script and returns `value` as JSON.
+
+## Store values
+
+Codemode scripts keep small JSON values in the session's codemode store. QuickJS uses `load(key)` and `store(key, value)`; Starlark uses `load_value(key)` and `store_value(key, value)`. A missing key loads as `undefined` or `None`. Storing `undefined` in QuickJS or `None` in Starlark deletes the key; Starlark therefore cannot store a bare JSON `null`. Values are JSON copies, and the store has no top-level tool.
+
+The store belongs to the session. Writes stage in the top-level run and commit only when it succeeds. A failed run discards its writes. Saved codemode scripts share the run's store, and each saved script's writes commit with its caller. Saved Bash scripts cannot reach it.
+
+One value may hold at most 256 KiB of JSON. All keys and values together may hold at most 1 MiB. Successful runs that change the store append a `codemode.store` record to the [session log](/reference/session-log-v0#codemode-store), so resumed sessions keep their values.
 
 ## Call a saved script
 
@@ -3839,7 +3849,7 @@ if not saved["ok"]:
 exit(call_script("answer"))
 ```
 
-Each call resolves the current saved revision (unlike a top-level `saved` call, which pins its source at preparation). Helper lookup itself is not a separate permission-checked tool call; every tool the helper invokes still passes through the permission engine. The helper gets JSON copies of `args` and `input` and returns a JSON copy of its result. Omitted arguments and missing results become `null` in QuickJS or `None` in Starlark. A return value can contain up to 1,048,576 JSON characters in QuickJS or bytes in Starlark.
+Each call resolves the current saved revision (unlike a top-level `saved` call, which pins its source at preparation). Helper lookup itself is not a separate permission-checked tool call; every tool the helper invokes still passes through the permission engine. The helper gets JSON copies of `args` and `input` and returns a JSON copy of its result. Omitted arguments and missing results become `null` in QuickJS or `None` in Starlark. A return value can contain up to 1,048,576 JSON characters in QuickJS or bytes in Starlark. Saved codemode scripts share the caller's [codemode store](#store-values), and their writes commit with the top-level run.
 
 The helper shares the caller's runtime, tool permissions, output cap, timeout and Starlark step budget. QuickJS helpers also share `globalThis`, so pass inputs through `args` and `input` instead of globals. Its printed lines join the caller's output. Use `Promise.all` for independent QuickJS scripts, not the `parallel` callback.
 
@@ -8552,6 +8562,7 @@ A record that someone produced also carries an `origin`:
 | `feed.subscribed` | Once per feed instance, when it subscribes, and again when a call changes the prompt it screens its records with. |
 | `script.saved` | Once per saved script definition revision. |
 | `script.removed` | Once per removed script name. |
+| `codemode.store` | Once per successful codemode run that changed the store. |
 | `feed.unsubscribed` | Once per feed instance, when it unsubscribes. |
 | `observer.dropped` | Once a second at most, per observer whose buffer could not take the events. |
 | `turn.interrupted` | Once per turn an interrupt cut short. |
@@ -9073,6 +9084,15 @@ A named script was removed. The name keeps its revision count, so a later save c
 |---|---|---|
 | `name` | string | The removed script's name. |
 | `revision` | integer | The revision that was current when it was removed. |
+
+## `codemode.store`
+
+One successful codemode run changed the session's codemode value store. A failed run writes no record. Records replay in log order: `delete` removes keys, then `set` writes JSON values. A resumed session sees the restored store.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `set` | object | JSON values stored by the run, by key. |
+| `delete` | array of strings | Keys removed by the run. |
 
 ## `observer.dropped`
 

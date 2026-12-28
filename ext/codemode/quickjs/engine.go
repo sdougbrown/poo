@@ -43,6 +43,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 	var output script.Output
 	var feedback script.Feedback
 	scripts := script.Scripts{Resolver: opts.Scripts, Limits: limits}
+	stores := script.NewStore(opts.Store)
 	// qjs panics when a WASM call traps, including after wazero closes a
 	// cancelled guest. The trap itself stays out of the reported error: a
 	// qjs panic embeds the host's Go stack, which the model must not see.
@@ -58,6 +59,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 		case trap == nil:
 			// A clean completion keeps its result even when the context
 			// finished during cleanup: no trap means nothing went wrong.
+			result.StoreWrites = stores.Writes()
 		case cause != nil:
 			result.Value = nil
 			err = fmt.Errorf("the script stopped: %w", cause)
@@ -83,6 +85,39 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 			return nil, err
 		}
 		return js.NewString(source), nil
+	})
+	js.SetFunc("__pooStore", func(this *qjs.This) (*qjs.Value, error) {
+		args := this.Args()
+		if len(args) < 1 || len(args) > 2 || !args[0].IsString() {
+			return nil, fmt.Errorf("store expects a key and an optional JSON value")
+		}
+		if len(args) == 1 || args[1].IsUndefined() {
+			if err := stores.Delete(args[0].String()); err != nil {
+				return nil, err
+			}
+			return js.NewUndefined(), nil
+		}
+		if !args[1].IsString() {
+			return nil, fmt.Errorf("store expects a JSON value")
+		}
+		if err := stores.Set(args[0].String(), json.RawMessage(args[1].String())); err != nil {
+			return nil, err
+		}
+		return js.NewUndefined(), nil
+	})
+	js.SetFunc("__pooLoad", func(this *qjs.This) (*qjs.Value, error) {
+		key, err := stringArg(this)
+		if err != nil {
+			return nil, err
+		}
+		value, ok, err := stores.Load(key)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return js.NewUndefined(), nil
+		}
+		return js.NewString(string(value)), nil
 	})
 	js.SetFunc("__pooTools", func(this *qjs.This) (*qjs.Value, error) {
 		if err := runCtx.Err(); err != nil {
@@ -232,7 +267,8 @@ func nestedCall(ctx context.Context, nested core.NestedCaller, calls []core.Nest
 const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
   const batchCall = globalThis.__pooTools, log = globalThis.__pooPrint;
   const resolveScript = globalThis.__pooResolveScript;
-  for (const name of ["__pooTools", "__pooPrint", "__pooResolveScript", "std", "os", "bjson",
+  const storeRaw = globalThis.__pooStore, loadRaw = globalThis.__pooLoad;
+  for (const name of ["__pooTools", "__pooPrint", "__pooResolveScript", "__pooStore", "__pooLoad", "std", "os", "bjson",
     "print", "console", "scriptArgs", "setTimeout", "setInterval", "clearTimeout",
     "clearInterval", "QJS_PROXY_VALUE", "performance", "Date", "navigator",
     "gc", "eval"]) {
@@ -405,6 +441,29 @@ const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
     return value;
   };
   const clone = (value) => value === undefined ? null : decode(encode(value, jsonOnly));
+  const jsonStore = (_, value) => {
+    if (typeof value === "function" || typeof value === "symbol" || typeof value === "undefined") {
+      throw new TypeError("store values must be JSON");
+    }
+    return value;
+  };
+  const store = (key, value) => {
+    requireActive();
+    if (typeof key !== "string" || !key.length) throw new TypeError("a store key must be a non-empty string");
+    if (value === undefined) {
+      storeRaw(key);
+      return;
+    }
+    const raw = encode(value, jsonStore);
+    if (typeof raw !== "string") throw new TypeError("store values must be JSON");
+    storeRaw(key, raw);
+  };
+  const load = (key) => {
+    requireActive();
+    if (typeof key !== "string" || !key.length) throw new TypeError("a store key must be a non-empty string");
+    const raw = loadRaw(key);
+    return raw === undefined ? undefined : decode(raw);
+  };
   const makeScripts = (depth, childActive) => {
     const invoke = async (name, args, input) => {
       requireActive();
@@ -427,10 +486,10 @@ const wrapper = `((NAMES, maxDepth) => async (source, argsJSON, inputJSON) => {
   };
   const run = async (body, args, input, depth) => {
     // A block lets scripts declare their own const args or input.
-    const program = compile("args", "input", "call", "parallel", "print", "text", "tools", "scripts", '"use strict";\n{\n' + body + '\n}');
+    const program = compile("args", "input", "call", "parallel", "print", "text", "tools", "scripts", "store", "load", '"use strict";\n{\n' + body + '\n}');
     let childActive = true, value;
     try {
-      value = await program(args, input, call, parallel, print, text, named, makeScripts(depth, () => childActive));
+      value = await program(args, input, call, parallel, print, text, named, makeScripts(depth, () => childActive), store, load);
     } finally {
       childActive = false;
       if (depth === 0) active = false;
