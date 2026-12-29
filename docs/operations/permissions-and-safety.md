@@ -105,7 +105,7 @@ For tools whose primary argument is an absolute `http` or `https` URL (such as `
 
 ## Profile-Scoped Permissions
 
-A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default.
+A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched`, `permission.rules`, and `permission.doom_loop`. Each field inherits from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched` or `doom_loop.action`, the linked profile supplies its default.
 
 ```yaml
 profiles:
@@ -125,7 +125,7 @@ A profile's rules replace the entire inherited list. Set `rules: []` to clear th
 
 Top-level `permission.rules` are defaults. They do not apply when a profile lists its own rules, even if the list is empty (`[]`). The top-level `permission.unmatched` applies when no profile sets it. `--permission-unmatched` takes precedence over both settings.
 
-Only the unmatched action and the rules are profile-scoped. The asker chain, fallback, doom loop, executor, and protected paths stay global, so every profile in one settings file asks and executes the same way.
+The asker chain, fallback, executor, and protected paths stay global, so every profile in one settings file asks and executes the same way. Unmatched action, rules, and doom-loop controls are profile-scoped.
 
 ## Hook Probes
 

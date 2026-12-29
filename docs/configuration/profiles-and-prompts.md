@@ -94,6 +94,7 @@ profiles:
 | `model_family` | bool | Off unless set to `true`. Enables the `family` prompt section keyed by the chat model's `prompt_variant` (ships `gpt-5.6`, `gpt-6`, and `gpt-6.2`). An unknown or unset variant leaves the prompt unchanged. |
 | `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning. A loaded state or view feed does not count. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
+| `feeds_timer` | bool | Overrides `feeds.timer` for sessions under this profile. Omitting it inherits the nearest ancestor, then `feeds.timer`, then the linked profile default. |
 | `skills_defaults` | bool | Overrides the settings' own skills catalog (`skills.default` / `skills.user_path`) for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. Omitting it keeps the top-level setting. |
 | `user_prompt` | bool | Overrides the operator's instructions (`session.user_prompt` / `session.user_prompt_file`) for sessions under this profile: `false` drops the prompt's `user` section, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` still wins. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
@@ -107,13 +108,16 @@ profiles:
 | `hooks_disabled` | list of strings | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
 | `permission.unmatched` | string | Action for a side-effecting call that no rule matches: `allow`, `ask`, or `deny`. Uses the nearest defining profile, then the top-level setting, then the linked profile's default. |
 | `permission.rules` | list of objects | [Permission rules](/operations/permissions-and-safety) for this profile. The list replaces the inherited one whole. An explicit `[]` clears it; rules never concatenate. |
+| `permission.doom_loop` | object | Overrides `threshold`, `near_threshold`, and `action` field by field. Omitted fields inherit from the nearest ancestor, top-level settings, then the linked profile default. |
+| `jobs` | object | Overrides `enabled`, `auto_background_s`, `background_shorthand`, and `wait_guard` field by field for this profile. |
+| `scripts.enabled` | bool | Overrides `scripts.enabled` for this profile. Setting `false` omits the `scripts` tool and saved-script bash guidance. |
 | `tools.disabled` | list of strings | Tool exclusions added on top of global `tools.disabled`. Exclusions do not alter [permission rules](/operations/permissions-and-safety) or sandbox the remaining tools. |
 
 The hooks chain grows down the inheritance line: a profile runs its base's hooks, then its own, and `hooks_disabled` removes names at any depth. Any profile with active hooks requires `roles.decider`, because every hook queries the decision model.
 
 ### Profile permissions
 
-`permission.unmatched` and `permission.rules` inherit independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default. A profile's rules replace the entire inherited list. Top-level rules do not apply if a profile lists its own rules, even `[]`.
+`permission.unmatched`, `permission.rules`, and `permission.doom_loop` inherit from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched` or `doom_loop.action`, the linked profile supplies its default. A profile's rules replace the entire inherited list. Top-level rules do not apply if a profile lists its own rules, even `[]`.
 
 ```yaml
 permission:
@@ -132,7 +136,7 @@ profiles:
           action: allow
 ```
 
-In the example, `reviewer` starts with its own two-field policy. It does not inherit the top-level read-only rule. The asker chain, fallback, doom loop, executor, and protected paths stay global; only the unmatched action and rules are profile-scoped. `--permission-unmatched` still overrides the profile's action.
+In the example, `reviewer` starts with its own two-field policy. It does not inherit the top-level read-only rule. The asker chain, fallback, executor, and protected paths stay global; unmatched action, rules, and doom-loop controls are profile-scoped. `--permission-unmatched` still overrides the profile's action.
 
 ### Roles by profile
 

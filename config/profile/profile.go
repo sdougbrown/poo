@@ -17,6 +17,19 @@ const CodeName = "code"
 // JobsToolName is the name of the tool that manages background jobs.
 const JobsToolName = "jobs"
 
+// Defaults holds optional runtime defaults a linked profile supplies when
+// neither a child profile nor top-level settings override them.
+type Defaults struct {
+	// JobsEnabled overrides the default of enabling background jobs.
+	JobsEnabled *bool
+	// FeedsTimer overrides the default of attaching the built-in timer feed.
+	FeedsTimer *bool
+	// ScriptsEnabled overrides the default of attaching the scripts tool.
+	ScriptsEnabled *bool
+	// DoomLoopAction overrides the policy's default doom-loop action when non-empty.
+	DoomLoopAction string
+}
+
 // Profile is a named tool set with its own defaults.
 //
 // The tools are the names of the tools the profile offers, in offer
@@ -48,6 +61,8 @@ type Profile struct {
 	// feed the settings do not load is skipped with a warning, never
 	// a failure.
 	Feeds []string
+	// Defaults are the optional runtime defaults this linked profile supplies.
+	Defaults Defaults
 }
 
 // HasTool reports whether the profile offers the named tool.

@@ -70,6 +70,8 @@ type Env struct {
 	WaitGuardDisabled bool
 	// SleepWaitDisabled reports that bash leading-sleep and no-op refusals are disabled.
 	SleepWaitDisabled bool
+	// TimerFeedAvailable reports that the core's optional timer feed is attached.
+	TimerFeedAvailable bool
 }
 
 // DefaultVariant is the name of a section's default text.

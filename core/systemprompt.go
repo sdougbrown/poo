@@ -63,6 +63,9 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		tools = append(tools, WorkspacesToolName)
 	}
 	feeds, optionalFeeds := promptFeeds(opts.Feeds)
+	timerFeedAvailable := slices.ContainsFunc(optionalFeeds, func(f prompt.Feed) bool {
+		return f.Name == TimerFeedName
+	})
 	return prompt.Env{
 		Cwd:   opts.WorkingDir,
 		OS:    runtime.GOOS,
@@ -81,6 +84,7 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		ScriptsDisabled:             opts.DisableScripts,
 		WaitGuardDisabled:           opts.Jobs.WaitGuard.Disabled,
 		SleepWaitDisabled:           opts.Jobs.WaitGuard.SleepDisabled(),
+		TimerFeedAvailable:          timerFeedAvailable,
 	}
 }
 

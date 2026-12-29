@@ -22,7 +22,6 @@ Background jobs:
 Waiting:
 - To wait, call jobs with {"action":"yield"} or reply with no tool calls (for example, "Waiting for j3."). Your turn ends, the run stays open, and the job's result, feed input, or user message starts your next turn automatically.
 - Do not wait with sleep, repeated jobs polling, watch, or no-op commands.
-- Use the timer feed for a timed check-in or recurring ticks, or with until_job to tie a check-in to one job.
 
 </tools>
 

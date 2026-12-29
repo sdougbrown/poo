@@ -41,14 +41,20 @@ type SettingsFields struct {
 	FeedsFilterMaxBytes             *float64       "json:\"feeds.filter.max_bytes,omitempty\""
 	FeedsMaxInstances               *float64       "json:\"feeds.max_instances,omitempty\""
 	FeedsPaths                      []string       "json:\"feeds.paths,omitempty\""
+	FeedsTimer                      *bool          "json:\"feeds.timer,omitempty\""
 	FinishSchemaFile                *string        "json:\"finish.schema_file,omitempty\""
 	HooksFiles                      []string       "json:\"hooks_files,omitempty\""
 	InteractiveProfile              *string        "json:\"interactive_profile,omitempty\""
 	JobsAutoBackgroundS             *float64       "json:\"jobs.auto_background_s,omitempty\""
+	JobsBackgroundShorthand         *bool          "json:\"jobs.background_shorthand,omitempty\""
+	JobsEnabled                     *bool          "json:\"jobs.enabled,omitempty\""
 	JobsMaxRunning                  *float64       "json:\"jobs.max_running,omitempty\""
 	JobsMaxUnattendedWakes          *float64       "json:\"jobs.max_unattended_wakes,omitempty\""
 	JobsOnIdle                      *string        "json:\"jobs.on_idle,omitempty\""
 	JobsTimeoutS                    *float64       "json:\"jobs.timeout_s,omitempty\""
+	JobsWaitGuardAutoWaitThreshold  *float64       "json:\"jobs.wait_guard.auto_wait_threshold,omitempty\""
+	JobsWaitGuardEnabled            *bool          "json:\"jobs.wait_guard.enabled,omitempty\""
+	JobsWaitGuardSleepThresholdS    *float64       "json:\"jobs.wait_guard.sleep_threshold_s,omitempty\""
 	LimitsMaxContinuations          *float64       "json:\"limits.max_continuations,omitempty\""
 	LimitsMaxDurationS              *float64       "json:\"limits.max_duration_s,omitempty\""
 	LimitsMaxTokensPerRun           *float64       "json:\"limits.max_tokens_per_run,omitempty\""
@@ -80,6 +86,7 @@ type SettingsFields struct {
 	RolesDecider                    *string        "json:\"roles.decider,omitempty\""
 	RolesEmbed                      *string        "json:\"roles.embed,omitempty\""
 	RolesFile                       *string        "json:\"roles_file,omitempty\""
+	ScriptsEnabled                  *bool          "json:\"scripts.enabled,omitempty\""
 	ServerAutoAttach                *bool          "json:\"server.auto_attach,omitempty\""
 	ServerSocket                    *string        "json:\"server.socket,omitempty\""
 	SessionDir                      *string        "json:\"session.dir,omitempty\""
@@ -179,14 +186,20 @@ type SettingsAvailability struct {
 	FeedsFilterMaxBytes             FieldStatus
 	FeedsMaxInstances               FieldStatus
 	FeedsPaths                      FieldStatus
+	FeedsTimer                      FieldStatus
 	FinishSchemaFile                FieldStatus
 	HooksFiles                      FieldStatus
 	InteractiveProfile              FieldStatus
 	JobsAutoBackgroundS             FieldStatus
+	JobsBackgroundShorthand         FieldStatus
+	JobsEnabled                     FieldStatus
 	JobsMaxRunning                  FieldStatus
 	JobsMaxUnattendedWakes          FieldStatus
 	JobsOnIdle                      FieldStatus
 	JobsTimeoutS                    FieldStatus
+	JobsWaitGuardAutoWaitThreshold  FieldStatus
+	JobsWaitGuardEnabled            FieldStatus
+	JobsWaitGuardSleepThresholdS    FieldStatus
 	LimitsMaxContinuations          FieldStatus
 	LimitsMaxDurationS              FieldStatus
 	LimitsMaxTokensPerRun           FieldStatus
@@ -218,6 +231,7 @@ type SettingsAvailability struct {
 	RolesDecider                    FieldStatus
 	RolesEmbed                      FieldStatus
 	RolesFile                       FieldStatus
+	ScriptsEnabled                  FieldStatus
 	ServerAutoAttach                FieldStatus
 	ServerSocket                    FieldStatus
 	SessionDir                      FieldStatus
@@ -381,6 +395,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	FeedsMaxInstancesSatisfied := f.FeedsMaxInstances != nil
 	FeedsPathsEnabled := true
 	FeedsPathsSatisfied := len(f.FeedsPaths) > 0
+	FeedsTimerEnabled := true
+	FeedsTimerSatisfied := f.FeedsTimer != nil
 	FinishSchemaFileEnabled := true
 	FinishSchemaFileSatisfied := func() bool { v := f.FinishSchemaFile; return v != nil && *v != "" }()
 	HooksFilesEnabled := true
@@ -389,6 +405,10 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	InteractiveProfileSatisfied := func() bool { v := f.InteractiveProfile; return v != nil && *v != "" }()
 	JobsAutoBackgroundSEnabled := true
 	JobsAutoBackgroundSSatisfied := f.JobsAutoBackgroundS != nil
+	JobsBackgroundShorthandEnabled := true
+	JobsBackgroundShorthandSatisfied := f.JobsBackgroundShorthand != nil
+	JobsEnabledEnabled := true
+	JobsEnabledSatisfied := f.JobsEnabled != nil
 	JobsMaxRunningEnabled := true
 	JobsMaxRunningSatisfied := f.JobsMaxRunning != nil
 	JobsMaxUnattendedWakesEnabled := true
@@ -397,6 +417,12 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	JobsOnIdleSatisfied := func() bool { v := f.JobsOnIdle; return v != nil && *v != "" }()
 	JobsTimeoutSEnabled := true
 	JobsTimeoutSSatisfied := f.JobsTimeoutS != nil
+	JobsWaitGuardAutoWaitThresholdEnabled := true
+	JobsWaitGuardAutoWaitThresholdSatisfied := f.JobsWaitGuardAutoWaitThreshold != nil
+	JobsWaitGuardEnabledEnabled := true
+	JobsWaitGuardEnabledSatisfied := f.JobsWaitGuardEnabled != nil
+	JobsWaitGuardSleepThresholdSEnabled := true
+	JobsWaitGuardSleepThresholdSSatisfied := f.JobsWaitGuardSleepThresholdS != nil
 	LimitsMaxContinuationsEnabled := true
 	LimitsMaxContinuationsSatisfied := f.LimitsMaxContinuations != nil
 	LimitsMaxDurationSEnabled := true
@@ -459,6 +485,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	RolesEmbedSatisfied := func() bool { v := f.RolesEmbed; return v != nil && *v != "" }()
 	RolesFileEnabled := true
 	RolesFileSatisfied := func() bool { v := f.RolesFile; return v != nil && *v != "" }()
+	ScriptsEnabledEnabled := true
+	ScriptsEnabledSatisfied := f.ScriptsEnabled != nil
 	ServerAutoAttachEnabled := true
 	ServerAutoAttachSatisfied := f.ServerAutoAttach != nil
 	ServerSocketEnabled := true
@@ -1377,6 +1405,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		FeedsTimer: FieldStatus{
+			Required:  FeedsTimerEnabled && false,
+			Enabled:   FeedsTimerEnabled,
+			Satisfied: FeedsTimerSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		FinishSchemaFile: FieldStatus{
 			Required:  FinishSchemaFileEnabled && false,
 			Enabled:   FinishSchemaFileEnabled,
@@ -1463,6 +1513,50 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 				if !(f.JobsAutoBackgroundS != nil && *f.JobsAutoBackgroundS >= 0) && "jobs.auto_background_s must not be negative" != "" {
 					reasons = append(reasons, "jobs.auto_background_s must not be negative")
 				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		JobsBackgroundShorthand: FieldStatus{
+			Required:  JobsBackgroundShorthandEnabled && false,
+			Enabled:   JobsBackgroundShorthandEnabled,
+			Satisfied: JobsBackgroundShorthandSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		JobsEnabled: FieldStatus{
+			Required:  JobsEnabledEnabled && false,
+			Enabled:   JobsEnabledEnabled,
+			Satisfied: JobsEnabledSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
 				if reasons == nil {
 					reasons = []string{}
 				}
@@ -1574,6 +1668,84 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 				var reasons []string
 				if !(f.JobsTimeoutS != nil && *f.JobsTimeoutS >= 0) && "jobs.timeout_s must not be negative" != "" {
 					reasons = append(reasons, "jobs.timeout_s must not be negative")
+				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		JobsWaitGuardAutoWaitThreshold: FieldStatus{
+			Required:  JobsWaitGuardAutoWaitThresholdEnabled && false,
+			Enabled:   JobsWaitGuardAutoWaitThresholdEnabled,
+			Satisfied: JobsWaitGuardAutoWaitThresholdSatisfied,
+			Fair:      f.JobsWaitGuardAutoWaitThreshold != nil && *f.JobsWaitGuardAutoWaitThreshold >= 0,
+			Reason: func() *string {
+				var reasons []string
+				if !(f.JobsWaitGuardAutoWaitThreshold != nil && *f.JobsWaitGuardAutoWaitThreshold >= 0) && "jobs.wait_guard.auto_wait_threshold must not be negative" != "" {
+					reasons = append(reasons, "jobs.wait_guard.auto_wait_threshold must not be negative")
+				}
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if !(f.JobsWaitGuardAutoWaitThreshold != nil && *f.JobsWaitGuardAutoWaitThreshold >= 0) && "jobs.wait_guard.auto_wait_threshold must not be negative" != "" {
+					reasons = append(reasons, "jobs.wait_guard.auto_wait_threshold must not be negative")
+				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		JobsWaitGuardEnabled: FieldStatus{
+			Required:  JobsWaitGuardEnabledEnabled && false,
+			Enabled:   JobsWaitGuardEnabledEnabled,
+			Satisfied: JobsWaitGuardEnabledSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		JobsWaitGuardSleepThresholdS: FieldStatus{
+			Required:  JobsWaitGuardSleepThresholdSEnabled && false,
+			Enabled:   JobsWaitGuardSleepThresholdSEnabled,
+			Satisfied: JobsWaitGuardSleepThresholdSSatisfied,
+			Fair:      f.JobsWaitGuardSleepThresholdS != nil && *f.JobsWaitGuardSleepThresholdS >= 0,
+			Reason: func() *string {
+				var reasons []string
+				if !(f.JobsWaitGuardSleepThresholdS != nil && *f.JobsWaitGuardSleepThresholdS >= 0) && "jobs.wait_guard.sleep_threshold_s must not be negative" != "" {
+					reasons = append(reasons, "jobs.wait_guard.sleep_threshold_s must not be negative")
+				}
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if !(f.JobsWaitGuardSleepThresholdS != nil && *f.JobsWaitGuardSleepThresholdS >= 0) && "jobs.wait_guard.sleep_threshold_s must not be negative" != "" {
+					reasons = append(reasons, "jobs.wait_guard.sleep_threshold_s must not be negative")
 				}
 				if reasons == nil {
 					reasons = []string{}
@@ -2367,6 +2539,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  RolesFileEnabled && false,
 			Enabled:   RolesFileEnabled,
 			Satisfied: RolesFileSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		ScriptsEnabled: FieldStatus{
+			Required:  ScriptsEnabledEnabled && false,
+			Enabled:   ScriptsEnabledEnabled,
+			Satisfied: ScriptsEnabledSatisfied,
 			Fair:      true,
 			Reason: func() *string {
 				var reasons []string
@@ -3793,6 +3987,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.FeedsMaxInstances != nil
 	case "FeedsPaths":
 		return len(f.FeedsPaths) > 0
+	case "FeedsTimer":
+		return f.FeedsTimer != nil
 	case "FinishSchemaFile":
 		v := f.FinishSchemaFile
 		return v != nil && *v != ""
@@ -3803,6 +3999,10 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return v != nil && *v != ""
 	case "JobsAutoBackgroundS":
 		return f.JobsAutoBackgroundS != nil
+	case "JobsBackgroundShorthand":
+		return f.JobsBackgroundShorthand != nil
+	case "JobsEnabled":
+		return f.JobsEnabled != nil
 	case "JobsMaxRunning":
 		return f.JobsMaxRunning != nil
 	case "JobsMaxUnattendedWakes":
@@ -3812,6 +4012,12 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return v != nil && *v != ""
 	case "JobsTimeoutS":
 		return f.JobsTimeoutS != nil
+	case "JobsWaitGuardAutoWaitThreshold":
+		return f.JobsWaitGuardAutoWaitThreshold != nil
+	case "JobsWaitGuardEnabled":
+		return f.JobsWaitGuardEnabled != nil
+	case "JobsWaitGuardSleepThresholdS":
+		return f.JobsWaitGuardSleepThresholdS != nil
 	case "LimitsMaxContinuations":
 		return f.LimitsMaxContinuations != nil
 	case "LimitsMaxDurationS":
@@ -3887,6 +4093,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 	case "RolesFile":
 		v := f.RolesFile
 		return v != nil && *v != ""
+	case "ScriptsEnabled":
+		return f.ScriptsEnabled != nil
 	case "ServerAutoAttach":
 		return f.ServerAutoAttach != nil
 	case "ServerSocket":
@@ -4154,6 +4362,8 @@ var ruleMeta = []RuleMetaEntry{
 	{Field: "JobsMaxUnattendedWakes", RuleType: "check", Expr: "f.JobsMaxUnattendedWakes != nil && *f.JobsMaxUnattendedWakes >= 0", Reason: "jobs.max_unattended_wakes must not be negative"},
 	{Field: "JobsOnIdle", RuleType: "check", Expr: "f.JobsOnIdle != nil && isValidRegexMatch(*f.JobsOnIdle, \"^(wake|hold)$\")", Reason: "jobs.on_idle must be wake or hold"},
 	{Field: "JobsTimeoutS", RuleType: "check", Expr: "f.JobsTimeoutS != nil && *f.JobsTimeoutS >= 0", Reason: "jobs.timeout_s must not be negative"},
+	{Field: "JobsWaitGuardAutoWaitThreshold", RuleType: "check", Expr: "f.JobsWaitGuardAutoWaitThreshold != nil && *f.JobsWaitGuardAutoWaitThreshold >= 0", Reason: "jobs.wait_guard.auto_wait_threshold must not be negative"},
+	{Field: "JobsWaitGuardSleepThresholdS", RuleType: "check", Expr: "f.JobsWaitGuardSleepThresholdS != nil && *f.JobsWaitGuardSleepThresholdS >= 0", Reason: "jobs.wait_guard.sleep_threshold_s must not be negative"},
 	{Field: "LimitsMaxContinuations", RuleType: "check", Expr: "f.LimitsMaxContinuations != nil && *f.LimitsMaxContinuations >= 0", Reason: "limits.max_continuations must not be negative"},
 	{Field: "LimitsMaxDurationS", RuleType: "check", Expr: "f.LimitsMaxDurationS != nil && *f.LimitsMaxDurationS >= 0", Reason: "limits.max_duration_s must not be negative"},
 	{Field: "LimitsMaxTokensPerRun", RuleType: "check", Expr: "f.LimitsMaxTokensPerRun != nil && *f.LimitsMaxTokensPerRun >= 0", Reason: "limits.max_tokens_per_run must not be negative"},
@@ -4409,6 +4619,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
+	case "FeedsTimer", "feeds.timer":
+		found = true
+		status = avail.FeedsTimer
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "FinishSchemaFile", "finish.schema_file":
 		found = true
 		status = avail.FinishSchemaFile
@@ -4434,6 +4650,18 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 			explanations = append(explanations, "* "+*status.Reason)
 		}
 		explanations = append(explanations, "* check: jobs.auto_background_s must not be negative")
+	case "JobsBackgroundShorthand", "jobs.background_shorthand":
+		found = true
+		status = avail.JobsBackgroundShorthand
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "JobsEnabled", "jobs.enabled":
+		found = true
+		status = avail.JobsEnabled
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "JobsMaxRunning", "jobs.max_running":
 		found = true
 		status = avail.JobsMaxRunning
@@ -4462,6 +4690,26 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 			explanations = append(explanations, "* "+*status.Reason)
 		}
 		explanations = append(explanations, "* check: jobs.timeout_s must not be negative")
+	case "JobsWaitGuardAutoWaitThreshold", "jobs.wait_guard.auto_wait_threshold":
+		found = true
+		status = avail.JobsWaitGuardAutoWaitThreshold
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+		explanations = append(explanations, "* check: jobs.wait_guard.auto_wait_threshold must not be negative")
+	case "JobsWaitGuardEnabled", "jobs.wait_guard.enabled":
+		found = true
+		status = avail.JobsWaitGuardEnabled
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "JobsWaitGuardSleepThresholdS", "jobs.wait_guard.sleep_threshold_s":
+		found = true
+		status = avail.JobsWaitGuardSleepThresholdS
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+		explanations = append(explanations, "* check: jobs.wait_guard.sleep_threshold_s must not be negative")
 	case "LimitsMaxContinuations", "limits.max_continuations":
 		found = true
 		status = avail.LimitsMaxContinuations
@@ -4665,6 +4913,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "RolesFile", "roles_file":
 		found = true
 		status = avail.RolesFile
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ScriptsEnabled", "scripts.enabled":
+		found = true
+		status = avail.ScriptsEnabled
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

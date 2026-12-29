@@ -849,7 +849,7 @@ poo resolves every model through a single catalog that merges built-in family ru
 Configuration splits model setup into three blocks in `settings.yaml` (see [Settings Reference](/reference/settings)):
 
 - **`endpoints`** — where a server lives and how to reach it (`endpoint` base URL, optional `command` for a `cli_agent` CLI, `api_key_env` or `api_key`, optional `session_header`, `skip_probe`, `instructions_per_question`).
-- **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`, `embedding_prefixes`).
+- **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `compact_at`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`, `embedding_prefixes`).
 - **`roles`** — assigns a catalog model name to each job a session performs.
 
 ```yaml
@@ -971,6 +971,7 @@ poo distinguishes three token limits on a model:
 | Field | Meaning | Effect |
 | :--- | :--- | :--- |
 | `context_limit` | Total context window shared by prompt and response | Sizes the output room (`max_tokens`) and bounds prompt size when `input_limit` is unset |
+| `compact_at` | Estimated input tokens that trigger early compaction | Leaves the prompt and output limits unchanged |
 | `input_limit` | Largest prompt the endpoint accepts (when smaller than `context_limit`) | Caps the prompt budget used by compaction and model-switch checks (`min(context_limit, input_limit)`), while leaving `max_tokens` sized from `context_limit` |
 | `max_output` | Maximum tokens the model writes in one response | Sets the request's `max_tokens` ceiling |
 
@@ -1827,6 +1828,7 @@ profiles:
 | `model_family` | bool | Off unless set to `true`. Enables the `family` prompt section keyed by the chat model's `prompt_variant` (ships `gpt-5.6`, `gpt-6`, and `gpt-6.2`). An unknown or unset variant leaves the prompt unchanged. |
 | `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning. A loaded state or view feed does not count. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
+| `feeds_timer` | bool | Overrides `feeds.timer` for sessions under this profile. Omitting it inherits the nearest ancestor, then `feeds.timer`, then the linked profile default. |
 | `skills_defaults` | bool | Overrides the settings' own skills catalog (`skills.default` / `skills.user_path`) for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. Omitting it keeps the top-level setting. |
 | `user_prompt` | bool | Overrides the operator's instructions (`session.user_prompt` / `session.user_prompt_file`) for sessions under this profile: `false` drops the prompt's `user` section, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` still wins. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
@@ -1840,13 +1842,16 @@ profiles:
 | `hooks_disabled` | list of strings | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
 | `permission.unmatched` | string | Action for a side-effecting call that no rule matches: `allow`, `ask`, or `deny`. Uses the nearest defining profile, then the top-level setting, then the linked profile's default. |
 | `permission.rules` | list of objects | [Permission rules](/operations/permissions-and-safety) for this profile. The list replaces the inherited one whole. An explicit `[]` clears it; rules never concatenate. |
+| `permission.doom_loop` | object | Overrides `threshold`, `near_threshold`, and `action` field by field. Omitted fields inherit from the nearest ancestor, top-level settings, then the linked profile default. |
+| `jobs` | object | Overrides `enabled`, `auto_background_s`, `background_shorthand`, and `wait_guard` field by field for this profile. |
+| `scripts.enabled` | bool | Overrides `scripts.enabled` for this profile. Setting `false` omits the `scripts` tool and saved-script bash guidance. |
 | `tools.disabled` | list of strings | Tool exclusions added on top of global `tools.disabled`. Exclusions do not alter [permission rules](/operations/permissions-and-safety) or sandbox the remaining tools. |
 
 The hooks chain grows down the inheritance line: a profile runs its base's hooks, then its own, and `hooks_disabled` removes names at any depth. Any profile with active hooks requires `roles.decider`, because every hook queries the decision model.
 
 ### Profile permissions
 
-`permission.unmatched` and `permission.rules` inherit independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default. A profile's rules replace the entire inherited list. Top-level rules do not apply if a profile lists its own rules, even `[]`.
+`permission.unmatched`, `permission.rules`, and `permission.doom_loop` inherit from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched` or `doom_loop.action`, the linked profile supplies its default. A profile's rules replace the entire inherited list. Top-level rules do not apply if a profile lists its own rules, even `[]`.
 
 ```yaml
 permission:
@@ -1865,7 +1870,7 @@ profiles:
           action: allow
 ```
 
-In the example, `reviewer` starts with its own two-field policy. It does not inherit the top-level read-only rule. The asker chain, fallback, doom loop, executor, and protected paths stay global; only the unmatched action and rules are profile-scoped. `--permission-unmatched` still overrides the profile's action.
+In the example, `reviewer` starts with its own two-field policy. It does not inherit the top-level read-only rule. The asker chain, fallback, executor, and protected paths stay global; unmatched action, rules, and doom-loop controls are profile-scoped. `--permission-unmatched` still overrides the profile's action.
 
 ### Roles by profile
 
@@ -2563,9 +2568,23 @@ Additional guards:
 - **Must restore room:** Block strategies check whether the replacement (plus its marker, file list, and retention pointer) would actually end the shortage. On a window too small for the verbatim tail plus replacement to recover room, compaction is skipped rather than looping every turn. Similarly, `native` declines to repeat if the provider's last compacted input already left the window short, letting the request gate settle `no_output_room`.
 - **Small-window tail cap:** The verbatim tail (`keep_recent_tokens`) is automatically capped at 50% of `PromptLimit` so small-window models can still compact.
 
+### Early compaction for one model
+
+Set `compact_at` on a model in `settings.yaml` to compact when the estimated input reaches that many tokens. Like `ratio`, this trigger applies after the first request of a run. For example:
+
+```yaml
+models:
+  home/gpt:
+    endpoint: home
+    model_id: gpt
+    compact_at: 180000
+```
+
+Unlike `input_limit`, this threshold never blocks a request. If compaction leaves the estimate at or above the threshold, poo skips this trigger until the estimate falls below it or a new run starts. The strategy ratio and fit rule still apply.
+
 ### Optional early trigger (`ratio`)
 
-Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.pointer`, `context.summary`, or `context.handoff` adds an earlier trigger when `estimated_input >= ratio * PromptLimit` (after at least one turn). When unset, the fit rule alone decides.
+Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.pointer`, `context.summary`, or `context.handoff` adds an earlier trigger when `estimated_input >= ratio * PromptLimit` (after at least one turn).
 
 ::: warning Removed keys: `notice_ratio` and `hard_ratio`
 `context.notice_ratio` and `context.hard_ratio` have been removed and have no effect. A settings file that still sets them loads with a warning. Use the fit rule (default) or a strategy-specific `ratio` instead.
@@ -4299,7 +4318,7 @@ The state, published values, and timer schedule are per session: two sessions se
 
 | Tool | Class | Primary arg | Backgroundable | Purpose |
 |---|---|---|---|---|
-| `bash` | `side_effecting` | `command` | Yes (`background: true`, `/bg`) | Run one command via `/bin/bash -c` |
+| `bash` | `side_effecting` | `command` | Yes (`background: true`, `/bg`) | Run one command via `bash -c` |
 | `read` | `read_only` | `path` | No | Read text line ranges, images, or audio |
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
@@ -4313,11 +4332,11 @@ The state, published values, and timer schedule are per session: two sessions se
 
 ## `bash`
 
-Runs a shell command via `/bin/bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the group (`SIGTERM`, then `SIGKILL` after a 2-second grace period). For example, `sleep 30 & echo hi` prints `hi` but leaves no running `sleep`. To keep a server running, [start a service job](#service-jobs).
+Runs a shell command via `bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the group (`SIGTERM`, then `SIGKILL` after a 2-second grace period). For example, `sleep 30 & echo hi` prints `hi` but leaves no running `sleep`. To keep a server running, [start a service job](#service-jobs).
 
 **Arguments:**
 
-- `command` (string): Shell command to execute with `/bin/bash -c`. Supply either `command` or `saved`, not both.
+- `command` (string): Shell command to execute with `bash -c`. Supply either `command` or `saved`, not both.
 - `saved` (string): Name of a Bash script saved with the `scripts` tool. The saved source runs with the same arguments and stdin as an inline command.
 - `args` (string[], optional): Arguments bound to `$1`, `$2`, ... as data, never as source text.
 - `input` (string, optional): Text written to the command's stdin. Omitted reads the null device.
@@ -4588,7 +4607,7 @@ A workspace grants no permissions and is not a sandbox. File restrictions still 
 
 ## `scripts`
 
-Automatically registered by the core whenever the session offers `bash` or `codemode` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
+Automatically registered by the core whenever the session offers `bash` or `codemode` and `scripts.enabled` is not `false` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
 
 - `action: "save"` binds `name` to `command` (engine `bash`) or `script` (engine `codemode`). Saving does not run the code. Saving a name again creates the next revision.
 - On save, add an optional `description` of up to 160 printable characters, such as `checks(pkg): run tests`. It appears in lists, inspections and library notices. Saving without it clears the hint for the new revision.
@@ -4685,15 +4704,26 @@ In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp`
 
 ```yaml
 jobs:
-  max_running: 64           # default: 64 concurrent jobs per session
-  timeout_s: 1800           # default: 1800s (30 minutes) per bounded job
-  auto_background_s: 120    # default: 120s (0 disables auto-promotion)
-  on_idle: wake             # wake (default) or hold
-  max_unattended_wakes: 0   # default: 0 (unlimited)
+  enabled: true                 # false disables background jobs for the session
+  background_shorthand: true    # false disables trailing-& and service rewrites
+  wait_guard:
+    enabled: true               # false disables sleep/poll refusals and auto-wait
+    sleep_threshold_s: 15       # 0 disables bash sleep/no-op refusal
+    auto_wait_threshold: 2      # 0 disables automatic waiting
+  max_running: 64               # default: 64 concurrent jobs per session
+  timeout_s: 1800               # default: 1800s (30 minutes) per bounded job
+  auto_background_s: 120        # default: 120s (0 disables auto-promotion)
+  on_idle: wake                 # wake (default) or hold
+  max_unattended_wakes: 0       # default: 0 (unlimited)
 ```
 
 | Setting | Default | Behavior |
 |---|---|---|
+| `jobs.enabled` | `true` | Enables background jobs. Setting `false` omits `background`, skips shorthand and live promotion, and omits `jobs` unless feeds run. |
+| `jobs.background_shorthand` | `true` | Rewrites trailing `&` and `nohup`/`setsid` shorthand in `bash`. Set `false` to require explicit `"background": true`. |
+| `jobs.wait_guard.enabled` | `true` | Enables bash sleep/no-op refusals, repeated `jobs` poll refusals, and automatic waiting while bounded jobs run. |
+| `jobs.wait_guard.sleep_threshold_s` | `15` | Minimum leading `sleep` duration refused in `bash` while bounded jobs run (`0` disables sleep and no-op refusals). |
+| `jobs.wait_guard.auto_wait_threshold` | `2` | Consecutive lone wait refusals before entering `waiting` automatically (`0` disables auto-wait while keeping refusals). |
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
 | `jobs.timeout_s` | `1800` | Wall-clock limit in seconds for bounded jobs. Service jobs have no deadline. A `bash` call can extend the limit up to 4 hours without reducing a longer configured timeout. |
 | `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. Promotion doubles the foreground timeout for `bash`. If that deadline has passed, promotion adds one foreground interval instead. The job's timeout caps both extensions. |
@@ -4814,7 +4844,7 @@ For tools whose primary argument is an absolute `http` or `https` URL (such as `
 
 ## Profile-Scoped Permissions
 
-A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default.
+A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched`, `permission.rules`, and `permission.doom_loop`. Each field inherits from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched` or `doom_loop.action`, the linked profile supplies its default.
 
 ```yaml
 profiles:
@@ -4834,7 +4864,7 @@ A profile's rules replace the entire inherited list. Set `rules: []` to clear th
 
 Top-level `permission.rules` are defaults. They do not apply when a profile lists its own rules, even if the list is empty (`[]`). The top-level `permission.unmatched` applies when no profile sets it. `--permission-unmatched` takes precedence over both settings.
 
-Only the unmatched action and the rules are profile-scoped. The asker chain, fallback, doom loop, executor, and protected paths stay global, so every profile in one settings file asks and executes the same way.
+The asker chain, fallback, executor, and protected paths stay global, so every profile in one settings file asks and executes the same way. Unmatched action, rules, and doom-loop controls are profile-scoped.
 
 ## Hook Probes
 
@@ -7050,6 +7080,8 @@ poo inspect 01MAWP1S --json --goroutines
 
 Without a selector, the command lists all local sessions. Supply a session ID prefix, working directory path or directory name to see all matches.
 
+If the provider returns `X-Request-ID`, `poo inspect` shows the latest attempt’s `request_id`. You can also find it in the session’s `usage` record for that request. Include it when contacting provider support.
+
 | Flag | Description |
 |---|---|
 | `--json` | Print an array of process snapshots. Timestamps use UTC and timeout durations use nanoseconds. |
@@ -7424,6 +7456,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.mcp_servers` | `string[]` | Inherits base | MCP server names to start. Appends to the base profile's list (deduplicated, preserving first appearance). Missing servers warn and are skipped. |
 | `profiles.<name>.feeds` | `string[]` | Inherits base | Feed manifest names this profile requires. Appends to the base profile's list (deduplicated). Unloaded feeds warn and are skipped. |
 | `profiles.<name>.feeds_defaults` | `bool` | Inherits `feeds.defaults` | Overrides whether poo's default `feeds` directory loads for sessions under this profile. |
+| `profiles.<name>.feeds_timer` | `bool` | Inherits `feeds.timer` | Overrides whether the built-in timer feed attaches for sessions under this profile. |
 | `profiles.<name>.cli_registry_defaults` | `bool` | Inherits `cli_registry.defaults` | Overrides whether poo's default `cli-registry` directory loads for sessions under this profile. |
 | `profiles.<name>.cli_registry_commands` | `string[][]` | Inherits base, then `cli_registry.commands` | Commands whose stdout is this profile's registry manifests. Omitted inherits the nearest base's list, then the top-level one. An explicit `[]` runs none; a list replaces the inherited one whole. |
 | `profiles.<name>.feeds_commands` | `string[][]` | Inherits base, then `feeds.commands` | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
@@ -7436,6 +7469,16 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.model_family` | `bool` | `false` | When `true`, includes model-family guidance keyed by the active model's `prompt_variant`. |
 | `profiles.<name>.permission.unmatched` | `string` | Inherits | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. Inherits from the nearest defining profile, then `permission.unmatched`, then the linked profile's default. |
 | `profiles.<name>.permission.rules` | `object[]` | Inherits | Ordered permission rules for this profile. Replaces the inherited list whole; an explicit empty list `[]` clears it. Rules never concatenate. |
+| `profiles.<name>.permission.doom_loop.threshold` | `int` | Inherits | Exact repeat threshold (`≥ 1`) for this profile. Inherits from the nearest defining profile, then `permission.doom_loop.threshold`. |
+| `profiles.<name>.permission.doom_loop.near_threshold` | `int` | Inherits | Near-repeat threshold (`≥ 1`) for this profile. Inherits from the nearest defining profile, then `permission.doom_loop.near_threshold`. |
+| `profiles.<name>.permission.doom_loop.action` | `string` | Inherits | Doom-loop action (`allow`, `ask`, or `deny`) for this profile. Inherits from the nearest defining profile, then `permission.doom_loop.action`, then the linked profile's default. |
+| `profiles.<name>.jobs.enabled` | `bool` | Inherits | Enable or disable background jobs for this profile. Inherits from the nearest defining profile, then `jobs.enabled`, then the linked profile's default. |
+| `profiles.<name>.jobs.auto_background_s` | `int` | Inherits | Seconds (`≥ 0`, `0` disables) before auto-promoting a foreground call for this profile. |
+| `profiles.<name>.jobs.background_shorthand` | `bool` | Inherits | Enable or disable trailing-`&` and service shorthand rewriting for this profile. |
+| `profiles.<name>.jobs.wait_guard.enabled` | `bool` | Inherits | Enable or disable wait/poll refusal guards and auto-wait for this profile. |
+| `profiles.<name>.jobs.wait_guard.sleep_threshold_s` | `int` | Inherits | Minimum leading `sleep` refused in `bash` while jobs run (`≥ 0`, `0` disables). |
+| `profiles.<name>.jobs.wait_guard.auto_wait_threshold` | `int` | Inherits | Consecutive lone wait refusals before auto-waiting (`≥ 0`, `0` disables). |
+| `profiles.<name>.scripts.enabled` | `bool` | Inherits | Enable or disable the saved-scripts tool for this profile. Inherits from the nearest defining profile, then `scripts.enabled`, then the linked profile's default. |
 | `profiles.<name>.tools.disabled` | `string[]` | Empty | Tool names disabled for sessions running under this profile. |
 
 ```yaml
@@ -7484,6 +7527,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.ops` | `string[]` | Model default | Operations the model serves (e.g., `compact` for native compaction). |
 | `models.<name>.inputs` | `string[]` | Model default | Input modalities the model accepts (e.g., `text`, `image`). |
 | `models.<name>.context_limit` | `int` | Model default | Total context window size in tokens (prompt plus output). |
+| `models.<name>.compact_at` | `int` | Unset | Compact after the first request when estimated input reaches this many tokens. Does not cap requests. |
 | `models.<name>.input_limit` | `int` | Model default | Maximum prompt tokens accepted when smaller than `context_limit`. |
 | `models.<name>.max_output` | `int` | Model default | Maximum tokens the model writes in one response. |
 | `models.<name>.embedding_prefixes` | `object` | No prefixes | Literal `query` and `document` strings prepended to search embeddings. Include any trailing space in the value. |
@@ -7781,7 +7825,7 @@ See [Permissions & Safety](/operations/permissions-and-safety).
 | `permission.decide.timeout_ms` | `int` | `1500` | Per-call timeout for the `decide` asker, in milliseconds. Minimum `1`. Requires `roles.decider`. |
 | `permission.rules` | `object[]` | Empty | Ordered permission rules; first match wins. See table below. A named profile may replace the list with its own. |
 
-Named profiles may override `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level settings. If neither sets `unmatched`, the linked profile supplies its default. Top-level rules do not apply if a profile lists its own rules, even `[]`. Askers, fallback, doom loop, executor, and protected paths stay global.
+Named profiles may override `permission.unmatched`, `permission.rules`, and `permission.doom_loop`. Each field inherits independently from the nearest defining profile, then from the top-level settings. If neither sets `unmatched` or `doom_loop.action`, the linked profile supplies its default. Top-level rules do not apply if a profile lists its own rules, even `[]`. Askers, fallback, executor, and protected paths stay global.
 
 ### `permission.rules[]`
 
@@ -7849,11 +7893,22 @@ A value of `0` disables the limit (except `truncation_retries`, where `0` disabl
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
+| `jobs.enabled` | `bool` | `true` (or linked profile default) | Enable background jobs. Setting `false` omits the `background` schema property, skips shorthand and live promotion, and omits `jobs` unless feeds run. |
+| `jobs.background_shorthand` | `bool` | `true` | Rewrite trailing `&` and service forms in `bash` while jobs are enabled. Set `false` to require explicit `"background": true`. |
+| `jobs.wait_guard.enabled` | `bool` | `true` | Enable bash sleep/no-op refusal, repeated `jobs` poll refusal, and automatic waiting while bounded jobs run. |
+| `jobs.wait_guard.sleep_threshold_s` | `int` | `15` (`0` disables) | Minimum leading `sleep` duration refused in `bash` while bounded jobs run (`≥ 0`). Setting `0` disables sleep and no-op refusal. |
+| `jobs.wait_guard.auto_wait_threshold` | `int` | `2` (`0` disables) | Consecutive lone wait refusals before entering `waiting` automatically (`≥ 0`). Setting `0` disables auto-wait while keeping refusals. |
 | `jobs.max_running` | `int` | Runtime default | Maximum concurrent background jobs (`≥ 0`). |
 | `jobs.timeout_s` | `int` | Runtime default | Wall-clock timeout for bounded jobs in seconds (`≥ 0`). [Service jobs](/capabilities/tools-and-jobs#service-jobs) have no deadline. A `bash` call's own `timeout` extends it, up to 4 hours; the ask is capped, not this setting. |
 | `jobs.auto_background_s` | `int` | `120` (`0` disables) | Seconds before a foreground backgroundable call is auto-promoted to a background job (`≥ 0`). |
 | `jobs.on_idle` | `string` | Runtime default | Handling for a job result arriving while the session is idle: `wake` or `hold`. |
 | `jobs.max_unattended_wakes` | `int` | `0` (no limit) | Maximum consecutive woken runs without client input (`≥ 0`). |
+
+### `scripts`
+
+| Key | Type | Default / Behavior | Description |
+|---|---|---|---|
+| `scripts.enabled` | `bool` | `true` (or linked profile default) | Attach the saved-scripts `scripts` tool when `bash` or `codemode` is offered. |
 
 ## Structured Output
 
@@ -7891,6 +7946,7 @@ cli_registry:
 | `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. A path named here is trusted for view-targeted feeds, like the default user feeds directory. |
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
+| `feeds.timer` | `bool` | `true` (or linked profile default) | Attach the built-in `timer` feed. Set `false` to omit `timer` (and `feeds` when no other feeds load). |
 | `profiles.<name>.feeds_paths` | `string[]` | Inherits base | Extra feed paths added to the base chain and `feeds.paths`, deduplicated in first-appearance order. Resolved and trusted for view feeds like `feeds.paths`. |
 | `feeds.max_instances` | `int` (`>= 0`) | `32` | Limits how many feed instances a session runs at once, excluding view feeds. `0` uses the default. |
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
@@ -8047,6 +8103,7 @@ endpoints:
 | `ops` | `string[]` | No | Supported operations: `chat`, `systemone`, `decisions`, `compact`. Defaults to `[chat]` if no layer sets it. |
 | `inputs` | `string[]` | No | Supported input modalities: `text`, `image`, `audio`. Unknown modality names fail load. |
 | `context_limit` | `int` | No | Total context window in tokens. |
+| `compact_at` | `int` | No | Compact after the first request when estimated input reaches this many tokens. Does not cap requests. |
 | `input_limit` | `int` | No | Maximum prompt tokens accepted by the endpoint when smaller than `context_limit`. |
 | `max_output` | `int` | No | Maximum output tokens per response. |
 | `reasoning` | `object` | No | Reasoning control object with `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (dot-path string). See [Reasoning & Sampling](/configuration/reasoning-and-sampling). |

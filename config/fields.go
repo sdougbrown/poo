@@ -109,11 +109,17 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.LimitsMaxContinuations = number(float64(s.Limits.MaxContinuations))
 	f.LimitsTruncationRetries = count(s.Limits.TruncationRetries)
 
+	f.JobsEnabled = flag(s.Jobs.Enabled)
+	f.JobsBackgroundShorthand = flag(s.Jobs.BackgroundShorthand)
+	f.JobsWaitGuardEnabled = flag(s.Jobs.WaitGuard.Enabled)
+	f.JobsWaitGuardSleepThresholdS = count(s.Jobs.WaitGuard.SleepThresholdS)
+	f.JobsWaitGuardAutoWaitThreshold = count(s.Jobs.WaitGuard.AutoWaitThreshold)
 	f.JobsMaxRunning = number(float64(s.Jobs.MaxRunning))
 	f.JobsTimeoutS = number(float64(s.Jobs.TimeoutS))
 	f.JobsAutoBackgroundS = count(s.Jobs.AutoBackgroundS)
 	f.JobsOnIdle = pointer(s.Jobs.OnIdle)
 	f.JobsMaxUnattendedWakes = number(float64(s.Jobs.MaxUnattendedWakes))
+	f.ScriptsEnabled = flag(s.Scripts.Enabled)
 
 	f.ReasoningChat = pointer(s.Reasoning.Chat)
 
@@ -127,6 +133,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.SkillsPaths = list(s.Skills.Paths)
 	f.FeedsPaths = list(s.Feeds.Paths)
 	f.FeedsDefaults = flag(s.Feeds.Defaults)
+	f.FeedsTimer = flag(s.Feeds.Timer)
 	f.FeedsMaxInstances = number(float64(s.Feeds.MaxInstances))
 	f.FeedsFilterMaxBytes = count(s.Feeds.Filter.MaxBytes)
 	f.FeedsAdHocEnabled = flag(s.Feeds.AdHoc.Enabled)
