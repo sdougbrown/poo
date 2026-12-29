@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	lspwire "github.com/sdougbrown/poo/ext/lsp/wire"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/sanitize"
 )
@@ -45,31 +45,17 @@ func fileCandidate(text string) (string, bool) {
 	if len(ref) >= 2 && (ref[0] == '\'' || ref[0] == '"') && ref[len(ref)-1] == ref[0] {
 		ref = ref[1 : len(ref)-1]
 	}
-	if u, err := url.Parse(ref); err == nil && strings.EqualFold(u.Scheme, "file") {
-		// A URI naming another host names a file that is not here.
-		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+	if len(ref) >= 5 && strings.EqualFold(ref[:5], "file:") {
+		path, ok := lspwire.URIToPath(ref)
+		if !ok {
 			return "", false
 		}
-		ref = fileURIPath(u.Path)
+		ref = path
 	}
 	if !filepath.IsAbs(ref) || strings.ContainsFunc(ref, unicode.IsControl) {
 		return "", false
 	}
 	return ref, true
-}
-
-// fileURIPath turns a file URI's path into a filesystem path. RFC 8089
-// spells a Windows drive path as /C:/..., which is not a filesystem path
-// there until the leading slash is dropped.
-func fileURIPath(path string) string {
-	if runtime.GOOS == "windows" {
-		if len(path) >= 3 && path[0] == '/' && path[2] == ':' &&
-			((path[1] >= 'a' && path[1] <= 'z') || (path[1] >= 'A' && path[1] <= 'Z')) {
-			path = path[1:]
-		}
-		return filepath.FromSlash(path)
-	}
-	return path
 }
 
 // confirmFile names the regular file a candidate path reads as: the path

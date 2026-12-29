@@ -91,3 +91,43 @@ func TestWindowsLockFileExParity(t *testing.T) {
 		}
 	}
 }
+
+// TestPathRunsThroughFileParity pins the mirrored Windows file-as-ancestor
+// helper shared by server and wire/conformance (which cannot share a helper
+// package under internal/depcheck's wire/conformance import rule).
+func TestPathRunsThroughFileParity(t *testing.T) {
+	repoRoot := filepath.Join("..", "..")
+	paths := []string{
+		filepath.Join("server", "server.go"),
+		filepath.Join("wire", "conformance", "conformance.go"),
+	}
+	var bodies []string
+	for _, rel := range paths {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, filepath.Join(repoRoot, rel), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", rel, err)
+		}
+		var found string
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name.Name != "pathRunsThroughFile" {
+				continue
+			}
+			var buf bytes.Buffer
+			if err := printer.Fprint(&buf, fset, fn); err != nil {
+				t.Fatalf("format %s.pathRunsThroughFile: %v", rel, err)
+			}
+			found = buf.String()
+			break
+		}
+		if found == "" {
+			t.Fatalf("%s: pathRunsThroughFile not found", rel)
+		}
+		bodies = append(bodies, found)
+	}
+	if bodies[0] != bodies[1] {
+		t.Fatalf("pathRunsThroughFile drifted between %s and %s:\n--- %s ---\n%s\n--- %s ---\n%s",
+			paths[0], paths[1], paths[0], bodies[0], paths[1], bodies[1])
+	}
+}
