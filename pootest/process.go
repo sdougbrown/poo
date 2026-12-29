@@ -4,7 +4,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -62,7 +61,7 @@ func WaitGone(t *testing.T, what string, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		if err := syscall.Kill(pid, syscall.Signal(0)); err != nil {
+		if !processAlive(pid) {
 			return
 		}
 		if time.Now().After(deadline) {

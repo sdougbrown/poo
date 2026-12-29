@@ -2,14 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/sdougbrown/poo/config"
@@ -140,7 +138,7 @@ func listenLocal(name string, serve func(context.Context, net.Conn)) (string, fu
 	wg.Go(func() {
 		for {
 			conn, err := listener.Accept()
-			if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+			if isTooManyOpenFiles(err) {
 				select {
 				case <-ctx.Done():
 					return
