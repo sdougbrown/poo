@@ -15,12 +15,14 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 | --- | --- | --- | --- |
 | `base` | none | policy default | Minimal contract; useful for pure chat or as a base for custom profiles. |
 | `search` | `read`, `grep`, `history`, `codegraph` | `allow` | Read-only exploration profile. |
-| `lite` | `bash`, `read`, `grep`, `history`, `edit`, `write` | `allow` | Leaner coding profile between `search` and `code`. Omits `patch`, `fetch`, `codemode`, and `codegraph`. Ships its own concise `profile` section. |
+| `sync` | `bash`, `read`, `grep`, `history`, `edit`, `write` | `allow` | Stripped-back synchronous baseline. Defaults `jobs.enabled`, `feeds.timer`, and `scripts.enabled` to `false`, and `permission.doom_loop.action` to `allow`. |
+| `lite` | `bash`, `read`, `grep`, `history`, `edit`, `write` | `allow` | Leaner coding profile between `sync` and `code`. Omits `patch`, `fetch`, `codemode`, and `codegraph`. Ships its own concise `profile` section. |
 | `code` | `bash`, `read`, `grep`, `history`, `edit`, `write`, `patch`, `fetch`, `codemode`, `codegraph` | `allow` | Default profile. Ships coding-agent guidance in its `profile` section. |
 
-Additional tools are attached automatically when applicable:
+Additional tools are attached automatically when enabled:
 
-- The core adds `jobs` and `feeds` for its built-in timer feed.
+- The core adds `jobs` when background jobs or feeds are active, and `feeds` when feeds or the built-in timer feed are enabled.
+- The core adds `scripts` when `bash` or `codemode` is offered and `scripts.enabled` is not `false`.
 - `finish` is added when `finish.schema_file` is configured.
 
 ## Visibility by profile
