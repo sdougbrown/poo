@@ -55,19 +55,26 @@ func decisionState(t *testing.T, state any) filterStateFields {
 func TestTheFilterCapTakesTheSettingsValue(t *testing.T) {
 	const question = "Does this message need attention?"
 	const cap = 1024
-	path := filepath.Join(t.TempDir(), "feed.json")
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "inbox": {
-      "command": [` + strconv.Quote(exec.BashPath()) + `, "-c", "printf '%s\\n' \"$@\"", "feed",
-        "{\"text\":\"` + strings.Repeat("x", 4000) + `\"}"],
-      "on_idle": "wake",
-      "filter": {"question": "` + question + `", "min_no_probability": 0.9}
-    }
-  }
-}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	dir := t.TempDir()
+	records := filepath.Join(dir, "records.jsonl")
+	if err := os.WriteFile(records, []byte(`{"text":"`+strings.Repeat("x", 4000)+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "feed.json")
+	manifest, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"inbox": map[string]any{
+				"command": []string{exec.BashPath(), "-c", `cat "$1"`, "feed", filepath.ToSlash(records)},
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": question, "min_no_probability": 0.9},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)+"  filter:\n    max_bytes: "+strconv.Itoa(cap)+"\n"), config.FormatYAML)
@@ -106,28 +113,38 @@ func TestTheFilterCapTakesTheSettingsValue(t *testing.T) {
 
 func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 	const question = "Does this message need attention?"
-	path := filepath.Join(t.TempDir(), "feed.json")
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "inbox": {
-      "command": [` + strconv.Quote(exec.BashPath()) + `, "-c", "printf '%s\\n' \"$@\"", "feed",
-        "{\"text\":\"routine\",\"data\":{\"author\":{\"name\":\"ci\"},\"private\":true}}",
-        "{\"from\":\"ci\",\"text\":\"uncertain\"}",
-        "{\"text\":\"unavailable\"}",
-        "{\"text\":\"required check failed\"}",
-        "{\"text\":\"bad confidence\"}",
-        "{\"text\":\"mass uncertain\"}",
-        "{\"text\":\"mass beats confidence\"}",
-        "{\"text\":\"mass sure\"}",
-        "{\"text\":\"slow\"}",
-        "{\"text\":\"` + strings.Repeat("x", 17000) + `\"}"],
-      "on_idle": "wake",
-      "filter": {"question": "` + question + `", "min_no_probability": 0.9, "data": ["author", "missing"]}
-    }
-  }
-}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	dir := t.TempDir()
+	records := filepath.Join(dir, "records.jsonl")
+	lines := strings.Join([]string{
+		`{"text":"routine","data":{"author":{"name":"ci"},"private":true}}`,
+		`{"from":"ci","text":"uncertain"}`,
+		`{"text":"unavailable"}`,
+		`{"text":"required check failed"}`,
+		`{"text":"bad confidence"}`,
+		`{"text":"mass uncertain"}`,
+		`{"text":"mass beats confidence"}`,
+		`{"text":"mass sure"}`,
+		`{"text":"slow"}`,
+		`{"text":"` + strings.Repeat("x", 17000) + `"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(records, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "feed.json")
+	manifest, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"inbox": map[string]any{
+				"command": []string{exec.BashPath(), "-c", `cat "$1"`, "feed", filepath.ToSlash(records)},
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": question, "min_no_probability": 0.9, "data": []string{"author", "missing"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
@@ -268,21 +285,30 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "shot.png"), png, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	records := filepath.Join(dir, "records.jsonl")
+	lines := strings.Join([]string{
+		`{"text":"the look","image":{"path":"shot.png","media":"image/png"}}`,
+		`{"image":{"path":"shot.png"}}`,
+		`{"text":"routine"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(records, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "feed.json")
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "inbox": {
-      "command": [` + strconv.Quote(exec.BashPath()) + `, "-c", "printf '%s\\n' \"$@\"", "feed",
-        "{\"text\":\"the look\",\"image\":{\"path\":\"shot.png\",\"media\":\"image/png\"}}",
-        "{\"image\":{\"path\":\"shot.png\"}}",
-        "{\"text\":\"routine\"}"],
-      "on_idle": "wake",
-      "filter": {"question": "` + question + `", "min_no_probability": 0.9}
-    }
-  }
-}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	manifest, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"inbox": map[string]any{
+				"command": []string{exec.BashPath(), "-c", `cat "$1"`, "feed", filepath.ToSlash(records)},
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": question, "min_no_probability": 0.9},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
