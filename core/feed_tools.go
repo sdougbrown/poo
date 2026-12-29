@@ -125,7 +125,15 @@ func (t *FeedsTool) SpecFor(opts SpecOptions) ToolSpec {
 }
 
 func feedsSchema(actions string, opts SpecOptions) json.RawMessage {
-	raw := json.RawMessage(`{
+	sourceList := "feed or command"
+	argTarget := "command"
+	savedProp := ""
+	if !opts.ScriptsDisabled {
+		sourceList = "feed, command or saved"
+		argTarget = "command or saved"
+		savedProp = "\n    \"saved\": {\"type\": \"string\", \"description\": \"A saved Bash script to watch instead of a configured feed. Supply exactly one of feed, command or saved.\"},"
+	}
+	return json.RawMessage(`{
   "type": "object",
   "properties": {
     "action": {"type":"string", "enum":` + actions + `, "description":"Defaults to list. Only subscribe takes source, filter and end conditions. Yield takes no other arguments."},
@@ -137,33 +145,12 @@ func feedsSchema(actions string, opts SpecOptions) json.RawMessage {
     "data": {"type": "array", "items": {"type": "string"}, "description": "The top-level keys of a record's data object to give the decision model beside the sender and the text, with a nonempty prompt. An omitted or empty list sends no data. It replaces the feed's own list while the prompt is set."},
     "until_job": {"type": "string", "description": "The id of a running job, such as j3. The instance stops when that job ends, and the job's own result is the last wake."},
     "once": {"type": "boolean", "description": "Stop the instance after it delivers its first input. That input still arrives."},
-    "command": {"type": "string", "description": "An inline Bash command to watch instead of a configured feed. Supply exactly one of feed, command or saved."},
-    "saved": {"type": "string", "description": "A saved Bash script to watch instead of a configured feed. Supply exactly one of feed, command or saved."},
-    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... for command or saved."},
+    "command": {"type": "string", "description": "An inline Bash command to watch instead of a configured feed. Supply exactly one of ` + sourceList + `."},` + savedProp + `
+    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... for ` + argTarget + `."},
     "input": {"type": "string", "description": "Optional text supplied to an ad-hoc command on stdin."}
   },
   "additionalProperties": false
 }`)
-	if !opts.ScriptsDisabled {
-		return raw
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return raw
-	}
-	props, _ := doc["properties"].(map[string]any)
-	delete(props, "saved")
-	if prop, ok := props["command"].(map[string]any); ok {
-		prop["description"] = "An inline Bash command to watch instead of a configured feed. Supply exactly one of feed or command."
-	}
-	if prop, ok := props["args"].(map[string]any); ok {
-		prop["description"] = "Optional string arguments bound to $1, $2, ... for command."
-	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return raw
-	}
-	return out
 }
 
 // Prepare decodes the call's arguments.

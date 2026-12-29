@@ -232,23 +232,11 @@ func New(opts ...Option) *Tool {
 	return t
 }
 
-var bashSchemaRaw = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "command": {"type": "string", "description": "The command to run with the Bash tool's shell (-c). Supply either command or saved, not both."},
-    "saved": {"type": "string", "description": "The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both."},
-    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
-    "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},
-    "timeout": {"type": "number", "description": "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."},
-    "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
-  }
-,"additionalProperties":false}`)
-
 // bashAcceptedArgs and bashAcceptedArgsNoScripts list the bash tool's schema
-// parameters with their types, derived directly from bashSchemaRaw / bashSchema
-// so errors stay in sync with Spec and SpecFor.
+// parameters with their types, derived directly from bashSchema so errors stay
+// in sync with Spec and SpecFor.
 var (
-	bashAcceptedArgs          = acceptedArgsFromSchema(bashSchemaRaw)
+	bashAcceptedArgs          = acceptedArgsFromSchema(bashSchema(core.SpecOptions{}))
 	bashAcceptedArgsNoScripts = acceptedArgsFromSchema(bashSchema(core.SpecOptions{ScriptsDisabled: true}))
 )
 
@@ -301,34 +289,26 @@ func (t *Tool) SpecFor(opts core.SpecOptions) core.ToolSpec {
 }
 
 func bashSchema(opts core.SpecOptions) json.RawMessage {
-	if !opts.JobsDisabled && !opts.ScriptsDisabled {
-		return bashSchemaRaw
+	commandDesc := "The command to run with the Bash tool's shell (-c)."
+	savedProp := ""
+	if !opts.ScriptsDisabled {
+		commandDesc += " Supply either command or saved, not both."
+		savedProp = "\n    \"saved\": {\"type\": \"string\", \"description\": \"The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both.\"},"
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(bashSchemaRaw, &doc); err != nil {
-		return bashSchemaRaw
+	timeoutDesc := "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set."
+	if !opts.JobsDisabled {
+		timeoutDesc += " A background call runs under the job timeout, and this value extends it, up to 4 hours."
 	}
-	props, _ := doc["properties"].(map[string]any)
-	if opts.ScriptsDisabled {
-		delete(props, "saved")
-		trimSchemaDescription(props, "command", " Supply either command or saved, not both.")
-	}
-	if opts.JobsDisabled {
-		trimSchemaDescription(props, "timeout", " A background call runs under the job timeout, and this value extends it, up to 4 hours.")
-	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return bashSchemaRaw
-	}
-	return out
-}
-
-func trimSchemaDescription(props map[string]any, name, suffix string) {
-	prop, _ := props[name].(map[string]any)
-	desc, _ := prop["description"].(string)
-	if prop != nil && desc != "" {
-		prop["description"] = strings.TrimSuffix(desc, suffix)
-	}
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "command": {"type": "string", "description": "` + commandDesc + `"},` + savedProp + `
+    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
+    "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},
+    "timeout": {"type": "number", "description": "` + timeoutDesc + `"},
+    "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
+  }
+,"additionalProperties":false}`)
 }
 
 // args are the tool's arguments.

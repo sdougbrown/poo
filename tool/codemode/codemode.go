@@ -82,26 +82,26 @@ func (t *Tool) Spec() core.ToolSpec {
 func (t *Tool) SpecFor(opts core.SpecOptions) core.ToolSpec {
 	var script string
 	if t.language() == "quickjs" {
-		if opts.ScriptsDisabled {
-			script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args). Use load(key) and store(key, value) for JSON values kept across codemode calls. Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
-		} else {
-			script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args) and saved codemode scripts with await scripts.call(name, args, input). Use load(key) and store(key, value) for JSON values kept across codemode calls. Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
+		savedClause := ""
+		if !opts.ScriptsDisabled {
+			savedClause = " and saved codemode scripts with await scripts.call(name, args, input)"
 		}
+		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args)` + savedClause + `. Use load(key) and store(key, value) for JSON values kept across codemode calls. Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
 	} else {
-		if opts.ScriptsDisabled {
-			script = `"A Starlark script. It can call(name, args), gather([(name, args), ...]), load_value(key), store_value(key, value), print(x) and exit(value)."`
-		} else {
-			script = `"A Starlark script. It can call(name, args), gather([(name, args), ...]), call_script(name, args, input), load_value(key), store_value(key, value), print(x) and exit(value)."`
+		savedClause := ""
+		if !opts.ScriptsDisabled {
+			savedClause = ", call_script(name, args, input)"
 		}
+		script = `"A Starlark script. It can call(name, args), gather([(name, args), ...])` + savedClause + `, load_value(key), store_value(key, value), print(x) and exit(value)."`
 	}
-	savedProp := "\n    \"saved\": {\"type\": \"string\", \"description\": \"The name of a saved codemode script to run instead of an inline script. Supply either script or saved, not both.\"},"
-	argsDesc := `"Optional object the script reads as args. Inline and saved calls share the same inputs."`
-	inputDesc := `"Optional object the script reads as input. Inline and saved calls share the same inputs."`
-	if opts.ScriptsDisabled {
-		savedProp = ""
-		argsDesc = `"Optional object the script reads as args."`
-		inputDesc = `"Optional object the script reads as input."`
+	savedProp := ""
+	sharedInputs := ""
+	if !opts.ScriptsDisabled {
+		savedProp = "\n    \"saved\": {\"type\": \"string\", \"description\": \"The name of a saved codemode script to run instead of an inline script. Supply either script or saved, not both.\"},"
+		sharedInputs = " Inline and saved calls share the same inputs."
 	}
+	argsDesc := `"Optional object the script reads as args.` + sharedInputs + `"`
+	inputDesc := `"Optional object the script reads as input.` + sharedInputs + `"`
 	return core.ToolSpec{
 		Name: "codemode",
 		Description: "Run a short script whose only capability is calling your other tools. " +
