@@ -152,6 +152,96 @@ func TestJobsDisabledWithFeedsOmitsBackgroundJobsPrompt(t *testing.T) {
 	}
 }
 
+func TestFeedsToolAdaptsToDisableScripts(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: core.FeedsToolName, Arguments: []byte(`{"action":"list"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := core.Options{
+		Transport:      tr,
+		Tools:          map[string]core.Tool{"bash": bash.New()},
+		ToolOrder:      []string{"bash"},
+		Sink:           sink,
+		SessionID:      "s-feeds-disable-scripts",
+		Model:          core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir:     t.TempDir(),
+		DisableScripts: true,
+		Feeds: []core.FeedSpec{{
+			Name:        "inbox",
+			Description: "Incoming events.",
+			Optional:    true,
+			Run: func(ctx context.Context, _ core.FeedIO) error {
+				<-ctx.Done()
+				return nil
+			},
+		}},
+		AdHoc: core.AdHocFeedOptions{
+			Enabled: true,
+			Runner: func(string, []string, *string) core.FeedRunner {
+				return func(ctx context.Context, _ core.FeedIO) error {
+					<-ctx.Done()
+					return nil
+				}
+			},
+		},
+	}
+
+	_, previewSpecs, err := core.PreviewTools(opts)
+	if err != nil {
+		t.Fatalf("PreviewTools: %v", err)
+	}
+	var feedsSpec *core.ToolSpec
+	for i := range previewSpecs {
+		if previewSpecs[i].Name == core.FeedsToolName {
+			feedsSpec = &previewSpecs[i]
+			break
+		}
+	}
+	if feedsSpec == nil {
+		t.Fatalf("PreviewTools missing %q", core.FeedsToolName)
+	}
+	var doc struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(feedsSpec.Schema, &doc); err != nil {
+		t.Fatalf("unmarshal feeds schema: %v", err)
+	}
+	if _, ok := doc.Properties["saved"]; ok {
+		t.Errorf("feeds schema still defines saved property when DisableScripts=true: %s", feedsSpec.Schema)
+	}
+	if strings.Contains(doc.Properties["command"].Description, "saved") {
+		t.Errorf("feeds command description still mentions saved: %q", doc.Properties["command"].Description)
+	}
+	if strings.Contains(doc.Properties["args"].Description, "saved") {
+		t.Errorf("feeds args description still mentions saved: %q", doc.Properties["args"].Description)
+	}
+
+	s := newTestSession(t, opts)
+	if _, err := s.Prompt(context.Background(), "list feeds"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Reason != core.ReasonEndTurn {
+		t.Fatalf("settled %s, want end_turn", res.Reason)
+	}
+	results := toolResults(sink, core.FeedsToolName)
+	if len(results) != 1 || results[0].IsError {
+		t.Fatalf("feeds list result = %+v, want 1 non-error result", results)
+	}
+	if !strings.Contains(results[0].Text, "- Ad-hoc Bash: supply command.\n") {
+		t.Errorf("feeds list output missing command-only ad-hoc line:\n%s", results[0].Text)
+	}
+	if strings.Contains(results[0].Text, "saved") {
+		t.Errorf("feeds list output still mentions saved when DisableScripts=true:\n%s", results[0].Text)
+	}
+}
+
 func TestJobsDisableShorthandKeepsExplicitBackground(t *testing.T) {
 	dir := t.TempDir()
 	tr := scripted([]fakeResponse{

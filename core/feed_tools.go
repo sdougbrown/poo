@@ -105,6 +105,11 @@ func (t *FeedsTool) canSubscribe() bool {
 
 // Spec describes the tool.
 func (t *FeedsTool) Spec() ToolSpec {
+	return t.SpecFor(SpecOptions{})
+}
+
+// SpecFor describes the tool adapted to the session's capabilities.
+func (t *FeedsTool) SpecFor(opts SpecOptions) ToolSpec {
 	actions := `["list","inspect","cancel","yield"]`
 	description := "List, inspect or cancel feed instances, or yield until the next feed input, job result, or user message."
 	if t.canSubscribe() {
@@ -114,7 +119,13 @@ func (t *FeedsTool) Spec() ToolSpec {
 	return ToolSpec{
 		Name:        FeedsToolName,
 		Description: description,
-		Schema: json.RawMessage(`{
+		Schema:      feedsSchema(actions, opts),
+		Class:       ClassReadOnly,
+	}
+}
+
+func feedsSchema(actions string, opts SpecOptions) json.RawMessage {
+	raw := json.RawMessage(`{
   "type": "object",
   "properties": {
     "action": {"type":"string", "enum":` + actions + `, "description":"Defaults to list. Only subscribe takes source, filter and end conditions. Yield takes no other arguments."},
@@ -132,9 +143,27 @@ func (t *FeedsTool) Spec() ToolSpec {
     "input": {"type": "string", "description": "Optional text supplied to an ad-hoc command on stdin."}
   },
   "additionalProperties": false
-}`),
-		Class: ClassReadOnly,
+}`)
+	if !opts.ScriptsDisabled {
+		return raw
 	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return raw
+	}
+	props, _ := doc["properties"].(map[string]any)
+	delete(props, "saved")
+	if prop, ok := props["command"].(map[string]any); ok {
+		prop["description"] = "An inline Bash command to watch instead of a configured feed. Supply exactly one of feed or command."
+	}
+	if prop, ok := props["args"].(map[string]any); ok {
+		prop["description"] = "Optional string arguments bound to $1, $2, ... for command."
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // Prepare decodes the call's arguments.
@@ -239,9 +268,15 @@ func prepareFeedSubscription(raw json.RawMessage, env PrepareEnv) (Prepared, err
 		sources++
 	}
 	if sources != 1 {
+		if env.ScriptsDisabled {
+			return nil, InvalidArgsf("%s: supply exactly one of feed or command", FeedsToolName)
+		}
 		return nil, InvalidArgsf("%s: supply exactly one of feed, command or saved", FeedsToolName)
 	}
 	if a.Feed != "" && (a.Args != nil || a.Input != nil) {
+		if env.ScriptsDisabled {
+			return nil, InvalidArgsf("%s: args and input belong to an ad-hoc command, not a configured feed", FeedsToolName)
+		}
 		return nil, InvalidArgsf("%s: args and input belong to an ad-hoc command or saved script, not a configured feed", FeedsToolName)
 	}
 	if a.Feed == "" && a.Scope != nil {
@@ -431,7 +466,11 @@ func (t *FeedsTool) list() string {
 		_, optional := promptFeeds(s.opts.Feeds)
 		b.WriteString(formatOptionalFeeds(optional))
 		if s.adHocFeedsAvailable() {
-			b.WriteString("- Ad-hoc Bash: supply command or saved.\n")
+			if s.opts.DisableScripts {
+				b.WriteString("- Ad-hoc Bash: supply command.\n")
+			} else {
+				b.WriteString("- Ad-hoc Bash: supply command or saved.\n")
+			}
 		}
 	}
 	return b.String()
