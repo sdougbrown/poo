@@ -83,12 +83,18 @@ func checkExecutor(name string) error {
 func bwrapArgs(poo, workdir, logPath string, args []string) []string {
 	inner := make([]string, len(args))
 	copy(inner, args)
+	var settingsMounts []string
 	for i := 0; i+1 < len(inner); i++ {
 		switch inner[i] {
 		case "--working-dir":
 			inner[i+1] = sandboxWork
 		case "--log":
 			inner[i+1] = filepath.Join(sandboxLog, filepath.Base(logPath))
+		case "--settings":
+			hostPath := inner[i+1]
+			sandboxSettings := "/poo/settings" + filepath.Ext(hostPath)
+			settingsMounts = append(settingsMounts, "--ro-bind", hostPath, sandboxSettings)
+			inner[i+1] = sandboxSettings
 		}
 	}
 	out := []string{
@@ -106,6 +112,9 @@ func bwrapArgs(poo, workdir, logPath string, args []string) []string {
 		"--dev", "/dev",
 		"--tmpfs", "/tmp",
 		"--ro-bind", poo, sandboxPoo,
+	}
+	out = append(out, settingsMounts...)
+	out = append(out,
 		"--bind", workdir, sandboxWork,
 		"--bind", filepath.Dir(logPath), sandboxLog,
 		"--chdir", sandboxWork,
@@ -114,6 +123,6 @@ func bwrapArgs(poo, workdir, logPath string, args []string) []string {
 		"--die-with-parent",
 		"--new-session",
 		sandboxPoo,
-	}
+	)
 	return append(out, inner...)
 }

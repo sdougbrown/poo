@@ -186,3 +186,123 @@ func TestTheWaitDelayOutlastsTheKillGrace(t *testing.T) {
 		t.Errorf("KillWaitDelay is %s, want it at least a second over KillGrace (%s)", KillWaitDelay, KillGrace)
 	}
 }
+
+func TestBwrapArgsMountsSettingsReadOnlyAndKeepsTheExtension(t *testing.T) {
+	cases := []struct {
+		name string
+		host string
+		want string
+	}{
+		{name: "yaml", host: filepath.Join("home", "user", "eval.yaml"), want: "/poo/settings.yaml"},
+		{name: "json", host: filepath.Join("home", "user", "eval.json"), want: "/poo/settings.json"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := bwrapArgs("/bin/poo", "/host/work", "/host/log/session.jsonl",
+				[]string{"run", "--working-dir", "/host/work", "--log", "/host/log/session.jsonl", "--settings", tc.host, "prompt"})
+
+			mounted := false
+			for i := 0; i+2 < len(args); i++ {
+				if args[i] == "--ro-bind" && args[i+1] == tc.host && args[i+2] == tc.want {
+					mounted = true
+				}
+				if args[i] == "--bind" && args[i+1] == tc.host {
+					t.Errorf("the settings file is bound writable: %v", args[i:i+3])
+				}
+				if (args[i] == "--bind" || args[i] == "--ro-bind") && args[i+1] == filepath.Dir(tc.host) {
+					t.Errorf("the settings file's parent directory is mounted: %v", args[i:i+3])
+				}
+			}
+			if !mounted {
+				t.Errorf("bwrap arguments %v do not mount %s read-only at %s", args, tc.host, tc.want)
+			}
+			innerSettings := false
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "--settings" {
+					if args[i+1] != tc.want {
+						t.Errorf("the inner --settings is %q, want %q", args[i+1], tc.want)
+					}
+					innerSettings = true
+				}
+			}
+			if !innerSettings {
+				t.Errorf("bwrap arguments %v have no inner --settings flag", args)
+			}
+		})
+	}
+}
+
+func TestBwrapArgsAddsNoSettingsMountWhenOmitted(t *testing.T) {
+	args := bwrapArgs("/bin/poo", "/host/work", "/host/log/session.jsonl",
+		[]string{"run", "--working-dir", "/host/work", "--log", "/host/log/session.jsonl", "prompt"})
+	for _, arg := range args {
+		if strings.Contains(arg, "settings") {
+			t.Errorf("bwrap arguments %v mention settings when none was given", args)
+			break
+		}
+	}
+}
+
+func TestTheBwrapSandboxMountsTheSettingsFileReadOnly(t *testing.T) {
+	requireBwrap(t)
+	fixtureRoot := fakeFixture(t, "fix-a", "old\n")
+	taskRoot := filepath.Join(filepath.Dir(fixtureRoot), "tasks")
+	task := fakeTask(t, taskRoot, "fix-a", "fix-a", "fixed")
+
+	settingsDir := t.TempDir()
+	settingsPath := filepath.Join(settingsDir, "eval.yaml")
+	if err := os.WriteFile(settingsPath, []byte("profile: test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	poo := fakePoo(t, `
+settings=""
+log=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --settings) settings="$2"; shift 2 ;;
+    --log) log="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+seen="$(dirname "$log")/settings-seen.txt"
+echo "path=$settings" > "$seen"
+echo "content=$(cat "$settings")" >> "$seen"
+if echo broken > "$settings" 2>/dev/null; then
+  echo "write=allowed" >> "$seen"
+else
+  echo "write=refused" >> "$seen"
+fi
+if [ -e '`+settingsDir+`' ]; then
+  echo "parent=visible" >> "$seen"
+else
+  echo "parent=hidden" >> "$seen"
+fi
+`+logWritingPoo)
+
+	out := t.TempDir()
+	runner := NewRunner(RunOptions{
+		Models:    []Model{{Name: "m", Endpoint: "http://x", ModelID: "m", ContextLimit: 32768}},
+		Tasks:     []Task{task},
+		TaskRoot:  taskRoot,
+		Seeds:     1,
+		Out:       out,
+		RunsDir:   filepath.Join(t.TempDir(), "work"),
+		PooBinary: poo,
+		Sandbox:   SandboxBwrap,
+		Settings:  settingsPath,
+	})
+	report, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("the run failed: %v", err)
+	}
+	seen, err := os.ReadFile(filepath.Join(filepath.Dir(report.Results[0].LogPath), "settings-seen.txt"))
+	if err != nil {
+		t.Fatalf("reading what the run saw: %v", err)
+	}
+	text := string(seen)
+	for _, want := range []string{"path=/poo/settings.yaml", "content=profile: test", "write=refused", "parent=hidden"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the sandboxed run saw %q, want %q", text, want)
+		}
+	}
+}

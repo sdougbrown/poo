@@ -35,6 +35,8 @@ Run flags:
   --seeds <n>          How many times each task runs against each model (default 3)
   --parallel <n>       How many runs may be in flight at once (default 1, at most 2 per endpoint)
   --max-turns <n>      The turn limit passed to poo (default 50)
+  --profile <name>     The profile passed to poo run (default: poo's default)
+  --settings <path>    The settings file passed to poo run
   --out <dir>          Where the report goes (default: evals/runs/<date>-<git sha>)
   --models-file <path> The model catalog (default: evals/models.yaml)
   --tasks-dir <path>   The task set (default: evals/tasks)
@@ -129,6 +131,8 @@ type runOptions struct {
 	maxTurns    int
 	strategy    string
 	keepRecent  int
+	profile     string
+	settings    string
 	out         string
 	modelsFile  string
 	tasksDir    string
@@ -155,6 +159,8 @@ func runRun(args []string) int {
 	fs.IntVar(&o.maxTurns, "max-turns", 0, "The turn limit passed to poo")
 	fs.StringVar(&o.strategy, "strategy", "", "The compaction strategy to pin: summary, mine, pointer, native, handoff or none")
 	fs.IntVar(&o.keepRecent, "keep-recent", 0, "The verbatim tail the compaction keeps, in tokens")
+	fs.StringVar(&o.profile, "profile", "", "The profile passed to poo run")
+	fs.StringVar(&o.settings, "settings", "", "The settings file passed to poo run")
 	fs.StringVar(&o.out, "out", "", "Where the report goes")
 	fs.StringVar(&o.modelsFile, "models-file", "", "The model catalog")
 	fs.StringVar(&o.tasksDir, "tasks-dir", "", "The task set")
@@ -248,6 +254,8 @@ func runRun(args []string) int {
 		MaxTurns:     o.maxTurns,
 		Strategy:     o.strategy,
 		KeepRecent:   o.keepRecent,
+		Profile:      o.profile,
+		Settings:     o.settings,
 		Out:          o.out,
 		RunsDir:      runsDir,
 		PooBinary:    o.pooBinary,
