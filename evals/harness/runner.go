@@ -783,17 +783,11 @@ func (r *Runner) runPoo(ctx context.Context, j cell, workdir, logPath string) (i
 	// when the run's context ends. Killing only the process would leave
 	// its children holding the output pipe, and the runner would wait
 	// for a run that was already over.
-	setProcessGroup(cmd)
-	// The cancel function kills the whole group, and the wait delay
-	// bounds the time after it: the pipes are closed even if a child
-	// holds them.
-	cmd.Cancel = func() error { return killProcessGroup(cmd.Process.Pid) }
-	cmd.WaitDelay = KillWaitDelay
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
-	err := cmd.Run()
+	err := runInProcessGroup(cmd)
 	exit := 0
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -885,14 +879,11 @@ func (r *Runner) runCheck(ctx context.Context, t Task, workdir, logPath string, 
 	// The check runs in its own process group, and the group is killed
 	// when the check's context ends. A check that leaves a child behind
 	// must not hold the runner up.
-	setProcessGroup(cmd)
-	cmd.Cancel = func() error { return killProcessGroup(cmd.Process.Pid) }
-	cmd.WaitDelay = KillWaitDelay
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
-	err := cmd.Run()
+	err := runInProcessGroup(cmd)
 	exit := 0
 	if err != nil {
 		var exitErr *exec.ExitError

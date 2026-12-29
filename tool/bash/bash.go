@@ -1,6 +1,6 @@
 // Package bash implements the bash tool: one command, one fresh shell.
 //
-// The tool is a thin, careful wrapper around /bin/bash. It runs the command
+// The tool is a thin, careful wrapper around bash. It runs the command
 // in its own process group, captures the output into a capped buffer, kills
 // whatever is left in the group when the call ends, and shows the model an
 // observation that fits the context window.
@@ -221,7 +221,7 @@ func New(opts ...Option) *Tool {
 var bashSchemaRaw = json.RawMessage(`{
   "type": "object",
   "properties": {
-    "command": {"type": "string", "description": "The command to run with /bin/bash -c. Supply either command or saved, not both."},
+    "command": {"type": "string", "description": "The command to run with the Bash tool's shell (-c). Supply either command or saved, not both."},
     "saved": {"type": "string", "description": "The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both."},
     "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
     "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},

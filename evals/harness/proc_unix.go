@@ -10,6 +10,17 @@ import (
 	pooexec "github.com/sdougbrown/poo/safety/exec"
 )
 
+// runInProcessGroup runs cmd in its own process group and kills the whole
+// group when cmd's context ends.
+func runInProcessGroup(cmd *exec.Cmd) error {
+	setProcessGroup(cmd)
+	// The cancel function kills the whole group, and the wait delay bounds the
+	// time after it: the pipes are closed even if a child holds them.
+	cmd.Cancel = func() error { return killProcessGroup(cmd.Process.Pid) }
+	cmd.WaitDelay = KillWaitDelay
+	return cmd.Run()
+}
+
 // setProcessGroup puts the command in its own process group.
 func setProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

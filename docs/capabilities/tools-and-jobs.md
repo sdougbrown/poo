@@ -11,7 +11,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 
 | Tool | Class | Primary arg | Backgroundable | Purpose |
 |---|---|---|---|---|
-| `bash` | `side_effecting` | `command` | Yes (`background: true`, `/bg`) | Run one command via `/bin/bash -c` |
+| `bash` | `side_effecting` | `command` | Yes (`background: true`, `/bg`) | Run one command via `bash -c` |
 | `read` | `read_only` | `path` | No | Read text line ranges, images, or audio |
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
@@ -25,11 +25,11 @@ description: Reference for poo's built-in tools and background jobs, including f
 
 ## `bash`
 
-Runs a shell command via `/bin/bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the group (`SIGTERM`, then `SIGKILL` after a 2-second grace period). For example, `sleep 30 & echo hi` prints `hi` but leaves no running `sleep`. To keep a server running, [start a service job](#service-jobs).
+Runs a shell command via `bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the group (`SIGTERM`, then `SIGKILL` after a 2-second grace period). For example, `sleep 30 & echo hi` prints `hi` but leaves no running `sleep`. To keep a server running, [start a service job](#service-jobs).
 
 **Arguments:**
 
-- `command` (string): Shell command to execute with `/bin/bash -c`. Supply either `command` or `saved`, not both.
+- `command` (string): Shell command to execute with `bash -c`. Supply either `command` or `saved`, not both.
 - `saved` (string): Name of a Bash script saved with the `scripts` tool. The saved source runs with the same arguments and stdin as an inline command.
 - `args` (string[], optional): Arguments bound to `$1`, `$2`, ... as data, never as source text.
 - `input` (string, optional): Text written to the command's stdin. Omitted reads the null device.
