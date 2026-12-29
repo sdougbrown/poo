@@ -72,6 +72,9 @@ type Env struct {
 	SleepWaitDisabled bool
 	// TimerFeedAvailable reports that the core's optional timer feed is attached.
 	TimerFeedAvailable bool
+	// DeferredTools lists the offered tools whose wire schemas and prompt
+	// guidance are deferred to on-demand lookup via find_tool.
+	DeferredTools []string
 }
 
 // DefaultVariant is the name of a section's default text.

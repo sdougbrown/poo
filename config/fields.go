@@ -102,6 +102,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.ToolsEnvSet = mapping(s.Tools.Env.Set)
 	f.ToolsProtectedPaths = list(s.Tools.ProtectedPaths)
 	f.ToolsDisabled = list(s.Tools.Disabled)
+	f.ToolsDefer = list(s.Tools.Defer)
 
 	f.LimitsMaxTokensPerRun = number(float64(s.Limits.MaxTokensPerRun))
 	f.LimitsMaxDurationS = number(float64(s.Limits.MaxDurationS))

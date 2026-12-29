@@ -35,7 +35,7 @@ func New() *Tool { return &Tool{} }
 func (t *Tool) Spec() core.ToolSpec {
 	return core.ToolSpec{
 		Name:        "edit",
-		Description: "Replace an exact string in a file, or batch several replacements to one file.",
+		Description: "Replace an exact string in a file, or batch several edits to one file.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {

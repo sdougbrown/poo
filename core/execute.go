@@ -490,8 +490,14 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	if normalizer, ok := tool.(ArgNormalizer); ok && len(plan.stripped) > 0 {
 		plan.stripped = normalizer.NormalizeArgs(plan.stripped)
 	}
+	if s.deferredTools[call.Name] && len(plan.stripped) > 0 {
+		plan.stripped = coerceDeferredArgs(plan.stripped, s.toolSpecFor(call.Name).Schema)
+	}
 	// Validate the advertised arguments before resolving the selected workspace.
 	if err := s.argSchemas.validate(call.Name, plan.stripped); err != nil {
+		if s.deferredTools[call.Name] {
+			err = fmt.Errorf("%w (schema is deferred; call find_tool with %q to load its argument schema)", err, call.Name)
+		}
 		plan.invalid = true
 		plan.prepareErr = err
 		if truncated {
@@ -514,6 +520,10 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	prepared, err := tool.Prepare(plan.stripped, prepEnv)
 	if err != nil {
+		var inv *ErrInvalidArgs
+		if s.deferredTools[call.Name] && errors.As(err, &inv) {
+			err = fmt.Errorf("%w (schema is deferred; call find_tool with %q to load its argument schema)", err, call.Name)
+		}
 		plan.invalid = true
 		plan.prepareErr = err
 		// A call that fails Prepare did not pass the plan's
@@ -1356,16 +1366,17 @@ func (s *Session) toolEnvFor(runID, handle string) ToolEnv {
 	model := s.opts.Model
 	s.mu.Unlock()
 	env := ToolEnv{
-		PrepareEnv: s.prepareEnv(),
-		Model:      model,
-		SessionID:  s.opts.SessionID,
-		RunID:      runID,
-		Handle:     handle,
-		Env:        s.opts.Env,
-		Tools:      s.toolInfos(),
-		Policy:     s.opts.Policy,
-		Settings:   s.opts.Settings,
-		Decider:    s.Decider(),
+		PrepareEnv:    s.prepareEnv(),
+		Model:         model,
+		SessionID:     s.opts.SessionID,
+		RunID:         runID,
+		Handle:        handle,
+		Env:           s.opts.Env,
+		Tools:         s.toolInfos(),
+		DeferredTools: s.deferredToolDefs(),
+		Policy:        s.opts.Policy,
+		Settings:      s.opts.Settings,
+		Decider:       s.Decider(),
 	}
 	env.History = s.retainedHistory()
 	return env

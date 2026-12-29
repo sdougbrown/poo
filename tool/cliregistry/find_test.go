@@ -912,3 +912,49 @@ func TestASearchReadsTheOfferingAsItIsNow(t *testing.T) {
 		t.Errorf("the first search's answer changed under the session: %q", first.Text)
 	}
 }
+
+func TestFindToolSearchesDeferredNativeTools(t *testing.T) {
+	find := cliregistry.NewFind(nil)
+	env := core.ToolEnv{
+		DeferredTools: []core.DeferredTool{
+			{
+				Name:        "bash",
+				Description: "Run a shell command",
+				Schema:      json.RawMessage(`{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}`),
+				Guidance:    "Run commands inside the working directory.",
+			},
+			{
+				Name:        "edit",
+				Description: "Replace text in a file",
+				Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"}},"required":["path","old_string","new_string"]}`),
+				Guidance:    "Read the file before editing.",
+			},
+			{
+				Name:        "scripts",
+				Description: "Save reusable bash scripts",
+				Schema:      json.RawMessage(`{"type":"object","properties":{"action":{"type":"string"}}}`),
+				Guidance:    "Save scripts here.",
+			},
+		},
+	}
+
+	res, err := preparedCall(t, find, `{"intent":"bash, edit"}`, env)
+	if err != nil || res.IsError {
+		t.Fatalf("result=%+v err=%v", res, err)
+	}
+	if !strings.Contains(res.Text, `call it directly as tool "bash".`) {
+		t.Errorf("missing direct call hint for bash: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, `call it directly as tool "edit".`) {
+		t.Errorf("missing direct call hint for edit: %q", res.Text)
+	}
+	if strings.Contains(res.Text, "scripts:") {
+		t.Errorf("exact-name batch query should not return unrelated description-overlap hits: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, "guidance:\nRun commands inside the working directory.") {
+		t.Errorf("missing guidance for bash: %q", res.Text)
+	}
+	if !strings.Contains(res.Text, `"old_string"`) {
+		t.Errorf("missing full schema for edit: %q", res.Text)
+	}
+}

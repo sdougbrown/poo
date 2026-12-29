@@ -1,0 +1,288 @@
+package core_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+)
+
+type guidedTool struct {
+	name    string
+	section string
+}
+
+func (g guidedTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        g.name,
+		Description: "Run " + g.name + " action",
+		Class:       core.ClassReadOnly,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"target": {"type": "string", "description": "Target name"}
+			},
+			"required": ["target"],
+			"additionalProperties": false
+		}`),
+	}
+}
+
+func (g guidedTool) PromptSection(prompt.Env) string { return g.section }
+
+func (g guidedTool) Prepare(args json.RawMessage, _ core.PrepareEnv) (core.Prepared, error) {
+	var in struct {
+		Target string `json:"target"`
+	}
+	if err := json.Unmarshal(args, &in); err != nil {
+		return nil, core.InvalidArgsf("bad json: %v", err)
+	}
+	if strings.TrimSpace(in.Target) == "" {
+		return nil, core.InvalidArgsf("target must not be empty")
+	}
+	return guidedPrepared{target: in.Target}, nil
+}
+
+type guidedPrepared struct{ target string }
+
+func (p guidedPrepared) Target() string  { return p.target }
+func (p guidedPrepared) Summary() string { return "target=" + p.target }
+
+func (g guidedTool) Call(_ context.Context, prepared core.Prepared, _ core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "ok:" + prepared.(guidedPrepared).target}, nil
+}
+
+type probeFindTool struct {
+	sawEnv  prompt.Env
+	sawDefs []core.DeferredTool
+}
+
+func (p *probeFindTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        "find_tool",
+		Description: "Load deferred tool schemas",
+		Class:       core.ClassReadOnly,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {"intent": {"type": "string"}},
+			"required": ["intent"],
+			"additionalProperties": false
+		}`),
+	}
+}
+
+func (p *probeFindTool) PromptSection(env prompt.Env) string {
+	p.sawEnv = env
+	return "FIND_TOOL_SECTION deferred=" + strings.Join(env.DeferredTools, ",")
+}
+
+func (p *probeFindTool) Prepare(args json.RawMessage, _ core.PrepareEnv) (core.Prepared, error) {
+	return probeFindPrepared{}, nil
+}
+
+type probeFindPrepared struct{}
+
+func (p probeFindPrepared) Target() string  { return "find_tool" }
+func (p probeFindPrepared) Summary() string { return "find_tool" }
+
+func (p *probeFindTool) Call(_ context.Context, _ core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	p.sawDefs = append([]core.DeferredTool(nil), env.DeferredTools...)
+	return core.ToolResult{Text: "loaded"}, nil
+}
+
+func TestDeferredToolsSendStubSchemasAndKeepValidation(t *testing.T) {
+	find := &probeFindTool{}
+	tr := scripted([]fakeResponse{
+		// 1. Call deferred tool with missing required field (schema validation failure).
+		{calls: []core.ToolCall{{CallID: "c1", Name: "alpha", Arguments: json.RawMessage(`{}`)}}},
+		// 2. Call deferred tool with blank string (Prepare ErrInvalidArgs failure).
+		{calls: []core.ToolCall{{CallID: "c2", Name: "alpha", Arguments: json.RawMessage(`{"target":"   "}`)}}},
+		// 3. Call find_tool to inspect env.DeferredTools.
+		{calls: []core.ToolCall{{CallID: "c3", Name: "find_tool", Arguments: json.RawMessage(`{"intent":"alpha"}`)}}},
+		// 4. Call deferred tool directly with valid arguments.
+		{calls: []core.ToolCall{{CallID: "c4", Name: "alpha", Arguments: json.RawMessage(`{"target":"hello"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	opts.Tools = map[string]core.Tool{
+		"alpha":     guidedTool{name: "alpha", section: "ALPHA_GUIDANCE_SECRET"},
+		"beta":      guidedTool{name: "beta", section: "BETA_GUIDANCE_VISIBLE"},
+		"find_tool": find,
+	}
+	opts.ToolOrder = []string{"alpha", "beta", "find_tool"}
+	opts.DeferredTools = []string{"alpha"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "test deferred tools")
+
+	reqs := tr.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("expected at least one transport request")
+	}
+	req := reqs[0]
+
+	// Prompt omits deferred tool guidance but keeps non-deferred and find_tool guidance.
+	systemPrompt := ""
+	for _, msg := range req.Messages {
+		if msg.Role == core.RoleSystem {
+			systemPrompt += msg.Text()
+		}
+	}
+	if strings.Contains(systemPrompt, "ALPHA_GUIDANCE_SECRET") {
+		t.Errorf("system prompt leaked deferred tool guidance: %s", systemPrompt)
+	}
+	if !strings.Contains(systemPrompt, "BETA_GUIDANCE_VISIBLE") {
+		t.Errorf("system prompt missing non-deferred tool guidance")
+	}
+	if !strings.Contains(systemPrompt, "FIND_TOOL_SECTION deferred=alpha") {
+		t.Errorf("find_tool section did not see deferred tool list: %s", systemPrompt)
+	}
+
+	// Wire tool specs carry a stub schema + hint for alpha, full schemas for beta and find_tool.
+	specs := map[string]core.ToolSpec{}
+	for _, sp := range req.Tools {
+		specs[sp.Name] = sp
+	}
+	alphaSpec := specs["alpha"]
+	if !strings.Contains(alphaSpec.Description, "Schema deferred") {
+		t.Errorf("deferred tool description missing stub hint: %q", alphaSpec.Description)
+	}
+	if strings.Contains(string(alphaSpec.Schema), `"target"`) {
+		t.Errorf("deferred wire schema leaked full properties: %s", alphaSpec.Schema)
+	}
+	if !strings.Contains(string(specs["beta"].Schema), `"target"`) {
+		t.Errorf("non-deferred tool lost full schema: %s", specs["beta"].Schema)
+	}
+	if !strings.Contains(string(specs["find_tool"].Schema), `"intent"`) {
+		t.Errorf("find_tool lost full schema: %s", specs["find_tool"].Schema)
+	}
+
+	// find_tool saw alpha's full schema and rendered guidance in env.DeferredTools.
+	if len(find.sawDefs) != 1 || find.sawDefs[0].Name != "alpha" {
+		t.Fatalf("env.DeferredTools = %+v, want only alpha", find.sawDefs)
+	}
+	if !strings.Contains(string(find.sawDefs[0].Schema), `"target"`) {
+		t.Errorf("deferred definition missing full schema: %s", find.sawDefs[0].Schema)
+	}
+	if find.sawDefs[0].Guidance != "ALPHA_GUIDANCE_SECRET" {
+		t.Errorf("deferred definition guidance = %q, want ALPHA_GUIDANCE_SECRET", find.sawDefs[0].Guidance)
+	}
+
+	// Both invalid calls include the deferred-schema recovery hint, and valid call succeeds directly.
+	results := toolResults(sink, "alpha")
+	if len(results) != 3 {
+		t.Fatalf("got %d alpha results, want 3: %+v", len(results), results)
+	}
+	if !results[0].IsError || !strings.Contains(results[0].Text, `call find_tool with "alpha"`) {
+		t.Errorf("schema-validation error missing deferred hint: %+v", results[0])
+	}
+	if !results[1].IsError || !strings.Contains(results[1].Text, `call find_tool with "alpha"`) {
+		t.Errorf("prepare ErrInvalidArgs missing deferred hint: %+v", results[1])
+	}
+	if results[2].IsError || !strings.Contains(results[2].Text, "ok:hello") {
+		t.Errorf("valid direct call failed: %+v", results[2])
+	}
+}
+
+func TestDeferredToolsWildcardNeverDefersFindTool(t *testing.T) {
+	find := &probeFindTool{}
+	tr := scripted([]fakeResponse{{text: "ok"}})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	opts.Tools = map[string]core.Tool{
+		"alpha":     guidedTool{name: "alpha", section: "ALPHA_GUIDE"},
+		"beta":      guidedTool{name: "beta", section: "BETA_GUIDE"},
+		"find_tool": find,
+	}
+	opts.ToolOrder = []string{"alpha", "beta", "find_tool"}
+	opts.DeferredTools = []string{"*"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "wildcard")
+
+	req := tr.Requests()[0]
+	for _, sp := range req.Tools {
+		switch sp.Name {
+		case "find_tool":
+			if strings.Contains(sp.Description, "Schema deferred") {
+				t.Errorf("find_tool was deferred under wildcard")
+			}
+		case "alpha", "beta":
+			if !strings.Contains(sp.Description, "Schema deferred") {
+				t.Errorf("%s was not deferred under wildcard", sp.Name)
+			}
+		}
+	}
+}
+
+type typedDeferredTool struct{}
+
+func (typedDeferredTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        "paged",
+		Description: "Paged reader",
+		Class:       core.ClassReadOnly,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"offset": {"type": "integer"},
+				"flag":   {"type": "boolean"},
+				"tags":   {"type": "array", "items": {"type": "string"}}
+			},
+			"required": ["offset"],
+			"additionalProperties": false
+		}`),
+	}
+}
+
+func (typedDeferredTool) Prepare(raw json.RawMessage, _ core.PrepareEnv) (core.Prepared, error) {
+	var in struct {
+		Offset int      `json:"offset"`
+		Flag   bool     `json:"flag"`
+		Tags   []string `json:"tags"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, core.InvalidArgsf("decode: %v", err)
+	}
+	return guidedPrepared{target: string(raw)}, nil
+}
+
+func (typedDeferredTool) Call(_ context.Context, prepared core.Prepared, _ core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "coerced:" + prepared.(guidedPrepared).target}, nil
+}
+
+func TestDeferredToolsCoerceStringifiedScalarAndArrayArgs(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: "paged", Arguments: json.RawMessage(`{"offset":"2001","flag":"true","tags":"[\"a\",\"b\"]"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c2", Name: "paged", Arguments: json.RawMessage(`{"offset":"not-a-number"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{
+		"paged":     typedDeferredTool{},
+		"find_tool": &probeFindTool{},
+	}
+	opts.ToolOrder = []string{"paged", "find_tool"}
+	opts.DeferredTools = []string{"*"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "coerce deferred args")
+
+	results := toolResults(sink, "paged")
+	if len(results) != 2 {
+		t.Fatalf("got %d results, want 2: %+v", len(results), results)
+	}
+	if results[0].IsError || !strings.Contains(results[0].Text, `"offset":2001`) || !strings.Contains(results[0].Text, `"flag":true`) {
+		t.Errorf("stringified deferred args did not coerce cleanly: %+v", results[0])
+	}
+	if !results[1].IsError || !strings.Contains(results[1].Text, "must be an integer") {
+		t.Errorf("invalid non-integer string should still be rejected: %+v", results[1])
+	}
+}

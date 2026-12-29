@@ -163,6 +163,9 @@ type ToolEnv struct {
 	// Tools are the session's tools, in offer order, so a tool that
 	// scripts its siblings can name them for the model.
 	Tools []ToolInfo
+	// DeferredTools describes offered tools whose wire schemas and prompt
+	// guidance are deferred to on-demand lookup via find_tool.
+	DeferredTools []DeferredTool
 	// Policy is the session's permission policy slot, or nil. A tool that
 	// must consult a policy decision without asking the asker chain type
 	// asserts an optional interface on it.
@@ -179,6 +182,17 @@ type ToolEnv struct {
 	// A negative total means the output is unavailable, not empty.
 	// Like SetProgress, it may be nil, and a read can race call completion.
 	SetInspect func(logFile string, tail func(maxBytes int) (text string, total int64))
+}
+
+// DeferredTool describes a tool whose wire schema and prompt guidance are
+// deferred to on-demand lookup via find_tool.
+type DeferredTool struct {
+	Name        string
+	Description string
+	Schema      json.RawMessage
+	Guidance    string
+	Class       ToolKind
+	Background  Background
 }
 
 // ToolSettings holds the tunable knobs a tool reads.

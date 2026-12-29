@@ -66,6 +66,13 @@ func systemPromptEnv(opts *Options) prompt.Env {
 	timerFeedAvailable := slices.ContainsFunc(optionalFeeds, func(f prompt.Feed) bool {
 		return f.Name == TimerFeedName
 	})
+	deferredSet := deferredToolSet(tools, opts.DeferredTools)
+	var deferredNames []string
+	for _, name := range tools {
+		if deferredSet[name] {
+			deferredNames = append(deferredNames, name)
+		}
+	}
 	return prompt.Env{
 		Cwd:   opts.WorkingDir,
 		OS:    runtime.GOOS,
@@ -85,6 +92,7 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		WaitGuardDisabled:           opts.Jobs.WaitGuard.Disabled,
 		SleepWaitDisabled:           opts.Jobs.WaitGuard.SleepDisabled(),
 		TimerFeedAvailable:          timerFeedAvailable,
+		DeferredTools:               deferredNames,
 	}
 }
 
@@ -153,7 +161,11 @@ func buildPrompt(opts *Options, between func(*prompt.Builder)) *prompt.Builder {
 	} else {
 		b.SetRenderDefault("persona", personaFor)
 		b.SetTemplateDefault("environment", environmentSection)
+		deferred := deferredToolSet(env.Tools, opts.DeferredTools)
 		for _, name := range env.Tools {
+			if deferred[name] {
+				continue
+			}
 			tool, ok := opts.Tools[name]
 			if !ok && name == WorkspacesToolName {
 				tool, ok = workspaceTool{}, true
