@@ -107,6 +107,8 @@ type PrepareEnv struct {
 	// DisableBackgroundShorthand reports that trailing-& and service shorthand
 	// rewriting are disabled for the session.
 	DisableBackgroundShorthand bool
+	// ScriptsDisabled reports that saved scripts are disabled for the session.
+	ScriptsDisabled bool
 	// SleepWaitThreshold bounds leading sleep refusal while bounded jobs run.
 	// Zero uses DefaultSleepWaitThreshold; negative disables sleep/no-op refusal.
 	SleepWaitThreshold time.Duration

@@ -1070,6 +1070,30 @@ func TestTheRestoreKeepsASessionWhoseOptionalFeedIsGone(t *testing.T) {
 	}
 }
 
+// TestTheRestoreKeepsASessionWhenJobsAreDisabled covers restoring a
+// recorded session whose header carried jobs or retired cancel_job into
+// a session with Jobs.Disabled=true and no model feeds.
+func TestTheRestoreKeepsASessionWhenJobsAreDisabled(t *testing.T) {
+	for _, name := range []string{core.JobsToolName, "cancel_job"} {
+		t.Run(name, func(t *testing.T) {
+			jobTool := pootest.NewJobTool("job", core.BackgroundAllowed)
+			created := header("s1")
+			created.Tools = append(created.Tools,
+				core.ToolInfo{Name: "job", Class: core.ClassSideEffecting, Background: core.BackgroundAllowed},
+				core.ToolInfo{Name: name, Class: core.ClassReadOnly, Background: core.BackgroundNever},
+			)
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			opts.Tools["job"] = jobTool
+			opts.ToolOrder = append(opts.ToolOrder, "job")
+			opts.Jobs.Disabled = true
+			opts.Feeds = nil
+			if _, _, err := core.Restore(opts, []core.Record{created}); err != nil {
+				t.Fatalf("Restore refused recorded %q with Jobs.Disabled=true: %v", name, err)
+			}
+		})
+	}
+}
+
 // TestTheRestoreSendsTheRecordedToolsModeAndReasoning covers the
 // request's shape: the recorded tools mode and reasoning effort are what
 // the restored session sends, not the caller's defaults.

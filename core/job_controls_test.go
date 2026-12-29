@@ -228,6 +228,9 @@ func TestDisableScriptsOmitsScriptsToolAndRefusesSavedBash(t *testing.T) {
 	if _, err := bash.New().Prepare([]byte(`{"saved":"check"}`), core.PrepareEnv{}); err == nil || !strings.Contains(err.Error(), "saved scripts are not available") {
 		t.Fatalf("direct Prepare with Scripts=nil err = %v, want unavailable error", err)
 	}
+	if _, err := bash.New().Prepare([]byte(`{}`), core.PrepareEnv{ScriptsDisabled: true}); err == nil || strings.Contains(err.Error(), "saved") || !strings.Contains(err.Error(), "command (string)") {
+		t.Fatalf("empty Prepare with ScriptsDisabled=true err = %v, want accepted args without saved", err)
+	}
 	s := newTestSession(t, opts)
 	if _, err := s.Prompt(context.Background(), "go"); err != nil {
 		t.Fatal(err)

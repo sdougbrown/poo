@@ -244,15 +244,21 @@ var bashSchemaRaw = json.RawMessage(`{
   }
 ,"additionalProperties":false}`)
 
-// bashAcceptedArgs lists the bash tool's schema parameters with their types,
-// derived directly from bashSchemaRaw so errors stay in sync with Spec.
-var bashAcceptedArgs = func() string {
+// bashAcceptedArgs and bashAcceptedArgsNoScripts list the bash tool's schema
+// parameters with their types, derived directly from bashSchemaRaw / bashSchema
+// so errors stay in sync with Spec and SpecFor.
+var (
+	bashAcceptedArgs          = acceptedArgsFromSchema(bashSchemaRaw)
+	bashAcceptedArgsNoScripts = acceptedArgsFromSchema(bashSchema(core.SpecOptions{ScriptsDisabled: true}))
+)
+
+func acceptedArgsFromSchema(raw json.RawMessage) string {
 	var schema struct {
 		Properties map[string]struct {
 			Type string `json:"type"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal(bashSchemaRaw, &schema); err != nil {
+	if err := json.Unmarshal(raw, &schema); err != nil {
 		return ""
 	}
 	names := make([]string, 0, len(schema.Properties))
@@ -273,7 +279,7 @@ var bashAcceptedArgs = func() string {
 		}
 	}
 	return strings.Join(parts, ", ")
-}()
+}
 
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
@@ -298,26 +304,31 @@ func bashSchema(opts core.SpecOptions) json.RawMessage {
 	if !opts.JobsDisabled && !opts.ScriptsDisabled {
 		return bashSchemaRaw
 	}
-	commandDesc := "The command to run with the Bash tool's shell (-c). Supply either command or saved, not both."
-	savedProp := "\n    \"saved\": {\"type\": \"string\", \"description\": \"The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both.\"},"
+	var doc map[string]any
+	if err := json.Unmarshal(bashSchemaRaw, &doc); err != nil {
+		return bashSchemaRaw
+	}
+	props, _ := doc["properties"].(map[string]any)
 	if opts.ScriptsDisabled {
-		commandDesc = "The command to run with the Bash tool's shell (-c)."
-		savedProp = ""
+		delete(props, "saved")
+		trimSchemaDescription(props, "command", " Supply either command or saved, not both.")
 	}
-	timeoutDesc := "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."
 	if opts.JobsDisabled {
-		timeoutDesc = "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set."
+		trimSchemaDescription(props, "timeout", " A background call runs under the job timeout, and this value extends it, up to 4 hours.")
 	}
-	return json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "command": {"type": "string", "description": ` + strconv.Quote(commandDesc) + `},` + savedProp + `
-    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
-    "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},
-    "timeout": {"type": "number", "description": ` + strconv.Quote(timeoutDesc) + `},
-    "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
-  }
-,"additionalProperties":false}`)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return bashSchemaRaw
+	}
+	return out
+}
+
+func trimSchemaDescription(props map[string]any, name, suffix string) {
+	prop, _ := props[name].(map[string]any)
+	desc, _ := prop["description"].(string)
+	if prop != nil && desc != "" {
+		prop["description"] = strings.TrimSuffix(desc, suffix)
+	}
 }
 
 // args are the tool's arguments.
@@ -525,6 +536,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("bash: %v", err)
 	}
 	if (a.Command == "") == (a.Saved == "") {
+		if env.ScriptsDisabled && a.Command == "" && a.Saved == "" {
+			return nil, core.InvalidArgsf("bash: command is required; bash accepts: %s", bashAcceptedArgsNoScripts)
+		}
 		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved; bash accepts: %s", bashAcceptedArgs)
 	}
 	var ref *core.ScriptRef

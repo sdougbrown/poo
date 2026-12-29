@@ -1313,6 +1313,7 @@ func (s *Session) prepareEnv() PrepareEnv {
 		RestrictPatch:              s.opts.RestrictPatch,
 		JobsDisabled:               s.opts.Jobs.Disabled,
 		DisableBackgroundShorthand: s.opts.Jobs.ShorthandDisabled(),
+		ScriptsDisabled:            s.opts.DisableScripts,
 		SleepWaitThreshold:         s.sleepWaitThreshold(),
 		Scripts:                    scripts,
 		CodemodeStore:              s,
