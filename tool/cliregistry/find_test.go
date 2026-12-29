@@ -518,6 +518,43 @@ func TestFindToolLexicalSearchWithoutDecider(t *testing.T) {
 		}
 	})
 
+	t.Run("space-separated phrase does not drop compound tool match", func(t *testing.T) {
+		phraseTool := cliregistry.NewFind(cli.FixedOfferings([]cli.Offered{
+			{
+				Name:        "git",
+				Description: "Run git",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			},
+			{
+				Name:        "status",
+				Description: "Show service status",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			},
+			{
+				Name:        "git_status",
+				Description: "Inspect working tree changes",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			},
+		}))
+		res, err := preparedCall(t, phraseTool, `{"intent":"git status"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		var body found
+		if err := json.Unmarshal(res.Structured, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Results) == 0 || body.Results[0].Name != "git_status" {
+			t.Fatalf("results = %+v, want git_status ranked first", body.Results)
+		}
+	})
+
 	t.Run("nil offering returns zero hits cleanly", func(t *testing.T) {
 		res, err := preparedCall(t, cliregistry.NewFind(nil), `{"intent":"anything"}`, core.ToolEnv{})
 		if err != nil || res.IsError || !strings.Contains(res.Text, "0 of 0") {

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"unicode"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/decide"
@@ -288,9 +287,9 @@ func lexicalRank(entries []cli.Offered, intent string, topK int) []ranked {
 		best = append(best, ranked{entry: entry, probability: score})
 	}
 	sortRanked(best)
-	// When every comma/space-separated item in the intent names an exact
-	// offered tool (e.g. "say" or "say, git_status"), return only those exact
-	// matches instead of padding with low-score description overlap.
+	// When the intent — or every comma/semicolon-separated item in it — names
+	// an exact offered tool (for example "say" or "say, git_status"), return
+	// only those exact matches instead of padding with low-score overlap.
 	if len(batchNames) > 0 && exactNameBatch(entries, batchNames) {
 		filtered := best[:0]
 		for _, item := range best {
@@ -308,12 +307,13 @@ func lexicalRank(entries []cli.Offered, intent string, topK int) []ranked {
 
 func splitBatchNames(intent string) []string {
 	fields := strings.FieldsFunc(intent, func(r rune) bool {
-		return r == ',' || r == ';' || unicode.IsSpace(r)
+		return r == ',' || r == ';'
 	})
 	out := make([]string, 0, len(fields))
 	for _, f := range fields {
+		f = strings.ToLower(strings.TrimSpace(f))
 		if f != "" {
-			out = append(out, strings.ToLower(f))
+			out = append(out, f)
 		}
 	}
 	return out

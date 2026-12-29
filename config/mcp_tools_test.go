@@ -728,8 +728,8 @@ func TestASearchDoesNotReturnAnElevatedEntry(t *testing.T) {
 // TestACatalogBehindTheCallIsListedBesideTheSearchedServers covers the prompt's
 // two catalogs: a search the MCP offering brought says nothing about the
 // catalog's own, which is short enough to list. A catalog that vanished behind
-// a search would cost a decision-model round trip for a list the model could
-// read, and its entries would be nowhere at all.
+// a search would cost a search round trip for a list the model could read, and
+// its entries would be nowhere at all.
 func TestACatalogBehindTheCallIsListedBesideTheSearchedServers(t *testing.T) {
 	// Twenty entries are short enough to list, and the elevation rule declines
 	// them because one entry's name is a tool the session already offers.

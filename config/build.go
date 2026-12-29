@@ -2552,8 +2552,8 @@ func (r *Runtime) modelInputs() []poo.Modality {
 // off lists the catalog its prompt shows, and points the model at nothing it
 // cannot call. A search another offering brought — the one over the MCP tools
 // — says nothing about this catalog: its entries are few enough to list, and a
-// catalog that vanished behind a search would cost a decision-model round trip
-// for a list the model could read.
+// catalog that vanished behind a search would cost a search round trip for a
+// list the model could read.
 func (r *Runtime) offersSearch() bool {
 	return r.findTool() && slices.Contains(r.toolNames, cli.FindToolName)
 }
