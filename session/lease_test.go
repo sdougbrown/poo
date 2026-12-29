@@ -200,6 +200,7 @@ func TestLeaseAnExpiredLeaseAllowsATakeover(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquiring the lease: %v", err)
 	}
+	defer a.Close()
 	// The first owner dies: the heartbeat stops, but the lease
 	// remains.
 	a.markLost()
@@ -398,15 +399,18 @@ func TestLeasePruneSkipsALiveLeasedSessionAndTakesAnExpiredOne(t *testing.T) {
 
 	// The live-leased session: a long TTL, so its lease stays live.
 	liveClk := &testClock{t: pruneNow}
-	if _, err := AcquireLease(dir, "live", LeaseOptions{TTL: 100 * time.Millisecond, OwnerID: "live", Now: liveClk.Now}); err != nil {
+	live, err := AcquireLease(dir, "live", LeaseOptions{TTL: 100 * time.Millisecond, OwnerID: "live", Now: liveClk.Now})
+	if err != nil {
 		t.Fatalf("acquiring the live lease: %v", err)
 	}
+	defer live.Close()
 	// The expired-leased session: a short TTL, and the owner dies.
 	expClk := &testClock{t: pruneNow.Add(-200 * time.Millisecond)}
 	exp, err := AcquireLease(dir, "expired", LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "expired", Now: expClk.Now})
 	if err != nil {
 		t.Fatalf("acquiring the expired lease: %v", err)
 	}
+	defer exp.Close()
 	// The expired owner dies: the heartbeat stops, but the lease
 	// remains, and it is expired (pruneNow is past its expiry).
 	exp.markLost()
@@ -548,5 +552,54 @@ func TestLeaseSummarizeReportsAnExpiredLeasedSessionAsUnlocked(t *testing.T) {
 	}
 	if list[0].Locked {
 		t.Error("the expired-leased session is locked, want it unlocked")
+	}
+}
+
+// TestLeaseReleaseWaitsForInFlightHeartbeat covers release drainage: Release
+// waits for any in-flight heartbeat tick to finish before returning so the
+// heartbeat never touches the session directory after Release returns.
+func TestLeaseReleaseWaitsForInFlightHeartbeat(t *testing.T) {
+	dir := t.TempDir()
+	clk := &testClock{t: time.Now()}
+	a, err := AcquireLease(dir, "s1", LeaseOptions{TTL: 50 * time.Millisecond, HeartbeatInterval: 10 * time.Millisecond, OwnerID: "owner1", Now: clk.Now})
+	if err != nil {
+		t.Fatalf("acquiring the lease: %v", err)
+	}
+	t.Cleanup(func() { a.Close() })
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	a.mu.Lock()
+	a.tickHook = func() {
+		once.Do(func() {
+			close(entered)
+			<-release
+		})
+	}
+	a.mu.Unlock()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the heartbeat did not enter the hooked tick within 5s")
+	}
+
+	released := make(chan error, 1)
+	go func() { released <- a.Release() }()
+	select {
+	case err := <-released:
+		t.Fatalf("Release returned %v while a tick was in flight, want it to wait", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(release)
+	select {
+	case err := <-released:
+		if err != nil {
+			t.Fatalf("Release returned %v after the tick ended, want nil", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Release did not return after the tick ended")
 	}
 }

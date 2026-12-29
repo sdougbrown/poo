@@ -119,13 +119,19 @@ type LeaseAuthority struct {
 	interval time.Duration
 	token    string
 	now      func() time.Time
-	lost     chan struct{}
-	stop     chan struct{}
+	lost chan struct{}
+	stop chan struct{}
+	// done closes when the heartbeat has ended, so a release can wait for
+	// the renewal loop instead of letting it outlive the authority.
+	done     chan struct{}
 	lostOnce sync.Once
 	stopOnce sync.Once
 	mu       sync.Mutex
 	released bool
 	warning  string
+	// tickHook is called at the top of heartbeatTick. It is a test hook:
+	// unset in production, it lets a test hold a tick in flight.
+	tickHook func()
 }
 
 // AcquireLease takes the lease on a session.
@@ -204,6 +210,7 @@ func AcquireLease(dir, id string, opts LeaseOptions) (*LeaseAuthority, error) {
 		now:      now,
 		lost:     make(chan struct{}),
 		stop:     make(chan struct{}),
+		done:     make(chan struct{}),
 		warning:  warning,
 	}
 	go a.heartbeat()
@@ -243,10 +250,12 @@ func (a *LeaseAuthority) LeaseLost() <-chan struct{} {
 // lease.
 //
 // The heartbeat stops at the first release, whatever happens to the
-// cleanup, and the authority counts as released only once the lease is
-// gone: a release that fails at the flock, the read, or the removal
-// leaves the authority retryable, and a later release tries again. A
-// lease whose cleanup never succeeds expires on its own.
+// cleanup, and the release waits for it to end: no renewal runs behind
+// the cleanup, and no heartbeat outlives the release. The authority
+// counts as released only once the lease is gone: a release that fails
+// at the flock, the read, or the removal leaves the authority retryable,
+// and a later release tries again. A lease whose cleanup never succeeds
+// expires on its own.
 func (a *LeaseAuthority) Release() error {
 	if a == nil {
 		return nil
@@ -254,6 +263,9 @@ func (a *LeaseAuthority) Release() error {
 	// The heartbeat stops at once: a tick that renewed a lease the
 	// cleanup could not remove would keep it live.
 	a.stopOnce.Do(func() { close(a.stop) })
+	if a.done != nil {
+		<-a.done
+	}
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -305,6 +317,7 @@ func (a *LeaseAuthority) Close() error {
 // heartbeat renews the lease at the interval, until the authority is
 // released or the authority is lost.
 func (a *LeaseAuthority) heartbeat() {
+	defer close(a.done)
 	ticker := time.NewTicker(a.interval)
 	defer ticker.Stop()
 	for {
@@ -325,6 +338,12 @@ func (a *LeaseAuthority) heartbeat() {
 // disk, loses the authority: the lease was taken over, and the
 // authority is fenced.
 func (a *LeaseAuthority) heartbeatTick() {
+	a.mu.Lock()
+	hook := a.tickHook
+	a.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if a.isLost() {
 		return
 	}
