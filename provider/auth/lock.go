@@ -34,11 +34,12 @@ import (
 // A bare inode number is not identity enough. A filesystem hands a removed
 // directory's number out again, often to the very next mkdir. A takeover
 // inside one coarse mtime tick then looks exactly like the holder's own
-// directory. So the holder keeps an open handle on that directory for the
-// whole hold. A kernel does not free an inode a live reference holds, so no
-// taker can be handed the number this holder is keeping alive. The holder
-// states the handle as well. A filesystem that frees the directory anyway, as
-// a FUSE mount of an ext4 image does, fails that stat.
+// directory. So the holder keeps the directory's identity from acquisition to
+// release. On Unix that is an open handle on the directory for the whole hold:
+// a kernel does not free an inode a live reference holds, so no taker can be
+// handed the number this holder is keeping alive. On Windows the holder takes
+// the volume and file index with the creation time and closes the handle at
+// once, because Windows will not remove a directory while a handle is open.
 //
 // A filesystem that will not take the stamp ends the holder's keepalive
 // rather than leaving a lock no later writer can judge. The refresh is
@@ -73,16 +74,9 @@ const (
 type lock struct {
 	// path is the lock directory's path.
 	path string
-	// dir is the directory this holder created. Its identity says the
+	// owner is the directory identity this holder created. It says the
 	// directory is still this holder's, whatever the mtime says.
-	dir os.FileInfo
-	// handle is this holder's open reference to that directory, held for
-	// the whole hold. It keeps dir's inode from being handed to a taker,
-	// and it is closed only when the lock is released. Windows will not
-	// remove a directory with an open handle, its own process's included,
-	// so release closes first. poo ships for Linux and macOS, which allow
-	// both.
-	handle *os.File
+	owner *lockOwner
 	// done stops the refresh, and stopped says it has stopped.
 	done    chan struct{}
 	stopped chan struct{}
@@ -165,25 +159,15 @@ func resolve(path string) string {
 
 // held starts a lock's refresh and hands the lock over. The mkdir that took
 // the lock also stamped the directory, so the fresh lock needs no stamp.
-//
-// The identity is read through the handle, so record and reference are one
-// inode: the one the mkdir created.
 func held(lockPath string) (*lock, error) {
-	handle, err := os.Open(lockPath)
+	owner, info, err := ownLock(lockPath)
 	if err != nil {
-		_ = os.Remove(lockPath)
-		return nil, fmt.Errorf("%w: locking %s: %w", ErrStorage, lockPath, err)
-	}
-	info, err := handle.Stat()
-	if err != nil {
-		_ = handle.Close()
 		_ = os.Remove(lockPath)
 		return nil, fmt.Errorf("%w: locking %s: %w", ErrStorage, lockPath, err)
 	}
 	hold := &lock{
 		path:    lockPath,
-		dir:     info,
-		handle:  handle,
+		owner:   owner,
 		mtime:   info.ModTime(),
 		done:    make(chan struct{}),
 		stopped: make(chan struct{}),
@@ -253,23 +237,10 @@ func (l *lock) touch() error {
 
 // owns reports whether the directory is still the one this holder created
 // and still carries the mtime this holder left on it. The caller holds mu.
-//
-// The handle's own stat comes first. A directory whose inode the filesystem
-// freed under this holder is one a taker replaced. Such a filesystem can hand
-// the taker the number the holder recorded.
 func (l *lock) owns() error {
-	if _, err := l.handle.Stat(); err != nil {
-		return fmt.Errorf("the held directory %s is gone: %w", l.path, err)
-	}
-	info, err := os.Stat(l.path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s was taken away", l.path)
-	}
+	info, err := l.owner.check(l.path)
 	if err != nil {
-		return fmt.Errorf("stating %s: %w", l.path, err)
-	}
-	if !os.SameFile(l.dir, info) {
-		return fmt.Errorf("another writer took %s", l.path)
+		return err
 	}
 	if !info.ModTime().Equal(l.mtime) {
 		return fmt.Errorf("another writer restamped %s", l.path)
@@ -298,16 +269,17 @@ func (l *lock) verify() error {
 // cannot remove the directory reports nothing, as pi's own release does. The
 // directory then goes stale and the next writer breaks it.
 //
-// The handle is closed before the directory is removed, because Windows will
-// not remove a directory its own process holds open. The check above has
-// already settled that the directory is this holder's.
+// The owner's reference is closed before the directory is removed: on Unix
+// that is the directory handle, because Windows will not remove a directory
+// its own process holds open. The check above has already settled that the
+// directory is this holder's.
 func (l *lock) release() {
 	close(l.done)
 	<-l.stopped
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	owned := l.owns() == nil
-	_ = l.handle.Close()
+	l.owner.close()
 	if !owned {
 		return
 	}

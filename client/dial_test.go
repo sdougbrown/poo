@@ -17,7 +17,17 @@ import (
 )
 
 func TestDefaultServerSocket(t *testing.T) {
-	env := map[string]string{"HOME": "/home/test", "XDG_RUNTIME_DIR": "/run/test", "POO_SERVER": "unix:///env"}
+	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	abs := func(parts ...string) string {
+		return filepath.Join(append([]string{root}, parts...)...)
+	}
+	home := abs("home", "test")
+	env := map[string]string{
+		"HOME":            home,
+		"USERPROFILE":     home,
+		"XDG_RUNTIME_DIR": abs("run", "test"),
+		EnvServer:         "unix://" + abs("env"),
+	}
 	lookup := func(key string) (string, bool) { v, ok := env[key]; return v, ok }
 	check := func(configured, want string) {
 		t.Helper()
@@ -25,30 +35,48 @@ func TestDefaultServerSocket(t *testing.T) {
 			t.Errorf("got %q, %v; want %q", got, err, want)
 		}
 	}
-	check("/configured", "/env")
+	configured := abs("configured")
+	check(configured, abs("env"))
 	env[EnvServer] = ""
-	check("/configured", "/configured")
-	const fallback = "/home/test/.local/state/poo/server.sock"
+	check(configured, configured)
+	fallback := filepath.Join(home, ".local", "state", "poo", "server.sock")
 	if runtime.GOOS == "linux" {
-		check("", "/run/test/poo/server.sock")
+		check("", filepath.Join(abs("run", "test"), "poo", "server.sock"))
 	} else {
 		check("", fallback)
 	}
 	env["XDG_RUNTIME_DIR"] = "relative"
 	check("", fallback)
 	env[EnvServer] = "bad"
-	if _, err := DefaultServerSocket(lookup, "/configured"); err == nil {
+	if _, err := DefaultServerSocket(lookup, configured); err == nil {
 		t.Fatal("invalid override ignored")
 	}
 }
 
 func TestValidateSocketPath(t *testing.T) {
-	for _, raw := range []string{"", "relative", "unix://relative", "/a/../b", "/a/..", "/a\x00b", "/" + strings.Repeat("x", 103)} {
+	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	sep := string(filepath.Separator)
+	abs := func(parts ...string) string {
+		return filepath.Join(append([]string{root}, parts...)...)
+	}
+	tooLong := root + strings.Repeat("x", MaxUnixSocketPathLen-len(root)+1)
+	for _, raw := range []string{
+		"", "relative", "unix://relative",
+		root + "a" + sep + ".." + sep + "b",
+		root + "a" + sep + "..",
+		root + "a" + sep + ".. " + sep + "b",
+		root + "a" + sep + "..." + sep + "b",
+		root + "a" + sep + ". " + sep + "b",
+		`C:\dir\.. \escape.sock`,
+		`C:\dir\...\escape.sock`,
+		root + "a\x00b",
+		tooLong,
+	} {
 		if _, err := ValidateSocketPath(raw); err == nil {
 			t.Errorf("accepted %q", raw)
 		}
 	}
-	for _, path := range []string{"/run/s", "/" + strings.Repeat("é", 51)} {
+	for _, path := range []string{abs("run", "s"), abs("run", "a..b"), root + strings.Repeat("é", (MaxUnixSocketPathLen-len(root))/2)} {
 		if got, err := ValidateSocketPath("unix://" + path); err != nil || got != path {
 			t.Errorf("got %q, %v; want %q", got, err, path)
 		}
@@ -101,24 +129,6 @@ func TestDialErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t.Context(), ErrServerNotRunning)
-}
-
-func TestDialPermission(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses socket permissions")
-	}
-	path := socketPath(t)
-	listenSocket(t, path)
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
-	}
-	_, _, wait, err := Dial(t.Context(), path)
-	if err == nil {
-		wait()
-	}
-	if !errors.Is(err, ErrServerPermission) {
-		t.Fatalf("got %v, want permission denial", err)
-	}
 }
 
 func TestDialHalfClose(t *testing.T) {

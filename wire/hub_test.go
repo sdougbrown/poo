@@ -28,14 +28,14 @@ func newHubHarness(t *testing.T, factory *testFactory, hub *wire.Hub) *harness {
 }
 
 func liveTestHub(t *testing.T) *wire.Hub {
-	hub := wire.NewHub()
+	h := wire.NewHub()
 	t.Cleanup(func() {
-		_ = hub.Close()
-		if err := hub.Wait(context.Background()); err != nil {
+		_ = h.Close()
+		if err := h.Wait(context.Background()); err != nil {
 			t.Error(err)
 		}
 	})
-	return hub
+	return h
 }
 
 func expectBusy(t *testing.T, h *harness, id string, attachments int, work core.ActiveWork) {
@@ -282,7 +282,7 @@ func (h *harness) resolved(t *testing.T) protocol.ResolvedParams {
 func TestTwoConnectionsAttachToOneSession(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := permissionFactory(t, func() core.ChatTransport { return transport })
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -325,7 +325,7 @@ func TestTwoConnectionsAttachToOneSession(t *testing.T) {
 func TestAReattachReceivesTheMissedEvents(t *testing.T) {
 	transport := newHeldRequestTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	factory := permissionFactory(t, func() core.ChatTransport { return transport })
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -387,7 +387,7 @@ func TestAReattachReceivesTheMissedEvents(t *testing.T) {
 func TestClosingTheLastAttachmentDoesNotCloseTheSession(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := permissionFactory(t, func() core.ChatTransport { return transport })
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -431,7 +431,7 @@ func TestTheFirstAnswerWinsAcrossAttachments(t *testing.T) {
 			pootest.Turn{Text: "done", Finish: "stop"},
 		)
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -482,7 +482,7 @@ func TestAnAttachDuringAPendingAskReceivesTheAsk(t *testing.T) {
 			pootest.Turn{Text: "done", Finish: "stop"},
 		)
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -515,7 +515,7 @@ func TestAnAttachBeforeTheRetainedBufferResets(t *testing.T) {
 	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 
 	sessionID := createSession(t, h1)
@@ -605,7 +605,7 @@ func TestANilHubServeHasNoAttachSurface(t *testing.T) {
 func TestClosingTheHubReleasesItsSessions(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := permissionFactory(t, func() core.ChatTransport { return transport })
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -650,7 +650,7 @@ func TestClosingTheHubReleasesItsSessions(t *testing.T) {
 func TestALoadOfALiveSessionAttaches(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := permissionFactory(t, func() core.ChatTransport { return transport })
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -687,7 +687,7 @@ func TestAnAttachOfALoadedSessionCarriesTheLoadBoundary(t *testing.T) {
 	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
 	h2.initializeWithCaps(protocol.ClientCapabilities{PermissionAnswers: true, LiveState: true})
@@ -720,7 +720,7 @@ func TestAnAttachBelowTheEvictedTailResets(t *testing.T) {
 	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHarnessOnHub(t, factory, wire.Bounds{ReplayMessages: 2}, hub)
 	h1.initialize()
 
@@ -776,7 +776,7 @@ func TestLiveLoadResetRecoveryNegotiation(t *testing.T) {
 				return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 			})
 			factory.disableLiveState = !tc.server
-			hub := wire.NewHub()
+			hub := liveTestHub(t)
 			owner := newHarnessOnHub(t, factory, wire.Bounds{ReplayMessages: 2}, hub)
 			owner.initialize()
 			sessionID := createSession(t, owner)
@@ -813,7 +813,7 @@ func TestAnAttachBelowTheByteBudgetResets(t *testing.T) {
 	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	// The message budget holds plenty; the bytes decide.
 	h1 := newHarnessOnHub(t, factory, wire.Bounds{ReplayMessages: 100, ReplayBytes: 400}, hub)
 	h1.initialize()
@@ -862,7 +862,7 @@ func TestALiveStatePumpSurvivesAnotherAttachmentsDetach(t *testing.T) {
 	})
 	var sess *core.Session
 	factory.onCreateSession = func(s *core.Session) { sess = s }
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	start := func() *harness {
 		h := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
 		h.initializeWithCaps(protocol.ClientCapabilities{PermissionAnswers: true, LiveState: true})
@@ -897,7 +897,7 @@ func TestADetachOfASessionTheConnectionNeverAttachedIsRefused(t *testing.T) {
 	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -930,7 +930,7 @@ func TestAnAttachOfAClosingSessionIsRefused(t *testing.T) {
 			<-releaseProceed
 		})
 	}
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -979,7 +979,7 @@ func TestSubmissionsDuringClosingWindowAreRefused(t *testing.T) {
 			<-releaseProceed
 		})
 	}
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -1028,7 +1028,7 @@ func TestAForkedSessionsAskReachesItsAttachments(t *testing.T) {
 			pootest.Turn{Text: "done", Finish: "stop"},
 		)
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -1078,7 +1078,7 @@ func TestAFanoutAskTimeoutResolvesEveryAttachment(t *testing.T) {
 			pootest.Turn{Text: "done", Finish: "stop"},
 		)
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	start := func() *harness {
 		h := newHarnessOnHub(t, factory, wire.Bounds{AskBudget: 100 * time.Millisecond}, hub)
 		h.initialize()
@@ -1130,7 +1130,7 @@ func TestAFanoutAskTimeoutResolvesEveryAttachment(t *testing.T) {
 func TestASessionWithNoAttachmentsStreamsToNoOne(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := permissionFactory(t, func() core.ChatTransport { return transport })
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -1161,7 +1161,7 @@ func TestAnAskWithNoAttachmentsDefers(t *testing.T) {
 			pootest.Turn{Text: "done", Finish: "stop"},
 		)
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHubHarness(t, factory, hub)
 
@@ -1218,7 +1218,7 @@ func awaitSettledDetached(t *testing.T, h *harness, sessionID, runID string) {
 func TestAnExtensionEventReachesTheHubSAttachments(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := permissionFactory(t, func() core.ChatTransport { return transport })
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	ext := &emittingExtension{}
 	h1 := newHarnessFull(t, factory, wire.Bounds{}, hub, nil)
 	h2 := newHarnessFull(t, factory, wire.Bounds{}, hub, ext)
@@ -1251,7 +1251,7 @@ func TestAnAttachWithoutTheCapabilityIsNeverAsked(t *testing.T) {
 			pootest.Turn{Text: "done", Finish: "stop"},
 		)
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	h1 := newHubHarness(t, factory, hub)
 	h2 := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
 	h2.initializeWithCaps(protocol.ClientCapabilities{})
@@ -1304,7 +1304,7 @@ func TestViewLinesArePerAttachment(t *testing.T) {
 	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
-	hub := wire.NewHub()
+	hub := liveTestHub(t)
 	host1, host2 := newFakeHost(), newFakeHost()
 	h1 := newHarnessFullView(t, factory, wire.Bounds{}, hub, nil, host1.build)
 	h2 := newHarnessFullView(t, factory, wire.Bounds{}, hub, nil, host2.build)

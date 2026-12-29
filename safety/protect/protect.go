@@ -65,11 +65,10 @@ func Compile(globs []string) (*Set, error) {
 		if err != nil {
 			return nil, fmt.Errorf("protect: the glob %q needs a home directory: %w", glob, err)
 		}
-		expanded = filepath.Clean(expanded)
+		expanded, segments := cleanPattern(expanded)
 		if !filepath.IsAbs(expanded) {
 			return nil, fmt.Errorf("protect: the glob %q must be absolute or start with ~", glob)
 		}
-		segments := splitPath(expanded)
 		hasWildcard := false
 		for _, segment := range segments {
 			if segment == "**" {
@@ -97,11 +96,12 @@ func Compile(globs []string) (*Set, error) {
 	return s, nil
 }
 
-// ExpandHome replaces a leading "~" or "~/" with the user's home directory.
-// Paths that do not start with "~" or "~/" (including "~user") are returned
-// unchanged.
+// ExpandHome replaces a leading "~", "~/" or (on Windows) "~\" with the
+// user's home directory. Paths that do not start with "~" or a home prefix
+// (including "~user") are returned unchanged.
 func ExpandHome(p string) (string, error) {
-	if p != "~" && !strings.HasPrefix(p, "~/") {
+	homePrefix := strings.HasPrefix(p, "~/") || (filepath.Separator == '\\' && strings.HasPrefix(p, `~\`))
+	if p != "~" && !homePrefix {
 		return p, nil
 	}
 	home, err := os.UserHomeDir()
@@ -309,13 +309,10 @@ func Respell(root, resolved, path string) string {
 	return path
 }
 
-// A resolved prefix is a filesystem path, not glob syntax.
-var quoteGlobPrefix = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
-
 func resolveAlias(pattern []string) []string {
 	literal := fixedSegments(pattern)
 	for end := len(literal); end > 1; end-- {
-		prefix := filepath.FromSlash(strings.Join(literal[:end], "/"))
+		prefix := literalPath(literal[:end])
 		resolved, err := filepath.EvalSymlinks(prefix)
 		if err != nil {
 			continue
@@ -323,8 +320,7 @@ func resolveAlias(pattern []string) []string {
 		if resolved == prefix {
 			return nil
 		}
-		resolved = strings.TrimSuffix(filepath.ToSlash(resolved), "/")
-		return append(splitPath(quoteGlobPrefix.Replace(resolved)), pattern[end:]...)
+		return append(quotePatternPath(resolved), pattern[end:]...)
 	}
 	return nil
 }
@@ -338,6 +334,16 @@ func resolvePattern(pattern []string) []string {
 		return alias
 	}
 	return pattern
+}
+
+// quotePatternPath returns the segments of a resolved filesystem path, with
+// each segment quoted so glob metacharacters match literally.
+func quotePatternPath(resolved string) []string {
+	segments := splitPath(filepath.Clean(resolved))
+	for i, segment := range segments {
+		segments[i] = quoteSegment(segment)
+	}
+	return segments
 }
 
 // literalSegment removes path.Match escapes for filesystem lookups.
@@ -381,11 +387,11 @@ func fixedSegments(pattern []string) []string {
 func fixedPrefix(pattern []string) string {
 	literal := fixedSegments(pattern)
 	if len(literal) == 0 {
-		return "/"
+		return string(filepath.Separator)
 	}
-	prefix := strings.Join(literal, "/")
+	prefix := literalPath(literal)
 	if prefix == "" {
-		return "/"
+		return string(filepath.Separator)
 	}
 	return prefix
 }
@@ -495,7 +501,7 @@ func matchSegments(pattern, segments []string) bool {
 		if len(segments) == 0 {
 			return false
 		}
-		ok, err := path.Match(pattern[0], segments[0])
+		ok, err := path.Match(foldSegment(pattern[0]), foldSegment(segments[0]))
 		if err != nil || !ok {
 			return false
 		}
@@ -507,9 +513,15 @@ func matchSegments(pattern, segments []string) bool {
 // splitPath splits a path into its segments.
 //
 // The path is in slash form, and the empty first segment of an absolute
-// path is kept, so a pattern and a path split the same way.
+// path is kept, so a pattern and a path split the same way. A root's
+// trailing empty segment is dropped, so "/" is [""] and `C:\` is ["C:"]
+// like their children.
 func splitPath(p string) []string {
-	return strings.Split(filepath.ToSlash(p), "/")
+	segments := strings.Split(filepath.ToSlash(p), "/")
+	if len(segments) > 1 && segments[len(segments)-1] == "" {
+		segments = segments[:len(segments)-1]
+	}
+	return segments
 }
 
 // absPath returns the absolute form of a path.

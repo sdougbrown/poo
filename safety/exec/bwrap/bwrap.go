@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package bwrap implements the bubblewrap executor for the bash tool.
 //
 // The executor runs a command in a bubblewrap sandbox: a namespace of

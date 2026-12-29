@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +20,11 @@ import (
 )
 
 func TestWebSocketConformance(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "readonly")
+	name := "readonly"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../conformance/testdata/readonly")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the conformance binary: %v\n%s", err, out)

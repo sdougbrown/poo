@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -89,11 +88,11 @@ func (i *rootIndex) record(dir string) error {
 	defer lock.Close()
 	deadline := time.Now().Add(rootLockTimeout)
 	for {
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := lockRootExclusive(lock)
 		if err == nil {
 			break
 		}
-		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN {
+		if !isRootLocked(err) {
 			return err
 		}
 		time.Sleep(min(10*time.Millisecond, time.Until(deadline)))

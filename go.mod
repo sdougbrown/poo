@@ -14,6 +14,7 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/chubin/vt10x v0.0.0-20231112153020-ef4f56837bf1
 	github.com/coder/websocket v1.8.15
+	github.com/creack/pty v1.1.24
 	github.com/fastschema/qjs v0.0.6
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/muesli/termenv v0.16.0
@@ -33,12 +34,16 @@ require (
 )
 
 require (
+	github.com/UserExistsError/conpty v0.1.4 // indirect
+	github.com/akavel/rsrc v0.10.2 // indirect
 	github.com/alexflint/go-scalar v1.2.0 // indirect
 	github.com/chzyer/readline v1.5.1 // indirect
-	github.com/creack/pty v1.1.24 // indirect
+	github.com/dchest/jsmin v1.0.0 // indirect
 	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510 // indirect
+	github.com/josephspurrier/goversioninfo v1.7.0 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/ncruces/zenity v0.10.15 // indirect
+	github.com/randall77/makefat v0.0.0-20261123224909-984af5037a54 // indirect
 	github.com/trzsz/go-arg v1.5.4 // indirect
 	github.com/trzsz/promptui v0.10.8 // indirect
 	golang.org/x/image v0.48.0 // indirect
@@ -85,7 +90,7 @@ require (
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	modernc.org/libc v1.80.1 // indirect

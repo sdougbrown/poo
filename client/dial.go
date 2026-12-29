@@ -17,17 +17,45 @@ const MaxUnixSocketPathLen = 103
 // ValidateSocketPath accepts an absolute path with an optional unix:// prefix.
 func ValidateSocketPath(raw string) (string, error) {
 	path := strings.TrimPrefix(raw, "unix://")
-	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(path+"/", "/../") {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || hasTraversalSegment(path) {
 		return "", errors.New("server socket must be an absolute path without NUL or .. components")
 	}
 	clean := filepath.Clean(path)
-	if clean == "/" {
+	if clean == filepath.VolumeName(clean)+string(filepath.Separator) {
 		return "", errors.New("server socket must name a file path, not /")
 	}
 	if len(path) > MaxUnixSocketPathLen {
 		return "", fmt.Errorf("server socket path exceeds %d bytes", MaxUnixSocketPathLen)
 	}
 	return clean, nil
+}
+
+// hasTraversalSegment reports whether any segment is a parent-directory
+// traversal, including the forms Win32 normalizes to ".." by trimming
+// trailing dots and spaces.
+func hasTraversalSegment(path string) bool {
+	for len(path) > 0 {
+		var segment string
+		if i := strings.IndexAny(path, `/\`); i >= 0 {
+			segment, path = path[:i], path[i+1:]
+		} else {
+			segment, path = path, ""
+		}
+		if isTraversalSegment(segment) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTraversalSegment(segment string) bool {
+	if segment == "" || segment == "." {
+		return false
+	}
+	if strings.TrimRight(segment, ". ") == ".." {
+		return true
+	}
+	return strings.ContainsRune(segment, '.') && strings.Trim(segment, ". ") == ""
 }
 
 // DefaultServerSocket resolves the environment override, setting or OS default.
@@ -49,7 +77,11 @@ func DefaultServerSocket(lookupEnv func(string) (string, bool), configured strin
 			return ValidateSocketPath(filepath.Join(dir, "poo", "server.sock"))
 		}
 	}
-	home, _ := lookupEnv("HOME")
+	homeEnv := "HOME"
+	if runtime.GOOS == "windows" {
+		homeEnv = "USERPROFILE"
+	}
+	home, _ := lookupEnv(homeEnv)
 	if home == "" {
 		var err error
 		home, err = os.UserHomeDir()

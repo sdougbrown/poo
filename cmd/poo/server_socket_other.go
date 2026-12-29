@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package main
 
@@ -11,7 +11,8 @@ import (
 
 type serverSocket struct{}
 
-func serverOwned(os.FileInfo) bool { return false }
+func serverOwned(string, os.FileInfo) bool      { return false }
+func serverDirPrivate(string, os.FileInfo) bool { return false }
 
 func listenServer(string) (*serverSocket, error) {
 	return nil, client.ErrServerUnsupported

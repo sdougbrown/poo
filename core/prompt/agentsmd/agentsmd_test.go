@@ -3,6 +3,7 @@ package agentsmd_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -193,6 +194,9 @@ func TestAPathThatIsNotAFileIsAnError(t *testing.T) {
 // there and cannot be read: the caller is told, and the loader does
 // not fall through to the second name.
 func TestAnUnreadableFileIsAnError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not revoke read access with chmod 0000")
+	}
 	dir := t.TempDir()
 	path := writeFile(t, dir, "AGENTS.md", "the agents file")
 	writeFile(t, dir, "CLAUDE.md", "the claude file")

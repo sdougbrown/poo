@@ -133,13 +133,13 @@ func TestASecondSessionsCreateDoesNotDisableTheFirstSessionsAsks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			srv := servingAskingSessions(t, dir)
 			hub := wire.NewHub()
 			t.Cleanup(func() {
 				_ = hub.Close()
 				_ = hub.Wait(context.Background())
 			})
-			dir := t.TempDir()
-			srv := servingAskingSessions(t, dir)
 
 			first := startHubClient(t, srv, hub, true)
 			firstID := first.create(t, dir)

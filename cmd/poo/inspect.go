@@ -185,10 +185,14 @@ func inspectProcesses(ctx context.Context, root string, q inspectQuery) ([]proce
 	var failure error
 	for _, dir := range dirs {
 		info, err := dir.Info()
-		if err != nil || !info.IsDir() || !serverOwned(info) || info.Mode()&0077 != 0 {
+		if err != nil || !info.IsDir() {
 			continue
 		}
-		p, err := readInspection(ctx, filepath.Join(root, dir.Name(), "wire.sock"), q)
+		part := filepath.Join(root, dir.Name())
+		if !serverOwned(part, info) || !serverDirPrivate(part, info) {
+			continue
+		}
+		p, err := readInspection(ctx, filepath.Join(part, "wire.sock"), q)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 				continue

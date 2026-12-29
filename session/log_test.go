@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -288,8 +289,10 @@ func TestALogFileIsReadableOnlyByItsOwner(t *testing.T) {
 	// The log carries prompts, responses and tool arguments. Group and
 	// other must hold no access; the exact owner bits are the caller's
 	// umask's business.
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		t.Errorf("the log's mode is %#o, want no group or other access", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			t.Errorf("the log's mode is %#o, want no group or other access", perm)
+		}
 	}
 }
 

@@ -233,7 +233,9 @@ func startHelper(t *testing.T, mode, dir, id string) (*exec.Cmd, *bufio.Reader) 
 // what it started.
 func killHelper(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
-	if cmd.Process == nil {
+	if cmd.Process == nil || cmd.ProcessState != nil {
+		// The test already waited for the helper; Windows reports an
+		// invalid argument for a kill after the process is reaped.
 		return
 	}
 	pid := cmd.Process.Pid

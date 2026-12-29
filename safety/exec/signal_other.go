@@ -1,3 +1,5 @@
+//go:build !unix
+
 package exec
 
 import (
@@ -37,16 +39,6 @@ func SignalName(sig syscall.Signal) string {
 		return "SIGALRM"
 	case syscall.SIGTERM:
 		return "SIGTERM"
-	case syscall.SIGUSR1:
-		return "SIGUSR1"
-	case syscall.SIGUSR2:
-		return "SIGUSR2"
-	case syscall.SIGSYS:
-		return "SIGSYS"
-	case syscall.SIGXCPU:
-		return "SIGXCPU"
-	case syscall.SIGXFSZ:
-		return "SIGXFSZ"
 	}
 	if sig <= 0 {
 		return ""
@@ -56,13 +48,6 @@ func SignalName(sig syscall.Signal) string {
 
 // WaitSignal returns the terminating signal name from a waited process
 // state, or "" when the process did not die from a signal.
-func WaitSignal(state *os.ProcessState) string {
-	if state == nil {
-		return ""
-	}
-	ws, ok := state.Sys().(syscall.WaitStatus)
-	if !ok || !ws.Signaled() {
-		return ""
-	}
-	return SignalName(ws.Signal())
-}
+//
+// Platforms without POSIX wait statuses never report a terminating signal.
+func WaitSignal(*os.ProcessState) string { return "" }
