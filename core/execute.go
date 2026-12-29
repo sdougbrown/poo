@@ -455,7 +455,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	plan.background = asked
 	plan.stripped = stripped
-	if !nested && !s.opts.Jobs.DisableShorthand && s.backgroundModeOf(call.Name) == BackgroundAllowed {
+	if !nested && !s.opts.Jobs.ShorthandDisabled() && s.backgroundModeOf(call.Name) == BackgroundAllowed {
 		var intent BackgroundIntent
 		var err error
 		switch t := tool.(type) {
@@ -1312,7 +1312,7 @@ func (s *Session) prepareEnv() PrepareEnv {
 		RestrictWrite:              s.opts.RestrictWrite,
 		RestrictPatch:              s.opts.RestrictPatch,
 		JobsDisabled:               s.opts.Jobs.Disabled,
-		DisableBackgroundShorthand: s.opts.Jobs.Disabled || s.opts.Jobs.DisableShorthand,
+		DisableBackgroundShorthand: s.opts.Jobs.ShorthandDisabled(),
 		SleepWaitThreshold:         s.sleepWaitThreshold(),
 		Scripts:                    scripts,
 		CodemodeStore:              s,

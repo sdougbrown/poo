@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	engext "github.com/sdougbrown/poo/ext/codemode"
 	"github.com/sdougbrown/poo/ext/codemode/quickjs"
 	"github.com/sdougbrown/poo/ext/codemode/starlark"
@@ -132,5 +133,64 @@ func TestSavedCodemodeSummaryNamesTheScript(t *testing.T) {
 	}
 	if inline.Summary() == prepared.Summary() {
 		t.Errorf("inline and saved summaries are identical: %q", inline.Summary())
+	}
+}
+
+func TestPromptSectionAdaptsToScriptsDisabled(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		tool      *toolcodemode.Tool
+		want      []string
+		forbidden []string
+	}{
+		{
+			name: "starlark",
+			tool: toolcodemode.New(starlark.New()),
+			want: []string{
+				"`args` and `input` hold the caller's values (`None` when omitted).",
+				"`load_value(key)`",
+			},
+			forbidden: []string{
+				"Pass `saved` instead of `script`",
+				"call_script",
+				`call("scripts"`,
+				"saved bash scripts",
+			},
+		},
+		{
+			name: "quickjs",
+			tool: toolcodemode.New(quickjs.New()),
+			want: []string{
+				"`args` and `input` hold the caller's values (`null` when omitted).",
+				"`load(key)`",
+			},
+			forbidden: []string{
+				"Pass `saved` instead of `script`",
+				"scripts.call",
+				"tools.scripts",
+				"saved bash scripts",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enabled := tc.tool.PromptSection(prompt.Env{})
+			for _, needle := range tc.forbidden {
+				if !strings.Contains(enabled, needle) {
+					t.Errorf("default %s prompt missing %q:\n%s", tc.name, needle, enabled)
+				}
+			}
+
+			disabled := tc.tool.PromptSection(prompt.Env{ScriptsDisabled: true})
+			for _, needle := range tc.want {
+				if !strings.Contains(disabled, needle) {
+					t.Errorf("ScriptsDisabled %s prompt missing %q:\n%s", tc.name, needle, disabled)
+				}
+			}
+			for _, needle := range tc.forbidden {
+				if strings.Contains(disabled, needle) {
+					t.Errorf("ScriptsDisabled %s prompt still contains %q:\n%s", tc.name, needle, disabled)
+				}
+			}
+		})
 	}
 }

@@ -26,13 +26,21 @@ import (
 //go:embed prompt.md
 var sectionText string
 
+type promptData struct {
+	Scripts bool
+}
+
+func promptSectionData(env prompt.Env) any {
+	return promptData{Scripts: !env.ScriptsDisabled}
+}
+
 // section is the guidance the tool brings to the system prompt.
-var section = prompt.MustCompile("codemode", sectionText, nil)
+var section = prompt.MustCompile("codemode", sectionText, promptSectionData)
 
 //go:embed quickjs.md
 var quickJSSectionText string
 
-var quickJSSection = prompt.MustCompile("codemode.quickjs", quickJSSectionText, nil)
+var quickJSSection = prompt.MustCompile("codemode.quickjs", quickJSSectionText, promptSectionData)
 
 // Tool is the codemode tool.
 type Tool struct {

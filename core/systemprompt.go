@@ -77,7 +77,7 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		MaxFeedInstances:            opts.MaxFeedInstances,
 		Variant:                     opts.PromptVariant,
 		JobsDisabled:                opts.Jobs.Disabled,
-		BackgroundShorthandDisabled: opts.Jobs.Disabled || opts.Jobs.DisableShorthand,
+		BackgroundShorthandDisabled: opts.Jobs.ShorthandDisabled(),
 		ScriptsDisabled:             opts.DisableScripts,
 	}
 }

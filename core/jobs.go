@@ -66,6 +66,13 @@ type JobOptions struct {
 	MaxUnattendedWakes int
 }
 
+// ShorthandDisabled reports whether background shorthand rewriting is off,
+// either because background jobs are disabled or because shorthand itself
+// is disabled.
+func (o JobOptions) ShorthandDisabled() bool {
+	return o.Disabled || o.DisableShorthand
+}
+
 // OnIdle says what a session does with a job result that arrives while
 // it is idle.
 type OnIdle string
