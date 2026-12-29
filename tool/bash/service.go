@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/sdougbrown/poo/safety/exec"
 	"mvdan.cc/sh/v3/syntax"
@@ -60,7 +59,7 @@ func serviceLogTail(dir, path string, startOffset int64, limit int) (string, int
 	defer root.Close()
 	// A path can be replaced while the service runs. Stay beneath the
 	// working directory and never block on a FIFO or follow a link.
-	f, err := root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	f, err := openServiceLogReadOnly(root, path)
 	if err != nil {
 		return "", -1
 	}
@@ -89,6 +88,7 @@ const (
 type localServiceProcess struct {
 	ctx         context.Context
 	cmd         *osexec.Cmd
+	guard       *processGuard
 	pgid        int
 	stdoutFile  string
 	startOffset int64
@@ -109,7 +109,13 @@ func (*Local) StartService(ctx context.Context, c exec.Command, opts exec.Servic
 	if err != nil {
 		return nil, err
 	}
-	p := &localServiceProcess{ctx: ctx, cmd: cmd, pgid: cmd.Process.Pid, stdoutFile: opts.StdoutFile, startOffset: startOffset,
+	guard, err := newProcessGuard(cmd.Process.Pid, false)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, err
+	}
+	p := &localServiceProcess{ctx: ctx, cmd: cmd, guard: guard, pgid: cmd.Process.Pid, stdoutFile: opts.StdoutFile, startOffset: startOffset,
 		detachedCh: make(chan struct{}), finished: make(chan struct{}), waitedCh: make(chan struct{})}
 	go func() {
 		err := cmd.Wait()
@@ -122,7 +128,8 @@ func (*Local) StartService(ctx context.Context, c exec.Command, opts exec.Servic
 		p.mu.Unlock()
 		close(p.waitedCh)
 		if teardown {
-			terminateGroup(p.pgid)
+			p.guard.terminate()
+			p.guard.close()
 			close(p.finished)
 		}
 	}()
@@ -147,8 +154,9 @@ func (p *localServiceProcess) Kill() {
 	}
 	p.state = serviceKilled
 	p.mu.Unlock()
-	terminateGroup(p.pgid)
+	p.guard.terminate()
 	<-p.waitedCh
+	p.guard.close()
 	close(p.finished)
 }
 
@@ -179,7 +187,7 @@ func (p *localServiceProcess) Detach(onCommit func(string) error) (string, error
 	defer p.mu.Unlock()
 	// Wait may have reaped the leader before the reaper could acquire mu.
 	// The session leader's PID is the process group ID.
-	if p.state != serviceRunning || p.reaped || syscall.Kill(p.pgid, 0) != nil {
+	if p.state != serviceRunning || p.reaped || !processAlive(p.pgid) {
 		return "", errors.New("bash: service is no longer running")
 	}
 	if err := p.ctx.Err(); err != nil {
@@ -190,6 +198,7 @@ func (p *localServiceProcess) Detach(onCommit func(string) error) (string, error
 		return "", err
 	}
 	p.state, p.receipt = serviceDetached, receipt
+	p.guard.close()
 	close(p.detachedCh)
 	return receipt, nil
 }

@@ -32,7 +32,7 @@ func repoRoot(t *testing.T) string {
 // runCheck runs a task's check.sh in a working dir and returns its exit code.
 func runCheck(t *testing.T, taskDir, workdir, sessionLog, changed string) int {
 	t.Helper()
-	cmd := exec.Command("/bin/bash", filepath.Join(taskDir, "check.sh"))
+	cmd := exec.Command(checkShellPath(), filepath.Join(taskDir, "check.sh"))
 	cmd.Dir = workdir
 	cmd.Env = append(os.Environ(),
 		"POO_WORKDIR="+workdir,
