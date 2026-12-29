@@ -525,7 +525,7 @@ func TestTheListingJudgesAProfileByItsOwnCommands(t *testing.T) {
 			},
 			"failed": map[string]any{
 				"base":           "code",
-				"feeds_commands": [][]string{{"sh", "-c", "printf 'not a manifest'"}},
+				"feeds_commands": [][]string{{pooexec.BashPath(), "-c", "printf 'not a manifest'"}},
 			},
 		},
 	})

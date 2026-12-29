@@ -16,6 +16,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/pootest"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/hook"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
@@ -248,8 +249,8 @@ func TestAHookProfileRefusesASpecThatDoesNotCompile(t *testing.T) {
 func TestACommandProbeNeedsAnExecutor(t *testing.T) {
 	t.Setenv("POO_TEST_KEY", "the-launcher-secret")
 	probes := []hook.Probe{
-		{Name: "unformatted", Command: []string{"sh", "-c", "printf unformatted"}},
-		{Name: "credential", Command: []string{"sh", "-c", `printf '%s' "$POO_TEST_KEY"`}},
+		{Name: "unformatted", Command: []string{pooexec.BashPath(), "-c", "printf unformatted"}},
+		{Name: "credential", Command: []string{pooexec.BashPath(), "-c", `printf '%s' "$POO_TEST_KEY"`}},
 	}
 	settings := hookSettings(t, theHookSettings,
 		map[string]hook.Spec{"probe": theProbeHook(probes...)},

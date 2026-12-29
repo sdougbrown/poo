@@ -60,7 +60,7 @@ func TestTheFilterCapTakesTheSettingsValue(t *testing.T) {
   "version": 1,
   "feeds": {
     "inbox": {
-      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
+      "command": [` + strconv.Quote(exec.BashPath()) + `, "-c", "printf '%s\\n' \"$@\"", "feed",
         "{\"text\":\"` + strings.Repeat("x", 4000) + `\"}"],
       "on_idle": "wake",
       "filter": {"question": "` + question + `", "min_no_probability": 0.9}
@@ -111,7 +111,7 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
   "version": 1,
   "feeds": {
     "inbox": {
-      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
+      "command": [` + strconv.Quote(exec.BashPath()) + `, "-c", "printf '%s\\n' \"$@\"", "feed",
         "{\"text\":\"routine\",\"data\":{\"author\":{\"name\":\"ci\"},\"private\":true}}",
         "{\"from\":\"ci\",\"text\":\"uncertain\"}",
         "{\"text\":\"unavailable\"}",
@@ -273,7 +273,7 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
   "version": 1,
   "feeds": {
     "inbox": {
-      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
+      "command": [` + strconv.Quote(exec.BashPath()) + `, "-c", "printf '%s\\n' \"$@\"", "feed",
         "{\"text\":\"the look\",\"image\":{\"path\":\"shot.png\",\"media\":\"image/png\"}}",
         "{\"image\":{\"path\":\"shot.png\"}}",
         "{\"text\":\"routine\"}"],
