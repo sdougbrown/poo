@@ -246,6 +246,30 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 		autoCh = autoTimer.C
 	}
 
+	var fgCh <-chan time.Time
+	var fgTimer *time.Timer
+	armFG := func(d time.Duration) {
+		if d <= 0 {
+			return
+		}
+		if fgTimer != nil {
+			fgTimer.Stop()
+		}
+		fgTimer = time.NewTimer(d)
+		fgCh = fgTimer.C
+	}
+	defer func() {
+		if fgTimer != nil {
+			fgTimer.Stop()
+		}
+	}()
+	// Enforce the foreground timeout when auto-backgrounding is off or when
+	// the call's foreground bound is shorter than autoBg. When autoBg > 0 and
+	// fgTimeout >= autoBg, auto-promotion takes precedence at autoBg.
+	if fgTimeout > 0 && (autoBg <= 0 || fgTimeout < autoBg) {
+		armFG(fgTimeout)
+	}
+
 	var job *jobState
 resolve:
 	for job == nil {
@@ -265,7 +289,24 @@ resolve:
 				c.autoPromoted = true
 				c.autoAfter = autoBg
 				job = <-c.transfer
+			} else if fgTimeout > 0 && fgTimer == nil {
+				if rem := fgTimeout - time.Since(c.startedAt); rem > 0 {
+					armFG(rem)
+				} else {
+					s.mu.Lock()
+					if !c.moving {
+						cancel(context.DeadlineExceeded)
+					}
+					s.mu.Unlock()
+				}
 			}
+		case <-fgCh:
+			fgCh = nil
+			s.mu.Lock()
+			if !c.moving {
+				cancel(context.DeadlineExceeded)
+			}
+			s.mu.Unlock()
 		case <-c.done:
 			s.mu.Lock()
 			moving := c.moving

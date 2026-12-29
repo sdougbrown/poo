@@ -55,14 +55,28 @@ const _ = uint(core.NestedOutputCapChars - CaptureCap)
 // buffer, when the observation cannot include the command's actual end.
 var TruncationHint = fmt.Sprintf("Output passed the capture limit of %d bytes and the rest was dropped. "+redirectHint, CaptureCap)
 
+// TimeoutHintNoBackground tells the model how to handle a command that hit
+// its timeout when background jobs are disabled.
+const TimeoutHintNoBackground = `Command timed out. Pass a larger "timeout" in milliseconds, or narrow the command.`
+
 // TimeoutHintFor includes the deadline that stopped the command.
 func TimeoutHintFor(d time.Duration) string {
+	return timeoutHintFor(d, false)
+}
+
+func timeoutHintFor(d time.Duration, noBackground bool) string {
 	if d <= 0 {
+		if noBackground {
+			return TimeoutHintNoBackground
+		}
 		return TimeoutHint
 	}
 	duration := d.String()
 	if d >= time.Minute && d%time.Second == 0 {
 		duration = fmt.Sprintf("%dm%02ds", d/time.Minute, d%time.Minute/time.Second)
+	}
+	if noBackground {
+		return fmt.Sprintf(`Command timed out after %s. Pass a larger "timeout" in milliseconds, or narrow the command.`, duration)
 	}
 	return fmt.Sprintf(`Command timed out after %s. Re-run with "background": true for long work, pass a larger "timeout" in milliseconds, or narrow the command.`, duration)
 }
@@ -497,18 +511,20 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if strings.TrimSpace(a.Command) == "" {
 		return nil, core.InvalidArgsf("bash: command must not be empty")
 	}
-	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
+	if err := checkSleepWait(a.Command, env.RunningJobs, env.SleepWaitThreshold); err != nil {
 		return nil, err
 	}
-	if _, name, _ := backgroundStatement(a.Command); name != "" {
-		if name == "setsid" && env.Background {
-			return nil, core.InvalidArgsf(setsidBackgroundError)
-		}
-		if a.Input != nil {
-			return nil, core.InvalidArgsf("bash: services do not accept stdin input")
-		}
-		if name == "nohup" {
-			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
+	if !env.DisableBackgroundShorthand {
+		if _, name, _ := backgroundStatement(a.Command); name != "" {
+			if name == "setsid" && env.Background {
+				return nil, core.InvalidArgsf(setsidBackgroundError)
+			}
+			if a.Input != nil {
+				return nil, core.InvalidArgsf("bash: services do not accept stdin input")
+			}
+			if name == "nohup" {
+				return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
+			}
 		}
 	}
 	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
@@ -659,6 +675,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		StderrTail:       res.stderr.Tail(),
 		StderrTotalChars: res.stderr.TotalRunes(),
 		StdinIncomplete:  res.stdinIncomplete,
+		NoBackground:     env.JobsDisabled,
 		Cap:              cap,
 	}, res.output, res.stderr)
 	for _, path := range saved {

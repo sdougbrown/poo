@@ -291,3 +291,28 @@ func TestSleepWaitGuardEnvPrefixShape(t *testing.T) {
 		t.Errorf("the call's arguments are %v, want [sleep 60]", call.Args)
 	}
 }
+
+func TestSleepWaitThresholdOverrideAndDisable(t *testing.T) {
+	tool := bash.New()
+	raw := func(cmd string) []byte {
+		b, _ := json.Marshal(map[string]any{"command": cmd})
+		return b
+	}
+
+	// Custom 5s threshold refuses sleep 5 and allows sleep 4.
+	env5s := core.PrepareEnv{RunningJobs: []string{"j1"}, SleepWaitThreshold: 5 * time.Second}
+	if _, err := tool.Prepare(raw("sleep 5"), env5s); !errors.Is(err, core.ErrWaitRefusal) {
+		t.Errorf("sleep 5 with 5s threshold err = %v, want ErrWaitRefusal", err)
+	}
+	if _, err := tool.Prepare(raw("sleep 4"), env5s); err != nil {
+		t.Errorf("sleep 4 with 5s threshold err = %v, want nil", err)
+	}
+
+	// Negative threshold disables both leading sleep and standalone no-op refusal.
+	envOff := core.PrepareEnv{RunningJobs: []string{"j1"}, SleepWaitThreshold: -1}
+	for _, cmd := range []string{"sleep 60", "true", ":", "echo waiting"} {
+		if _, err := tool.Prepare(raw(cmd), envOff); err != nil {
+			t.Errorf("%q with disabled threshold err = %v, want nil", cmd, err)
+		}
+	}
+}

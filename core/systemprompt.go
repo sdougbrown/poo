@@ -70,12 +70,15 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		Model: opts.Model.ModelID,
 		API:   string(opts.Model.API),
 		// Profile is the name of the profile the session was built with.
-		Profile:          opts.Profile,
-		Tools:            tools,
-		Feeds:            feeds,
-		OptionalFeeds:    optionalFeeds,
-		MaxFeedInstances: opts.MaxFeedInstances,
-		Variant:          opts.PromptVariant,
+		Profile:                     opts.Profile,
+		Tools:                       tools,
+		Feeds:                       feeds,
+		OptionalFeeds:               optionalFeeds,
+		MaxFeedInstances:            opts.MaxFeedInstances,
+		Variant:                     opts.PromptVariant,
+		JobsDisabled:                opts.Jobs.Disabled,
+		BackgroundShorthandDisabled: opts.Jobs.Disabled || opts.Jobs.DisableShorthand,
+		ScriptsDisabled:             opts.DisableScripts,
 	}
 }
 

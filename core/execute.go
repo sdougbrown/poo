@@ -455,7 +455,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	plan.background = asked
 	plan.stripped = stripped
-	if !nested && s.backgroundModeOf(call.Name) == BackgroundAllowed {
+	if !nested && !s.opts.Jobs.DisableShorthand && s.backgroundModeOf(call.Name) == BackgroundAllowed {
 		var intent BackgroundIntent
 		var err error
 		switch t := tool.(type) {
@@ -1298,17 +1298,24 @@ func (s *Session) backgroundableCall(tool, parent string) bool {
 
 // prepareEnv builds the environment a tool validates its arguments in.
 func (s *Session) prepareEnv() PrepareEnv {
+	var scripts ScriptResolver
+	if !s.opts.DisableScripts {
+		scripts = s
+	}
 	return PrepareEnv{
-		WorkingDir:     s.opts.WorkingDir,
-		ProtectedPaths: s.opts.ProtectedPaths,
-		ReadRoots:      s.opts.ReadRoots,
-		RestrictRead:   s.opts.RestrictRead,
-		RestrictGrep:   s.opts.RestrictGrep,
-		RestrictEdit:   s.opts.RestrictEdit,
-		RestrictWrite:  s.opts.RestrictWrite,
-		RestrictPatch:  s.opts.RestrictPatch,
-		Scripts:        s,
-		CodemodeStore:  s,
+		WorkingDir:                 s.opts.WorkingDir,
+		ProtectedPaths:             s.opts.ProtectedPaths,
+		ReadRoots:                  s.opts.ReadRoots,
+		RestrictRead:               s.opts.RestrictRead,
+		RestrictGrep:               s.opts.RestrictGrep,
+		RestrictEdit:               s.opts.RestrictEdit,
+		RestrictWrite:              s.opts.RestrictWrite,
+		RestrictPatch:              s.opts.RestrictPatch,
+		JobsDisabled:               s.opts.Jobs.Disabled,
+		DisableBackgroundShorthand: s.opts.Jobs.Disabled || s.opts.Jobs.DisableShorthand,
+		SleepWaitThreshold:         s.sleepWaitThreshold(),
+		Scripts:                    scripts,
+		CodemodeStore:              s,
 	}
 }
 
@@ -1970,11 +1977,15 @@ func (s *Session) resetWaitPolls(owner *callOwner) {
 }
 
 func (s *Session) recordWaitRefusal(owner *callOwner, tool string, running []string) (bool, string) {
+	threshold := s.autoWaitThreshold()
+	if threshold <= 0 {
+		return false, ""
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	owner.run.waitPolls++
 	count := owner.run.waitPolls
-	if count < AutoWaitThreshold {
+	if count < threshold {
 		return false, ""
 	}
 	owner.run.waitPolls = 0

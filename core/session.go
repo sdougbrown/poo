@@ -919,6 +919,9 @@ type Options struct {
 	AfterTool []AfterToolHook
 	// Jobs configures the session's background jobs.
 	Jobs JobOptions
+	// DisableScripts omits the core scripts tool even when bash or codemode
+	// is offered.
+	DisableScripts bool
 	// Feeds are the long-lived sources the session runs.
 	//
 	// A feed's input joins the session's job queue, so the idle policy,

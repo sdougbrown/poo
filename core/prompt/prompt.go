@@ -59,6 +59,13 @@ type Env struct {
 	// alternative, and a section that does not renders its default
 	// text. The empty name and "default" mean the default text.
 	Variant string
+	// JobsDisabled reports that background jobs are disabled for the session.
+	JobsDisabled bool
+	// BackgroundShorthandDisabled reports that trailing-& and service
+	// shorthand rewriting are disabled for the session.
+	BackgroundShorthandDisabled bool
+	// ScriptsDisabled reports that saved scripts are disabled for the session.
+	ScriptsDisabled bool
 }
 
 // DefaultVariant is the name of a section's default text.
