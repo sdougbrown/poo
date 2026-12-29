@@ -585,7 +585,7 @@ func theModelRead(tr *pootest.Transport, text string, origin core.Origin) bool {
 func TestASessionRunsTheFeedItsSettingsName(t *testing.T) {
 	workDir := t.TempDir()
 	manifest := feedRunManifest(t, "chat", "chat", "Messages from the fixture feed.", nil)
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -648,8 +648,11 @@ func TestASessionRunsItsFeedInItsOwnDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolving the session's directory: %v", err)
 	}
+	if goruntime.GOOS == "windows" {
+		want = filepath.ToSlash(want)
+	}
 	manifest := feedRunManifest(t, "here", "pwd", "The directory the feed runs in.", nil)
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -689,7 +692,7 @@ func TestASessionRunsItsFeedInItsOwnDirectory(t *testing.T) {
 // build's or the first session's.
 func TestTwoSessionsResolveTheirOwnSessionID(t *testing.T) {
 	manifest := feedRunManifest(t, "sid", "sessionid", "The session's ID.", map[string]string{"WHINNY_SESSION_ID": "session:id"})
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -726,7 +729,7 @@ func TestTwoSessionsResolveTheirOwnSessionID(t *testing.T) {
 // the restored session resolves the same `session:id` the original did.
 func TestARestoredSessionResolvesTheSameSessionID(t *testing.T) {
 	manifest := feedRunManifest(t, "sid", "sessionid", "The session's ID.", map[string]string{"WHINNY_SESSION_ID": "session:id"})
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}

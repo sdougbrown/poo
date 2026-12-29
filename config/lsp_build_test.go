@@ -204,7 +204,7 @@ func TestLSPAttachBuildsSessionLocator(t *testing.T) {
 	t.Setenv("LSP_FIXTURE_ANSWERS", answers)
 	binary := buildFixtureBinary(t)
 	manifestPath := filepath.Join(dir, "lsp.json")
-	body := `{"servers": {"py": {"command": "` + binary + `", "extensions": [".py"]}}}`
+	body := `{"servers": {"py": {"command": ` + quotedPath(binary) + `, "extensions": [".py"]}}}`
 	if err := os.WriteFile(manifestPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ profiles:
     lsp_servers: [py]
 lsp:
   paths:
-    - `+manifestPath+`
+    - `+quotedPath(manifestPath)+`
 `, config.FormatYAML)
 
 	var attached *lsp.Locator

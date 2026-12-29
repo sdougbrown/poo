@@ -179,7 +179,7 @@ func TestAFeedPathThatDoesNotLoadNamesTheField(t *testing.T) {
 	if failure.Field != "feeds.paths" {
 		t.Errorf("the failure names %q, want feeds.paths", failure.Field)
 	}
-	if !strings.Contains(err.Error(), "no such file") {
+	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the failure %q does not keep the cause", err)
 	}
 }

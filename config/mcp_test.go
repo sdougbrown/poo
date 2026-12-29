@@ -235,7 +235,7 @@ func TestAMCPPathThatDoesNotLoadNamesTheField(t *testing.T) {
 	if failure.Field != "mcp.paths" {
 		t.Errorf("the failure names %q, want mcp.paths", failure.Field)
 	}
-	if !strings.Contains(err.Error(), "no such file") {
+	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the failure %q does not keep the cause", err)
 	}
 }
