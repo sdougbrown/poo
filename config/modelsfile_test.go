@@ -395,7 +395,7 @@ func TestAModelsFileWithoutProvidersIsARefusal(t *testing.T) {
 // models_file of ~/models.json reads the operator's home directory.
 func TestAModelsFileUnderHomeLoads(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	path := filepath.Join(home, "models.json")
 	if err := os.WriteFile(path, []byte(`{
 		"providers": {

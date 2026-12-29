@@ -55,7 +55,7 @@ roles:
 func registryEntry(description string) map[string]any {
 	return map[string]any{
 		"description": description,
-		"command":     []string{"true"},
+		"command":     []string{testCommand()},
 		"inputSchema": map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{},
@@ -542,7 +542,7 @@ func TestARegistryPathIsRelativeToTheWorkingDirectory(t *testing.T) {
 // home directory, not the directory the session works in.
 func TestARegistryPathMayNameTheHomeDirectory(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	dir := filepath.Join(home, "reg")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("making the registry directory: %v", err)

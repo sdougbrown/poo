@@ -46,7 +46,7 @@ func feedDoc(name string, view bool) map[string]any {
 
 func TestProfileManifestPathsAddInheritAndResolve(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	work := t.TempDir()
 
 	topReg := registry(t, "top-tool")

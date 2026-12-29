@@ -494,7 +494,7 @@ func isolatedConfigDir(t *testing.T) string {
 	t.Helper()
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
-	t.Setenv("HOME", config)
+	setHome(t, config)
 	t.Setenv("APPDATA", config)
 	dir, err := os.UserConfigDir()
 	if err != nil {

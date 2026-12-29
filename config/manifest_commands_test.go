@@ -11,6 +11,7 @@ import (
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 )
 
 // manifestCommand writes a manifest document to a file and returns the argv of
@@ -26,7 +27,12 @@ func manifestCommand(t *testing.T, name string, doc map[string]any) []string {
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatalf("writing the %s manifest: %v", name, err)
 	}
-	return []string{"cat", path}
+	return []string{pooexec.BashPath(), "-c", `cat "$1"`, "probe", path}
+}
+
+// manifestCommandLabel returns the label a manifest command's failure names.
+func manifestCommandLabel() string {
+	return "command: " + pooexec.BashPath() + " -c"
 }
 
 // theRegistryDoc is a cli-registry manifest with one tool per name. Every tool
@@ -37,7 +43,7 @@ func theRegistryDoc(names ...string) map[string]any {
 	for _, name := range names {
 		tools[name] = map[string]any{
 			"description": "The " + name + " command",
-			"command":     []string{"true"},
+			"command":     []string{testCommand()},
 			"env":         map[string]string{"PROBE_SESSION": "session:id", "PROBE_TOKEN": "env:PROBE_TOKEN"},
 			"inputSchema": map[string]any{
 				"type":                 "object",
@@ -53,7 +59,7 @@ func theRegistryDoc(names ...string) map[string]any {
 func theFeedsDoc(names ...string) map[string]any {
 	feeds := map[string]any{}
 	for _, name := range names {
-		feeds[name] = map[string]any{"description": "The " + name + " feed", "command": []string{"true"}}
+		feeds[name] = map[string]any{"description": "The " + name + " feed", "command": []string{testCommand()}}
 	}
 	return map[string]any{"version": 1, "feeds": feeds}
 }
@@ -212,7 +218,7 @@ func TestAManifestCommandAndAPathCollide(t *testing.T) {
 	if field, _ := config.FieldOf(err); field != "cli_registry.commands" {
 		t.Errorf("the failure names the field %q, want cli_registry.commands", field)
 	}
-	for _, want := range []string{`tool "deploy"`, "command: cat"} {
+	for _, want := range []string{`tool "deploy"`, manifestCommandLabel()} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the failure reads %q, want it to carry %q", err, want)
 		}
@@ -235,7 +241,7 @@ func TestTwoManifestCommandsCollide(t *testing.T) {
 	if field, _ := config.FieldOf(err); field != "feeds.commands" {
 		t.Errorf("the failure names the field %q, want feeds.commands", field)
 	}
-	for _, want := range []string{`feed "broker"`, "command: cat", "first.json", "second.json"} {
+	for _, want := range []string{`feed "broker"`, manifestCommandLabel(), "first.json", "second.json"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the failure reads %q, want it to carry %q", err, want)
 		}
@@ -256,23 +262,23 @@ func TestAManifestCommandThatFailsFailsTheBuild(t *testing.T) {
 	}{
 		{
 			name: "a non-zero exit reports the command's own account",
-			argv: []string{"sh", "-c", "printf 'no manifest today\n' >&2; exit 3"},
+			argv: []string{pooexec.BashPath(), "-c", "printf 'no manifest today\n' >&2; exit 3"},
 			want: []string{"exited 3", "no manifest today"},
 		},
 		{
 			name: "output that is not JSON",
-			argv: []string{"sh", "-c", "printf 'not a manifest'"},
+			argv: []string{pooexec.BashPath(), "-c", "printf 'not a manifest'"},
 			want: []string{"does not load"},
 		},
 		{
 			name: "output that is not a manifest",
-			argv: []string{"sh", "-c",
+			argv: []string{pooexec.BashPath(), "-c",
 				`printf '{"version":1,"tools":{"deploy":{"description":"x","command":["true"],"inputSchema":{"type":"object"},"oops":1}}}'`},
 			want: []string{"does not load", "oops"},
 		},
 		{
 			name: "no output at all",
-			argv: []string{"sh", "-c", "true"},
+			argv: []string{pooexec.BashPath(), "-c", "true"},
 			want: []string{"does not load"},
 		},
 	}
@@ -291,7 +297,7 @@ func TestAManifestCommandThatFailsFailsTheBuild(t *testing.T) {
 			if field, _ := config.FieldOf(err); field != "cli_registry.commands" {
 				t.Errorf("the failure names the field %q, want cli_registry.commands", field)
 			}
-			wants := append([]string{"command: sh -c"}, tc.want...)
+			wants := append([]string{manifestCommandLabel()}, tc.want...)
 			for _, want := range wants {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the failure reads %q, want it to carry %q", err, want)
@@ -484,7 +490,7 @@ func TestAFeedsCommandCannotTargetTheView(t *testing.T) {
 	if !runtime.Feeds.Has("broker") {
 		t.Errorf("the build loaded the feeds %v, want the command's broker feed", runtime.Feeds.Specs())
 	}
-	for _, want := range []string{"targets the view and is skipped", "command: cat"} {
+	for _, want := range []string{"targets the view and is skipped", manifestCommandLabel()} {
 		if !strings.Contains(runtime.Warning, want) {
 			t.Errorf("the build warns %q, want it to carry %q", runtime.Warning, want)
 		}

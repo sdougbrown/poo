@@ -19,7 +19,7 @@ import (
 // see one catalog on one machine.
 func TestLoadDefaultsLoadsWhatAWrittenFileLoads(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
 	t.Setenv("APPDATA", filepath.Join(home, "appdata"))
 	// A key in the environment is another way in, and neither side of the

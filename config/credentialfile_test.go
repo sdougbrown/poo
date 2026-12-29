@@ -116,7 +116,7 @@ func TestDarwinConfigFallbackCredentialNativeDefault(t *testing.T) {
 		t.Skip("macOS-only credential discovery")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	settingsPath := writeSettings(t, t.TempDir(), "version: 1\nsession:\n  mode: ephemeral\n")
 	settings, err := Load(settingsPath)
 	if err != nil {
@@ -137,7 +137,7 @@ func TestDarwinConfigFallbackLegacyOnlyArbitrarySettings(t *testing.T) {
 		t.Skip("macOS-only credential discovery")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	fallback := filepath.Join(home, ".config", "poo", AuthFileName)
 	if err := os.MkdirAll(filepath.Dir(fallback), 0o755); err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestDarwinConfigFallbackCredentialNativeWins(t *testing.T) {
 		t.Skip("macOS-only credential discovery")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	native := filepath.Join(home, "Library", "Application Support", "poo", AuthFileName)
 	fallback := filepath.Join(home, ".config", "poo", AuthFileName)
 	for _, path := range []string{native, fallback} {
@@ -198,7 +198,7 @@ func TestDarwinConfigFallbackIgnoresCredentialPipe(t *testing.T) {
 		t.Skip("macOS-only credential discovery")
 	}
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	fallback := filepath.Join(home, ".config", "poo", AuthFileName)
 	if err := os.MkdirAll(filepath.Dir(fallback), 0o755); err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func TestDarwinConfigFallbackCredentialRelativeHome(t *testing.T) {
 		t.Skip("macOS-only credential discovery")
 	}
 	t.Chdir(t.TempDir())
-	t.Setenv("HOME", "relative-home")
+	setHome(t, "relative-home")
 	if err := os.MkdirAll(filepath.Join("relative-home", ".config", "poo"), 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -123,7 +123,7 @@ func TestAFeedPathRelativeToTheWorkingDirectory(t *testing.T) {
 // the directory the session works in.
 func TestAFeedPathMayNameTheHomeDirectory(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	dir := filepath.Join(home, "manifests")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("making the manifest directory: %v", err)

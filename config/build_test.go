@@ -783,7 +783,7 @@ func TestAnInMemoryDocumentKeepsARelativeBaseFileRelative(t *testing.T) {
 	// settings' other paths take. It is a string in JSON: in YAML
 	// the bare ~ is null.
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	settings, err = config.Parse([]byte(`{"version":1,"system_prompt":{"base_file":"~"}}`), config.FormatJSON)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -797,7 +797,7 @@ func TestAnInMemoryDocumentKeepsARelativeBaseFileRelative(t *testing.T) {
 // under the home directory is read from there.
 func TestAFinishSchemaUnderHomeResolves(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	if err := os.WriteFile(filepath.Join(home, "schema.json"), []byte(`{"type":"object"}`), 0o644); err != nil {
 		t.Fatalf("writing the schema: %v", err)
 	}
@@ -1571,7 +1571,7 @@ func TestTheSkillDirectoriesAreReadRoots(t *testing.T) {
 // through the home directory rather than against the working one.
 func TestTheSkillsDefaultReadsTheConventionDirectory(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	writeSkillFile(t, filepath.Join(home, ".agents", "skills", "review"), "Reviews a diff.\n")
 	settings, err := config.Parse([]byte(theModelSettings+"skills:\n  default: true\n"), config.FormatYAML)
 	if err != nil {
@@ -1658,7 +1658,7 @@ func TestTheSkillsUserPathThatIsMissingWarns(t *testing.T) {
 // TestTheSkillsDefaultThatIsMissingIsQuiet covers the convention: a
 // person with no default directory is not warned about it every session.
 func TestTheSkillsDefaultThatIsMissingIsQuiet(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	setHome(t, t.TempDir())
 	settings, err := config.Parse([]byte(theModelSettings+"skills:\n  default: true\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -1673,7 +1673,7 @@ func TestTheSkillsDefaultThatIsMissingIsQuiet(t *testing.T) {
 // the settings can cause: a ~ path with no home to resolve it against,
 // reported against the field that named it.
 func TestAHomeThatCannotBeResolvedFailsThePathSettings(t *testing.T) {
-	t.Setenv("HOME", "")
+	setHome(t, "")
 	for _, tc := range []struct{ field, yaml string }{
 		{"skills.user_path", "skills:\n  user_path: ~/skills\n"},
 		{"skills.paths", "skills:\n  paths: [\"~/skills\"]\n"},
@@ -1711,7 +1711,7 @@ func TestAHomeThatCannotBeResolvedFailsThePathSettings(t *testing.T) {
 // with no home to resolve it against fails the parse, reported against
 // the field that named it.
 func TestAHomeThatCannotBeResolvedFailsTheNamedFiles(t *testing.T) {
-	t.Setenv("HOME", "")
+	setHome(t, "")
 	for _, tc := range []struct{ field, yaml string }{
 		{"system_prompt.base_file", "system_prompt:\n  base_file: ~/prompt.md\n"},
 		{"finish.schema_file", "finish:\n  schema_file: ~/schema.json\n"},

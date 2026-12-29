@@ -415,7 +415,7 @@ func TestAHandBuiltSettingsResolvesItsAuthFile(t *testing.T) {
 	// directory.
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
-	t.Setenv("HOME", config)
+	setHome(t, config)
 	t.Setenv("APPDATA", config)
 	dir, err := os.UserConfigDir()
 	if err != nil {

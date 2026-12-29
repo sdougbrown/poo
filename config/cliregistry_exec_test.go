@@ -103,7 +103,7 @@ func TestTheSandboxProtectsALiteralFile(t *testing.T) {
 	}
 	registry := registryFile(t, map[string]any{
 		"description": "Read the protected file",
-		"command":     []string{"/bin/cat", protected},
+		"command":     []string{exec.BashPath(), "-c", `cat "$1"`, "probe", protected},
 		"inputSchema": map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{},
@@ -144,7 +144,7 @@ func TestTheSettingsExecutorRunsTheCLI(t *testing.T) {
 	}
 	registry := registryFile(t, map[string]any{
 		"description": "Print the directory and read a protected file",
-		"command":     []string{"/bin/sh", "-c", `pwd; cat "$1"`, "probe", filepath.Join(protected, "content")},
+		"command":     []string{exec.BashPath(), "-c", `pwd; cat "$1"`, "probe", filepath.Join(protected, "content")},
 		"inputSchema": map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{},
@@ -313,7 +313,7 @@ func TestTheStdinBindingFeedsTheCLIExactly(t *testing.T) {
 		{name: "trailing newline", message: stdinMessage + "\n"},
 	}
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		runtime := stdinRuntime(t, executor, stdinProbe([]string{"/bin/sh", "-c", "cat", "probe"}, nil))
+		runtime := stdinRuntime(t, executor, stdinProbe([]string{exec.BashPath(), "-c", "cat", "probe"}, nil))
 		for _, tt := range messages {
 			t.Run(tt.name, func(t *testing.T) {
 				res, err := callProbe(t, runtime, probeArgs(t, messageArg(tt.message)))
@@ -336,7 +336,7 @@ func TestTheStdinBindingFeedsTheCLIExactly(t *testing.T) {
 
 func TestTheStdinFlagIsTheOnlyArgvElement(t *testing.T) {
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		body := stdinProbe([]string{"/bin/sh", "-c", `printf 'argv[%s]\n' "$@"; cat`, "probe"}, nil)
+		body := stdinProbe([]string{exec.BashPath(), "-c", `printf 'argv[%s]\n' "$@"; cat`, "probe"}, nil)
 		runtime := stdinRuntime(t, executor, body)
 		res, err := callProbe(t, runtime, probeArgs(t, messageArg(stdinMessage)))
 		if err != nil {
@@ -358,7 +358,7 @@ func TestTheStdinFlagIsTheOnlyArgvElement(t *testing.T) {
 
 func TestAnAbsentMessageOmitsTheFlagAndAnEmptyOneKeepsIt(t *testing.T) {
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		body := stdinProbe([]string{"/bin/sh", "-c", `for a in "$@"; do printf 'argv[%s]\n' "$a"; done; cat`, "probe"}, nil)
+		body := stdinProbe([]string{exec.BashPath(), "-c", `for a in "$@"; do printf 'argv[%s]\n' "$a"; done; cat`, "probe"}, nil)
 		runtime := stdinRuntime(t, executor, body)
 		tests := []struct {
 			name string
@@ -390,7 +390,7 @@ func TestAnAbsentMessageOmitsTheFlagAndAnEmptyOneKeepsIt(t *testing.T) {
 
 func TestTheCLIReadsTheMessageAndThenEOF(t *testing.T) {
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		body := stdinProbe([]string{"/bin/sh", "-c", `cat; printf '<eof>'`}, map[string]any{"timeout": "5s"})
+		body := stdinProbe([]string{exec.BashPath(), "-c", `cat; printf '<eof>'`}, map[string]any{"timeout": "5s"})
 		runtime := stdinRuntime(t, executor, body)
 		res, err := callProbe(t, runtime, probeArgs(t, messageArg(stdinMessage)))
 		if err != nil {
@@ -407,7 +407,7 @@ func TestTheCLIReadsTheMessageAndThenEOF(t *testing.T) {
 
 func TestAStdinBoundCLIKeepsItsFailureObservation(t *testing.T) {
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		body := stdinProbe([]string{"/bin/sh", "-c", `cat; printf 'the tool failed' >&2; exit 3`}, nil)
+		body := stdinProbe([]string{exec.BashPath(), "-c", `cat; printf 'the tool failed' >&2; exit 3`}, nil)
 		runtime := stdinRuntime(t, executor, body)
 		res, err := callProbe(t, runtime, probeArgs(t, messageArg(stdinMessage)))
 		if err != nil {
@@ -431,7 +431,7 @@ func TestAStdinBoundCLIKeepsItsFailureObservation(t *testing.T) {
 
 func TestFailedCLIReportsItsExitWhenStdinIsIncomplete(t *testing.T) {
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		body := stdinProbe([]string{"/bin/sh", "-c", `printf 'failed' >&2; exit 3`}, nil)
+		body := stdinProbe([]string{exec.BashPath(), "-c", `printf 'failed' >&2; exit 3`}, nil)
 		runtime := stdinRuntime(t, executor, body)
 		res, err := callProbe(t, runtime, probeArgs(t, messageArg(strings.Repeat("x", 1<<20))))
 		if err != nil {
@@ -452,7 +452,7 @@ func TestFailedCLIReportsItsExitWhenStdinIsIncomplete(t *testing.T) {
 
 func TestConfiguredSuccessDoesNotHideIncompleteStdin(t *testing.T) {
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		body := stdinProbe([]string{"/bin/sh", "-c", `exit 3`}, map[string]any{
+		body := stdinProbe([]string{exec.BashPath(), "-c", `exit 3`}, map[string]any{
 			"output": map[string]any{"mode": "raw", "success_exit_codes": []int{3}},
 		})
 		runtime := stdinRuntime(t, executor, body)
@@ -471,7 +471,7 @@ func TestACancelledRunStopsAStdinBoundCLI(t *testing.T) {
 		dir := t.TempDir()
 		marker := filepath.Join(dir, "started")
 		body := stdinProbe(
-			[]string{"/bin/sh", "-c", `: > "$1" && exec sleep 60`, "probe", marker},
+			[]string{exec.BashPath(), "-c", `: > "$1" && exec sleep 60`, "probe", marker},
 			map[string]any{"timeout": "30s"},
 		)
 		runtime := stdinRuntimeIn(t, executor, body, dir)
@@ -552,7 +552,7 @@ func TestACancelledRunStopsAStdinBoundCLI(t *testing.T) {
 
 func TestAManifestTimeoutStopsAStdinBoundCLI(t *testing.T) {
 	forEachExecutor(t, func(t *testing.T, executor string) {
-		body := stdinProbe([]string{"/bin/sh", "-c", `sleep 30`}, map[string]any{"timeout": "300ms"})
+		body := stdinProbe([]string{exec.BashPath(), "-c", `sleep 30`}, map[string]any{"timeout": "300ms"})
 		runtime := stdinRuntime(t, executor, body)
 		res, err := callProbe(t, runtime, probeArgs(t, messageArg(strings.Repeat("x", 1<<20))))
 		if err != nil {
