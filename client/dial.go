@@ -49,7 +49,11 @@ func DefaultServerSocket(lookupEnv func(string) (string, bool), configured strin
 			return ValidateSocketPath(filepath.Join(dir, "poo", "server.sock"))
 		}
 	}
-	home, _ := lookupEnv("HOME")
+	homeEnv := "HOME"
+	if runtime.GOOS == "windows" {
+		homeEnv = "USERPROFILE"
+	}
+	home, _ := lookupEnv(homeEnv)
 	if home == "" {
 		var err error
 		home, err = os.UserHomeDir()
