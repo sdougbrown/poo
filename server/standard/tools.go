@@ -11,6 +11,7 @@ import (
 	"github.com/sdougbrown/poo/config/profile/code"
 	"github.com/sdougbrown/poo/config/profile/lite"
 	"github.com/sdougbrown/poo/config/profile/search"
+	syncprofile "github.com/sdougbrown/poo/config/profile/sync"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/ext/codemode/quickjs"
@@ -75,14 +76,14 @@ func DefaultProfile() string { return defaultProfile }
 
 // linkedProfiles returns the profiles the command links.
 //
-// The command offers the four profiles the plan names, and no others:
+// The command offers the five profiles the plan names, and no others:
 // a profile the command does not link is a profile the command cannot
 // run.
 func linkedProfiles() []profile.Profile {
 	coding, searching := code.Profile(), search.Profile()
 	coding.Tools = append(coding.Tools, codegraph.Name)
 	searching.Tools = append(searching.Tools, codegraph.Name)
-	return []profile.Profile{base.Profile(), searching, lite.Profile(), coding}
+	return []profile.Profile{base.Profile(), searching, syncprofile.Profile(), lite.Profile(), coding}
 }
 
 // LinkedProfiles returns the profiles this composition links, for a

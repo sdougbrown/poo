@@ -16,7 +16,7 @@ import (
 // the search profile's prompt says nothing about bash: a read-only
 // build's prompt never mentions the tool it does not link.
 func TestThePromptIsGoldenForEachProfile(t *testing.T) {
-	for _, name := range []string{"base", "search", "lite", "code"} {
+	for _, name := range []string{"base", "search", "sync", "lite", "code"} {
 		t.Run(name, func(t *testing.T) {
 			got := promptFor(t, name)
 			golden := filepath.Join("testdata", "golden", "prompt-"+name+".txt")
@@ -71,12 +71,44 @@ func TestTheReadOnlyPromptHasNoCodingAgentText(t *testing.T) {
 	}
 }
 
+// TestTheSyncPromptAndToolsOmitAsyncAndScriptSurface verifies that the sync
+// profile exposes strictly its six synchronous coding tools and strips
+// background-job, timer-feed, and saved-script guidance from the prompt.
+func TestTheSyncPromptAndToolsOmitAsyncAndScriptSurface(t *testing.T) {
+	got := promptForWithFlags(t, "sync", "--include-tools")
+	for _, want := range []string{"Bash:", "Read:", "Grep:", "History:", "Edit:", "Write:"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the sync prompt is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"Background jobs:",
+		"Feeds:",
+		"Saved scripts:",
+		`"background": true`,
+		"nohup",
+		"setsid",
+		`"name": "jobs"`,
+		`"name": "feeds"`,
+		`"name": "scripts"`,
+	} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("the sync prompt/tools unexpectedly include %q", unwanted)
+		}
+	}
+}
+
 // promptFor returns the prompt of a profile.
 func promptFor(t *testing.T, name string) string {
 	t.Helper()
+	return promptForWithFlags(t, name)
+}
+
+func promptForWithFlags(t *testing.T, name string, extra ...string) string {
+	t.Helper()
 	dir := t.TempDir()
 	settings := filepath.Join(dir, "settings.yaml")
-	body := "version: 1\nendpoints:\n  test:\n    endpoint: http://localhost:4000/v1\nmodels:\n  test-model:\n    endpoint: test\n    model_id: test-model\n    api: chat_completions\n    tools_mode: native\n    ops: [chat]\n    context_limit: 32768\nroles:\n  chat: test-model\n"
+	body := "version: 1\nfeeds:\n  defaults: false\ncli_registry:\n  defaults: false\nmcp:\n  defaults: false\nendpoints:\n  test:\n    endpoint: http://localhost:4000/v1\nmodels:\n  test-model:\n    endpoint: test\n    model_id: test-model\n    api: chat_completions\n    tools_mode: native\n    ops: [chat]\n    context_limit: 32768\nroles:\n  chat: test-model\n"
 	if err := os.WriteFile(settings, []byte(body), 0o644); err != nil {
 		t.Fatalf("writing the settings: %v", err)
 	}
@@ -92,7 +124,8 @@ func promptFor(t *testing.T, name string) string {
 		_, _ = out.ReadFrom(r)
 		close(done)
 	}()
-	code := run([]string{"prompt", "--profile", name, "--settings", settings})
+	args := append([]string{"prompt", "--profile", name, "--settings", settings}, extra...)
+	code := run(args)
 	w.Close()
 	<-done
 	os.Stdout = old
