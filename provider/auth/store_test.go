@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -378,7 +379,7 @@ func TestARefreshKeepsEveryOtherCredential(t *testing.T) {
 	}
 	if info, err := os.Stat(path); err != nil {
 		t.Fatalf("stating the auth file: %v", err)
-	} else if info.Mode().Perm() != 0o640 {
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
 		t.Errorf("the file's mode is %v, want the 0640 its owner gave it", info.Mode().Perm())
 	}
 }

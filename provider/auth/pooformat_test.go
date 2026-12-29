@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -426,7 +427,7 @@ func TestSetCreatesTheDirectoryItWritesInto(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stating the directory the write created: %v", err)
 	}
-	if info.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
 		t.Errorf("the directory's mode is %v, want 0700", info.Mode().Perm())
 	}
 	if _, held := pooFile(t, path); held[auth.ProviderCodex]["access"] == "" {

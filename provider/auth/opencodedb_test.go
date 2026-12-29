@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -204,7 +205,12 @@ func TestAnOpencodeDatabaseWithoutTheNewerColumnsIsRead(t *testing.T) {
 // database is opened by: a directory whose name carries ?, &, # or a space
 // reads as one file, and not as the URI's parameters.
 func TestTheOpencodeDatabasePathCarriesSpecialCharacters(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "a dir?with&special#chars")
+	name := "a dir?with&special#chars"
+	if runtime.GOOS == "windows" {
+		// ? is illegal in an NTFS file name.
+		name = "a dir&with#special chars"
+	}
+	dir := filepath.Join(t.TempDir(), name)
 	path := anOpencodeDB(t,
 		anOpencodeRow("openai", anOpencodeGrant(t, "db-refresh", time.Hour), 1, 100),
 	)
