@@ -3924,12 +3924,7 @@ func (r *Runtime) adHocFeedOptions() poo.AdHocFeedOptions {
 	opts.Runner = func(command string, args []string, input *string) poo.FeedRunner {
 		// The command runs with the same $0 and argument binding as a
 		// Bash tool call.
-		bashPath := exec.BashPath()
-		argv := []string{bashPath, "-c", command}
-		if len(args) > 0 {
-			argv = append(argv, bashPath)
-			argv = append(argv, args...)
-		}
+		argv := exec.BashCall(command, args)
 		env := exec.ChildEnvironment(baseEnv, scrub)
 		run := feed.RunnerWithEnv(argv, env, input, executor)
 		return func(ctx context.Context, io poo.FeedIO) error {

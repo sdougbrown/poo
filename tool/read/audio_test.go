@@ -74,7 +74,11 @@ func TestAudioIsReturnedAsTheSound(t *testing.T) {
 	if len(attachment.Data) != size {
 		t.Errorf("the attachment holds %d bytes, want %d", len(attachment.Data), size)
 	}
-	if !strings.Contains(res.Text, path) || !strings.Contains(res.Text, "audio") {
+	wantPath := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		wantPath = resolved
+	}
+	if !strings.Contains(res.Text, wantPath) || !strings.Contains(res.Text, "audio") {
 		t.Errorf("the text %q does not name the file and its modality", res.Text)
 	}
 }

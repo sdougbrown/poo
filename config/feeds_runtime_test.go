@@ -643,11 +643,11 @@ func TestASessionRunsTheFeedItsSettingsName(t *testing.T) {
 // a session created in another directory reads that directory. The
 // fixture prints the directory its process runs in as the message's text.
 func TestASessionRunsItsFeedInItsOwnDirectory(t *testing.T) {
-	sessionDir := t.TempDir()
-	want, err := filepath.EvalSymlinks(sessionDir)
+	sessionDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatalf("resolving the session's directory: %v", err)
 	}
+	want := sessionDir
 	if goruntime.GOOS == "windows" {
 		want = filepath.ToSlash(want)
 	}
