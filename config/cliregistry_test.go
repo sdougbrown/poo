@@ -289,9 +289,6 @@ roles:
   decider: missing-model
 `
 
-// TestASearchNeedsTheSessionsDecider covers the gate: the search is
-// offered, and the catalog hidden behind it, only when the session has
-// the decider the search asks, not when the settings name a decider
 // TestASearchWorksWithoutTheSessionsDecider covers a catalog past the
 // threshold in a session with no decision model: find_tool is still offered
 // using deterministic lexical matching, and the prompt points at find_tool

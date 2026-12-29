@@ -43,12 +43,12 @@ const (
 	MCPNameArgument = "name"
 )
 
-// FindThreshold is the number of entries above which a session with a
-// decision model searches the catalog instead of reading it.
+// FindThreshold is the number of entries above which a session searches the
+// catalog instead of reading it (with a decision model when one is configured,
+// lexically otherwise).
 //
-// A catalog of thirty entries or fewer is short enough to show whole, and
-// a search that costs a decision-model round trip would not pay for
-// itself.
+// A catalog of thirty entries or fewer is short enough to show whole, so an
+// extra search round trip would not pay for itself.
 const FindThreshold = 30
 
 // Entry is one registered tool.

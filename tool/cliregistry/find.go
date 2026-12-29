@@ -16,6 +16,7 @@ import (
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/internal/jsonutil"
+	"github.com/sdougbrown/poo/internal/tokenize"
 )
 
 // DefaultTopK is how many entries a search returns when nothing says
@@ -147,11 +148,13 @@ func (t *FindTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepa
 	return &preparedFind{intent: a.Intent}, nil
 }
 
-// ranked is one entry with the model's answer about it.
+// ranked is one entry with its ranking score.
 type ranked struct {
 	// entry is the offered entry.
 	entry cli.Offered
-	// probability is the model's probability that the entry fits.
+	// probability is the decision model's probability that the entry fits,
+	// or a lexical heuristic score when the search fell back to lexical
+	// matching.
 	probability float64
 }
 
@@ -229,12 +232,11 @@ func sortRanked(best []ranked) {
 	})
 }
 
-var lexicalStopWords = map[string]bool{
-	"a": true, "an": true, "and": true, "by": true, "do": true, "for": true,
-	"from": true, "how": true, "i": true, "in": true, "is": true, "it": true,
-	"me": true, "my": true, "need": true, "of": true, "on": true, "or": true,
-	"that": true, "the": true, "this": true, "to": true, "tool": true,
-	"tools": true, "use": true, "want": true, "what": true, "with": true,
+// findIntentFiller holds tool-search filler words beyond the shared English
+// stop-word list in internal/tokenize. Keeping them local avoids stripping
+// domain identifiers such as "tool" from code search surfaces.
+var findIntentFiller = map[string]bool{
+	"need": true, "tool": true, "tools": true, "use": true, "want": true,
 }
 
 func isWildcardIntent(intent string) bool {
@@ -273,7 +275,7 @@ func lexicalRank(entries []cli.Offered, intent string, topK int) []ranked {
 
 	lowerIntent := strings.ToLower(strings.TrimSpace(intent))
 	batchNames := splitBatchNames(intent)
-	rawTokens := splitTokens(intent)
+	rawTokens := tokenize.Words(intent)
 	queryTokens := filterStopWords(rawTokens)
 	re := compileIntentRegex(intent)
 
@@ -361,8 +363,8 @@ func lexicalScore(entry cli.Offered, lowerIntent string, batchNames, queryTokens
 	if len(queryTokens) == 0 {
 		return best
 	}
-	nameTokens := splitTokens(entry.Name)
-	descTokens := splitTokens(entry.Description)
+	nameTokens := tokenize.Words(entry.Name)
+	descTokens := tokenize.Words(entry.Description)
 	argTokens := schemaPropertyTokens(entry.Schema)
 
 	var matched float64
@@ -390,34 +392,10 @@ func lexicalScore(entry cli.Offered, lowerIntent string, batchNames, queryTokens
 	return best
 }
 
-func splitTokens(s string) []string {
-	var out []string
-	var cur []rune
-	flush := func() {
-		if len(cur) > 0 {
-			out = append(out, strings.ToLower(string(cur)))
-			cur = cur[:0]
-		}
-	}
-	runes := []rune(s)
-	for i, r := range runes {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			flush()
-			continue
-		}
-		if i > 0 && len(cur) > 0 && unicode.IsUpper(r) && unicode.IsLower(runes[i-1]) {
-			flush()
-		}
-		cur = append(cur, r)
-	}
-	flush()
-	return out
-}
-
 func filterStopWords(tokens []string) []string {
 	filtered := make([]string, 0, len(tokens))
 	for _, tok := range tokens {
-		if !lexicalStopWords[tok] {
+		if !tokenize.IsStopWord(tok) && !findIntentFiller[tok] {
 			filtered = append(filtered, tok)
 		}
 	}
@@ -434,7 +412,7 @@ func schemaPropertyTokens(schema map[string]any) []string {
 	}
 	var out []string
 	for name := range props {
-		out = append(out, splitTokens(name)...)
+		out = append(out, tokenize.Words(name)...)
 	}
 	return out
 }

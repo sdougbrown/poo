@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/internal/tokenize"
 	"github.com/sdougbrown/poo/provider/embed"
 	"github.com/sdougbrown/poo/safety/protect"
 	"github.com/sdougbrown/poo/tool/outline"
@@ -47,9 +48,9 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if client == nil {
 		return failure(fmt.Errorf("semantic needs an embed role in settings (roles: {embed: <model>}); this session names none"))
 	}
-	words := semanticWords(p.symbol)
+	words := tokenize.WordSet(p.symbol)
 	for word := range words {
-		if len([]rune(word)) < 3 || semanticStopwords[word] {
+		if len([]rune(word)) < 3 || tokenize.IsStopWord(word) {
 			delete(words, word)
 		}
 	}
@@ -210,7 +211,7 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 			if strings.TrimSpace(text) == "" {
 				continue
 			}
-			body, name := semanticWords(text), semanticWords(decl.name)
+			body, name := tokenize.WordSet(text), tokenize.WordSet(decl.name)
 			rank := 0
 			for word := range words {
 				if body[word] || name[word] {
@@ -379,36 +380,6 @@ func semanticCommentStart(lines []string, first int) int {
 		break
 	}
 	return first
-}
-
-var semanticStopwords = map[string]bool{"the": true, "and": true, "for": true, "with": true, "how": true, "what": true, "where": true, "does": true, "are": true, "from": true, "that": true, "this": true, "our": true}
-
-func semanticWords(s string) map[string]bool {
-	out := map[string]bool{}
-	runes := []rune(s)
-	start := -1
-	flush := func(end int) {
-		if start >= 0 {
-			out[strings.ToLower(string(runes[start:end]))] = true
-		}
-	}
-	for i, r := range runes {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-			flush(i)
-			start = -1
-			continue
-		}
-		if start < 0 {
-			start = i
-			continue
-		}
-		if unicode.IsUpper(r) && (unicode.IsLower(runes[i-1]) || (i+1 < len(runes) && unicode.IsUpper(runes[i-1]) && unicode.IsLower(runes[i+1]))) {
-			flush(i)
-			start = i
-		}
-	}
-	flush(len(runes))
-	return out
 }
 
 func markdownSections(lines []string, path string) []row {

@@ -456,6 +456,23 @@ func TestFindToolLexicalSearchWithoutDecider(t *testing.T) {
 		}
 	})
 
+	t.Run("acronym boundaries split for lexical matching", func(t *testing.T) {
+		acronymTool := cliregistry.NewFind(cli.FixedOfferings([]cli.Offered{{
+			Name:        "HTTPServer",
+			Description: "Listens for connections",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+			Dispatcher:  cliregistry.CallToolName,
+			Argument:    cli.CommandArgument,
+		}}))
+		res, err := preparedCall(t, acronymTool, `{"intent":"tcp server"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		if !strings.Contains(res.Text, "HTTPServer:") {
+			t.Fatalf("acronym split missed HTTPServer for query %q: %q", "tcp server", res.Text)
+		}
+	})
+
 	t.Run("nil offering returns zero hits cleanly", func(t *testing.T) {
 		res, err := preparedCall(t, cliregistry.NewFind(nil), `{"intent":"anything"}`, core.ToolEnv{})
 		if err != nil || res.IsError || !strings.Contains(res.Text, "0 of 0") {
