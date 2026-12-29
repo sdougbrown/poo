@@ -60,6 +60,15 @@ func landing(t *testing.T, cmd tea.Cmd) attachmentMsg {
 	}
 }
 
+// fileURI renders a filesystem path as an RFC 8089 file URI.
+func fileURI(path string) string {
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return (&url.URL{Scheme: "file", Path: p}).String()
+}
+
 // writeFile writes a file and returns its path.
 func writeFile(t *testing.T, path, content string) string {
 	t.Helper()
@@ -79,7 +88,8 @@ func TestAPasteThatNamesAFileAttachesIt(t *testing.T) {
 	if err := os.Mkdir(folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	escaped := (&url.URL{Path: file}).EscapedPath()
+	uri := fileURI(file)
+	escaped := strings.TrimPrefix(uri, "file://")
 	for _, c := range []struct {
 		name, paste string
 		ssh         bool
@@ -140,7 +150,7 @@ func TestAttachmentsLandAndThePromptPointsAtThem(t *testing.T) {
 	second := writeFile(t, filepath.Join(t.TempDir(), "shot.png"), "second")
 
 	typeText(t, m, "compare ")
-	landFirst := feed(m, tea.PasteMsg{Content: "file://" + first + "\n"})
+	landFirst := feed(m, tea.PasteMsg{Content: fileURI(first) + "\n"})
 	typeText(t, m, " with ")
 	landSecond := feed(m, tea.PasteMsg{Content: second})
 	if frame := screenText(m); !strings.Contains(frame, "compare [Attaching shot.png…] with [Attaching shot.png…]") {
@@ -157,7 +167,7 @@ func TestAttachmentsLandAndThePromptPointsAtThem(t *testing.T) {
 	// The second paste lands first, and takes the name.
 	feed(m, landing(t, landSecond))
 	feed(m, landing(t, landFirst))
-	want := "compare [Pasted file: attachments/shot-1.png] with [Pasted file: attachments/shot.png]"
+	want := "compare [Pasted file: " + filepath.Join(attachmentsDir, "shot-1.png") + "] with [Pasted file: " + filepath.Join(attachmentsDir, "shot.png") + "]"
 	if frame := screenText(m); !strings.Contains(frame, "compare [shot-1.png] with [shot.png]") {
 		t.Fatalf("the draft does not show where each file landed:\n%s", frame)
 	}
@@ -236,7 +246,7 @@ func TestAPastedFileAttachesAgainstTheViewHost(t *testing.T) {
 	work := t.TempDir()
 	l := openHostLoop(t, &hostFactory{}, work, 100, 30)
 	report := writeFile(t, filepath.Join(t.TempDir(), "report.txt"), "report")
-	l.do(feed(l.m, tea.PasteMsg{Content: "file://" + report}))
+	l.do(feed(l.m, tea.PasteMsg{Content: fileURI(report)}))
 	l.until("[report.txt]")
 	if got, err := os.ReadFile(filepath.Join(work, attachmentsDir, "report.txt")); err != nil || string(got) != "report" {
 		t.Fatalf("the file did not land in the working directory: %q (%v)", got, err)

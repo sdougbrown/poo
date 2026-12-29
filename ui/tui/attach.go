@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -46,15 +47,29 @@ func fileCandidate(text string) (string, bool) {
 	}
 	if u, err := url.Parse(ref); err == nil && strings.EqualFold(u.Scheme, "file") {
 		// A URI naming another host names a file that is not here.
-		if u.Host != "" && u.Host != "localhost" {
+		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
 			return "", false
 		}
-		ref = u.Path
+		ref = fileURIPath(u.Path)
 	}
 	if !filepath.IsAbs(ref) || strings.ContainsFunc(ref, unicode.IsControl) {
 		return "", false
 	}
 	return ref, true
+}
+
+// fileURIPath turns a file URI's path into a filesystem path. RFC 8089
+// spells a Windows drive path as /C:/..., which is not a filesystem path
+// there until the leading slash is dropped.
+func fileURIPath(path string) string {
+	if runtime.GOOS == "windows" {
+		if len(path) >= 3 && path[0] == '/' && path[2] == ':' &&
+			((path[1] >= 'a' && path[1] <= 'z') || (path[1] >= 'A' && path[1] <= 'Z')) {
+			path = path[1:]
+		}
+		return filepath.FromSlash(path)
+	}
+	return path
 }
 
 // confirmFile names the regular file a candidate path reads as: the path
@@ -76,6 +91,11 @@ func confirmFile(candidate string) (string, bool) {
 // unescape removes the backslashes a terminal puts before a dropped path's
 // spaces and other shell characters.
 func unescape(path string) string {
+	if runtime.GOOS == "windows" {
+		// A Windows path keeps its separator backslashes; only the
+		// backslash a terminal puts before an escaped space is removed.
+		return strings.ReplaceAll(path, `\ `, " ")
+	}
 	var b strings.Builder
 	escaped := false
 	for _, r := range path {

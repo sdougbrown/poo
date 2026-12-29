@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -82,8 +83,12 @@ func TestReceiveTrzszFrames(t *testing.T) {
 			}
 			defer fromChild.Close()
 			defer stdout.Close()
-			if err := fromChild.SetReadDeadline(time.Now().Add(8 * time.Second)); err != nil {
-				t.Fatal(err)
+			// Windows pipes do not support deadlines; the receiver's own
+			// context bounds the run there.
+			if runtime.GOOS != "windows" {
+				if err := fromChild.SetReadDeadline(time.Now().Add(8 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			exe, err := os.Executable()
 			if err != nil {
