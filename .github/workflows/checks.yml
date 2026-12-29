@@ -39,6 +39,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Vet (Windows)
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
   go-test:
     name: Go test (race)
     if: github.event.pull_request.draft != true
@@ -127,6 +130,22 @@ jobs:
 
       - name: Config tests
         run: go test -race ./config
+
+  windows-test:
+    name: Go test (Windows)
+    if: github.event.pull_request.draft != true
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        run: go test -count=1 ./core/... ./safety/... ./session/... ./server/... ./client/... ./wire/... ./internal/depcheck/...
 
   cross:
     name: Cross-build
