@@ -45,9 +45,9 @@ func setDetachedProcessGroup(cmd *osexec.Cmd) {
 }
 
 // openServiceStdoutFile opens the service's log for append without blocking on
-// a path that is replaced by a FIFO.
+// a path that is replaced by a FIFO or following a symlink.
 func openServiceStdoutFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK, 0600)
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0600)
 }
 
 // openServiceLogReadOnly opens a service log beneath the working directory
