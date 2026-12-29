@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -458,18 +459,22 @@ func TestTheDiscoveryCacheIsPrivate(t *testing.T) {
 	}
 
 	dir := filepath.Join(state, "poo")
-	info, err := os.Stat(dir)
+	dirInfo, err := os.Stat(dir)
 	if err != nil {
 		t.Fatalf("the cache directory: %v", err)
 	}
-	if got := info.Mode().Perm(); got != 0o700 {
-		t.Errorf("the cache directory's mode is %#o, want 0700", got)
-	}
-	info, err = os.Stat(filepath.Join(dir, "discovery.json"))
+	fileInfo, err := os.Stat(filepath.Join(dir, "discovery.json"))
 	if err != nil {
 		t.Fatalf("the cache file: %v", err)
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
+	if runtime.GOOS == "windows" {
+		// Windows does not enforce POSIX permission bits.
+		return
+	}
+	if got := dirInfo.Mode().Perm(); got != 0o700 {
+		t.Errorf("the cache directory's mode is %#o, want 0700", got)
+	}
+	if got := fileInfo.Mode().Perm(); got != 0o600 {
 		t.Errorf("the cache file's mode is %#o, want 0600", got)
 	}
 }
