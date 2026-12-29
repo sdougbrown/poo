@@ -102,6 +102,16 @@ type PrepareEnv struct {
 	RestrictPatch bool
 	// Background reports a background request after shorthand expansion.
 	Background bool
+	// JobsDisabled reports that background jobs are disabled for the session.
+	JobsDisabled bool
+	// DisableBackgroundShorthand reports that trailing-& and service shorthand
+	// rewriting are disabled for the session.
+	DisableBackgroundShorthand bool
+	// ScriptsDisabled reports that saved scripts are disabled for the session.
+	ScriptsDisabled bool
+	// SleepWaitThreshold bounds leading sleep refusal while bounded jobs run.
+	// Zero uses DefaultSleepWaitThreshold; negative disables sleep/no-op refusal.
+	SleepWaitThreshold time.Duration
 	// RunningJobs lists the active run's blocking background jobs in start
 	// order. It excludes services and jobs from earlier runs. Nested calls
 	// leave the list empty.
@@ -389,6 +399,21 @@ type Tool interface {
 	Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, error)
 	// Call runs the tool.
 	Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error)
+}
+
+// SpecOptions describes session capabilities that affect a tool's advertised
+// schema or parameter descriptions.
+type SpecOptions struct {
+	// JobsDisabled reports that background jobs are disabled for the session.
+	JobsDisabled bool
+	// ScriptsDisabled reports that saved scripts are disabled for the session.
+	ScriptsDisabled bool
+}
+
+// ConfigurableSpecTool is an optional interface for tools whose advertised
+// spec adapts to session capabilities.
+type ConfigurableSpecTool interface {
+	SpecFor(opts SpecOptions) ToolSpec
 }
 
 // SessionToolCloser is implemented by a tool that owns per-session resources

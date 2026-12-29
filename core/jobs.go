@@ -20,11 +20,41 @@ import (
 // The job's result arrives later as an input, and the input is what the
 // model reads.
 
+// WaitGuardOptions configure wait/poll refusal guards and automatic waiting
+// while bounded background jobs are running. Zero values use defaults.
+type WaitGuardOptions struct {
+	// Disabled turns off bash sleep/no-op refusals, repeated jobs
+	// list/inspect refusals, and automatic waiting.
+	Disabled bool
+	// SleepThreshold is the minimum leading sleep duration refused while
+	// bounded jobs run. Zero uses DefaultSleepWaitThreshold (15s); a
+	// negative value disables bash sleep/no-op refusals.
+	SleepThreshold time.Duration
+	// AutoWaitThreshold is the number of consecutive lone wait-refusal
+	// calls before automatically entering StateWaiting. Zero uses
+	// AutoWaitThreshold (2); a negative value disables auto-wait.
+	AutoWaitThreshold int
+}
+
+// SleepDisabled reports whether bash leading-sleep and no-op refusals are off.
+func (o WaitGuardOptions) SleepDisabled() bool {
+	return o.Disabled || o.SleepThreshold < 0
+}
+
 // JobOptions configure a session's jobs.
 //
 // Every jobs setting maps to one of these fields, and nothing about jobs
 // is hardcoded in the core.
 type JobOptions struct {
+	// Disabled turns off background jobs for the session: tools do not
+	// advertise "background", trailing-& shorthand and live-call promotion
+	// are skipped, and the jobs tool is omitted unless model feeds run.
+	Disabled bool
+	// DisableShorthand turns off trailing-& and service shorthand rewriting
+	// while keeping explicit "background": true jobs enabled.
+	DisableShorthand bool
+	// WaitGuard configures wait/poll refusal guards and automatic waiting.
+	WaitGuard WaitGuardOptions
 	// MaxRunning is how many jobs may run at once, per session. Zero
 	// means DefaultMaxRunning.
 	MaxRunning int
@@ -39,6 +69,13 @@ type JobOptions struct {
 	// MaxUnattendedWakes caps the woken runs that follow one another
 	// with no client input in between. Zero means no limit.
 	MaxUnattendedWakes int
+}
+
+// ShorthandDisabled reports whether background shorthand rewriting is off,
+// either because background jobs are disabled or because shorthand itself
+// is disabled.
+func (o JobOptions) ShorthandDisabled() bool {
+	return o.Disabled || o.DisableShorthand
 }
 
 // OnIdle says what a session does with a job result that arrives while
@@ -3242,9 +3279,35 @@ func (s *Session) clearJobsPollKey() {
 	s.mu.Unlock()
 }
 
+func (s *Session) waitGuardEnabled() bool {
+	return !s.opts.Jobs.WaitGuard.Disabled
+}
+
+func (s *Session) autoWaitThreshold() int {
+	wg := s.opts.Jobs.WaitGuard
+	if wg.Disabled || wg.AutoWaitThreshold < 0 {
+		return 0
+	}
+	if wg.AutoWaitThreshold == 0 {
+		return AutoWaitThreshold
+	}
+	return wg.AutoWaitThreshold
+}
+
+func (s *Session) sleepWaitThreshold() time.Duration {
+	wg := s.opts.Jobs.WaitGuard
+	if wg.SleepDisabled() {
+		return -1
+	}
+	return wg.SleepThreshold
+}
+
 // checkJobsPoll refuses consecutive jobs() calls when the run's running
 // job set has not changed and no other tool call or turn-end wait intervened.
 func (s *Session) checkJobsPoll(runID string) error {
+	if !s.waitGuardEnabled() {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	running := s.blockingJobsRunningForLocked(runID)

@@ -23,8 +23,10 @@ var (
 	jobsSectionAdHoc = compileJobsSection(true)
 )
 
-// JobsPromptSection is the model's guidance about background jobs, as
-// the core's own jobs tool renders it.
+// JobsPromptSection returns the default (jobs-enabled, feed-free) guidance
+// about background jobs rendered with the zero prompt.Env. Callers that
+// disable background jobs (JobOptions.Disabled) or configure feeds should
+// render through (*JobTool).PromptSection(env) or PromptBuilder(opts).
 func JobsPromptSection() string {
 	return jobsSection.Render(prompt.Env{})
 }

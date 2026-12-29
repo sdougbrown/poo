@@ -55,14 +55,28 @@ const _ = uint(core.NestedOutputCapChars - CaptureCap)
 // buffer, when the observation cannot include the command's actual end.
 var TruncationHint = fmt.Sprintf("Output passed the capture limit of %d bytes and the rest was dropped. "+redirectHint, CaptureCap)
 
+// TimeoutHintNoBackground tells the model how to handle a command that hit
+// its timeout when background jobs are disabled.
+const TimeoutHintNoBackground = `Command timed out. Pass a larger "timeout" in milliseconds, or narrow the command.`
+
 // TimeoutHintFor includes the deadline that stopped the command.
 func TimeoutHintFor(d time.Duration) string {
+	return timeoutHintFor(d, false)
+}
+
+func timeoutHintFor(d time.Duration, noBackground bool) string {
 	if d <= 0 {
+		if noBackground {
+			return TimeoutHintNoBackground
+		}
 		return TimeoutHint
 	}
 	duration := d.String()
 	if d >= time.Minute && d%time.Second == 0 {
 		duration = fmt.Sprintf("%dm%02ds", d/time.Minute, d%time.Minute/time.Second)
+	}
+	if noBackground {
+		return fmt.Sprintf(`Command timed out after %s. Pass a larger "timeout" in milliseconds, or narrow the command.`, duration)
 	}
 	return fmt.Sprintf(`Command timed out after %s. Re-run with "background": true for long work, pass a larger "timeout" in milliseconds, or narrow the command.`, duration)
 }
@@ -218,27 +232,21 @@ func New(opts ...Option) *Tool {
 	return t
 }
 
-var bashSchemaRaw = json.RawMessage(`{
-  "type": "object",
-  "properties": {
-    "command": {"type": "string", "description": "The command to run with the Bash tool's shell (-c). Supply either command or saved, not both."},
-    "saved": {"type": "string", "description": "The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both."},
-    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
-    "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},
-    "timeout": {"type": "number", "description": "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."},
-    "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
-  }
-,"additionalProperties":false}`)
+// bashAcceptedArgs and bashAcceptedArgsNoScripts list the bash tool's schema
+// parameters with their types, derived directly from bashSchema so errors stay
+// in sync with Spec and SpecFor.
+var (
+	bashAcceptedArgs          = acceptedArgsFromSchema(bashSchema(core.SpecOptions{}))
+	bashAcceptedArgsNoScripts = acceptedArgsFromSchema(bashSchema(core.SpecOptions{ScriptsDisabled: true}))
+)
 
-// bashAcceptedArgs lists the bash tool's schema parameters with their types,
-// derived directly from bashSchemaRaw so errors stay in sync with Spec.
-var bashAcceptedArgs = func() string {
+func acceptedArgsFromSchema(raw json.RawMessage) string {
 	var schema struct {
 		Properties map[string]struct {
 			Type string `json:"type"`
 		} `json:"properties"`
 	}
-	if err := json.Unmarshal(bashSchemaRaw, &schema); err != nil {
+	if err := json.Unmarshal(raw, &schema); err != nil {
 		return ""
 	}
 	names := make([]string, 0, len(schema.Properties))
@@ -259,20 +267,48 @@ var bashAcceptedArgs = func() string {
 		}
 	}
 	return strings.Join(parts, ", ")
-}()
+}
 
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
+	return t.SpecFor(core.SpecOptions{})
+}
+
+// SpecFor describes the tool adapted to the session's capabilities.
+func (t *Tool) SpecFor(opts core.SpecOptions) core.ToolSpec {
 	return core.ToolSpec{
 		Name:        "bash",
 		Description: "Run a shell command in the working directory and return its output.",
-		Schema:      bashSchemaRaw,
+		Schema:      bashSchema(opts),
 		Class:       core.ClassSideEffecting,
 		PrimaryArg:  "command",
 		// A command may be long, and the model may know it is long
 		// before it starts it.
 		Background: core.BackgroundAllowed,
 	}
+}
+
+func bashSchema(opts core.SpecOptions) json.RawMessage {
+	commandDesc := "The command to run with the Bash tool's shell (-c)."
+	savedProp := ""
+	if !opts.ScriptsDisabled {
+		commandDesc += " Supply either command or saved, not both."
+		savedProp = "\n    \"saved\": {\"type\": \"string\", \"description\": \"The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both.\"},"
+	}
+	timeoutDesc := "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set."
+	if !opts.JobsDisabled {
+		timeoutDesc += " A background call runs under the job timeout, and this value extends it, up to 4 hours."
+	}
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "command": {"type": "string", "description": "` + commandDesc + `"},` + savedProp + `
+    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
+    "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},
+    "timeout": {"type": "number", "description": "` + timeoutDesc + `"},
+    "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
+  }
+,"additionalProperties":false}`)
 }
 
 // args are the tool's arguments.
@@ -480,6 +516,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("bash: %v", err)
 	}
 	if (a.Command == "") == (a.Saved == "") {
+		if env.ScriptsDisabled && a.Command == "" && a.Saved == "" {
+			return nil, core.InvalidArgsf("bash: command is required; bash accepts: %s", bashAcceptedArgsNoScripts)
+		}
 		return nil, core.InvalidArgsf("bash: supply exactly one of command or saved; bash accepts: %s", bashAcceptedArgs)
 	}
 	var ref *core.ScriptRef
@@ -497,18 +536,20 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if strings.TrimSpace(a.Command) == "" {
 		return nil, core.InvalidArgsf("bash: command must not be empty")
 	}
-	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
+	if err := checkSleepWait(a.Command, env.RunningJobs, env.SleepWaitThreshold); err != nil {
 		return nil, err
 	}
-	if _, name, _ := backgroundStatement(a.Command); name != "" {
-		if name == "setsid" && env.Background {
-			return nil, core.InvalidArgsf(setsidBackgroundError)
-		}
-		if a.Input != nil {
-			return nil, core.InvalidArgsf("bash: services do not accept stdin input")
-		}
-		if name == "nohup" {
-			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
+	if !env.DisableBackgroundShorthand {
+		if _, name, _ := backgroundStatement(a.Command); name != "" {
+			if name == "setsid" && env.Background {
+				return nil, core.InvalidArgsf(setsidBackgroundError)
+			}
+			if a.Input != nil {
+				return nil, core.InvalidArgsf("bash: services do not accept stdin input")
+			}
+			if name == "nohup" {
+				return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
+			}
 		}
 	}
 	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
@@ -659,6 +700,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		StderrTail:       res.stderr.Tail(),
 		StderrTotalChars: res.stderr.TotalRunes(),
 		StdinIncomplete:  res.stdinIncomplete,
+		NoBackground:     env.JobsDisabled,
 		Cap:              cap,
 	}, res.output, res.stderr)
 	for _, path := range saved {

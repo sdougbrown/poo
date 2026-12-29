@@ -573,10 +573,13 @@ func (t *ScriptsTool) PromptSection(env prompt.Env) string {
 }
 
 // registerScriptTool adds the scripts tool when the session offers a
-// script engine (bash or codemode).
+// script engine (bash or codemode) and saved scripts are not disabled.
 func (s *Session) registerScriptTool() error {
 	if _, taken := s.opts.Tools[ScriptsToolName]; taken {
 		return fmt.Errorf("poo: the tool %q is the core's own", ScriptsToolName)
+	}
+	if s.opts.DisableScripts {
+		return nil
 	}
 	_, hasBash := s.opts.Tools[ScriptEngineBash]
 	_, hasCodemode := s.opts.Tools[ScriptEngineCodemode]

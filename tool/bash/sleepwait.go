@@ -12,20 +12,24 @@ import (
 
 // SleepWaitThreshold is the minimum leading sleep duration refused while
 // one or more of the run's background jobs are running.
-const SleepWaitThreshold = 15 * time.Second
+const SleepWaitThreshold = core.DefaultSleepWaitThreshold
 
 // checkSleepWait refuses commands that start with a long sleep or run a
 // standalone no-op while background jobs are running, so the model ends its
 // turn instead of burning wall-clock time or turns polling a managed job.
-func checkSleepWait(command string, runningJobs []string) error {
-	if len(runningJobs) == 0 {
+// A zero threshold uses SleepWaitThreshold; a negative threshold disables the check.
+func checkSleepWait(command string, runningJobs []string, threshold time.Duration) error {
+	if len(runningJobs) == 0 || threshold < 0 {
 		return nil
+	}
+	if threshold == 0 {
+		threshold = SleepWaitThreshold
 	}
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil || len(file.Stmts) == 0 {
 		return nil
 	}
-	if dur, ok := stmtLeadingSleep(file.Stmts[0]); ok && dur >= SleepWaitThreshold {
+	if dur, ok := stmtLeadingSleep(file.Stmts[0]); ok && dur >= threshold {
 		shown := dur.Round(100 * time.Millisecond)
 		if len(runningJobs) == 1 {
 			return core.WaitRefusalf(

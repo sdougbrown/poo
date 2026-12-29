@@ -88,15 +88,17 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 		Dir:  env.WorkingDir,
 		Env:  t.childEnv(env.Env),
 	}
-	if _, name, _ := backgroundStatement(command); name == "setsid" {
-		detacher, ok := executor.(exec.Detacher)
-		if !ok {
-			return result{
-				output: captureText(""),
-				stderr: captureText("bash: setsid requires the local executor; use nohup CMD >./name.log 2>&1 & for a contained service"),
-			}, nil
+	if !env.DisableBackgroundShorthand {
+		if _, name, _ := backgroundStatement(command); name == "setsid" {
+			detacher, ok := executor.(exec.Detacher)
+			if !ok {
+				return result{
+					output: captureText(""),
+					stderr: captureText("bash: setsid requires the local executor; use nohup CMD >./name.log 2>&1 & for a contained service"),
+				}, nil
+			}
+			return launchDetached(runCtx, c, detacher)
 		}
-		return launchDetached(runCtx, c, detacher)
 	}
 	if starter, ok := executor.(exec.ServiceStarter); env.Service && ok {
 		return runService(runCtx, c, starter, env)

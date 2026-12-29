@@ -84,7 +84,7 @@ func (s *Session) registerJobTools() error {
 		if spec.Background != BackgroundNever && SchemaDefinesBackground(spec.Schema) {
 			return fmt.Errorf("poo: the tool %q defines the reserved %q argument", name, BackgroundArgName)
 		}
-		if spec.Background != BackgroundNever {
+		if !s.opts.Jobs.Disabled && spec.Background != BackgroundNever {
 			hasBackground = true
 			if d, ok := tool.(DetachableTool); ok && d.CanDetachService() {
 				s.canDetachTools[name] = true
@@ -150,21 +150,36 @@ func (s *Session) toolSpecFor(name string) ToolSpec {
 	if !ok {
 		return ToolSpec{Name: name}
 	}
-	spec := shownSpec(tool)
+	spec := shownSpecFor(tool, SpecOptions{
+		JobsDisabled:    s.opts.Jobs.Disabled,
+		ScriptsDisabled: s.opts.DisableScripts,
+	})
 	if target, ok := workspaceTargets[name]; ok && s.workspaceEnabled() {
 		spec.Schema = target.schema(spec.Schema)
 	}
 	return spec
 }
 
-// shownSpec returns the spec the model sees for a tool.
+// shownSpec returns the spec the model sees for a tool with default capabilities.
+func shownSpec(tool Tool) ToolSpec { return shownSpecFor(tool, SpecOptions{}) }
+
+// shownSpecFor returns the spec the model sees for a tool.
 //
 // A tool that may run in the background is offered the reserved
 // background argument, so the schema the model reads, the schema the
 // session validates against, and the vocabulary a refusal renders are
 // one and the same. A tool with no schema opts out of all of it.
-func shownSpec(tool Tool) ToolSpec {
-	spec := tool.Spec()
+func shownSpecFor(tool Tool, opts SpecOptions) ToolSpec {
+	var spec ToolSpec
+	if configurable, ok := tool.(ConfigurableSpecTool); ok {
+		spec = configurable.SpecFor(opts)
+	} else {
+		spec = tool.Spec()
+	}
+	if opts.JobsDisabled {
+		spec.Background = BackgroundNever
+		return spec
+	}
 	if spec.Background == BackgroundAllowed && len(spec.Schema) > 0 {
 		spec.Schema = withBackgroundSchema(spec.Schema)
 	}
@@ -173,6 +188,9 @@ func shownSpec(tool Tool) ToolSpec {
 
 // backgroundModeOf returns a tool's background mode.
 func (s *Session) backgroundModeOf(name string) Background {
+	if s.opts.Jobs.Disabled {
+		return BackgroundNever
+	}
 	tool, ok := s.opts.Tools[name]
 	if !ok {
 		return BackgroundNever

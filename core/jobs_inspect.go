@@ -82,7 +82,7 @@ func (s *Session) inspectJob(runID, id string, poll jobsPollSlot) (ToolResult, e
 		status = "ended (" + status + ")"
 	}
 	detach, completing := job.detach, job.completing
-	guard := !job.service && !job.ended
+	guard := s.waitGuardEnabled() && !job.service && !job.ended
 	s.mu.Unlock()
 
 	detachable := false

@@ -4,12 +4,17 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
-// AutoWaitThreshold is the number of consecutive lone wait-refusal calls
-// while a bounded job runs that triggers an automatic transition into
+// AutoWaitThreshold is the default number of consecutive lone wait-refusal
+// calls while a bounded job runs that triggers an automatic transition into
 // StateWaiting. It stays below safety/perm's DefaultDoomLoopThreshold (3).
 const AutoWaitThreshold = 2
+
+// DefaultSleepWaitThreshold is the default minimum leading sleep duration
+// refused in bash while bounded background jobs are running.
+const DefaultSleepWaitThreshold = 15 * time.Second
 
 // ErrWaitRefusal marks an ErrInvalidArgs as a refusal of a waiting-class
 // call while bounded background jobs are running.

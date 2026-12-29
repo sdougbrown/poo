@@ -60,6 +60,8 @@ type Observation struct {
 	// StdinIncomplete reports that the command exited before reading all
 	// of its input.
 	StdinIncomplete bool
+	// NoBackground omits background-job advice from timeout hints.
+	NoBackground bool
 }
 
 // StopTimeout returns the timeout duration to report in an observation
@@ -167,7 +169,7 @@ func renderObservation(o Observation, stdout, stderr *commandCapture) (string, j
 	}
 	var hints []string
 	if o.TimedOut && (!truncated || o.Timeout > 0) {
-		hints = append(hints, TimeoutHintFor(o.Timeout))
+		hints = append(hints, timeoutHintFor(o.Timeout, o.NoBackground))
 	} else if o.StdinIncomplete && !truncated {
 		hints = append(hints, StdinIncompleteHint)
 	}

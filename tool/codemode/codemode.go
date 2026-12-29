@@ -26,13 +26,21 @@ import (
 //go:embed prompt.md
 var sectionText string
 
+type promptData struct {
+	Scripts bool
+}
+
+func promptSectionData(env prompt.Env) any {
+	return promptData{Scripts: !env.ScriptsDisabled}
+}
+
 // section is the guidance the tool brings to the system prompt.
-var section = prompt.MustCompile("codemode", sectionText, nil)
+var section = prompt.MustCompile("codemode", sectionText, promptSectionData)
 
 //go:embed quickjs.md
 var quickJSSectionText string
 
-var quickJSSection = prompt.MustCompile("codemode.quickjs", quickJSSectionText, nil)
+var quickJSSection = prompt.MustCompile("codemode.quickjs", quickJSSectionText, promptSectionData)
 
 // Tool is the codemode tool.
 type Tool struct {
@@ -67,10 +75,33 @@ func (t *Tool) language() string {
 
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
-	script := `"A Starlark script. It can call(name, args), gather([(name, args), ...]), call_script(name, args, input), load_value(key), store_value(key, value), print(x) and exit(value)."`
+	return t.SpecFor(core.SpecOptions{})
+}
+
+// SpecFor describes the tool adapted to the session's capabilities.
+func (t *Tool) SpecFor(opts core.SpecOptions) core.ToolSpec {
+	var script string
 	if t.language() == "quickjs" {
-		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args) and saved codemode scripts with await scripts.call(name, args, input). Use load(key) and store(key, value) for JSON values kept across codemode calls. Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
+		savedClause := ""
+		if !opts.ScriptsDisabled {
+			savedClause = " and saved codemode scripts with await scripts.call(name, args, input)"
+		}
+		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args)` + savedClause + `. Use load(key) and store(key, value) for JSON values kept across codemode calls. Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
+	} else {
+		savedClause := ""
+		if !opts.ScriptsDisabled {
+			savedClause = ", call_script(name, args, input)"
+		}
+		script = `"A Starlark script. It can call(name, args), gather([(name, args), ...])` + savedClause + `, load_value(key), store_value(key, value), print(x) and exit(value)."`
 	}
+	savedProp := ""
+	sharedInputs := ""
+	if !opts.ScriptsDisabled {
+		savedProp = "\n    \"saved\": {\"type\": \"string\", \"description\": \"The name of a saved codemode script to run instead of an inline script. Supply either script or saved, not both.\"},"
+		sharedInputs = " Inline and saved calls share the same inputs."
+	}
+	argsDesc := `"Optional object the script reads as args.` + sharedInputs + `"`
+	inputDesc := `"Optional object the script reads as input.` + sharedInputs + `"`
 	return core.ToolSpec{
 		Name: "codemode",
 		Description: "Run a short script whose only capability is calling your other tools. " +
@@ -78,10 +109,9 @@ func (t *Tool) Spec() core.ToolSpec {
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "script": {"type": "string", "description": ` + script + `},
-    "saved": {"type": "string", "description": "The name of a saved codemode script to run instead of an inline script. Supply either script or saved, not both."},
-    "args": {"type": "object", "additionalProperties": true, "description": "Optional object the script reads as args. Inline and saved calls share the same inputs."},
-    "input": {"type": "object", "additionalProperties": true, "description": "Optional object the script reads as input. Inline and saved calls share the same inputs."}
+    "script": {"type": "string", "description": ` + script + `},` + savedProp + `
+    "args": {"type": "object", "additionalProperties": true, "description": ` + argsDesc + `},
+    "input": {"type": "object", "additionalProperties": true, "description": ` + inputDesc + `}
   }
 ,"additionalProperties":false}`),
 		Class:      core.ClassSideEffecting,
