@@ -19,7 +19,7 @@ func loadCatalog(t *testing.T, description string) *cli.Catalog {
 	tools := map[string]any{
 		"last": map[string]any{
 			"description": description,
-			"command":     []string{"true"},
+			"command":     []string{testCommand(t)},
 			"inputSchema": map[string]any{
 				"type":                 "object",
 				"properties":           map[string]any{},
@@ -77,7 +77,7 @@ func loadGatedCatalog(t *testing.T) *cli.Catalog {
 	entry := func(description string, schema map[string]any) map[string]any {
 		return map[string]any{
 			"description": description,
-			"command":     []string{"true"},
+			"command":     []string{testCommand(t)},
 			"inputSchema": schema,
 		}
 	}
@@ -90,7 +90,7 @@ func loadGatedCatalog(t *testing.T) *cli.Catalog {
 	// refused by the entry's own schema rather than by the catalog's list.
 	needsPath := map[string]any{
 		"description": "Read something",
-		"command":     []string{"true"},
+		"command":     []string{testCommand(t)},
 		"inputSchema": map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{"path": map[string]any{"type": "string"}},
@@ -203,7 +203,7 @@ func loadManyCatalog(t *testing.T, n int) *cli.Catalog {
 	for i := 0; i < n; i++ {
 		tools[fmt.Sprintf("entry-%03d", i)] = map[string]any{
 			"description": "A command",
-			"command":     []string{"true"},
+			"command":     []string{testCommand(t)},
 			"inputSchema": map[string]any{
 				"type":                 "object",
 				"properties":           map[string]any{},

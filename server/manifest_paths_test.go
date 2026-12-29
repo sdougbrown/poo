@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,14 +24,29 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+// commandJSON returns a JSON-quoted absolute command path that resolves on
+// every platform.
+func commandJSON(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolving the test executable: %v", err)
+	}
+	encoded, err := json.Marshal(exe)
+	if err != nil {
+		t.Fatalf("encoding the test command: %v", err)
+	}
+	return string(encoded)
+}
+
 func TestServersKeepTheirEnvironmentForLaterSessions(t *testing.T) {
 	manifest := func(name string, registry bool) string {
 		dir := t.TempDir()
 		var body string
 		if registry {
-			body = fmt.Sprintf(`{"version":1,"tools":{"%s":{"description":"command","command":["true"],"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}}}`, name)
+			body = fmt.Sprintf(`{"version":1,"tools":{"%s":{"description":"command","command":[%s],"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}}}`, name, commandJSON(t))
 		} else {
-			body = fmt.Sprintf(`{"version":1,"feeds":{"%s":{"command":["true"]}}}`, name)
+			body = fmt.Sprintf(`{"version":1,"feeds":{"%s":{"command":[%s]}}}`, name, commandJSON(t))
 		}
 		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(body), 0600); err != nil {
 			t.Fatal(err)

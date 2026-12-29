@@ -48,6 +48,15 @@ func execTool(t *testing.T, command []string, extra map[string]any) *cliregistry
 	return cliregistry.NewCall(catalog)
 }
 
+// sameDirectory compares two cleaned directory paths, ignoring case on
+// Windows.
+func sameDirectory(got, want string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(got, want)
+	}
+	return got == want
+}
+
 // sandbox returns the bwrap executor.
 //
 // Linux CI requires the sandbox. Other platforms skip only this executor.
@@ -95,14 +104,14 @@ func waitForPID(t *testing.T, path string) int {
 // happens to be.
 func TestTheCLIRunsInTheSessionDirectory(t *testing.T) {
 	dir := canonicalTempDir(t)
-	tool := execTool(t, []string{"/bin/pwd"}, nil)
+	tool := execTool(t, []string{shellPath(), "-c", pwdScript()}, nil)
 
 	res, err := runCall(t, tool, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
 	output, _ := observation(t, res)[bash.EnvelopeOutput].(string)
-	if output != dir+"\n" {
+	if got := filepath.Clean(filepath.FromSlash(strings.TrimSpace(output))); !sameDirectory(got, dir) {
 		t.Errorf("the tool ran in %q, want the session's %q", strings.TrimSpace(output), dir)
 	}
 }
@@ -112,7 +121,7 @@ func TestTheCLIRunsInTheSessionDirectory(t *testing.T) {
 // that is the directory the manifest validated.
 func TestTheManifestDirectoryWins(t *testing.T) {
 	dir := canonicalTempDir(t)
-	tool := execTool(t, []string{"/bin/pwd"}, map[string]any{
+	tool := execTool(t, []string{shellPath(), "-c", pwdScript()}, map[string]any{
 		"cwd": map[string]any{"mode": "allow", "roots": []string{dir}},
 	})
 
@@ -121,7 +130,7 @@ func TestTheManifestDirectoryWins(t *testing.T) {
 		t.Fatalf("running the tool: %v", err)
 	}
 	output, _ := observation(t, res)[bash.EnvelopeOutput].(string)
-	if output != dir+"\n" {
+	if got := filepath.Clean(filepath.FromSlash(strings.TrimSpace(output))); !sameDirectory(got, dir) {
 		t.Errorf("the tool ran in %q, want the manifest's %q", strings.TrimSpace(output), dir)
 	}
 }
@@ -134,7 +143,7 @@ func TestAScrubbedVariableIsNotResolved(t *testing.T) {
 	const name = "POO_CLI_FIXTURE_KEY"
 	t.Setenv(name, "not-a-secret")
 
-	tool := execTool(t, []string{"/bin/sh", "-c", `printf '%s\n' "$` + name + `"`}, map[string]any{
+	tool := execTool(t, []string{shellPath(), "-c", `printf '%s\n' "$` + name + `"`}, map[string]any{
 		"env": map[string]string{name: "env:" + name},
 	})
 
@@ -177,7 +186,7 @@ func TestAScrubbedVariableIsNotResolved(t *testing.T) {
 // own IDs, and a reference to a name the session scope does not carry
 // fails with the reference named.
 func TestASessionReferenceResolvesAtTheCall(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c", `printf 'sid=%s\n' "$WHINNY_SESSION_ID"`}, map[string]any{
+	tool := execTool(t, []string{shellPath(), "-c", `printf 'sid=%s\n' "$WHINNY_SESSION_ID"`}, map[string]any{
 		"env": map[string]string{"WHINNY_SESSION_ID": "session:id"},
 	})
 	for _, sessionID := range []string{"sess-one", "sess-two"} {
@@ -196,7 +205,7 @@ func TestASessionReferenceResolvesAtTheCall(t *testing.T) {
 	// session carries no ID fails closed, and the command does not start,
 	// which a marker the command would have touched proves.
 	marker := filepath.Join(t.TempDir(), "started.marker")
-	unknown := execTool(t, []string{"/bin/sh", "-c", "touch $0", marker}, map[string]any{
+	unknown := execTool(t, []string{shellPath(), "-c", "touch $0", marker}, map[string]any{
 		"env": map[string]string{"SESSION": "session:id"},
 	})
 	_, err := runCall(t, unknown, core.ToolEnv{Env: os.Environ()})
@@ -224,7 +233,7 @@ func TestTheCLIRunsUnderBothExecutors(t *testing.T) {
 	const name = "POO_CLI_BOTH_KEY"
 	t.Setenv(name, "not-a-secret")
 	dir := canonicalTempDir(t)
-	command := []string{"/bin/sh", "-c", `printf 'cwd=%s\n' "$(pwd)"; printf 'key=%s\n' "$` + name + `"`}
+	command := []string{shellPath(), "-c", `printf 'cwd=%s\n' "$(pwd)"; printf 'key=%s\n' "$` + name + `"`}
 
 	for _, name := range []string{"local", "bwrap"} {
 		t.Run(name, func(t *testing.T) {
@@ -241,7 +250,11 @@ func TestTheCLIRunsUnderBothExecutors(t *testing.T) {
 				t.Fatalf("running the tool: %v", err)
 			}
 			output, _ := observation(t, res)[bash.EnvelopeOutput].(string)
-			if !strings.Contains(output, "cwd="+dir+"\n") {
+			got, want := output, "cwd="+filepath.ToSlash(dir)+"\n"
+			if runtime.GOOS == "windows" {
+				got, want = strings.ToLower(got), strings.ToLower(want)
+			}
+			if !strings.Contains(got, want) {
 				t.Errorf("the tool ran in the wrong directory: %q", output)
 			}
 			if !strings.Contains(output, "key=\n") {
@@ -288,7 +301,7 @@ const procfsHelperEnv = "POO_CLI_PROC_HELPER"
 func assertProcfsSecret(t *testing.T, executor exec.Executor, want bool) {
 	t.Helper()
 	if os.Getenv(procfsHelperEnv) == "1" {
-		tool := execTool(t, []string{"/bin/sh", "-c",
+		tool := execTool(t, []string{shellPath(), "-c",
 			`tr '\0' '\n' < "/proc/$PPID/environ" | grep '^` + procKey + `='`, "probe"}, nil).
 			WithExecutor(executor)
 		res, err := runCall(t, tool, core.ToolEnv{
@@ -328,7 +341,7 @@ func assertProcfsSecret(t *testing.T, executor exec.Executor, want bool) {
 // describes: a command that exits outside its success codes keeps what it
 // wrote, on both streams.
 func TestAFailedCLIReportsBothStreams(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c", "printf failed-stdout; printf failed-stderr >&2; exit 3"}, nil)
+	tool := execTool(t, []string{shellPath(), "-c", "printf failed-stdout; printf failed-stderr >&2; exit 3"}, nil)
 
 	res, err := runCall(t, tool, core.ToolEnv{})
 	if err != nil {
@@ -353,7 +366,7 @@ func TestAFailedCLIReportsBothStreams(t *testing.T) {
 // command wrote before poo stopped it is what the model has to debug it
 // with.
 func TestATimedOutCLIReportsItsPartialOutput(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c",
+	tool := execTool(t, []string{shellPath(), "-c",
 		"printf partial-stdout; printf partial-stderr >&2; exec sleep 30"},
 		map[string]any{"timeout": "200ms"})
 
@@ -389,7 +402,7 @@ func TestATimedOutCLIReportsItsPartialOutput(t *testing.T) {
 // context.DeadlineExceeded, plus context.WithDeadlineCause jobs and plain
 // cancellation.
 func TestCLICancelCauseDeadlineReportsTimedOutAndDuration(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c", "exec sleep 30"}, nil)
+	tool := execTool(t, []string{shellPath(), "-c", "exec sleep 30"}, nil)
 	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
 	if err != nil {
 		t.Fatalf("preparing the call: %v", err)
@@ -466,7 +479,7 @@ func TestCLICancelCauseDeadlineReportsTimedOutAndDuration(t *testing.T) {
 // array bound with the space style is one flag and one value per element,
 // with no repeated flag of its own.
 func TestASpaceArrayBindingIsOneFlagPerElement(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c", `printf '<%s>\n' "$@"`, "probe"}, map[string]any{
+	tool := execTool(t, []string{shellPath(), "-c", `printf '<%s>\n' "$@"`, "probe"}, map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -495,7 +508,7 @@ func TestADashLeadingValueCannotBecomeAFlag(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "nested", "hidden-file"), []byte("hidden"), 0o600); err != nil {
 		t.Fatalf("writing the nested file: %v", err)
 	}
-	tool := execTool(t, []string{"/bin/ls", "-1", dir}, map[string]any{
+	tool := execTool(t, []string{shellPath(), "-c", `ls -1 "$1"`, "probe", dir}, map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -520,7 +533,7 @@ func TestADashLeadingValueCannotBecomeAFlag(t *testing.T) {
 
 	// The same argument, bound positionally, is an operand: the library
 	// escapes it, and the call is allowed.
-	positional := execTool(t, []string{"/bin/sh", "-c", `printf '<%s>\n' "$@"`, "probe"}, map[string]any{
+	positional := execTool(t, []string{shellPath(), "-c", `printf '<%s>\n' "$@"`, "probe"}, map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -632,8 +645,8 @@ func TestAClosedSessionStopsTheCLI(t *testing.T) {
 func TestASameGroupChildDoesNotOutliveTheCall(t *testing.T) {
 	dir := t.TempDir()
 	pidPath := filepath.Join(dir, "child")
-	tool := execTool(t, []string{"/bin/sh", "-c",
-		`sleep 30 </dev/null >/dev/null 2>&1 & printf '%s' $! > "$1"; printf parent-done`, "probe", pidPath},
+	tool := execTool(t, []string{shellPath(), "-c",
+		`sleep 30 </dev/null >/dev/null 2>&1 & printf '%s' "$(cat /proc/$!/winpid 2>/dev/null || echo $!)" > "$1"; printf parent-done`, "probe", pidPath},
 		map[string]any{"timeout": "2s"})
 
 	start := time.Now()
@@ -675,7 +688,7 @@ func TestAnAlreadyCancelledCallStartsNothing(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "marker")
 	executor := &startedExecutor{Executor: bash.NewLocal()}
-	tool := execTool(t, []string{"/bin/sh", "-c", `printf executed > "$1"`, "probe", marker}, nil).WithExecutor(executor)
+	tool := execTool(t, []string{shellPath(), "-c", `printf executed > "$1"`, "probe", marker}, nil).WithExecutor(executor)
 	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
 	if err != nil {
 		t.Fatalf("preparing the call: %v", err)
@@ -711,7 +724,7 @@ func TestAnAlreadyCancelledCallStartsNothing(t *testing.T) {
 func TestAnAlreadyCancelledSandboxDoesNotExecute(t *testing.T) {
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "marker")
-	tool := execTool(t, []string{"/bin/sh", "-c", `printf executed >> "$1"`, "probe", marker}, nil).
+	tool := execTool(t, []string{shellPath(), "-c", `printf executed >> "$1"`, "probe", marker}, nil).
 		WithExecutor(sandbox(t))
 	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
 	if err != nil {
@@ -749,7 +762,7 @@ func TestAnAlreadyCancelledSandboxDoesNotExecute(t *testing.T) {
 func TestACLIThatExitsBeforeTheDeadlineIsNotATimeout(t *testing.T) {
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
-	tool := execTool(t, []string{"/bin/sh", "-c",
+	tool := execTool(t, []string{shellPath(), "-c",
 		`/bin/sh -c 'trap "" TERM; echo ready > "$1"; exec sleep 30' child "$1" & ` +
 			`while [ ! -f "$1" ]; do :; done; printf completed; exit 0`,
 		"probe", ready}, map[string]any{"timeout": "500ms"})
@@ -791,7 +804,7 @@ func TestACutCaptureSaysSo(t *testing.T) {
 		{"a timeout", flood + "; exec sleep 30", map[string]any{"timeout": "500ms"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tool := execTool(t, []string{"/bin/sh", "-c", tc.command}, tc.extra)
+			tool := execTool(t, []string{shellPath(), "-c", tc.command}, tc.extra)
 			res, err := runCall(t, tool, core.ToolEnv{
 				Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
 			})
@@ -817,8 +830,8 @@ func TestARunningCLIReportsProgress(t *testing.T) {
 	release := filepath.Join(dir, "release")
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
 
-	tool := execTool(t, []string{"/bin/sh", "-c", fmt.Sprintf(
-		"printf 'first line\\n'; printf 'diagnostic\\n' >&2; i=0; while [ ! -f %q ] && [ $i -lt 600 ]; do i=$((i+1)); sleep 0.01; done", release,
+	tool := execTool(t, []string{shellPath(), "-c", fmt.Sprintf(
+		"printf 'first line\\n'; printf 'diagnostic\\n' >&2; i=0; while [ ! -f %q ] && [ $i -lt 600 ]; do i=$((i+1)); sleep 0.01; done", filepath.ToSlash(release),
 	)}, nil)
 	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
 	if err != nil {
@@ -891,7 +904,7 @@ func TestCLIInspectProgressPastCaptureCap(t *testing.T) {
 			}
 		}
 	}}
-	tool := execTool(t, []string{"/bin/true"}, nil).WithExecutor(executor)
+	tool := execTool(t, []string{shellPath(), "-c", "true"}, nil).WithExecutor(executor)
 	if _, err := runCall(t, tool, env); err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +915,7 @@ func TestCLIInspectProgressPastCaptureCap(t *testing.T) {
 // captured prefix and the disjoint rolling suffix from its actual end,
 // just as the bash tool does.
 func TestACutCLICaptureKeepsTheActualTail(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c",
+	tool := execTool(t, []string{shellPath(), "-c",
 		"head -c 1400000 /dev/zero | tr '\\0' a; printf '\\n'; printf 'CLI-UNIQUE-FINAL-ERROR-91ac\\n'"}, nil)
 	res, err := runCall(t, tool, core.ToolEnv{
 		Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
@@ -927,7 +940,7 @@ func TestACutCLICaptureKeepsTheActualTail(t *testing.T) {
 // CLI command killed by its timeout keeps its captured prefix and the
 // disjoint rolling suffix from its actual end.
 func TestATimedOutCLICaptureKeepsTheActualTail(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c",
+	tool := execTool(t, []string{shellPath(), "-c",
 		"head -c 1400000 /dev/zero | tr '\\0' a; printf '\\nCLI-TIMEOUT-TAIL-55d0\\n'; exec sleep 30"},
 		map[string]any{"timeout": "500ms"})
 	res, err := runCall(t, tool, core.ToolEnv{
@@ -953,7 +966,7 @@ func TestATimedOutCLICaptureKeepsTheActualTail(t *testing.T) {
 // a CLI command exiting outside its success codes still reports the
 // captured prefix and the disjoint rolling suffix.
 func TestAFailedCLICaptureKeepsTheActualTail(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c",
+	tool := execTool(t, []string{shellPath(), "-c",
 		"head -c 1400000 /dev/zero | tr '\\0' a; printf '\\nCLI-FAIL-TAIL-3c11\\n'; exit 3"}, nil)
 	res, err := runCall(t, tool, core.ToolEnv{
 		Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},

@@ -378,9 +378,12 @@ func (s *suite) markerCommand(marker string) string {
 // a test can watch the wait give up without waiting the flow's ten
 // seconds.
 func markerCommandSteps(marker string, steps int) string {
+	// The shell reads Windows paths more safely with forward slashes.
+	marker = filepath.ToSlash(marker)
+	receipt := filepath.ToSlash(markerReceipt(marker))
 	return fmt.Sprintf(
 		`i=0; while [ "$i" -lt %d ]; do if [ -e %s ]; then printf seen > %s; exit 0; fi; sleep 0.05; i=$((i+1)); done; echo 'the marker did not appear' >&2; exit 1`,
-		steps, shellQuote(marker), shellQuote(markerReceipt(marker)))
+		steps, shellQuote(marker), shellQuote(receipt))
 }
 
 // shellQuote returns s as one shell word.

@@ -3,12 +3,14 @@ package core_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
@@ -21,14 +23,14 @@ import (
 func sayManifest(t *testing.T, marker string) *cliregistry.Catalog {
 	t.Helper()
 	say := filepath.Join(t.TempDir(), "say")
-	script := "#!/bin/sh\necho ran >> " + marker + "\necho hello \"$1\"\n"
+	script := "echo ran >> " + fmt.Sprintf("%q", filepath.ToSlash(marker)) + "\necho hello \"$1\"\n"
 	if err := os.WriteFile(say, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing the tool: %v", err)
 	}
 	body, err := json.Marshal(map[string]any{"version": 1, "tools": map[string]any{
 		"say": map[string]any{
 			"description": "Say hello to a name",
-			"command":     []string{say},
+			"command":     []string{pooexec.BashPath(), say},
 			"inputSchema": map[string]any{
 				"type":                 "object",
 				"properties":           map[string]any{"name": map[string]any{"type": "string"}},

@@ -15,7 +15,7 @@ func TestCallCLIBindsStdin(t *testing.T) {
 	manifest := writeManifest(t, t.TempDir(), "stdin.json", map[string]any{
 		"stdin": map[string]any{
 			"description": "Read input",
-			"command":     []string{"/bin/sh", "-c", `printf '%s|' "$#"; printf '%s' "$*"; printf '|'; cat`, "stdin-probe"},
+			"command":     []string{shellPath(), "-c", `printf '%s|' "$#"; printf '%s' "$*"; printf '|'; cat`, "stdin-probe"},
 			"inputSchema": map[string]any{
 				"type": "object", "properties": map[string]any{"message": map[string]any{"type": "string"}}, "additionalProperties": false,
 			},
@@ -52,7 +52,7 @@ func TestCallCLIReportsIncompleteStdin(t *testing.T) {
 			manifest := writeManifest(t, t.TempDir(), "stdin.json", map[string]any{
 				"stdin": map[string]any{
 					"description": "Exit without reading",
-					"command":     []string{"/bin/sh", "-c", tc.command},
+					"command":     []string{shellPath(), "-c", tc.command},
 					"output":      map[string]any{"mode": "raw", "success_exit_codes": []int{tc.code}},
 					"inputSchema": map[string]any{
 						"type": "object", "properties": map[string]any{"message": map[string]any{"type": "string"}}, "additionalProperties": false,

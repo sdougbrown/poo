@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 )
 
 // The marker protocol is the steer and follow-up flows' ordering guard:
@@ -24,7 +26,7 @@ func TestTheMarkerCommandAcknowledgesAMarkerItWaitsFor(t *testing.T) {
 		t.Fatalf("making the working directory: %v", err)
 	}
 	marker := filepath.Join(dir, "steer.marker")
-	cmd := exec.Command("/bin/bash", "-c", markerCommandSteps(marker, markerWaitSteps))
+	cmd := exec.Command(pooexec.BashPath(), "-c", markerCommandSteps(marker, markerWaitSteps))
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting the marker command: %v", err)
 	}
@@ -53,7 +55,7 @@ func TestTheMarkerCommandGivesUpWithoutAReceipt(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "follow-up.marker")
 	// Two steps are enough to watch the wait end without waiting the
 	// flow's ten seconds.
-	err := exec.Command("/bin/bash", "-c", markerCommandSteps(marker, 2)).Run()
+	err := exec.Command(pooexec.BashPath(), "-c", markerCommandSteps(marker, 2)).Run()
 	if err == nil {
 		t.Fatal("the marker command ended successfully without a marker")
 	}

@@ -23,7 +23,7 @@ func recorderTool(t *testing.T, extra map[string]any) (*cliregistry.CallTool, st
 	marker := filepath.Join(t.TempDir(), "ran")
 	body := map[string]any{
 		"description": "Record that it ran",
-		"command":     []string{"/bin/sh", "-c", `printf ran >> "$1"`, "probe", marker},
+		"command":     []string{shellPath(), "-c", `printf ran >> "$1"`, "probe", marker},
 	}
 	for key, value := range extra {
 		body[key] = value
@@ -116,7 +116,7 @@ func TestASeparateValueBindingRefusesANegativeNumber(t *testing.T) {
 // inside one argv element, so it cannot become an option even when it
 // spells one the command fixes itself.
 func TestAnEqualsBindingAcceptsAValueThatLooksLikeAFixedOption(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c", `printf '<%s>\n' "$@"`, "probe", "--recursive"}, map[string]any{
+	tool := execTool(t, []string{shellPath(), "-c", `printf '<%s>\n' "$@"`, "probe", "--recursive"}, map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{

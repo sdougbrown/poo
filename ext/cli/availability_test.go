@@ -28,10 +28,10 @@ func writeManifestFile(t *testing.T, dir, name string, doc map[string]any) strin
 	return path
 }
 
-func simpleTool(description string) map[string]any {
+func simpleTool(t *testing.T, description string) map[string]any {
 	return map[string]any{
 		"description": description,
-		"command":     []string{"true"},
+		"command":     []string{testCommand(t)},
 		"inputSchema": map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{},
@@ -45,8 +45,8 @@ func TestMultipleManifestsEachDeclareAvailability(t *testing.T) {
 	writeManifestFile(t, dir, "a.json", map[string]any{
 		"version": 1,
 		"tools": map[string]any{
-			"pr-view": simpleTool("View PR"),
-			"pr-edit": simpleTool("Edit PR"),
+			"pr-view": simpleTool(t, "View PR"),
+			"pr-edit": simpleTool(t, "Edit PR"),
 		},
 		"availability": map[string]any{
 			"conditions": map[string]any{"profile_side_effecting": map[string]any{"type": "boolean"}},
@@ -60,8 +60,8 @@ func TestMultipleManifestsEachDeclareAvailability(t *testing.T) {
 	writeManifestFile(t, dir, "b.json", map[string]any{
 		"version": 1,
 		"tools": map[string]any{
-			"git-diff": simpleTool("Diff repo"),
-			"git-push": simpleTool("Push repo"),
+			"git-diff": simpleTool(t, "Diff repo"),
+			"git-push": simpleTool(t, "Push repo"),
 		},
 		"availability": map[string]any{
 			"conditions": map[string]any{"profile_side_effecting": map[string]any{"type": "boolean"}},
@@ -75,7 +75,7 @@ func TestMultipleManifestsEachDeclareAvailability(t *testing.T) {
 	writeManifestFile(t, dir, "c.json", map[string]any{
 		"version": 1,
 		"tools": map[string]any{
-			"deploy": simpleTool("Deploy service"),
+			"deploy": simpleTool(t, "Deploy service"),
 		},
 	})
 
@@ -133,14 +133,14 @@ func TestConflictingConditionTypesAcrossManifestsFail(t *testing.T) {
 	dir := t.TempDir()
 	a := writeManifestFile(t, dir, "a.json", map[string]any{
 		"version": 1,
-		"tools":   map[string]any{"t1": simpleTool("t1")},
+		"tools":   map[string]any{"t1": simpleTool(t, "t1")},
 		"availability": map[string]any{
 			"conditions": map[string]any{"flag": map[string]any{"type": "boolean"}},
 		},
 	})
 	b := writeManifestFile(t, dir, "b.json", map[string]any{
 		"version": 1,
-		"tools":   map[string]any{"t2": simpleTool("t2")},
+		"tools":   map[string]any{"t2": simpleTool(t, "t2")},
 		"availability": map[string]any{
 			"conditions": map[string]any{"flag": map[string]any{"type": "string"}},
 		},
@@ -161,8 +161,8 @@ func TestAvailabilityRulesForUnloadedToolsAreValidatedAndSkipped(t *testing.T) {
 	writeManifestFile(t, dir, "a.json", map[string]any{
 		"version": 1,
 		"tools": map[string]any{
-			"pr-view": simpleTool("View PR"),
-			"pr-edit": simpleTool("Edit PR"),
+			"pr-view": simpleTool(t, "View PR"),
+			"pr-edit": simpleTool(t, "Edit PR"),
 		},
 		"availability": map[string]any{
 			"conditions": map[string]any{"profile_side_effecting": map[string]any{"type": "boolean"}},
@@ -214,7 +214,7 @@ func TestAvailabilityRulesForUnloadedToolsAreValidatedAndSkipped(t *testing.T) {
 	badDir := t.TempDir()
 	writeManifestFile(t, badDir, "bad.json", map[string]any{
 		"version": 1,
-		"tools":   map[string]any{"pr-view": simpleTool("View PR")},
+		"tools":   map[string]any{"pr-view": simpleTool(t, "View PR")},
 		"availability": map[string]any{
 			"conditions": map[string]any{"profile_side_effecting": map[string]any{"type": "boolean"}},
 			"rules": []any{map[string]any{
@@ -232,7 +232,7 @@ func TestCrossManifestRuleAndConditionsOnlyManifest(t *testing.T) {
 	dir := t.TempDir()
 	a := writeManifestFile(t, dir, "a.json", map[string]any{
 		"version": 1,
-		"tools":   map[string]any{"a-read": simpleTool("Read A")},
+		"tools":   map[string]any{"a-read": simpleTool(t, "Read A")},
 		"availability": map[string]any{
 			"conditions": map[string]any{"profile_side_effecting": map[string]any{"type": "boolean"}},
 			"rules": []any{map[string]any{
@@ -245,8 +245,8 @@ func TestCrossManifestRuleAndConditionsOnlyManifest(t *testing.T) {
 	b := writeManifestFile(t, dir, "b.json", map[string]any{
 		"version": 1,
 		"tools": map[string]any{
-			"b-write": simpleTool("Write B"),
-			"b-other": simpleTool("Other B"),
+			"b-write": simpleTool(t, "Write B"),
+			"b-other": simpleTool(t, "Other B"),
 		},
 	})
 	catalog, err := cli.Load(a, b)
@@ -282,7 +282,7 @@ func TestAvailabilityManifestPreservesRelativeCWDRoots(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	tool := simpleTool("Scoped tool")
+	tool := simpleTool(t, "Scoped tool")
 	tool["cwd"] = map[string]any{"mode": "allow", "roots": []string{"sub"}}
 	writeManifestFile(t, dir, "scoped.json", map[string]any{
 		"version": 1,
@@ -374,8 +374,8 @@ func TestLoadSourcesParityWithCLIRegistry(t *testing.T) {
 	gated := writeManifestFile(t, dir, "gated.json", map[string]any{
 		"version": 1,
 		"tools": map[string]any{
-			"read-it":  simpleTool("Read it"),
-			"write-it": simpleTool("Write it"),
+			"read-it":  simpleTool(t, "Read it"),
+			"write-it": simpleTool(t, "Write it"),
 		},
 		"availability": map[string]any{
 			"conditions": map[string]any{"profile_side_effecting": map[string]any{"type": "boolean"}},
@@ -388,22 +388,26 @@ func TestLoadSourcesParityWithCLIRegistry(t *testing.T) {
 	})
 	plain := writeManifestFile(t, dir, "plain.json", map[string]any{
 		"version": 1,
-		"tools":   map[string]any{"plain-it": simpleTool("Plain it")},
+		"tools":   map[string]any{"plain-it": simpleTool(t, "Plain it")},
 	})
 	dupDir := t.TempDir()
 	dup := writeManifestFile(t, dupDir, "dup.json", map[string]any{
 		"version": 1,
-		"tools":   map[string]any{"plain-it": simpleTool("Duplicate plain")},
+		"tools":   map[string]any{"plain-it": simpleTool(t, "Duplicate plain")},
 	})
 	badVerDir := t.TempDir()
 	badVer := writeManifestFile(t, badVerDir, "v2.json", map[string]any{
 		"version": 2,
-		"tools":   map[string]any{"v2-it": simpleTool("V2")},
+		"tools":   map[string]any{"v2-it": simpleTool(t, "V2")},
 	})
+	command, err := json.Marshal(testCommand(t))
+	if err != nil {
+		t.Fatalf("encoding the test command: %v", err)
+	}
 	inMem := cliregistry.Source{
 		Name:   "command: gen",
 		Format: cliregistry.FormatJSON,
-		Data:   []byte(`{"version":1,"tools":{"mem-it":{"description":"Mem","command":["true"],"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}}}`),
+		Data:   []byte(`{"version":1,"tools":{"mem-it":{"description":"Mem","command":[` + string(command) + `],"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}}}`),
 	}
 	malformed := cliregistry.Source{
 		Name:   "command: bad",

@@ -39,8 +39,9 @@ func TestANetworkFailureIsNotReportedAsACancellation(t *testing.T) {
 		t.Errorf("the error kind is %q, want network", pe.Kind)
 	}
 	// The message names the failure, so a consumer can tell a refused
-	// connection from another network failure.
-	if !strings.Contains(pe.Message, "connection refused") {
+	// connection from another network failure. Windows words the refusal
+	// differently, so the check is the shared word.
+	if !strings.Contains(strings.ToLower(pe.Message), "refused") {
 		t.Errorf("the error message is %q, want it to name the refused connection", pe.Message)
 	}
 }

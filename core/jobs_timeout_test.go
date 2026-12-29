@@ -11,6 +11,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -162,13 +163,13 @@ func TestBashJobTimeoutReportsTimedOutAndDuration(t *testing.T) {
 func TestCLIRegistryJobTimeoutReportsTimedOutAndDuration(t *testing.T) {
 	dir := t.TempDir()
 	script := filepath.Join(dir, "slow")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+	if err := os.WriteFile(script, []byte("exec sleep 30\n"), 0o755); err != nil {
 		t.Fatalf("writing script: %v", err)
 	}
 	body, err := json.Marshal(map[string]any{"version": 1, "tools": map[string]any{
 		"slow_await": map[string]any{
 			"description": "Wait for a long time",
-			"command":     []string{script},
+			"command":     []string{pooexec.BashPath(), script},
 			"inputSchema": map[string]any{
 				"type":                 "object",
 				"properties":           map[string]any{},

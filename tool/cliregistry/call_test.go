@@ -225,7 +225,7 @@ func TestTheObservationIsElided(t *testing.T) {
 // whose CR progress updates overflow the capture limit: collapsing the
 // progress frames removes characters that were never elided output.
 func TestCRProgressDoesNotInflateElidedChars(t *testing.T) {
-	tool := execTool(t, []string{"/bin/sh", "-c", `head -c 1100000 /dev/zero | tr '\0' '\r'; printf 'done\n'`}, nil)
+	tool := execTool(t, []string{shellPath(), "-c", `head -c 1100000 /dev/zero | tr '\0' '\r'; printf 'done\n'`}, nil)
 	res, err := runCall(t, tool, core.ToolEnv{
 		Settings: core.ToolSettings{ObservationCapChars: bash.ObservationCapMax},
 	})

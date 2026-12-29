@@ -96,7 +96,11 @@ func TestARunsWritesMoveTheFocusThroughTheEditTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(encoded), `"focus":{"root":"`+worktree+`","linked":true}`) {
+	quoted, err := json.Marshal(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"focus":{"root":`+string(quoted)+`,"linked":true}`) {
 		t.Errorf("the encoded state carries no focus for %q:\n%s", worktree, encoded)
 	}
 }
