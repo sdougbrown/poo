@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -81,9 +80,7 @@ func TestNoWaitJobsStopsTheRunningJob(t *testing.T) {
 	// The job is running when the run is interrupted: the run waits for
 	// the job's result, and the interrupt ends the wait.
 	waitForFile(t, pidFile)
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
-		t.Fatalf("sending the interrupt: %v", err)
-	}
+	interruptSelf(t)
 
 	var got result
 	select {
@@ -221,9 +218,7 @@ func TestTheInterruptWithAJobRunningSettlesCancelled(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the endpoint was never called")
 	}
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
-		t.Fatalf("sending the interrupt: %v", err)
-	}
+	interruptSelf(t)
 
 	select {
 	case got := <-done:

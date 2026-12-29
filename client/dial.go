@@ -17,11 +17,11 @@ const MaxUnixSocketPathLen = 103
 // ValidateSocketPath accepts an absolute path with an optional unix:// prefix.
 func ValidateSocketPath(raw string) (string, error) {
 	path := strings.TrimPrefix(raw, "unix://")
-	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(path+"/", "/../") {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(filepath.ToSlash(path)+"/", "/../") {
 		return "", errors.New("server socket must be an absolute path without NUL or .. components")
 	}
 	clean := filepath.Clean(path)
-	if clean == "/" {
+	if clean == filepath.VolumeName(clean)+string(filepath.Separator) {
 		return "", errors.New("server socket must name a file path, not /")
 	}
 	if len(path) > MaxUnixSocketPathLen {

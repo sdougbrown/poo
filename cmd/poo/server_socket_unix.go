@@ -78,6 +78,12 @@ func serverOwned(info os.FileInfo) bool {
 	return info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
+// serverDirPrivate reports whether a socket directory is private to its
+// owner, with no group or other permissions.
+func serverDirPrivate(info os.FileInfo) bool {
+	return info.Mode()&0077 == 0
+}
+
 func (s *serverSocket) bind(path string) error {
 	lock, err := s.root.Open(".")
 	if err != nil {
@@ -88,7 +94,7 @@ func (s *serverSocket) bind(path string) error {
 	if err != nil {
 		return err
 	}
-	if !serverOwned(info) || info.Mode()&0077 != 0 {
+	if !serverOwned(info) || !serverDirPrivate(info) {
 		return fmt.Errorf("socket directory %s must be owned by the current user with no group or other permissions", filepath.Dir(path))
 	}
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {

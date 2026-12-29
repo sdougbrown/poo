@@ -125,10 +125,11 @@ func (s *Settings) checkValues() error {
 		// mirrors client.ValidateSocketPath; cmd/poo TestSocketPathValidationParity
 		// pins both to the same rules.
 		path := strings.TrimPrefix(s.Server.Socket, "unix://")
-		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(path+"/", "/../") {
+		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(filepath.ToSlash(path)+"/", "/../") {
 			return &Error{Code: CodeInvalid, Field: "server.socket", Message: "must be an absolute path without NUL or .. components"}
 		}
-		if filepath.Clean(path) == "/" {
+		clean := filepath.Clean(path)
+		if clean == filepath.VolumeName(clean)+string(filepath.Separator) {
 			return &Error{Code: CodeInvalid, Field: "server.socket", Message: "must name a file path, not /"}
 		}
 		if len(path) > 103 {
