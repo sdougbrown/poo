@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -447,6 +448,9 @@ func TestAnUnknownArgumentIsRefused(t *testing.T) {
 // the read-only directory makes the second stage fail, and the first
 // file is untouched because the renames never started.
 func TestACommitFailureRollsBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not enforce a read-only directory mode")
+	}
 	dir := t.TempDir()
 	a := writeFile(t, dir, "a.txt", "one\n")
 	writeFile(t, dir, "b.txt", "two\n")
@@ -671,6 +675,9 @@ func TestPatchExpandsLeadingTilde(t *testing.T) {
 	work := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	}
 	target := writeFile(t, home, "note.txt", "before\n")
 
 	doc := "*** Begin Patch\n*** Update File: ~/note.txt\n@@\n-before\n+after\n*** End Patch\n"
@@ -715,6 +722,9 @@ func TestPatchExpandsLeadingTilde(t *testing.T) {
 
 	t.Run("unset HOME fails closed", func(t *testing.T) {
 		t.Setenv("HOME", "")
+		if runtime.GOOS == "windows" {
+			t.Setenv("USERPROFILE", "")
+		}
 		if _, err := os.UserHomeDir(); err == nil {
 			t.Skip("this platform resolves a home directory without HOME")
 		}

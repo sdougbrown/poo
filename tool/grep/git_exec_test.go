@@ -1,6 +1,7 @@
 package grep_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,7 +26,7 @@ func TestTheGitFileSelectionRunsNoRepositoryCode(t *testing.T) {
 	// poo's own environment holds the endpoint's key: the provider read
 	// it from there.
 	t.Setenv("POO_REVIEW_API_KEY", "sk-the-endpoint-key")
-	hook := "#!/bin/sh\nprintf '%s' \"$POO_REVIEW_API_KEY\" > " + marker + "\necho\nexit 0\n"
+	hook := "#!/bin/sh\nprintf '%s' \"$POO_REVIEW_API_KEY\" > " + fmt.Sprintf("%q", filepath.ToSlash(marker)) + "\necho\nexit 0\n"
 	if err := os.WriteFile(script, []byte(hook), 0o755); err != nil {
 		t.Fatalf("writing the hook: %v", err)
 	}
@@ -34,7 +35,7 @@ func TestTheGitFileSelectionRunsNoRepositoryCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the config: %v", err)
 	}
-	poisoned := string(existing) + "[core]\n\tfsmonitor = " + script + "\n"
+	poisoned := string(existing) + "[core]\n\tfsmonitor = " + fmt.Sprintf("%q", filepath.ToSlash(script)) + "\n"
 	if err := os.WriteFile(config, []byte(poisoned), 0o644); err != nil {
 		t.Fatalf("writing the config: %v", err)
 	}

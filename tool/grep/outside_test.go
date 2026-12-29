@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -53,6 +54,9 @@ func TestGrepExpandsLeadingTilde(t *testing.T) {
 	work := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	}
 	if err := os.WriteFile(filepath.Join(home, "note.txt"), []byte("the needle\n"), 0o644); err != nil {
 		t.Fatalf("writing: %v", err)
 	}
@@ -88,6 +92,9 @@ func TestGrepExpandsLeadingTilde(t *testing.T) {
 
 	t.Run("unset HOME fails closed", func(t *testing.T) {
 		t.Setenv("HOME", "")
+		if runtime.GOOS == "windows" {
+			t.Setenv("USERPROFILE", "")
+		}
 		if _, err := os.UserHomeDir(); err == nil {
 			t.Skip("this platform resolves a home directory without HOME")
 		}
