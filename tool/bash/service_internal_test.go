@@ -3,10 +3,12 @@ package bash
 import (
 	"os/exec"
 	"testing"
+
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 )
 
 func TestDetachBeforeReaperPublishesExit(t *testing.T) {
-	cmd := exec.Command("/bin/true")
+	cmd := exec.Command(pooexec.BashPath(), "-c", "true")
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}

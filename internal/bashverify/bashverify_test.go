@@ -19,7 +19,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -259,7 +258,7 @@ func TestNothingOutlivesTheCall(t *testing.T) {
 // The command writes the identifiers a test needs: the process's own
 // pid, and the pid namespace it runs in. A sandboxed executor's pid is
 // the namespace's, and the namespace is what names it from outside.
-const sleepCommand = "readlink /proc/self/ns/pid > ns.txt; sleep 300 & echo $! > pid.txt; echo done"
+const sleepCommand = "readlink /proc/self/ns/pid > ns.txt; sleep 300 & (echo $(cat /proc/$!/winpid 2>/dev/null || echo $!)) > pid.txt; echo done"
 
 // jobCommand is the sleep command as a job runs it: the shell waits
 // for the process, so the job lasts until it is stopped.
@@ -640,21 +639,16 @@ func localPID(t *testing.T, dir string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
+	// A redirect creates the file before the write lands; wait for a
+	// complete line instead of reading the empty moment.
+	if len(raw) == 0 || raw[len(raw)-1] != '\n' {
+		return 0, false
+	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 	if err != nil || pid <= 0 {
 		t.Fatalf("the pid file holds %q, want a positive decimal pid", raw)
 	}
 	return pid, true
-}
-
-// processAlive reports whether a pid names a live process.
-func processAlive(pid int) bool {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	// Signal 0 checks for existence without disturbing the process.
-	return p.Signal(syscall.Signal(0)) == nil
 }
 
 // sandboxSurvivors returns the processes a command left behind.

@@ -180,7 +180,7 @@ func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter
 	if !stderr {
 		merge = " 2>&1"
 	}
-	c.Argv[2] = command[:start] + "exec " + command[start:end] + merge + command[end:]
+	c.Argv[2] = command[:start] + serviceExecPrefix + command[start:end] + merge + command[end:]
 	_, local := starter.(*Local)
 	inspect := local && env.SetInspect != nil && !env.RestrictRead
 	log, startOffset := opts.StdoutFile, int64(0)

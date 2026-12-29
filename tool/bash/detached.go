@@ -98,6 +98,7 @@ func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*os
 		}
 		startOffset = info.Size()
 		cmd.Stdout = log
+		cmd.Stderr = log
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err

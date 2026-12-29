@@ -25,7 +25,7 @@ func TestAnAlreadyCancelledLocalStartRunsNothing(t *testing.T) {
 	cancel()
 
 	proc, err := bash.NewLocal().Start(ctx, exec.Command{
-		Argv: []string{"/bin/sh", "-c", `printf executed > "$1"`, "probe", marker},
+		Argv: []string{exec.BashPath(), "-c", `printf executed > "$1"`, "probe", marker},
 		Dir:  dir,
 	}, io.Discard)
 	if err == nil {

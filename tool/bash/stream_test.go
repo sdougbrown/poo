@@ -16,7 +16,7 @@ import (
 func TestTheExecutorCapturesTheStreamsApart(t *testing.T) {
 	ctx := context.Background()
 	command := exec.Command{
-		Argv: []string{"/bin/sh", "-c", "echo to-the-stdout; echo to-the-stderr 1>&2"},
+		Argv: []string{exec.BashPath(), "-c", "echo to-the-stdout; echo to-the-stderr 1>&2"},
 		Env:  []string{"PATH=/usr/bin:/bin"},
 	}
 

@@ -9,6 +9,10 @@ import (
 	"time"
 )
 
+// serviceExecPrefix replaces the shell with the service command, so the
+// service keeps the PID the detach receipt names.
+const serviceExecPrefix = "exec "
+
 // processGuard contains a command and its descendants in one process group.
 type processGuard struct {
 	pgid int

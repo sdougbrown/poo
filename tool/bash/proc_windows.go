@@ -17,7 +17,7 @@ import (
 // the job object APIs.
 const (
 	createNewProcessGroup          = 0x00000200
-	detachedProcess                = 0x00000008
+	fileReadAttributes             = 0x00000080
 	processSetQuota                = 0x0100
 	processQueryLimitedInformation = 0x1000
 	stillActive                    = 259
@@ -25,6 +25,11 @@ const (
 	jobObjectExtendedLimitInfo     = 9
 	jobObjectLimitKillOnJobClose   = 0x2000
 )
+
+// serviceExecPrefix is empty on Windows: Git Bash's exec emulation starts a
+// new process and exits the shell, so the shell would leave before the
+// service started. The shell stays as the service leader instead.
+const serviceExecPrefix = ""
 
 var (
 	modKernel32                   = syscall.NewLazyDLL("kernel32.dll")
@@ -216,15 +221,33 @@ func setProcessGroup(cmd *osexec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup}
 }
 
-// setDetachedProcessGroup starts the command detached from poo's console in a
-// new process group of its own.
+// setDetachedProcessGroup starts the command in a new process group of its
+// own.
 func setDetachedProcessGroup(cmd *osexec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess | createNewProcessGroup}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup}
 }
 
-// openServiceStdoutFile opens the service's log for append.
+// openServiceStdoutFile opens the service's log for append, sharing deletion
+// so a log can be replaced or removed while the service holds it open, the
+// way Unix lets a removed log stay writable by its writer.
 func openServiceStdoutFile(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	h, err := syscall.CreateFile(
+		p,
+		syscall.FILE_APPEND_DATA|syscall.FILE_WRITE_ATTRIBUTES|fileReadAttributes|syscall.SYNCHRONIZE,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_ALWAYS,
+		syscall.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return os.NewFile(uintptr(h), path), nil
 }
 
 // openServiceLogReadOnly opens a service log beneath the working directory,

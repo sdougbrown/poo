@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -119,7 +120,7 @@ func TestABackgroundJobDoesNotSurviveTheCall(t *testing.T) {
 
 	// The shell prints the pid and exits. The child must not outlive the
 	// call.
-	res := call(t, tool, "sleep 300 & echo $! > pid.txt; echo started", core.ToolEnv{
+	res := call(t, tool, "sleep 300 & echo $(cat /proc/$!/winpid 2>/dev/null || echo $!) > pid.txt; echo started", core.ToolEnv{
 		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
@@ -153,7 +154,7 @@ func TestATermIgnoringBackgroundJobDoesNotSurviveTheCall(t *testing.T) {
 	dir := t.TempDir()
 	tool := &bash.Tool{Timeout: 300 * time.Millisecond}
 
-	res := call(t, tool, "trap '' TERM; sleep 300 & echo $! > pid.txt; echo started", core.ToolEnv{
+	res := call(t, tool, "trap '' TERM; sleep 300 & echo $(cat /proc/$!/winpid 2>/dev/null || echo $!) > pid.txt; echo started", core.ToolEnv{
 		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
@@ -339,17 +340,35 @@ func TestTheEnvelopeNamesTheExitCode(t *testing.T) {
 func TestTheCommandRunsInTheWorkingDirectory(t *testing.T) {
 	dir := t.TempDir()
 	tool := bash.New()
+	command := "pwd"
+	if runtime.GOOS == "windows" {
+		// Git Bash prints MSYS paths for plain pwd; pwd -W prints the
+		// Windows spelling of the same directory.
+		command = "pwd -W"
+	}
 
-	res := call(t, tool, "pwd", core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
+	res := call(t, tool, command, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
 	obs := structured(t, res)
 	output, _ := obs["output"].(string)
-	got := strings.TrimSpace(output)
+	got := filepath.Clean(filepath.FromSlash(strings.TrimSpace(output)))
 	// macOS reports a symlinked temporary directory, so compare the
 	// resolved paths.
-	want, _ := filepath.EvalSymlinks(dir)
-	gotResolved, _ := filepath.EvalSymlinks(got)
-	if gotResolved != want {
-		t.Errorf("the command ran in %q, want %q", got, want)
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		want = dir
+	}
+	want = filepath.Clean(want)
+	if gotResolved, err := filepath.EvalSymlinks(got); err == nil {
+		got = filepath.Clean(gotResolved)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.EqualFold(got, want) {
+			t.Errorf("the command ran in %q, want %q", output, want)
+		}
+		return
+	}
+	if got != want {
+		t.Errorf("the command ran in %q, want %q", output, want)
 	}
 }
 
@@ -378,6 +397,9 @@ func TestObservationCapIsContextRelative(t *testing.T) {
 }
 
 func TestAProcessKilledBySignalIsAnError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no POSIX signal wait status; Git Bash reports an exit code")
+	}
 	tool := &bash.Tool{Timeout: 5 * time.Second}
 
 	res := call(t, tool, "echo about-to-die; kill -9 $$", core.ToolEnv{

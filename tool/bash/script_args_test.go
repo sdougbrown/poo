@@ -2,6 +2,7 @@ package bash_test
 
 import (
 	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -176,10 +177,29 @@ func TestInlineBashKeepsItsShellAsDollarZero(t *testing.T) {
 		if err != nil {
 			t.Fatalf("calling: %v", err)
 		}
-		if obs := structured(t, res); obs[bash.EnvelopeOutput] != tc.want {
-			t.Errorf("%s: $0 = %v, want %s", tc.raw, obs[bash.EnvelopeOutput], tc.want)
+		got, _ := structured(t, res)[bash.EnvelopeOutput].(string)
+		if !dollarZeroMatches(got, tc.want) {
+			t.Errorf("%s: $0 = %v, want %s", tc.raw, got, tc.want)
 		}
 	}
+}
+
+// dollarZeroMatches reports whether got names the shell want. Git Bash
+// reports the shell's own POSIX path (usually /usr/bin/bash) rather than
+// the Windows path it was launched by, so the Windows check compares the
+// executable name.
+func dollarZeroMatches(got, want string) bool {
+	if got == want {
+		return true
+	}
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	base := got
+	if i := strings.LastIndexAny(base, `\/`); i >= 0 {
+		base = base[i+1:]
+	}
+	return strings.EqualFold(base, "bash") || strings.EqualFold(base, "bash.exe")
 }
 
 func TestBashAskSummaryShowsArgumentsAndStdin(t *testing.T) {
