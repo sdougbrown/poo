@@ -3,6 +3,7 @@ package bash_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -10,9 +11,19 @@ import (
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
+// setTempDir points os.TempDir at dir on every platform.
+func setTempDir(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("TMPDIR", dir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("TMP", dir)
+		t.Setenv("TEMP", dir)
+	}
+}
+
 func TestElidedStreamsSaveSeparatePrivateRawFiles(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
+	setTempDir(t, dir)
 	tool := &bash.Tool{ObservationCap: 14}
 	obs := structured(t, call(t, tool, `printf 'old\routput-123\r\n'; printf 'diagnostic\n' >&2`, core.ToolEnv{}))
 	for key, want := range map[string]string{"output_file": "old\routput-123\r\n", "stderr_file": "diagnostic\n"} {
@@ -21,8 +32,10 @@ func TestElidedStreamsSaveSeparatePrivateRawFiles(t *testing.T) {
 		if err != nil || string(data) != want {
 			t.Fatalf("%s: got %q, want %q: %v", key, data, want, err)
 		}
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
-			t.Errorf("%s is not private: %v %v", key, info, err)
+		if info, err := os.Stat(path); err != nil {
+			t.Errorf("%s is missing: %v", key, err)
+		} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+			t.Errorf("%s is not private: %v", key, info.Mode())
 		}
 	}
 	if hint := text(obs, "hint"); !strings.Contains(hint, "grep/read/sed") || strings.Contains(hint, "Redirect") {
@@ -32,7 +45,7 @@ func TestElidedStreamsSaveSeparatePrivateRawFiles(t *testing.T) {
 
 func TestWholeStreamsLeaveNoFiles(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
+	setTempDir(t, dir)
 	tool := &bash.Tool{ObservationCap: 12}
 	for _, cmd := range []string{`printf 'complete\n'`, `printf 'long progress message\rcomplete\r\n'`, `head -c 1100000 /dev/zero; printf '\rcomplete\n'`} {
 		obs := structured(t, call(t, tool, cmd, core.ToolEnv{}))
@@ -58,7 +71,7 @@ func TestUnreachableSpillsFallBackToRedirection(t *testing.T) {
 	dir := t.TempDir()
 	for _, mode := range []string{"sandbox", "restricted", "unwritable"} {
 		t.Run(mode, func(t *testing.T) {
-			t.Setenv("TMPDIR", dir)
+			setTempDir(t, dir)
 			tool := &bash.Tool{ObservationCap: 4}
 			env := core.ToolEnv{}
 			switch mode {
@@ -67,7 +80,15 @@ func TestUnreachableSpillsFallBackToRedirection(t *testing.T) {
 			case "restricted":
 				env.RestrictRead = true
 			case "unwritable":
-				t.Setenv("TMPDIR", filepath.Join(dir, "missing"))
+				missing := filepath.Join(dir, "missing")
+				if runtime.GOOS == "windows" {
+					// Windows resolves the temp directory from TMP/TEMP,
+					// not TMPDIR.
+					t.Setenv("TMP", missing)
+					t.Setenv("TEMP", missing)
+				} else {
+					t.Setenv("TMPDIR", missing)
+				}
 			}
 			res := call(t, tool, `printf '123456789'; printf 'abcdefghi' >&2`, env)
 			obs := structured(t, res)

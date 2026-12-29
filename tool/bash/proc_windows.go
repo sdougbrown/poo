@@ -17,6 +17,7 @@ import (
 // the job object APIs.
 const (
 	createNewProcessGroup          = 0x00000200
+	fileWriteEA                    = 0x00000010
 	fileReadAttributes             = 0x00000080
 	processSetQuota                = 0x0100
 	processQueryLimitedInformation = 0x1000
@@ -235,11 +236,20 @@ func openServiceStdoutFile(path string) (*os.File, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
+	// The access mask matches Go's own append-mode open (os.O_WRONLY |
+	// os.O_APPEND) so a child shell writes to the log exactly as it would
+	// to a file it opened itself; the handle is inheritable because it is
+	// handed to that child as stdout and stderr.
+	sa := &syscall.SecurityAttributes{
+		Length:        uint32(unsafe.Sizeof(syscall.SecurityAttributes{})),
+		InheritHandle: 1,
+	}
 	h, err := syscall.CreateFile(
 		p,
-		syscall.FILE_APPEND_DATA|syscall.FILE_WRITE_ATTRIBUTES|fileReadAttributes|syscall.SYNCHRONIZE,
+		syscall.FILE_APPEND_DATA|syscall.FILE_WRITE_ATTRIBUTES|fileWriteEA|
+			syscall.STANDARD_RIGHTS_WRITE|fileReadAttributes|syscall.SYNCHRONIZE,
 		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
-		nil,
+		sa,
 		syscall.OPEN_ALWAYS,
 		syscall.FILE_ATTRIBUTE_NORMAL,
 		0,

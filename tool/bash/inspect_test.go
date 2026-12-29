@@ -155,6 +155,9 @@ func TestJobsInspectServiceLogStartsAtLaunch(t *testing.T) {
 func TestJobsInspectServiceLogUnavailable(t *testing.T) {
 	for _, kind := range []string{"removed", "directory", "FIFO"} {
 		t.Run(kind, func(t *testing.T) {
+			if kind == "FIFO" && runtime.GOOS == "windows" {
+				t.Skip("FIFO is not available on Windows")
+			}
 			dir := t.TempDir()
 			path := filepath.Join(dir, "nohup.out")
 			_, tail := inspectBashIn(t, bash.New(), dir, `nohup sleep 30 &`, false, func(string, int64) bool {
@@ -167,9 +170,6 @@ func TestJobsInspectServiceLogUnavailable(t *testing.T) {
 				case "directory":
 					err = os.Mkdir(path, 0700)
 				case "FIFO":
-					if runtime.GOOS == "windows" {
-						t.Skip("FIFO is not available on Windows")
-					}
 					err = makeFIFO(path)
 				default:
 					err = nil

@@ -8,6 +8,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,6 +36,18 @@ func runLocal(t *testing.T, c pooexec.Command) (int, string, error) {
 // TestLocalNilStdinIsTheNullDevice covers the absent input: a command with no
 // bound stdin reads the null device, not an open pipe.
 func TestLocalNilStdinIsTheNullDevice(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Git Bash does not resolve Windows' NUL device through the
+		// /dev/stdin -ef /dev/null identity check. Assert the same
+		// observable behavior: stdin is not a pipe and reads EOF at once.
+		code, out, err := runLocal(t, pooexec.Command{
+			Argv: []string{pooexec.BashPath(), "-c", "test ! -p /dev/stdin && cat"},
+		})
+		if err != nil || code != 0 || out != "" {
+			t.Fatalf("stdin is not the null device: exit %d, output %q: %v", code, out, err)
+		}
+		return
+	}
 	code, _, err := runLocal(t, pooexec.Command{
 		Argv: []string{pooexec.BashPath(), "-c", "test /dev/stdin -ef /dev/null"},
 	})
