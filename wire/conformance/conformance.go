@@ -417,13 +417,34 @@ func awaitMarkerReceipt(marker string, timeout time.Duration) error {
 		if err == nil {
 			return nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) || pathRunsThroughFile(receipt) {
 			return fmt.Errorf("checking for the tool's receipt for %s: %w", marker, err)
 		}
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("the tool never saw %s: no receipt while its call was open", marker)
 		}
 		time.Sleep(markerReceiptPoll)
+	}
+}
+
+// pathRunsThroughFile reports whether path is absent because an ancestor is a
+// regular file rather than a directory. Windows reports that as a not-exist
+// error where Unix reports ENOTDIR, so a waiter that treats ErrNotExist as
+// "not yet" would poll out on a path the filesystem cannot report there.
+func pathRunsThroughFile(path string) bool {
+	for {
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		info, err := os.Stat(parent)
+		if err == nil {
+			return !info.IsDir()
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		path = parent
 	}
 }
 
