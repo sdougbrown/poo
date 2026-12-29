@@ -28,10 +28,11 @@ import (
 // not what a function calls.
 func buildFixture(t *testing.T, name string) string {
 	t.Helper()
+	binaryName := name
 	if runtime.GOOS == "windows" {
-		name += ".exe"
+		binaryName += ".exe"
 	}
-	binary := filepath.Join(t.TempDir(), name)
+	binary := filepath.Join(t.TempDir(), binaryName)
 	cmd := osexec.Command("go", "build", "-o", binary, "./testdata/"+name)
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
