@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -942,6 +943,9 @@ func TestAPruneSkipsALiveLeasedSessionAndTakesAnExpiredOne(t *testing.T) {
 // conversation, so they are private to the owner, like the file store's
 // logs.
 func TestTheDatabaseFilesArePrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not enforce POSIX permission bits")
+	}
 	path := filepath.Join(t.TempDir(), "test.db")
 	store, err := New(path)
 	if err != nil {
@@ -999,7 +1003,7 @@ func TestASymlinkedSiblingIsRefused(t *testing.T) {
 		t.Fatalf("setting the victim's mode: %v", err)
 	}
 	if err := os.Symlink(victim, path+"-wal"); err != nil {
-		t.Fatalf("planting the symlink: %v", err)
+		t.Skipf("no symlinks here: %v", err)
 	}
 
 	if _, err := New(path); err == nil {
@@ -1016,8 +1020,10 @@ func TestASymlinkedSiblingIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the victim's mode: %v", err)
 	}
-	if got := after.Mode().Perm(); got != wantMode {
-		t.Errorf("the victim has mode %04o, want its own %04o", got, wantMode)
+	if runtime.GOOS != "windows" {
+		if got := after.Mode().Perm(); got != wantMode {
+			t.Errorf("the victim has mode %04o, want its own %04o", got, wantMode)
+		}
 	}
 }
 
@@ -1028,6 +1034,10 @@ func TestASymlinkedSiblingIsRefused(t *testing.T) {
 // directory instead, and lose the pragmas.
 func TestADatabasePathIsOpenedLiterally(t *testing.T) {
 	for _, name := range []string{"state?one", "state#one", "state%one", "state%23one", "state one"} {
+		if runtime.GOOS == "windows" && strings.Contains(name, "?") {
+			// ? is illegal in an NTFS file name.
+			continue
+		}
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, name)
@@ -1086,6 +1096,9 @@ func TestADatabasePathIsOpenedLiterally(t *testing.T) {
 // authority, so it opens the literal database instead of failing the file
 // URI.
 func TestADoubleSlashAbsolutePathOpensItsDatabase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no POSIX double-slash absolute path")
+	}
 	root := t.TempDir()
 	path := "/" + filepath.Join(root, "state?one", "sessions.db")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -1104,6 +1117,9 @@ func TestADoubleSlashAbsolutePathOpensItsDatabase(t *testing.T) {
 // TestAnExistingDatabasesWidePermissionsAreNarrowed covers a database an
 // older run left readable: reopening it corrects the mode.
 func TestAnExistingDatabasesWidePermissionsAreNarrowed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not enforce POSIX permission bits")
+	}
 	path := filepath.Join(t.TempDir(), "test.db")
 	store, err := New(path)
 	if err != nil {
