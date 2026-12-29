@@ -269,6 +269,21 @@
     "limits.truncation_retries": {
       "isEmpty": "number"
     },
+    "jobs.enabled": {
+      "isEmpty": "boolean"
+    },
+    "jobs.background_shorthand": {
+      "isEmpty": "boolean"
+    },
+    "jobs.wait_guard.enabled": {
+      "isEmpty": "boolean"
+    },
+    "jobs.wait_guard.sleep_threshold_s": {
+      "isEmpty": "number"
+    },
+    "jobs.wait_guard.auto_wait_threshold": {
+      "isEmpty": "number"
+    },
     "jobs.max_running": {
       "isEmpty": "number"
     },
@@ -283,6 +298,9 @@
     },
     "jobs.max_unattended_wakes": {
       "isEmpty": "number"
+    },
+    "scripts.enabled": {
+      "isEmpty": "boolean"
     },
     "reasoning.chat": {
       "isEmpty": "string"
@@ -306,6 +324,9 @@
       "isEmpty": "array"
     },
     "feeds.defaults": {
+      "isEmpty": "boolean"
+    },
+    "feeds.timer": {
       "isEmpty": "boolean"
     },
     "feeds.max_instances": {
@@ -698,6 +719,20 @@
       "op": "min",
       "value": 0,
       "reason": "limits.truncation_retries must not be negative"
+    },
+    {
+      "type": "check",
+      "field": "jobs.wait_guard.sleep_threshold_s",
+      "op": "min",
+      "value": 0,
+      "reason": "jobs.wait_guard.sleep_threshold_s must not be negative"
+    },
+    {
+      "type": "check",
+      "field": "jobs.wait_guard.auto_wait_threshold",
+      "op": "min",
+      "value": 0,
+      "reason": "jobs.wait_guard.auto_wait_threshold must not be negative"
     },
     {
       "type": "check",

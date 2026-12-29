@@ -74,6 +74,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.mcp_servers` | `string[]` | Inherits base | MCP server names to start. Appends to the base profile's list (deduplicated, preserving first appearance). Missing servers warn and are skipped. |
 | `profiles.<name>.feeds` | `string[]` | Inherits base | Feed manifest names this profile requires. Appends to the base profile's list (deduplicated). Unloaded feeds warn and are skipped. |
 | `profiles.<name>.feeds_defaults` | `bool` | Inherits `feeds.defaults` | Overrides whether poo's default `feeds` directory loads for sessions under this profile. |
+| `profiles.<name>.feeds_timer` | `bool` | Inherits `feeds.timer` | Overrides whether the built-in timer feed attaches for sessions under this profile. |
 | `profiles.<name>.cli_registry_defaults` | `bool` | Inherits `cli_registry.defaults` | Overrides whether poo's default `cli-registry` directory loads for sessions under this profile. |
 | `profiles.<name>.cli_registry_commands` | `string[][]` | Inherits base, then `cli_registry.commands` | Commands whose stdout is this profile's registry manifests. Omitted inherits the nearest base's list, then the top-level one. An explicit `[]` runs none; a list replaces the inherited one whole. |
 | `profiles.<name>.feeds_commands` | `string[][]` | Inherits base, then `feeds.commands` | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
@@ -86,6 +87,16 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.model_family` | `bool` | `false` | When `true`, includes model-family guidance keyed by the active model's `prompt_variant`. |
 | `profiles.<name>.permission.unmatched` | `string` | Inherits | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. Inherits from the nearest defining profile, then `permission.unmatched`, then the linked profile's default. |
 | `profiles.<name>.permission.rules` | `object[]` | Inherits | Ordered permission rules for this profile. Replaces the inherited list whole; an explicit empty list `[]` clears it. Rules never concatenate. |
+| `profiles.<name>.permission.doom_loop.threshold` | `int` | Inherits | Exact repeat threshold (`≥ 1`) for this profile. Inherits from the nearest defining profile, then `permission.doom_loop.threshold`. |
+| `profiles.<name>.permission.doom_loop.near_threshold` | `int` | Inherits | Near-repeat threshold (`≥ 1`) for this profile. Inherits from the nearest defining profile, then `permission.doom_loop.near_threshold`. |
+| `profiles.<name>.permission.doom_loop.action` | `string` | Inherits | Doom-loop action (`allow`, `ask`, or `deny`) for this profile. Inherits from the nearest defining profile, then `permission.doom_loop.action`, then the linked profile's default. |
+| `profiles.<name>.jobs.enabled` | `bool` | Inherits | Enable or disable background jobs for this profile. Inherits from the nearest defining profile, then `jobs.enabled`, then the linked profile's default. |
+| `profiles.<name>.jobs.auto_background_s` | `int` | Inherits | Seconds (`≥ 0`, `0` disables) before auto-promoting a foreground call for this profile. |
+| `profiles.<name>.jobs.background_shorthand` | `bool` | Inherits | Enable or disable trailing-`&` and service shorthand rewriting for this profile. |
+| `profiles.<name>.jobs.wait_guard.enabled` | `bool` | Inherits | Enable or disable wait/poll refusal guards and auto-wait for this profile. |
+| `profiles.<name>.jobs.wait_guard.sleep_threshold_s` | `int` | Inherits | Minimum leading `sleep` refused in `bash` while jobs run (`≥ 0`, `0` disables). |
+| `profiles.<name>.jobs.wait_guard.auto_wait_threshold` | `int` | Inherits | Consecutive lone wait refusals before auto-waiting (`≥ 0`, `0` disables). |
+| `profiles.<name>.scripts.enabled` | `bool` | Inherits | Enable or disable the saved-scripts tool for this profile. Inherits from the nearest defining profile, then `scripts.enabled`, then the linked profile's default. |
 | `profiles.<name>.tools.disabled` | `string[]` | Empty | Tool names disabled for sessions running under this profile. |
 
 ```yaml
@@ -432,7 +443,7 @@ See [Permissions & Safety](/operations/permissions-and-safety).
 | `permission.decide.timeout_ms` | `int` | `1500` | Per-call timeout for the `decide` asker, in milliseconds. Minimum `1`. Requires `roles.decider`. |
 | `permission.rules` | `object[]` | Empty | Ordered permission rules; first match wins. See table below. A named profile may replace the list with its own. |
 
-Named profiles may override `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level settings. If neither sets `unmatched`, the linked profile supplies its default. Top-level rules do not apply if a profile lists its own rules, even `[]`. Askers, fallback, doom loop, executor, and protected paths stay global.
+Named profiles may override `permission.unmatched`, `permission.rules`, and `permission.doom_loop`. Each field inherits independently from the nearest defining profile, then from the top-level settings. If neither sets `unmatched` or `doom_loop.action`, the linked profile supplies its default. Top-level rules do not apply if a profile lists its own rules, even `[]`. Askers, fallback, executor, and protected paths stay global.
 
 ### `permission.rules[]`
 
@@ -500,11 +511,22 @@ A value of `0` disables the limit (except `truncation_retries`, where `0` disabl
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
+| `jobs.enabled` | `bool` | `true` (or linked profile default) | Enable background jobs. Setting `false` omits the `background` schema property, skips shorthand and live promotion, and omits `jobs` unless feeds run. |
+| `jobs.background_shorthand` | `bool` | `true` | Rewrite trailing `&` and service forms in `bash` while jobs are enabled. Set `false` to require explicit `"background": true`. |
+| `jobs.wait_guard.enabled` | `bool` | `true` | Enable bash sleep/no-op refusal, repeated `jobs` poll refusal, and automatic waiting while bounded jobs run. |
+| `jobs.wait_guard.sleep_threshold_s` | `int` | `15` (`0` disables) | Minimum leading `sleep` duration refused in `bash` while bounded jobs run (`≥ 0`). Setting `0` disables sleep and no-op refusal. |
+| `jobs.wait_guard.auto_wait_threshold` | `int` | `2` (`0` disables) | Consecutive lone wait refusals before entering `waiting` automatically (`≥ 0`). Setting `0` disables auto-wait while keeping refusals. |
 | `jobs.max_running` | `int` | Runtime default | Maximum concurrent background jobs (`≥ 0`). |
 | `jobs.timeout_s` | `int` | Runtime default | Wall-clock timeout for bounded jobs in seconds (`≥ 0`). [Service jobs](/capabilities/tools-and-jobs#service-jobs) have no deadline. A `bash` call's own `timeout` extends it, up to 4 hours; the ask is capped, not this setting. |
 | `jobs.auto_background_s` | `int` | `120` (`0` disables) | Seconds before a foreground backgroundable call is auto-promoted to a background job (`≥ 0`). |
 | `jobs.on_idle` | `string` | Runtime default | Handling for a job result arriving while the session is idle: `wake` or `hold`. |
 | `jobs.max_unattended_wakes` | `int` | `0` (no limit) | Maximum consecutive woken runs without client input (`≥ 0`). |
+
+### `scripts`
+
+| Key | Type | Default / Behavior | Description |
+|---|---|---|---|
+| `scripts.enabled` | `bool` | `true` (or linked profile default) | Attach the saved-scripts `scripts` tool when `bash` or `codemode` is offered. |
 
 ## Structured Output
 
@@ -542,6 +564,7 @@ cli_registry:
 | `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. A path named here is trusted for view-targeted feeds, like the default user feeds directory. |
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
+| `feeds.timer` | `bool` | `true` (or linked profile default) | Attach the built-in `timer` feed. Set `false` to omit `timer` (and `feeds` when no other feeds load). |
 | `profiles.<name>.feeds_paths` | `string[]` | Inherits base | Extra feed paths added to the base chain and `feeds.paths`, deduplicated in first-appearance order. Resolved and trusted for view feeds like `feeds.paths`. |
 | `feeds.max_instances` | `int` (`>= 0`) | `32` | Limits how many feed instances a session runs at once, excluding view feeds. `0` uses the default. |
 | `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |

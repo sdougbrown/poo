@@ -300,7 +300,7 @@ A workspace grants no permissions and is not a sandbox. File restrictions still 
 
 ## `scripts`
 
-Automatically registered by the core whenever the session offers `bash` or `codemode` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
+Automatically registered by the core whenever the session offers `bash` or `codemode` and `scripts.enabled` is not `false` (cannot be removed via `tools.disabled`). It manages named scripts for the session without adding a second runner.
 
 - `action: "save"` binds `name` to `command` (engine `bash`) or `script` (engine `codemode`). Saving does not run the code. Saving a name again creates the next revision.
 - On save, add an optional `description` of up to 160 printable characters, such as `checks(pkg): run tests`. It appears in lists, inspections and library notices. Saving without it clears the hint for the new revision.
@@ -397,15 +397,26 @@ In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp`
 
 ```yaml
 jobs:
-  max_running: 64           # default: 64 concurrent jobs per session
-  timeout_s: 1800           # default: 1800s (30 minutes) per bounded job
-  auto_background_s: 120    # default: 120s (0 disables auto-promotion)
-  on_idle: wake             # wake (default) or hold
-  max_unattended_wakes: 0   # default: 0 (unlimited)
+  enabled: true                 # false disables background jobs for the session
+  background_shorthand: true    # false disables trailing-& and service rewrites
+  wait_guard:
+    enabled: true               # false disables sleep/poll refusals and auto-wait
+    sleep_threshold_s: 15       # 0 disables bash sleep/no-op refusal
+    auto_wait_threshold: 2      # 0 disables automatic waiting
+  max_running: 64               # default: 64 concurrent jobs per session
+  timeout_s: 1800               # default: 1800s (30 minutes) per bounded job
+  auto_background_s: 120        # default: 120s (0 disables auto-promotion)
+  on_idle: wake                 # wake (default) or hold
+  max_unattended_wakes: 0       # default: 0 (unlimited)
 ```
 
 | Setting | Default | Behavior |
 |---|---|---|
+| `jobs.enabled` | `true` | Enables background jobs. Setting `false` omits `background`, skips shorthand and live promotion, and omits `jobs` unless feeds run. |
+| `jobs.background_shorthand` | `true` | Rewrites trailing `&` and `nohup`/`setsid` shorthand in `bash`. Set `false` to require explicit `"background": true`. |
+| `jobs.wait_guard.enabled` | `true` | Enables bash sleep/no-op refusals, repeated `jobs` poll refusals, and automatic waiting while bounded jobs run. |
+| `jobs.wait_guard.sleep_threshold_s` | `15` | Minimum leading `sleep` duration refused in `bash` while bounded jobs run (`0` disables sleep and no-op refusals). |
+| `jobs.wait_guard.auto_wait_threshold` | `2` | Consecutive lone wait refusals before entering `waiting` automatically (`0` disables auto-wait while keeping refusals). |
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
 | `jobs.timeout_s` | `1800` | Wall-clock limit in seconds for bounded jobs. Service jobs have no deadline. A `bash` call can extend the limit up to 4 hours without reducing a longer configured timeout. |
 | `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. Promotion doubles the foreground timeout for `bash`. If that deadline has passed, promotion adds one foreground interval instead. The job's timeout caps both extensions. |

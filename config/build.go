@@ -929,9 +929,13 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	// offers them with it; the tool that starts an optional feed comes
 	// with them.
 	feeds := r.hasFeeds()
-	r.Profile.Tools = withJobTools(r.Profile.Tools, feeds)
+	jobsOn := r.jobsEnabled(r.Profile.Name)
+	if !jobsOn {
+		r.Profile.Tools = withoutBackground(r.Profile.Tools)
+	}
+	r.Profile.Tools = withJobTools(r.Profile.Tools, feeds, jobsOn)
 	r.Profile.Tools = withFeedsTool(r.Profile.Tools, feeds)
-	r.Profile.Tools = withScriptsTool(r.Profile.Tools, r.hasScriptEngine())
+	r.Profile.Tools = withScriptsTool(r.Profile.Tools, r.scriptsEnabled(r.Profile.Name) && r.hasScriptEngine())
 	r.Profile.Tools = r.withWorkspaceTool(r.Profile)
 	profiles, err := r.resolveProfiles(opts, definitions, workingDir)
 	if err != nil {
@@ -1051,23 +1055,177 @@ type coreFeed struct {
 	command bool
 }
 
-// coreFeedSpecs returns the feeds the core itself offers every session.
+// coreFeedSpecs returns the feeds the core itself offers the active profile.
 //
 // The list is the single owner of a core feed. The session's feed names,
 // the feed specs the session runs, and the executor requirement all derive
 // from it. A future core feed is added here once.
 func (r *Runtime) coreFeedSpecs() []coreFeed {
+	return r.coreFeedSpecsFor(r.Profile.Name)
+}
+
+func (r *Runtime) coreFeedSpecsFor(name string) []coreFeed {
+	if !r.feedsTimerEnabled(name) {
+		return nil
+	}
 	return []coreFeed{{spec: poo.TimerFeed(), command: false}}
 }
 
-// coreFeeds returns the feeds the core itself offers every session, by
+// coreFeeds returns the feeds the core itself offers the active profile, by
 // name and whether the model may start them.
 func (r *Runtime) coreFeeds() map[string]bool {
+	return r.coreFeedsFor(r.Profile.Name)
+}
+
+func (r *Runtime) coreFeedsFor(name string) map[string]bool {
 	feeds := make(map[string]bool)
-	for _, core := range r.coreFeedSpecs() {
+	for _, core := range r.coreFeedSpecsFor(name) {
 		feeds[core.spec.Name] = core.spec.Optional
 	}
 	return feeds
+}
+
+func (r *Runtime) profileDefaults(name string) profile.Defaults {
+	if def, err := profile.Find(r.profileDefinitions, name); err == nil {
+		return def.Defaults
+	}
+	return profile.Defaults{}
+}
+
+func (r *Runtime) jobsEnabled(name string) bool {
+	if v := r.resolvedProfiles[name].jobs.Enabled; v != nil {
+		return *v
+	}
+	if v := r.Settings.Jobs.Enabled; v != nil {
+		return *v
+	}
+	if v := r.profileDefaults(name).JobsEnabled; v != nil {
+		return *v
+	}
+	return true
+}
+
+func (r *Runtime) feedsTimerEnabled(name string) bool {
+	if v := r.resolvedProfiles[name].FeedsTimer; v != nil {
+		return *v
+	}
+	if v := r.Settings.Feeds.Timer; v != nil {
+		return *v
+	}
+	if v := r.profileDefaults(name).FeedsTimer; v != nil {
+		return *v
+	}
+	return true
+}
+
+func (r *Runtime) scriptsEnabled(name string) bool {
+	if v := r.resolvedProfiles[name].scriptsEnabled; v != nil {
+		return *v
+	}
+	if v := r.Settings.Scripts.Enabled; v != nil {
+		return *v
+	}
+	if v := r.profileDefaults(name).ScriptsEnabled; v != nil {
+		return *v
+	}
+	return true
+}
+
+func (r *Runtime) jobOptions(name string) poo.JobOptions {
+	prof := r.resolvedProfiles[name].jobs
+	top := r.Settings.Jobs
+
+	enabled := r.jobsEnabled(name)
+
+	shorthand := true
+	switch {
+	case prof.BackgroundShorthand != nil:
+		shorthand = *prof.BackgroundShorthand
+	case top.BackgroundShorthand != nil:
+		shorthand = *top.BackgroundShorthand
+	}
+
+	autoBackground := poo.DefaultAutoBackground
+	switch {
+	case prof.AutoBackgroundS != nil:
+		autoBackground = time.Duration(*prof.AutoBackgroundS) * time.Second
+	case top.AutoBackgroundS != nil:
+		autoBackground = time.Duration(*top.AutoBackgroundS) * time.Second
+	}
+
+	wgEnabled := true
+	switch {
+	case prof.WaitGuard.Enabled != nil:
+		wgEnabled = *prof.WaitGuard.Enabled
+	case top.WaitGuard.Enabled != nil:
+		wgEnabled = *top.WaitGuard.Enabled
+	}
+
+	var sleepThreshold time.Duration
+	if s := firstInt(prof.WaitGuard.SleepThresholdS, top.WaitGuard.SleepThresholdS); s != nil {
+		if *s == 0 {
+			sleepThreshold = -1
+		} else {
+			sleepThreshold = time.Duration(*s) * time.Second
+		}
+	}
+
+	var autoWaitThreshold int
+	if n := firstInt(prof.WaitGuard.AutoWaitThreshold, top.WaitGuard.AutoWaitThreshold); n != nil {
+		if *n == 0 {
+			autoWaitThreshold = -1
+		} else {
+			autoWaitThreshold = *n
+		}
+	}
+
+	opts := poo.JobOptions{
+		Disabled:         !enabled,
+		DisableShorthand: !shorthand,
+		WaitGuard: poo.WaitGuardOptions{
+			Disabled:          !wgEnabled,
+			SleepThreshold:    sleepThreshold,
+			AutoWaitThreshold: autoWaitThreshold,
+		},
+		MaxRunning:         top.MaxRunning,
+		Timeout:            time.Duration(top.TimeoutS) * time.Second,
+		AutoBackground:     autoBackground,
+		MaxUnattendedWakes: top.MaxUnattendedWakes,
+	}
+	if top.OnIdle != nil {
+		opts.OnIdle = poo.OnIdle(*top.OnIdle)
+	}
+	return opts
+}
+
+func (r *Runtime) profileDoomLoop(name string) perm.DoomLoop {
+	prof := r.resolvedProfiles[name].doomLoop
+	top := r.Settings.Permission.DoomLoop
+	out := perm.DoomLoop{}
+	if v := firstInt(prof.Threshold, top.Threshold); v != nil {
+		out.Threshold = *v
+	}
+	if v := firstInt(prof.NearThreshold, top.NearThreshold); v != nil {
+		out.NearThreshold = *v
+	}
+	switch {
+	case prof.Action != nil:
+		out.Action = perm.Action(*prof.Action)
+	case top.Action != nil:
+		out.Action = perm.Action(*top.Action)
+	case r.profileDefaults(name).DoomLoopAction != "":
+		out.Action = perm.Action(r.profileDefaults(name).DoomLoopAction)
+	}
+	return out
+}
+
+func firstInt(values ...*int) *int {
+	for _, v := range values {
+		if v != nil {
+			return v
+		}
+	}
+	return nil
 }
 
 // sessionFeeds returns the feeds the session runs. They are the feed
@@ -2668,16 +2826,27 @@ func toolInfo(factory ToolFactory) poo.ToolInfo {
 // one.
 var coreToolNames = []string{profile.JobsToolName, poo.FeedsToolName, poo.FinishToolName, poo.ScriptsToolName, poo.WorkspacesToolName}
 
+func withoutBackground(tools []poo.ToolInfo) []poo.ToolInfo {
+	out := make([]poo.ToolInfo, len(tools))
+	for i, tool := range tools {
+		tool.Background = poo.BackgroundNever
+		out[i] = tool
+	}
+	return out
+}
+
 // withJobTools adds the core's job tools to a profile's tools.
 //
 // The core adds the job tools whenever a linked tool may run in the
-// background or the session runs feeds, so the profile offers them
-// with it.
-func withJobTools(tools []poo.ToolInfo, feeds bool) []poo.ToolInfo {
+// background (and jobs are enabled) or the session runs feeds, so the profile
+// offers them with it.
+func withJobTools(tools []poo.ToolInfo, feeds, jobsEnabled bool) []poo.ToolInfo {
 	offered := feeds
-	for _, tool := range tools {
-		if tool.Background != poo.BackgroundNever {
-			offered = true
+	if jobsEnabled {
+		for _, tool := range tools {
+			if tool.Background != poo.BackgroundNever {
+				offered = true
+			}
 		}
 	}
 	if !offered {
@@ -2906,7 +3075,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			// always a variant's.
 			r.warn(fmt.Sprintf("profiles.%s: the manifests its defaults word selects do not load: %v", definition.Name, err))
 		}
-		feeds := len(r.coreFeeds()) > 0 || slices.ContainsFunc(pair.feeds.Specs(), func(spec feed.Spec) bool { return spec.TargetsModel() })
+		feeds := len(r.coreFeedsFor(definition.Name)) > 0 || slices.ContainsFunc(pair.feeds.Specs(), func(spec feed.Spec) bool { return spec.TargetsModel() })
 
 		// A selected server's resource feed is a feed the session runs, so
 		// it earns the jobs and feeds tools. A feed whose name
@@ -2982,9 +3151,13 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }) {
 			feeds = true
 		}
-		resolved.Tools = withJobTools(resolved.Tools, feeds)
+		jobsOn := r.jobsEnabled(definition.Name)
+		if !jobsOn {
+			resolved.Tools = withoutBackground(resolved.Tools)
+		}
+		resolved.Tools = withJobTools(resolved.Tools, feeds, jobsOn)
 		resolved.Tools = withFeedsTool(resolved.Tools, feeds)
-		resolved.Tools = withScriptsTool(resolved.Tools, offersScriptEngine(resolved.Tools))
+		resolved.Tools = withScriptsTool(resolved.Tools, r.scriptsEnabled(definition.Name) && offersScriptEngine(resolved.Tools))
 		resolved.Tools = r.withWorkspaceTool(resolved)
 		out = append(out, resolved)
 	}
@@ -4005,16 +4178,7 @@ func (r *Runtime) resolvePolicy(opts BuildOptions, workingDir string) error {
 	if opts.Overrides.PermissionFallback != "" {
 		fallback = perm.Action(opts.Overrides.PermissionFallback)
 	}
-	doomLoop := perm.DoomLoop{}
-	if settings.Permission.DoomLoop.Threshold != nil {
-		doomLoop.Threshold = *settings.Permission.DoomLoop.Threshold
-	}
-	if settings.Permission.DoomLoop.NearThreshold != nil {
-		doomLoop.NearThreshold = *settings.Permission.DoomLoop.NearThreshold
-	}
-	if settings.Permission.DoomLoop.Action != nil {
-		doomLoop.Action = perm.Action(*settings.Permission.DoomLoop.Action)
-	}
+	doomLoop := r.profileDoomLoop(r.Profile.Name)
 	chainTimeout := perm.DefaultChainTimeout
 	if settings.Permission.ChainTimeoutS != nil {
 		chainTimeout = time.Duration(*settings.Permission.ChainTimeoutS) * time.Second
@@ -4384,21 +4548,10 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	if settings.Context.HardRatio != nil {
 		r.warn("context.hard_ratio is removed and no longer has any effect")
 	}
-	autoBackground := poo.DefaultAutoBackground
-	if settings.Jobs.AutoBackgroundS != nil {
-		autoBackground = time.Duration(*settings.Jobs.AutoBackgroundS) * time.Second
-	}
-	r.Options.Jobs = poo.JobOptions{
-		MaxRunning:         settings.Jobs.MaxRunning,
-		Timeout:            time.Duration(settings.Jobs.TimeoutS) * time.Second,
-		AutoBackground:     autoBackground,
-		MaxUnattendedWakes: settings.Jobs.MaxUnattendedWakes,
-	}
+	r.Options.Jobs = r.jobOptions(r.Profile.Name)
+	r.Options.DisableScripts = !r.scriptsEnabled(r.Profile.Name)
 	r.Options.MaxFeedInstances = settings.Feeds.MaxInstances
 	r.Options.AdHoc = r.adHocFeedOptions()
-	if settings.Jobs.OnIdle != nil {
-		r.Options.Jobs.OnIdle = poo.OnIdle(*settings.Jobs.OnIdle)
-	}
 	if settings.Tools.Bash.TimeoutS != nil {
 		r.Options.Settings.BashTimeoutS = *settings.Tools.Bash.TimeoutS
 	}

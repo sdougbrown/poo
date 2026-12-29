@@ -400,7 +400,7 @@ func checkPermissionRules(field string, rules []Rule) error {
 	return nil
 }
 
-// checkProfilePermissions checks the permission fields a named profile
+// checkProfilePermissions checks the permission and job fields a named profile
 // may carry.
 //
 // The fields are checked under the profile's own key, so a malformed
@@ -416,6 +416,42 @@ func (s *Settings) checkProfilePermissions() error {
 		if err := checkPermissionRules(field+".rules", definition.Permission.Rules); err != nil {
 			return err
 		}
+		if err := checkDoomLoop(field+".doom_loop", definition.Permission.DoomLoop); err != nil {
+			return err
+		}
+		if err := checkProfileJobs("profiles."+name+".jobs", definition.Jobs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkDoomLoop(field string, d DoomLoop) error {
+	if d.Threshold != nil && *d.Threshold < 1 {
+		return &Error{Code: CodeInvalid, Field: field + ".threshold", Message: field + ".threshold must be at least one repeat"}
+	}
+	if d.NearThreshold != nil && *d.NearThreshold < 1 {
+		return &Error{Code: CodeInvalid, Field: field + ".near_threshold", Message: field + ".near_threshold must be at least one repeat"}
+	}
+	if d.Action != nil {
+		switch *d.Action {
+		case "allow", "ask", "deny":
+		default:
+			return &Error{Code: CodeInvalid, Field: field + ".action", Message: fmt.Sprintf("the action %q is not one of allow, ask, deny", *d.Action)}
+		}
+	}
+	return nil
+}
+
+func checkProfileJobs(field string, j ProfileJobs) error {
+	if j.AutoBackgroundS != nil && *j.AutoBackgroundS < 0 {
+		return &Error{Code: CodeInvalid, Field: field + ".auto_background_s", Message: field + ".auto_background_s must not be negative"}
+	}
+	if j.WaitGuard.SleepThresholdS != nil && *j.WaitGuard.SleepThresholdS < 0 {
+		return &Error{Code: CodeInvalid, Field: field + ".wait_guard.sleep_threshold_s", Message: field + ".wait_guard.sleep_threshold_s must not be negative"}
+	}
+	if j.WaitGuard.AutoWaitThreshold != nil && *j.WaitGuard.AutoWaitThreshold < 0 {
+		return &Error{Code: CodeInvalid, Field: field + ".wait_guard.auto_wait_threshold", Message: field + ".wait_guard.auto_wait_threshold must not be negative"}
 	}
 	return nil
 }

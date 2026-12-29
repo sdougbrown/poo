@@ -104,6 +104,8 @@ type Settings struct {
 	Limits Limits `json:"limits,omitempty"`
 	// Jobs are the background jobs' settings.
 	Jobs Jobs `json:"jobs,omitempty"`
+	// Scripts are the saved-scripts tool's settings.
+	Scripts ScriptsSettings `json:"scripts,omitzero"`
 	// Reasoning are the reasoning control's settings.
 	Reasoning Reasoning `json:"reasoning,omitempty"`
 	// Sampling are the per-model sampling overrides, by model name.
@@ -465,6 +467,10 @@ type ProfileSettings struct {
 	// settings' feeds.defaults; a key the profile does not name leaves
 	// the settings' word standing.
 	FeedsDefaults *bool `json:"feeds_defaults,omitempty"`
+	// FeedsTimer says whether the core timer feed attaches for sessions
+	// under this profile. Nil inherits the nearest ancestor, then
+	// feeds.timer, then the linked profile's default.
+	FeedsTimer *bool `json:"feeds_timer,omitempty"`
 	// RegistryDefaults says the same of the default cli-registry
 	// directory, against the settings' cli_registry.defaults.
 	RegistryDefaults *bool `json:"cli_registry_defaults,omitempty"`
@@ -516,6 +522,24 @@ type ProfileSettings struct {
 	HooksDisabled []string          `json:"hooks_disabled,omitempty"`
 	Tools         ProfileTools      `json:"tools,omitempty"`
 	Permission    ProfilePermission `json:"permission,omitzero"`
+	Jobs          ProfileJobs       `json:"jobs,omitzero"`
+	Scripts       ScriptsSettings   `json:"scripts,omitzero"`
+}
+
+// ScriptsSettings controls the core saved-scripts tool.
+type ScriptsSettings struct {
+	// Enabled says whether the core scripts tool attaches when bash or
+	// codemode is offered. Nil inherits the default (true unless a linked
+	// profile defaults it off).
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// ProfileJobs holds the job and wait-guard settings a named profile may override.
+type ProfileJobs struct {
+	Enabled             *bool     `json:"enabled,omitempty"`
+	AutoBackgroundS     *int      `json:"auto_background_s,omitempty"`
+	BackgroundShorthand *bool     `json:"background_shorthand,omitempty"`
+	WaitGuard           WaitGuard `json:"wait_guard,omitzero"`
 }
 
 type ProfileTools struct {
@@ -538,6 +562,10 @@ type ProfilePermission struct {
 	// empty list replaces the inherited rules with none; rules never
 	// concatenate across a profile boundary.
 	Rules []Rule `json:"rules,omitzero"`
+	// DoomLoop overrides doom-loop thresholds or action for this profile.
+	// Each omitted field inherits from the nearest defining ancestor, then
+	// top-level permission.doom_loop, then the linked profile's default.
+	DoomLoop DoomLoop `json:"doom_loop,omitzero"`
 }
 
 // SystemPrompt are the system prompt's settings.
@@ -768,8 +796,32 @@ type Limits struct {
 	TruncationRetries *int `json:"truncation_retries,omitempty"`
 }
 
+// WaitGuard configures wait/poll refusal guards and automatic waiting while
+// bounded background jobs run.
+type WaitGuard struct {
+	// Enabled turns wait/poll refusal guards and auto-wait on or off.
+	Enabled *bool `json:"enabled,omitempty"`
+	// SleepThresholdS is the minimum leading sleep duration refused in bash
+	// while bounded jobs run, in seconds. 0 disables bash sleep/no-op refusal;
+	// omitted uses the default (15s).
+	SleepThresholdS *int `json:"sleep_threshold_s,omitempty"`
+	// AutoWaitThreshold is the number of consecutive lone wait-refusal calls
+	// before auto-entering StateWaiting. 0 disables auto-wait; omitted uses
+	// the default (2).
+	AutoWaitThreshold *int `json:"auto_wait_threshold,omitempty"`
+}
+
 // Jobs are the background jobs' settings.
 type Jobs struct {
+	// Enabled says whether background jobs are available. False omits the
+	// background argument, bypasses shorthand and live promotion, and omits
+	// the jobs tool unless feeds run.
+	Enabled *bool `json:"enabled,omitempty"`
+	// BackgroundShorthand says whether trailing-& and service shorthand
+	// rewriting apply while jobs are enabled.
+	BackgroundShorthand *bool `json:"background_shorthand,omitempty"`
+	// WaitGuard configures wait/poll refusal guards and auto-wait.
+	WaitGuard WaitGuard `json:"wait_guard,omitzero"`
 	// MaxRunning is how many jobs may run at once.
 	MaxRunning int `json:"max_running,omitempty"`
 	// TimeoutS bounds one job, in seconds.
@@ -858,6 +910,9 @@ type Feeds struct {
 	// or true; a false turns them off, so a binary or a test runs with
 	// exactly the manifests it names.
 	Defaults *bool `json:"defaults,omitempty"`
+	// Timer says whether the built-in timer feed attaches to the session.
+	// Nil inherits the default (true unless a linked profile defaults it off).
+	Timer *bool `json:"timer,omitempty"`
 }
 
 // FeedFilter sets the decision state limit for a session's question filters.

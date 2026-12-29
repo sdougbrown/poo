@@ -62,8 +62,12 @@ type resolvedProfile struct {
 	workspaces       *core.WorkspaceOptions
 	observe          *bool
 	FeedsDefaults    *bool
+	FeedsTimer       *bool
 	RegistryDefaults *bool
 	ModelFamily      *bool
+	scriptsEnabled   *bool
+	jobs             ProfileJobs
+	doomLoop         DoomLoop
 	// skillsDefaults is the profile chain's word on the settings' own
 	// skills catalog, or nil when no profile in it sets one.
 	skillsDefaults *bool
@@ -166,6 +170,12 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		if err := checkPermissionRules(field+".permission.rules", definition.Permission.Rules); err != nil {
 			return nil, nil, err
 		}
+		if err := checkDoomLoop(field+".permission.doom_loop", definition.Permission.DoomLoop); err != nil {
+			return nil, nil, err
+		}
+		if err := checkProfileJobs(field+".jobs", definition.Jobs); err != nil {
+			return nil, nil, err
+		}
 		if err := checkPaths(field+".cli_registry_paths", definition.CLIRegistryPaths); err != nil {
 			return nil, nil, err
 		}
@@ -237,8 +247,12 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		merged := resolvedProfile{
 			observe:              parent.observe,
 			FeedsDefaults:        parent.FeedsDefaults,
+			FeedsTimer:           cloneBool(parent.FeedsTimer),
 			RegistryDefaults:     parent.RegistryDefaults,
 			ModelFamily:          parent.ModelFamily,
+			scriptsEnabled:       cloneBool(parent.scriptsEnabled),
+			jobs:                 cloneProfileJobs(parent.jobs),
+			doomLoop:             cloneDoomLoop(parent.doomLoop),
 			workspaces:           parent.workspaces,
 			skillsDefaults:       parent.skillsDefaults,
 			userPrompt:           parent.userPrompt,
@@ -261,6 +275,14 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		if definition.FeedsDefaults != nil {
 			merged.FeedsDefaults = definition.FeedsDefaults
 		}
+		if definition.FeedsTimer != nil {
+			merged.FeedsTimer = cloneBool(definition.FeedsTimer)
+		}
+		if definition.Scripts.Enabled != nil {
+			merged.scriptsEnabled = cloneBool(definition.Scripts.Enabled)
+		}
+		merged.jobs = overlayProfileJobs(merged.jobs, definition.Jobs)
+		merged.doomLoop = overlayDoomLoop(merged.doomLoop, definition.Permission.DoomLoop)
 		if definition.RegistryDefaults != nil {
 			merged.RegistryDefaults = definition.RegistryDefaults
 		}
@@ -411,6 +433,84 @@ func cloneAction(value *string) *string {
 	}
 	action := *value
 	return &action
+}
+
+func cloneBool(value *bool) *bool {
+	if value == nil {
+		return nil
+	}
+	v := *value
+	return &v
+}
+
+func cloneInt(value *int) *int {
+	if value == nil {
+		return nil
+	}
+	v := *value
+	return &v
+}
+
+func cloneDoomLoop(d DoomLoop) DoomLoop {
+	return DoomLoop{
+		Threshold:     cloneInt(d.Threshold),
+		NearThreshold: cloneInt(d.NearThreshold),
+		Action:        cloneAction(d.Action),
+	}
+}
+
+func overlayDoomLoop(base, over DoomLoop) DoomLoop {
+	out := cloneDoomLoop(base)
+	if over.Threshold != nil {
+		out.Threshold = cloneInt(over.Threshold)
+	}
+	if over.NearThreshold != nil {
+		out.NearThreshold = cloneInt(over.NearThreshold)
+	}
+	if over.Action != nil {
+		out.Action = cloneAction(over.Action)
+	}
+	return out
+}
+
+func cloneWaitGuard(w WaitGuard) WaitGuard {
+	return WaitGuard{
+		Enabled:           cloneBool(w.Enabled),
+		SleepThresholdS:   cloneInt(w.SleepThresholdS),
+		AutoWaitThreshold: cloneInt(w.AutoWaitThreshold),
+	}
+}
+
+func cloneProfileJobs(j ProfileJobs) ProfileJobs {
+	return ProfileJobs{
+		Enabled:             cloneBool(j.Enabled),
+		AutoBackgroundS:     cloneInt(j.AutoBackgroundS),
+		BackgroundShorthand: cloneBool(j.BackgroundShorthand),
+		WaitGuard:           cloneWaitGuard(j.WaitGuard),
+	}
+}
+
+func overlayProfileJobs(base, over ProfileJobs) ProfileJobs {
+	out := cloneProfileJobs(base)
+	if over.Enabled != nil {
+		out.Enabled = cloneBool(over.Enabled)
+	}
+	if over.AutoBackgroundS != nil {
+		out.AutoBackgroundS = cloneInt(over.AutoBackgroundS)
+	}
+	if over.BackgroundShorthand != nil {
+		out.BackgroundShorthand = cloneBool(over.BackgroundShorthand)
+	}
+	if over.WaitGuard.Enabled != nil {
+		out.WaitGuard.Enabled = cloneBool(over.WaitGuard.Enabled)
+	}
+	if over.WaitGuard.SleepThresholdS != nil {
+		out.WaitGuard.SleepThresholdS = cloneInt(over.WaitGuard.SleepThresholdS)
+	}
+	if over.WaitGuard.AutoWaitThreshold != nil {
+		out.WaitGuard.AutoWaitThreshold = cloneInt(over.WaitGuard.AutoWaitThreshold)
+	}
+	return out
 }
 
 // cloneRules copies rules, including their command substrings. A nil
