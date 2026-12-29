@@ -138,7 +138,7 @@ func serve(ctx context.Context, opts Options, accept func(http.ResponseWriter, *
 	idleErr := fmt.Errorf("wire/websocket: the client stopped answering keepalive pings (idle timeout %s)", opts.IdleTimeout)
 	connCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	go keepalive(connCtx, func() { cancel(idleErr) }, c, opts.IdleTimeout)
+	go keepalive(connCtx, cancel, idleErr, c, opts.IdleTimeout)
 	err = wire.ServeMessages(opts.Wire, func() ([]byte, error) {
 		msg, err := readMessage(connCtx, c)
 		if err != nil && ctx.Err() != nil {
@@ -181,7 +181,7 @@ func readMessage(ctx context.Context, c conn) ([]byte, error) {
 	return msg, nil
 }
 
-func keepalive(ctx context.Context, cancel context.CancelFunc, c conn, idle time.Duration) {
+func keepalive(ctx context.Context, cancel context.CancelCauseFunc, idleErr error, c conn, idle time.Duration) {
 	interval := max(time.Nanosecond, idle/2)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -190,11 +190,19 @@ func keepalive(ctx context.Context, cancel context.CancelFunc, c conn, idle time
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			pongCtx, done := context.WithTimeout(ctx, interval)
+			pongCtx, stopPong := context.WithCancelCause(ctx)
+			timer := time.AfterFunc(interval, func() {
+				// Set the connection's cause before the ping context closes
+				// the socket, so the stalled writer reports the idle timeout
+				// rather than the closed connection it causes.
+				cancel(idleErr)
+				stopPong(context.DeadlineExceeded)
+			})
 			err := c.Ping(pongCtx)
-			done()
+			timer.Stop()
+			stopPong(nil)
 			if err != nil {
-				cancel()
+				cancel(idleErr)
 				return
 			}
 		}
