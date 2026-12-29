@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ tools:
     scrub: [AWS_*]
     passthrough: [PATH]
     set: {POO_TEST_PAGER: cat}
-  protected_paths: [/etc/shadow]
+  protected_paths: [~/.ssh/id_rsa]
 limits:
   max_tokens_per_run: 0
   max_duration_s: 0
@@ -169,7 +170,7 @@ ratio = 0.9
 max_tokens = 2048
 
 [tools]
-protected_paths = ["/etc/shadow"]
+protected_paths = ["~/.ssh/id_rsa"]
 
 [tools.bash]
 timeout_s = 120
@@ -260,7 +261,7 @@ const theJSON = `{
     "bash": {"timeout_s": 120, "executor": "local"},
     "bwrap": {"network": true, "ro_binds": ["/usr", "/bin"], "rw_binds": []},
     "env": {"scrub": ["AWS_*"], "passthrough": ["PATH"], "set": {"POO_TEST_PAGER": "cat"}},
-    "protected_paths": ["/etc/shadow"]
+    "protected_paths": ["~/.ssh/id_rsa"]
   },
   "limits": {"max_tokens_per_run": 0, "max_duration_s": 0, "max_turns": 12, "max_continuations": 3},
   "jobs": {"max_running": 4, "timeout_s": 1800, "on_idle": "wake", "max_unattended_wakes": 0},
@@ -402,12 +403,16 @@ func TestTheSettingsWarningsReachTheRuntime(t *testing.T) {
 }
 
 func TestServerSettings(t *testing.T) {
+	validSock := "/run/server.sock"
+	if runtime.GOOS == "windows" {
+		validSock = "C:/run/server.sock"
+	}
 	for _, parse := range []func([]byte, config.Format) (*config.Settings, error){config.Parse, config.ParseStrict} {
-		s, err := parse([]byte("version: 1\nserver:\n  auto_attach: true\n  socket: /run/server.sock\n"), config.FormatYAML)
+		s, err := parse([]byte("version: 1\nserver:\n  auto_attach: true\n  socket: "+validSock+"\n"), config.FormatYAML)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.Server.AutoAttach == nil || !*s.Server.AutoAttach || s.Server.Socket != "/run/server.sock" {
+		if s.Server.AutoAttach == nil || !*s.Server.AutoAttach || s.Server.Socket != validSock {
 			t.Fatalf("server: %+v", s.Server)
 		}
 		for _, path := range []string{"relative", "/run/../s", "/" + strings.Repeat("x", 103)} {
@@ -675,6 +680,9 @@ func TestEveryExampleSettingsDecode(t *testing.T) {
 	for _, file := range files {
 		file := file
 		t.Run(filepath.Base(file), func(t *testing.T) {
+			if runtime.GOOS == "windows" && filepath.Base(file) == "sandboxed.settings.yaml" {
+				t.Skip("sandboxed.settings.yaml demonstrates Unix bwrap and POSIX protected paths")
+			}
 			data, err := os.ReadFile(file)
 			if err != nil {
 				t.Fatalf("reading the example: %v", err)

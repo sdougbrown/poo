@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 )
 
 // The command filter: a manifest's `filter.command` is one process per
@@ -97,9 +99,9 @@ func deliveredFeedMessage(sink *pootest.Sink) *core.MessageRecord {
 func TestAScriptFilterPassesTheRecordItReads(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "filter.stdin")
 	_, transport, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-echo")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-echo")},
 		"env":     map[string]string{"FIXTURE_FILTER_LOG": seen},
 	})
 
@@ -148,25 +150,28 @@ func TestAScriptFilterPassesAnImageThrough(t *testing.T) {
 	if err := os.WriteFile(imagePath, png, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	record := `{"text":"the look","from":"alice","image":{"path":"` + imagePath + `","media":"image/png"}}`
+	record := fmt.Sprintf(`{"text":"the look","from":"alice","image":{"path":%q,"media":"image/png"}}`, imagePath)
 	records := filepath.Join(dir, "records.jsonl")
 	if err := os.WriteFile(records, []byte(record+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	seen := filepath.Join(dir, "filter.stdin")
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "inbox": {
-      "command": ["sh", "-c", "cat \"$1\"; sleep 60", "feed", "` + records + `"],
-      "on_idle": "wake",
-      "filter": {"command": ["` + filterScript(t, "filter-echo") + `"]},
-      "env": {"FIXTURE_FILTER_LOG": "` + seen + `"}
-    }
-  }
-}`
+	manifestBytes, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"inbox": map[string]any{
+				"command": []string{pooexec.BashPath(), "-c", `cat "$1"; sleep 60`, "feed", filepath.ToSlash(records)},
+				"on_idle": "wake",
+				"filter":  map[string]any{"command": filterCommand(t, "filter-echo")},
+				"env":     map[string]string{"FIXTURE_FILTER_LOG": seen},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "feeds.json")
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	if err := os.WriteFile(path, manifestBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
@@ -224,9 +229,9 @@ func TestAScriptFilterPassesAnImageThrough(t *testing.T) {
 func TestAScriptFilterDropsWhatItDoesNotWrite(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "filter.stdin")
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-drop")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-drop")},
 		"env":     map[string]string{"FIXTURE_FILTER_LOG": seen},
 	})
 	// Both records reach the filter, and none of them becomes an input.
@@ -247,9 +252,9 @@ func TestAScriptFilterDropsWhatItDoesNotWrite(t *testing.T) {
 // the text alone.
 func TestAScriptFilterAddsStructuredData(t *testing.T) {
 	_, transport, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-data")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-data")},
 	})
 	waitUntil(t, "the structured record to reach the chat model", func() bool {
 		return theModelRead(transport, `<feed name="chat" from="alice">a structured record</feed>`, core.FeedOrigin("chat"))
@@ -297,10 +302,10 @@ func dataOf(t *testing.T, raw json.RawMessage) (string, int) {
 // filter's own diagnostics.
 func TestAScriptFilterFailureSuspendsTheFeed(t *testing.T) {
 	sess, _, sink, dir, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "wake",
 		"restart": true,
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fail")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fail")},
 	})
 	waitUntil(t, "the fault report to reach the chat model", func() bool {
 		return deliveredFeedMessage(sink) != nil
@@ -365,9 +370,9 @@ func TestAScriptFilterFailureSuspendsTheFeed(t *testing.T) {
 // suspension, with the code that names it.
 func TestAScriptFilterRefusesOutputThatIsNotARecord(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-bad")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-bad")},
 	})
 	waitUntil(t, "the fault report to reach the chat model", func() bool {
 		return deliveredFeedMessage(sink) != nil
@@ -387,9 +392,9 @@ func TestAScriptFilterRefusesOutputThatIsNotARecord(t *testing.T) {
 // than held, and the fault is the one that says so.
 func TestAScriptFilterRefusesOutputPastTheRecordCap(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-oversize")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-oversize")},
 	})
 	waitUntil(t, "the fault report to reach the chat model", func() bool {
 		return deliveredFeedMessage(sink) != nil
@@ -405,7 +410,7 @@ func TestAScriptFilterRefusesOutputPastTheRecordCap(t *testing.T) {
 
 func TestAFeedWithoutAFilterDeliversData(t *testing.T) {
 	_, transport, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "filterless-data")},
+		"command": feedCommand(t, "filterless-data"),
 		"on_idle": "wake",
 	})
 	waitUntil(t, "the message to reach the chat model", func() bool {
@@ -429,9 +434,9 @@ func TestAFeedWithoutAFilterDeliversData(t *testing.T) {
 // restart, and the delivered message carries the object.
 func TestAFilterDataSurvivesASessionRestart(t *testing.T) {
 	entry := map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "hold",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-data")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-data")},
 	}
 	encoded, err := json.Marshal(map[string]any{"version": 1, "feeds": map[string]any{"chat": entry}})
 	if err != nil {
@@ -568,9 +573,9 @@ func feedStartsOf(sink *pootest.Sink) int {
 // session works in.
 func TestAFaultLogOfASessionTheRuntimeCreatedLandsBesideItsRecords(t *testing.T) {
 	encoded, err := json.Marshal(map[string]any{"version": 1, "feeds": map[string]any{"chat": map[string]any{
-		"command": []string{feedScript(t, "chat")},
+		"command": feedCommand(t, "chat"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fail")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fail")},
 	}}})
 	if err != nil {
 		t.Fatalf("encoding the manifest: %v", err)

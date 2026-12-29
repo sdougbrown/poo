@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,9 +33,9 @@ func queuedRecords(sink *pootest.Sink) []*core.InputQueuedRecord {
 // them.
 func TestFilterFanOutCompact(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "filterless-data")},
+		"command": feedCommand(t, "filterless-data"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fanout")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fanout")},
 	})
 	waitUntil(t, "the filter's three records to be queued", func() bool {
 		return len(queuedRecords(sink)) >= 3
@@ -59,9 +60,9 @@ func TestFilterFanOutCompact(t *testing.T) {
 // spreads one record over several lines, and the record is still one.
 func TestFilterFanOutPretty(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "filterless-data")},
+		"command": feedCommand(t, "filterless-data"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fanout-pretty")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fanout-pretty")},
 	})
 	waitUntil(t, "the pretty-printed record to be queued", func() bool {
 		return len(queuedRecords(sink)) >= 1
@@ -81,9 +82,9 @@ func TestFilterFanOutPretty(t *testing.T) {
 // the attempt ends with the output fault.
 func TestFilterFanOutAtomicOnBadRecord(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "filterless-data")},
+		"command": feedCommand(t, "filterless-data"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fanout-bad")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fanout-bad")},
 	})
 	waitUntil(t, "the fault report to reach the chat model", func() bool {
 		return deliveredFeedMessage(sink) != nil
@@ -118,9 +119,9 @@ func TestFilterFanOutCap(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-				"command": []string{feedScript(t, "filterless-data")},
+				"command": feedCommand(t, "filterless-data"),
 				"on_idle": "wake",
-				"filter":  map[string]any{"command": []string{filterScript(t, c.filter)}},
+				"filter":  map[string]any{"command": filterCommand(t, c.filter)},
 			})
 			waitUntil(t, "the fault report to reach the chat model", func() bool {
 				return deliveredFeedMessage(sink) != nil
@@ -141,9 +142,9 @@ func TestFilterFanOutCap(t *testing.T) {
 // record of exactly the bytes a record may be is delivered, not refused.
 func TestFilterFanOutMaxSecondRecord(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "filterless-data")},
+		"command": feedCommand(t, "filterless-data"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fanout-max")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fanout-max")},
 	})
 	waitUntil(t, "the filter's two records to be queued", func() bool {
 		return len(queuedRecords(sink)) >= 2
@@ -168,9 +169,9 @@ func TestFilterFanOutMaxSecondRecord(t *testing.T) {
 // though their sum is past the 1 MiB a single record may be.
 func TestFilterFanOutOverOneMiBTotal(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "filterless-data")},
+		"command": feedCommand(t, "filterless-data"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fanout-large")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fanout-large")},
 	})
 	waitUntil(t, "the filter's three large records to be queued", func() bool {
 		return len(queuedRecords(sink)) >= 3
@@ -193,9 +194,9 @@ func TestFilterFanOutOverOneMiBTotal(t *testing.T) {
 // delivered and the output fault is the one that suspends the feed.
 func TestFilterOutputTotalCap(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "filterless-data")},
+		"command": feedCommand(t, "filterless-data"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-fanout-total")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-fanout-total")},
 	})
 	waitUntil(t, "the fault report to reach the chat model", func() bool {
 		return deliveredFeedMessage(sink) != nil
@@ -216,18 +217,21 @@ func TestFilterOutputTotalCap(t *testing.T) {
 // applies, not the suspension.
 func TestFilterFanOutEmitFailure(t *testing.T) {
 	dir := t.TempDir()
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "chat": {
-      "command": ["` + feedScript(t, "filterless-data") + `"],
-      "on_idle": "wake",
-      "filter": {"command": ["` + filterScript(t, "filter-fanout-badimage") + `"]}
-    }
-  }
-}`
+	manifestBytes, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"chat": map[string]any{
+				"command": feedCommand(t, "filterless-data"),
+				"on_idle": "wake",
+				"filter":  map[string]any{"command": filterCommand(t, "filter-fanout-badimage")},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "feeds.json")
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	if err := os.WriteFile(path, manifestBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)

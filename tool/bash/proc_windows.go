@@ -4,6 +4,7 @@ package bash
 
 import (
 	"errors"
+	"io"
 	"os"
 	osexec "os/exec"
 	"sync"
@@ -17,8 +18,7 @@ import (
 // the job object APIs.
 const (
 	createNewProcessGroup          = 0x00000200
-	fileWriteEA                    = 0x00000010
-	fileReadAttributes             = 0x00000080
+	fileFlagOpenReparsePoint       = 0x00200000
 	processSetQuota                = 0x0100
 	processQueryLimitedInformation = 0x1000
 	stillActive                    = 259
@@ -236,28 +236,42 @@ func openServiceStdoutFile(path string) (*os.File, error) {
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	// The access mask matches Go's own append-mode open (os.O_WRONLY |
-	// os.O_APPEND) so a child shell writes to the log exactly as it would
-	// to a file it opened itself; the handle is inheritable because it is
-	// handed to that child as stdout and stderr.
+	// MSYS2/Git Bash requires FILE_WRITE_DATA (part of GENERIC_WRITE) on
+	// inherited stdout/stderr handles; FILE_APPEND_DATA alone causes bash
+	// writes to fail with exit status 1. Seek to EOF after opening so existing
+	// logs are appended to rather than overwritten, and refuse reparse points
+	// on the opened handle.
 	sa := &syscall.SecurityAttributes{
 		Length:        uint32(unsafe.Sizeof(syscall.SecurityAttributes{})),
 		InheritHandle: 1,
 	}
 	h, err := syscall.CreateFile(
 		p,
-		syscall.FILE_APPEND_DATA|syscall.FILE_WRITE_ATTRIBUTES|fileWriteEA|
-			syscall.STANDARD_RIGHTS_WRITE|fileReadAttributes|syscall.SYNCHRONIZE,
+		syscall.GENERIC_WRITE,
 		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
 		sa,
 		syscall.OPEN_ALWAYS,
-		syscall.FILE_ATTRIBUTE_NORMAL,
+		syscall.FILE_ATTRIBUTE_NORMAL|fileFlagOpenReparsePoint,
 		0,
 	)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: path, Err: err}
 	}
-	return os.NewFile(uintptr(h), path), nil
+	var info syscall.ByHandleFileInformation
+	if err := syscall.GetFileInformationByHandle(h, &info); err != nil {
+		_ = syscall.CloseHandle(h)
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	if info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		_ = syscall.CloseHandle(h)
+		return nil, &os.PathError{Op: "open", Path: path, Err: errors.New("service log is a symlink or reparse point")}
+	}
+	f := os.NewFile(uintptr(h), path)
+	if _, err := f.Seek(0, io.SeekEnd); err != nil {
+		_ = f.Close()
+		return nil, &os.PathError{Op: "open", Path: path, Err: err}
+	}
+	return f, nil
 }
 
 // openServiceLogReadOnly opens a service log beneath the working directory,

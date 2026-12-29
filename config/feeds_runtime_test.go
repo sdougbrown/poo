@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -407,18 +408,21 @@ func (c *warnCapture) filterWarns() []slog.Record {
 // manifest filter the session cannot run is not silent, and every message
 // still delivers.
 func TestAFeedFilterWithoutADeciderWarnsOnceAndDelivers(t *testing.T) {
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "chat": {
-      "command": ["` + feedScript(t, "chat") + `"],
-      "on_idle": "wake",
-      "filter": {"question": "Does this message need attention?", "min_no_probability": 0.9}
-    }
-  }
-}`
+	encoded, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"chat": map[string]any{
+				"command": feedCommand(t, "chat"),
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": "Does this message need attention?", "min_no_probability": 0.9},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "feed.json")
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
@@ -472,13 +476,31 @@ func feedScript(t *testing.T, name string) string {
 	return path
 }
 
+func feedCommand(t *testing.T, name string) []string {
+	t.Helper()
+	path := feedScript(t, name)
+	if goruntime.GOOS == "windows" {
+		return []string{exec.BashPath(), filepath.ToSlash(path)}
+	}
+	return []string{path}
+}
+
+func filterCommand(t *testing.T, name string) []string {
+	t.Helper()
+	path := filterScript(t, name)
+	if goruntime.GOOS == "windows" {
+		return []string{exec.BashPath(), filepath.ToSlash(path)}
+	}
+	return []string{path}
+}
+
 // feedRunManifest writes a manifest with one long-lived feed and returns
 // its path.
 func feedRunManifest(t *testing.T, name, script, description string, env map[string]string) string {
 	t.Helper()
 	feed := map[string]any{
 		"description": description,
-		"command":     []string{feedScript(t, script)},
+		"command":     feedCommand(t, script),
 		"on_idle":     "wake",
 	}
 	if env != nil {
@@ -765,7 +787,7 @@ func TestTheSettingsExecutorRunsTheFeedCommand(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatalf("the feed ended before it emitted: %v", err)
 	}
-	if got, want := counting.started(), [][]string{{feedScript(t, "chat")}}; !reflect.DeepEqual(got, want) {
+	if got, want := counting.started(), [][]string{feedCommand(t, "chat")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the settings' executor started %q, want only the feed's command %q", got, want)
 	}
 }

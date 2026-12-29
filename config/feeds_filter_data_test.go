@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 )
 
 // The producer's data and the command filter: the feed's command may write a
@@ -18,7 +19,7 @@ import (
 // then waits to be stopped.
 func oneRecordFeed(t *testing.T, record string) []string {
 	t.Helper()
-	return []string{"sh", "-c", `printf '%s\n' "$1"; sleep 60`, "feed", record}
+	return []string{pooexec.BashPath(), "-c", `printf '%s\n' "$1"; sleep 60`, "feed", record}
 }
 
 // TestTheCommandFilterReadsTheProducersData covers the forwarding: the
@@ -30,7 +31,7 @@ func TestTheCommandFilterReadsTheProducersData(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
 		"command": oneRecordFeed(t, `{"text": "the structured message", "from": "alice", "data": {"kind": "note", "n": 3}}`),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-echo")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-echo")},
 		"env":     map[string]string{"FIXTURE_FILTER_LOG": seen},
 	})
 	waitUntil(t, "the record to reach the chat model", func() bool {
@@ -77,7 +78,7 @@ func TestTheCommandFilterOwnsTheDeliveredData(t *testing.T) {
 			_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
 				"command": oneRecordFeed(t, `{"text": "the structured message", "from": "alice", "data": {"kind": "note", "n": 3}}`),
 				"on_idle": "wake",
-				"filter":  map[string]any{"command": []string{filterScript(t, c.filter)}},
+				"filter":  map[string]any{"command": filterCommand(t, c.filter)},
 			})
 			waitUntil(t, "the filter's record to be queued", func() bool {
 				return len(queuedRecords(sink)) == 1
@@ -104,9 +105,9 @@ func TestTheCommandFilterOwnsTheDeliveredData(t *testing.T) {
 // suspended, and no fault report reaches the model.
 func TestAProducersBadDataFailsTheAttemptUnfiltered(t *testing.T) {
 	_, _, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
-		"command": []string{feedScript(t, "bad-data")},
+		"command": feedCommand(t, "bad-data"),
 		"on_idle": "wake",
-		"filter":  map[string]any{"command": []string{filterScript(t, "filter-echo")}},
+		"filter":  map[string]any{"command": filterCommand(t, "filter-echo")},
 	})
 	waitUntil(t, "the attempt to end", func() bool {
 		return len(feedEndsOf(sink)) == 1

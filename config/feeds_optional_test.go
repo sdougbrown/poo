@@ -24,7 +24,7 @@ func optionalRunManifest(t *testing.T, name, script, description string, env map
 	t.Helper()
 	entry := map[string]any{
 		"description": description,
-		"command":     []string{feedScript(t, script)},
+		"command":     feedCommand(t, script),
 		"optional":    true,
 		// The fixture prints once and exits, so its input has to wake a
 		// run for the test to read it: an optional feed holds by default.

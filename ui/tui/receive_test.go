@@ -58,6 +58,9 @@ func TestReceiveReceiptRecognizesCancelled(t *testing.T) {
 }
 
 func TestReceiveTrzszFrames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("trzsz.TrzMain requires a Windows console handle rather than os.Pipe")
+	}
 	for _, tc := range []struct {
 		name                            string
 		badDigest, directory, cancelled bool

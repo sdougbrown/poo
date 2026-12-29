@@ -87,7 +87,13 @@ func servicePID(t *testing.T, dir string) int {
 
 func TestNohupContainedUntilClose(t *testing.T) {
 	dir := t.TempDir()
-	s, _, _ := serviceSession(t, dir, bash.New(), `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; exec sleep 30' &`, false)
+	cmd := `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; exec sleep 30' &`
+	if runtime.GOOS == "windows" {
+		// MSYS2 exec spawns a new Windows process and exits the shell, so
+		// record sleep's own winpid and wait inside the shell instead.
+		cmd = `nohup sh -c 'sleep 30 & echo $(cat /proc/$!/winpid) >pid; echo ready; wait' &`
+	}
+	s, _, _ := serviceSession(t, dir, bash.New(), cmd, false)
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\n")
 	pid := servicePID(t, dir)
 	if !processAlive(pid) || len(s.JobsRunning()) != 1 {
@@ -129,8 +135,24 @@ func TestServiceCrashReportsLog(t *testing.T) {
 
 func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 	dir := t.TempDir()
-	t.Cleanup(func() { killEscaped(t, filepath.Join(dir, "pid")) })
-	s, sink, opts := serviceSession(t, dir, bash.New(), `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; exec sleep 30' &`, true)
+	var leaderPID int
+	t.Cleanup(func() {
+		killEscaped(t, filepath.Join(dir, "pid"))
+		if leaderPID > 0 {
+			if p, err := os.FindProcess(leaderPID); err == nil {
+				_ = p.Kill()
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for processAlive(leaderPID) && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+	})
+	cmd := `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; exec sleep 30' &`
+	if runtime.GOOS == "windows" {
+		cmd = `nohup sh -c 'echo $(cat /proc/$$/winpid) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; sleep 30 & echo $(cat /proc/$!/winpid) >pid; wait' &`
+	}
+	s, sink, opts := serviceSession(t, dir, bash.New(), cmd, true)
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\n")
 	pid := servicePID(t, dir)
 	end := endedService(t, sink)
@@ -144,9 +166,9 @@ func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 		}
 	}
 	if runtime.GOOS == "windows" {
-		leader := detachedLeaderPID(t, receipt)
-		if !strings.Contains(receipt, "(log: nohup.out)") || !processAlive(leader) || !processAlive(pid) {
-			t.Fatalf("receipt: %q (leader %d, service %d)", receipt, leader, pid)
+		leaderPID = detachedLeaderPID(t, receipt)
+		if !strings.Contains(receipt, "(log: nohup.out)") || !processAlive(leaderPID) || !processAlive(pid) {
+			t.Fatalf("receipt: %q (leader %d, service %d)", receipt, leaderPID, pid)
 		}
 	} else if !strings.Contains(receipt, fmt.Sprintf("Detached PID %d (log: nohup.out)", pid)) {
 		t.Fatalf("receipt: %q", receipt)
@@ -158,6 +180,17 @@ func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\nafter\nclose\n")
+	if runtime.GOOS == "windows" {
+		// Wait until the script updates pid to the sleeping child's winpid.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if next := servicePID(t, dir); next != pid && processAlive(next) {
+				pid = next
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 	opts.Sink = pootest.NewSink()
 	header := &core.SessionCreatedRecord{RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion, SessionID: opts.SessionID, WorkingDir: dir}}
 	for _, spec := range opts.Transport.(*pootest.Transport).Requests()[0].Tools {
