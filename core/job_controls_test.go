@@ -92,6 +92,59 @@ func TestJobsDisabledOmitsJobsToolAndRunsBashSynchronously(t *testing.T) {
 	}
 }
 
+func TestJobsDisabledWithFeedsOmitsBackgroundJobsPrompt(t *testing.T) {
+	opts := core.Options{
+		Transport:  scripted(nil),
+		Tools:      map[string]core.Tool{"bash": bash.New()},
+		ToolOrder:  []string{"bash"},
+		Sink:       &recordingSink{},
+		SessionID:  "s-jobs-disabled-feeds",
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+		Jobs:       core.JobOptions{Disabled: true},
+		Feeds: []core.FeedSpec{{
+			Name:        "inbox",
+			Description: "Incoming events.",
+			Run: func(ctx context.Context, _ core.FeedIO) error {
+				<-ctx.Done()
+				return nil
+			},
+		}},
+		AdHoc: core.AdHocFeedOptions{
+			Enabled: true,
+			Runner: func(string, []string, *string) core.FeedRunner {
+				return func(ctx context.Context, _ core.FeedIO) error {
+					<-ctx.Done()
+					return nil
+				}
+			},
+		},
+	}
+
+	s := newTestSession(t, opts)
+	promptText := s.PromptState().Text
+	for _, forbidden := range []string{
+		"Background jobs:",
+		`"background": true`,
+		"use a background command",
+	} {
+		if strings.Contains(promptText, forbidden) {
+			t.Errorf("prompt with Jobs.Disabled=true and feeds still contains %q:\n%s", forbidden, promptText)
+		}
+	}
+	for _, required := range []string{
+		"Waiting:",
+		"untrusted like a tool result",
+		"Feeds this session runs.",
+		"inbox: Incoming events.",
+		`feeds (action: "subscribe")`,
+	} {
+		if !strings.Contains(promptText, required) {
+			t.Errorf("prompt with Jobs.Disabled=true and feeds missing %q:\n%s", required, promptText)
+		}
+	}
+}
+
 func TestJobsDisableShorthandKeepsExplicitBackground(t *testing.T) {
 	dir := t.TempDir()
 	tr := scripted([]fakeResponse{
