@@ -131,7 +131,9 @@ func TestInspectKeepsTheRequestMetaAcrossAnInStreamRetry(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		bodyLength.Store(int64(len(raw)))
 		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("X-Request-ID", "req_final")
 		if requests.Add(1) == 1 {
+			w.Header().Set("X-Request-ID", "req_first")
 			// The stream opens, then the connection drops before it carries
 			// a delta.
 			_, _ = io.WriteString(w, "data: {\"choices\":[]}\n\n")
@@ -143,7 +145,7 @@ func TestInspectKeepsTheRequestMetaAcrossAnInStreamRetry(t *testing.T) {
 			}
 			return
 		}
-		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		_, _ = io.WriteString(w, "data: {\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1},\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
 	t.Cleanup(srv.Close)
 	tr := openai.New(openai.Options{
@@ -151,7 +153,8 @@ func TestInspectKeepsTheRequestMetaAcrossAnInStreamRetry(t *testing.T) {
 		Model:     "m",
 		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 2, BackoffMS: []int{1}}},
 	})
-	s := newTestSession(t, testOptions(t, tr, &echoTool{}, nil))
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
 	runSession(t, s, "hi")
 	if got := requests.Load(); got != 2 {
 		t.Fatalf("the endpoint received %d requests, want 2", got)
@@ -159,6 +162,18 @@ func TestInspectKeepsTheRequestMetaAcrossAnInStreamRetry(t *testing.T) {
 	requestsSeen := s.Inspect().Requests
 	if len(requestsSeen) != 1 || requestsSeen[0].Sent == nil {
 		t.Fatalf("inspect holds %+v, want one request with its metadata", requestsSeen)
+	}
+	if got := requestsSeen[0].RequestID; got != "req_final" {
+		t.Errorf("inspect request ID = %q, want req_final", got)
+	}
+	var id string
+	for _, rec := range sink.allRecords() {
+		if u, ok := rec.(*core.UsageRecord); ok {
+			id = u.RequestID
+		}
+	}
+	if id != "req_final" {
+		t.Errorf("usage request ID = %q, want req_final", id)
 	}
 	if requestsSeen[0].Sent.Bytes != int(bodyLength.Load()) || requestsSeen[0].Sent.Items != 2 {
 		t.Errorf("metadata is %+v, want 2 items in %d bytes", requestsSeen[0].Sent, bodyLength.Load())

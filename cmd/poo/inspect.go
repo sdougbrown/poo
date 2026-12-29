@@ -245,7 +245,11 @@ func (p processInspection) render(w io.Writer) {
 			fmt.Fprintln(w)
 		}
 		for _, r := range s.Requests {
-			fmt.Fprintf(w, "  turn=%d %s started=%s attempt=%d HTTP=%d\n", r.Turn, r.Outcome, age(r.StartedAt), r.Attempt, r.Status)
+			fmt.Fprintf(w, "  turn=%d %s started=%s attempt=%d HTTP=%d", r.Turn, r.Outcome, age(r.StartedAt), r.Attempt, r.Status)
+			if r.RequestID != "" {
+				fmt.Fprintf(w, " request_id=%q", r.RequestID)
+			}
+			fmt.Fprintln(w)
 			fmt.Fprintf(w, "    bytes=%d (%s) events=%d (%s) output=%d %s (%s)\n", r.Bytes, age(r.LastByte), r.Events, age(r.LastEvent), r.Outputs, r.OutputKind, age(r.LastOutput))
 			if r.Attempt > 0 {
 				fmt.Fprintf(w, "    idle=%s progress=%s", r.IdleTimeout, r.ProgressTimeout)

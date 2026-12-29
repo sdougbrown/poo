@@ -46,6 +46,7 @@ type InspectedRequest struct {
 	SentAt          time.Time     `json:"sent_at,omitzero"`
 	Deadline        time.Time     `json:"deadline,omitzero"`
 	Status          int           `json:"status,omitempty"`
+	RequestID       string        `json:"request_id,omitempty"`
 	HeadersAt       time.Time     `json:"headers_at,omitzero"`
 	IdleTimeout     time.Duration `json:"idle_timeout_ns"`
 	ProgressTimeout time.Duration `json:"progress_timeout_ns"`
@@ -267,8 +268,11 @@ func (t *RequestTrace) sent(meta *RequestMeta) {
 	t.update(func(_ *inspection, r *InspectedRequest) { r.Sent = meta })
 }
 
-func (t *RequestTrace) Headers(status int) {
+func (t *RequestTrace) Headers(status int) { t.HeadersWithRequestID(status, "") }
+
+func (t *RequestTrace) HeadersWithRequestID(status int, id string) {
 	t.update(func(d *inspection, r *InspectedRequest) {
+		r.RequestID = id
 		r.Status, r.HeadersAt = status, time.Now().UTC()
 		d.wait("body")
 	})
@@ -309,7 +313,10 @@ func (d *inspection) finish(outcome string) {
 }
 
 func (t *RequestTrace) end(ctx context.Context, resp *response, err error) {
-	t.update(func(d *inspection, _ *InspectedRequest) {
+	t.update(func(d *inspection, r *InspectedRequest) {
+		if resp != nil {
+			resp.requestID = r.RequestID
+		}
 		switch {
 		case ctx.Err() != nil:
 			d.finish("cancelled")

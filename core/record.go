@@ -634,7 +634,8 @@ type UsageRecord struct {
 	// provider's cache. It is absent when the endpoint does not report it.
 	CacheReadTokens *int `json:"cache_read_tokens,omitempty"`
 	// TTFTMS is the time to the first streamed token, in milliseconds.
-	TTFTMS float64 `json:"ttft_ms"`
+	TTFTMS    float64 `json:"ttft_ms"`
+	RequestID string  `json:"request_id,omitempty"`
 	// Sent describes the request body. It is absent for a request a
 	// compaction made.
 	Sent *RequestMeta `json:"sent,omitempty"`
