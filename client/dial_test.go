@@ -64,6 +64,11 @@ func TestValidateSocketPath(t *testing.T) {
 		"", "relative", "unix://relative",
 		root + "a" + sep + ".." + sep + "b",
 		root + "a" + sep + "..",
+		root + "a" + sep + ".. " + sep + "b",
+		root + "a" + sep + "..." + sep + "b",
+		root + "a" + sep + ". " + sep + "b",
+		`C:\dir\.. \escape.sock`,
+		`C:\dir\...\escape.sock`,
 		root + "a\x00b",
 		tooLong,
 	} {
@@ -71,7 +76,7 @@ func TestValidateSocketPath(t *testing.T) {
 			t.Errorf("accepted %q", raw)
 		}
 	}
-	for _, path := range []string{abs("run", "s"), root + strings.Repeat("é", (MaxUnixSocketPathLen-len(root))/2)} {
+	for _, path := range []string{abs("run", "s"), abs("run", "a..b"), root + strings.Repeat("é", (MaxUnixSocketPathLen-len(root))/2)} {
 		if got, err := ValidateSocketPath("unix://" + path); err != nil || got != path {
 			t.Errorf("got %q, %v; want %q", got, err, path)
 		}

@@ -125,7 +125,7 @@ func (s *Settings) checkValues() error {
 		// mirrors client.ValidateSocketPath; cmd/poo TestSocketPathValidationParity
 		// pins both to the same rules.
 		path := strings.TrimPrefix(s.Server.Socket, "unix://")
-		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || strings.Contains(filepath.ToSlash(path)+"/", "/../") {
+		if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || hasTraversalSegment(path) {
 			return &Error{Code: CodeInvalid, Field: "server.socket", Message: "must be an absolute path without NUL or .. components"}
 		}
 		clean := filepath.Clean(path)
@@ -199,6 +199,35 @@ func (s *Settings) checkValues() error {
 		}
 	}
 	return s.checkFiles()
+}
+
+// hasTraversalSegment reports whether any segment is a parent-directory
+// traversal, including the forms Win32 normalizes to ".." by trimming
+// trailing dots and spaces. It mirrors client.hasTraversalSegment; config
+// does not import the client package so the server stays off the client.
+func hasTraversalSegment(path string) bool {
+	for len(path) > 0 {
+		var segment string
+		if i := strings.IndexAny(path, `/\`); i >= 0 {
+			segment, path = path[:i], path[i+1:]
+		} else {
+			segment, path = path, ""
+		}
+		if isTraversalSegment(segment) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTraversalSegment(segment string) bool {
+	if segment == "" || segment == "." {
+		return false
+	}
+	if strings.TrimRight(segment, ". ") == ".." {
+		return true
+	}
+	return strings.ContainsRune(segment, '.') && strings.Trim(segment, ". ") == ""
 }
 
 // checkRoles checks that the settings name the roles they know.
