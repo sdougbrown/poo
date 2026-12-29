@@ -59,11 +59,6 @@ var TruncationHint = fmt.Sprintf("Output passed the capture limit of %d bytes an
 // its timeout when background jobs are disabled.
 const TimeoutHintNoBackground = `Command timed out. Pass a larger "timeout" in milliseconds, or narrow the command.`
 
-// TimeoutHintFor includes the deadline that stopped the command.
-func TimeoutHintFor(d time.Duration) string {
-	return timeoutHintFor(d, false)
-}
-
 func timeoutHintFor(d time.Duration, noBackground bool) string {
 	if d <= 0 {
 		if noBackground {
