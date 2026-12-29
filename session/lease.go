@@ -119,8 +119,8 @@ type LeaseAuthority struct {
 	interval time.Duration
 	token    string
 	now      func() time.Time
-	lost chan struct{}
-	stop chan struct{}
+	lost     chan struct{}
+	stop     chan struct{}
 	// done closes when the heartbeat has ended, so a release can wait for
 	// the renewal loop instead of letting it outlive the authority.
 	done     chan struct{}
