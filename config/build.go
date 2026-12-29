@@ -928,22 +928,32 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	// run in the background or the session runs feeds, and the profile
 	// offers them with it; the tool that starts an optional feed comes
 	// with them.
-	feeds := r.hasFeeds() || (r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled &&
-		slices.ContainsFunc(r.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }))
-	jobsOn := r.jobsEnabled(r.Profile.Name)
-	if !jobsOn {
-		r.Profile.Tools = withoutBackground(r.Profile.Tools)
-	}
-	r.Profile.Tools = withJobTools(r.Profile.Tools, feeds, jobsOn)
-	r.Profile.Tools = withFeedsTool(r.Profile.Tools, feeds)
-	r.Profile.Tools = withScriptsTool(r.Profile.Tools, r.scriptsEnabled(r.Profile.Name) && r.hasScriptEngine())
-	r.Profile.Tools = r.withWorkspaceTool(r.Profile)
+	r.Profile.Tools = r.applyCoreTools(r.Profile, r.hasFeeds(), r.hasScriptEngine())
 	profiles, err := r.resolveProfiles(opts, definitions, workingDir)
 	if err != nil {
 		return err
 	}
 	r.Profiles = profiles
 	return nil
+}
+
+// applyCoreTools attaches the core-owned tools (jobs, feeds, scripts,
+// workspace) to a profile's tool list using the profile's feature toggles.
+func (r *Runtime) applyCoreTools(profile poo.Profile, feeds, hasScriptEngine bool) []poo.ToolInfo {
+	// The ad-hoc listing follows the same gate the session uses: the
+	// profile must offer bash, whose executor runs the command.
+	if r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled &&
+		slices.ContainsFunc(profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }) {
+		feeds = true
+	}
+	jobsOn := r.jobsEnabled(profile.Name)
+	if !jobsOn {
+		profile.Tools = withoutBackground(profile.Tools)
+	}
+	profile.Tools = withJobTools(profile.Tools, feeds, jobsOn)
+	profile.Tools = withFeedsTool(profile.Tools, feeds)
+	profile.Tools = withScriptsTool(profile.Tools, r.scriptsEnabled(profile.Name) && hasScriptEngine)
+	return r.withWorkspaceTool(profile)
 }
 
 // resolveHooks compiles the hooks the chosen profile runs.
@@ -1061,7 +1071,9 @@ type coreFeed struct {
 //
 // The list is the single owner of a core feed. The session's feed names,
 // the feed specs the session runs, and the executor requirement all derive
-// from it. A future core feed is added here once.
+// from it. A future core feed is added here once. feeds_timer gates every
+// core feed this function returns, not just the timer; give a second core
+// feed its own setting before adding it.
 func (r *Runtime) coreFeedSpecs() []coreFeed {
 	return r.coreFeedSpecsFor(r.Profile.Name)
 }
@@ -3148,20 +3160,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				resolved.Tools = append(resolved.Tools, toolInfo(opts.Tools[name]))
 			}
 		}
-		// The ad-hoc listing follows the same gate the session uses: the
-		// profile must offer bash, whose executor runs the command.
-		if r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled &&
-			slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }) {
-			feeds = true
-		}
-		jobsOn := r.jobsEnabled(definition.Name)
-		if !jobsOn {
-			resolved.Tools = withoutBackground(resolved.Tools)
-		}
-		resolved.Tools = withJobTools(resolved.Tools, feeds, jobsOn)
-		resolved.Tools = withFeedsTool(resolved.Tools, feeds)
-		resolved.Tools = withScriptsTool(resolved.Tools, r.scriptsEnabled(definition.Name) && offersScriptEngine(resolved.Tools))
-		resolved.Tools = r.withWorkspaceTool(resolved)
+		resolved.Tools = r.applyCoreTools(resolved, feeds, offersScriptEngine(resolved.Tools))
 		out = append(out, resolved)
 	}
 	return out, nil

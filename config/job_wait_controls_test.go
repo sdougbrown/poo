@@ -348,3 +348,39 @@ func TestFeedsTimerDisabledOmitsTimerPromptGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestFeedsTimerDisabledKeepsLoadedManifestFeedsAndTools(t *testing.T) {
+	manifestPath := feedManifest(t)
+	raw := theModelSettings +
+		"jobs:\n  enabled: false\n" +
+		"feeds:\n  defaults: false\n  timer: false\n  paths: [" + quotedPath(manifestPath) + "]\n"
+	settings, err := config.ParseStrict([]byte(raw), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("ParseStrict: %v", err)
+	}
+	rt := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+
+	if len(rt.Options.Feeds) != 1 || rt.Options.Feeds[0].Name != "broker" {
+		t.Fatalf("Options.Feeds = %+v, want only manifest feed \"broker\"", rt.Options.Feeds)
+	}
+	for _, want := range []string{core.JobsToolName, core.FeedsToolName} {
+		if !slices.ContainsFunc(rt.Profile.Tools, func(ti core.ToolInfo) bool { return ti.Name == want }) {
+			t.Errorf("Profile.Tools missing %q when feeds.timer=false with loaded manifest feed", want)
+		}
+	}
+	var listed *core.Profile
+	for i := range rt.Profiles {
+		if rt.Profiles[i].Name == rt.Profile.Name {
+			listed = &rt.Profiles[i]
+			break
+		}
+	}
+	if listed == nil {
+		t.Fatalf("Profiles missing active profile %q", rt.Profile.Name)
+	}
+	for _, want := range []string{core.JobsToolName, core.FeedsToolName} {
+		if !slices.ContainsFunc(listed.Tools, func(ti core.ToolInfo) bool { return ti.Name == want }) {
+			t.Errorf("Profiles[%q].Tools missing %q when feeds.timer=false with loaded manifest feed", listed.Name, want)
+		}
+	}
+}
