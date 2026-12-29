@@ -309,13 +309,10 @@ func Respell(root, resolved, path string) string {
 	return path
 }
 
-// A resolved prefix is a filesystem path, not glob syntax.
-var quoteGlobPrefix = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
-
 func resolveAlias(pattern []string) []string {
 	literal := fixedSegments(pattern)
 	for end := len(literal); end > 1; end-- {
-		prefix := filepath.FromSlash(strings.Join(literal[:end], "/"))
+		prefix := literalPath(literal[:end])
 		resolved, err := filepath.EvalSymlinks(prefix)
 		if err != nil {
 			continue
@@ -344,7 +341,7 @@ func resolvePattern(pattern []string) []string {
 func quotePatternPath(resolved string) []string {
 	segments := splitPath(filepath.Clean(resolved))
 	for i, segment := range segments {
-		segments[i] = quoteGlobPrefix.Replace(segment)
+		segments[i] = quoteSegment(segment)
 	}
 	return segments
 }
@@ -392,7 +389,7 @@ func fixedPrefix(pattern []string) string {
 	if len(literal) == 0 {
 		return string(filepath.Separator)
 	}
-	prefix := filepath.FromSlash(strings.Join(literal, "/"))
+	prefix := literalPath(literal)
 	if prefix == "" {
 		return string(filepath.Separator)
 	}
@@ -504,7 +501,7 @@ func matchSegments(pattern, segments []string) bool {
 		if len(segments) == 0 {
 			return false
 		}
-		ok, err := path.Match(pattern[0], segments[0])
+		ok, err := path.Match(foldSegment(pattern[0]), foldSegment(segments[0]))
 		if err != nil || !ok {
 			return false
 		}
@@ -516,9 +513,15 @@ func matchSegments(pattern, segments []string) bool {
 // splitPath splits a path into its segments.
 //
 // The path is in slash form, and the empty first segment of an absolute
-// path is kept, so a pattern and a path split the same way.
+// path is kept, so a pattern and a path split the same way. A root's
+// trailing empty segment is dropped, so "/" is [""] and `C:\` is ["C:"]
+// like their children.
 func splitPath(p string) []string {
-	return strings.Split(filepath.ToSlash(p), "/")
+	segments := strings.Split(filepath.ToSlash(p), "/")
+	if len(segments) > 1 && segments[len(segments)-1] == "" {
+		segments = segments[:len(segments)-1]
+	}
+	return segments
 }
 
 // absPath returns the absolute form of a path.

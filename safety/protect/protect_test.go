@@ -3,6 +3,7 @@ package protect_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -213,6 +214,9 @@ func TestMatchProtectsBothSpellingsOfASymlinkedDirectory(t *testing.T) {
 }
 
 func TestEscapedSymlinkPrefixProtectsItsTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no backslash glob escape")
+	}
 	dir := tempDir(t)
 	real := filepath.Join(dir, "real")
 	target := writeFile(t, real, "private.txt", "private")

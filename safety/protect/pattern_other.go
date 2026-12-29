@@ -12,5 +12,23 @@ import (
 // segments.
 func cleanPattern(p string) (string, []string) {
 	p = filepath.Clean(p)
-	return p, strings.Split(filepath.ToSlash(p), "/")
+	return p, splitPath(p)
+}
+
+// literalPath joins literal pattern segments as a filesystem path.
+func literalPath(segments []string) string {
+	return filepath.FromSlash(strings.Join(segments, "/"))
+}
+
+// foldSegment keeps Unix path matching case-sensitive.
+func foldSegment(s string) string {
+	return s
+}
+
+// quoteGlobPrefix quotes a resolved filesystem path so glob metacharacters
+// match literally. A backslash is the escape character on Unix.
+var quoteGlobPrefix = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
+
+func quoteSegment(s string) string {
+	return quoteGlobPrefix.Replace(s)
 }
