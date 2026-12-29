@@ -42,7 +42,7 @@ func listenServer(raw string) (*serverSocket, error) {
 		if !info.IsDir() {
 			return nil, fmt.Errorf("socket directory %s must be a directory, not a symlink or file", part)
 		}
-		if len(missing) > 0 && filepath.Dir(missing[len(missing)-1]) == part && !serverOwned(info) {
+		if len(missing) > 0 && filepath.Dir(missing[len(missing)-1]) == part && !serverOwned(part, info) {
 			return nil, fmt.Errorf("socket parent %s must be owned by the current user", part)
 		}
 		if part == "/" {
@@ -74,13 +74,13 @@ func listenServer(raw string) (*serverSocket, error) {
 	return s, nil
 }
 
-func serverOwned(info os.FileInfo) bool {
+func serverOwned(_ string, info os.FileInfo) bool {
 	return info.Sys().(*syscall.Stat_t).Uid == uint32(os.Geteuid())
 }
 
 // serverDirPrivate reports whether a socket directory is private to its
 // owner, with no group or other permissions.
-func serverDirPrivate(info os.FileInfo) bool {
+func serverDirPrivate(_ string, info os.FileInfo) bool {
 	return info.Mode()&0077 == 0
 }
 
@@ -94,7 +94,7 @@ func (s *serverSocket) bind(path string) error {
 	if err != nil {
 		return err
 	}
-	if !serverOwned(info) || !serverDirPrivate(info) {
+	if !serverOwned(filepath.Dir(path), info) || !serverDirPrivate(filepath.Dir(path), info) {
 		return fmt.Errorf("socket directory %s must be owned by the current user with no group or other permissions", filepath.Dir(path))
 	}
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
@@ -117,7 +117,7 @@ func (s *serverSocket) bind(path string) error {
 	if err != nil {
 		return err
 	}
-	if bound.Mode()&os.ModeSocket == 0 || !serverOwned(bound) {
+	if bound.Mode()&os.ModeSocket == 0 || !serverOwned(path, bound) {
 		return fmt.Errorf("socket changed during bind: %s", path)
 	}
 	s.bound = bound
@@ -132,7 +132,7 @@ func (s *serverSocket) probe(path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSocket == 0 || !serverOwned(info) {
+	if info.Mode()&os.ModeSocket == 0 || !serverOwned(path, info) {
 		return fmt.Errorf("refusing to replace %s: not a socket owned by the current user", path)
 	}
 	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
@@ -154,7 +154,7 @@ func (s *serverSocket) remove(info os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	if current.Mode()&os.ModeSocket == 0 || !serverOwned(current) || !os.SameFile(current, info) || !current.ModTime().Equal(info.ModTime()) {
+	if current.Mode()&os.ModeSocket == 0 || !serverOwned(info.Name(), current) || !os.SameFile(current, info) || !current.ModTime().Equal(info.ModTime()) {
 		return fmt.Errorf("refusing to remove replaced socket %s", info.Name())
 	}
 	return s.root.Remove(info.Name())

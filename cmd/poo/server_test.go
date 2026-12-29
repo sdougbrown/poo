@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -48,7 +49,7 @@ func TestServerMissingSocketParents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if info.Mode().Perm() != 0700 {
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0700 {
 			t.Errorf("%s mode = %o, want 0700", part, info.Mode().Perm())
 		}
 	}
@@ -56,6 +57,18 @@ func TestServerMissingSocketParents(t *testing.T) {
 
 func TestServerSocketOwnership(t *testing.T) {
 	dir := socketDir(t)
+	if runtime.GOOS == "windows" {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !serverOwned(dir, info) || !serverDirPrivate(dir, info) {
+			t.Fatal("the temporary directory belongs to the current user, want it accepted")
+		}
+		if serverOwned(filepath.Join(dir, "missing"), info) {
+			t.Fatal("a missing path was accepted as owned by the current user")
+		}
+	}
 	path := filepath.Join(dir, "s")
 	refuse := func(path string) {
 		t.Helper()
@@ -73,22 +86,27 @@ func TestServerSocketOwnership(t *testing.T) {
 	}
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(dir, link); err != nil {
-		t.Fatal(err)
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+	} else {
+		refuse(filepath.Join(link, "sub", "s"))
+		refuse(link)
 	}
-	refuse(filepath.Join(link, "sub", "s"))
-	refuse(link)
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0777); err != nil {
-		t.Fatal(err)
-	}
-	refuse(path)
-	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0777 {
-		t.Fatal("changed directory permissions", err)
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(dir, 0777); err != nil {
+			t.Fatal(err)
+		}
+		refuse(path)
+		if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0777 {
+			t.Fatal("changed directory permissions", err)
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	other, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
@@ -104,8 +122,10 @@ func TestServerSocketOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+	if info, err := os.Stat(path); err != nil {
 		t.Error("wrong socket mode", err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Error("wrong socket mode")
 	}
 	s.Close()
 	refuse(path)
@@ -396,6 +416,9 @@ func TestSocketPathValidationParity(t *testing.T) {
 		{"unix:///", false},
 		{"/tmp/../poo.sock", false},
 		{"/tmp/foo/..", false},
+		{"/tmp/.. /poo.sock", false},
+		{"/tmp/.../poo.sock", false},
+		{"/tmp/. /poo.sock", false},
 		{"/tmp/a\x00b.sock", false},
 		{"/" + strings.Repeat("a", client.MaxUnixSocketPathLen), false},
 	}

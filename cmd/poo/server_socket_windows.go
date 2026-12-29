@@ -16,19 +16,24 @@ import (
 )
 
 var (
-	kernel32         = syscall.NewLazyDLL("kernel32.dll")
-	procLockFileEx   = kernel32.NewProc("LockFileEx")
-	procUnlockFileEx = kernel32.NewProc("UnlockFileEx")
+	kernel32                  = syscall.NewLazyDLL("kernel32.dll")
+	advapi32                  = syscall.NewLazyDLL("advapi32.dll")
+	procLockFileEx            = kernel32.NewProc("LockFileEx")
+	procUnlockFileEx          = kernel32.NewProc("UnlockFileEx")
+	procGetNamedSecurityInfoW = advapi32.NewProc("GetNamedSecurityInfoW")
+	procEqualSid              = advapi32.NewProc("EqualSid")
 )
 
-// The LockFileEx flags, the errors a held lock reports, and the winsock
-// refusal a stale socket reports.
+// The LockFileEx flags, the errors a held lock reports, the winsock
+// refusal a stale socket reports, and the security calls GetNamedSecurityInfoW.
 const (
-	lockfileFailImmediately = 0x00000001
-	lockfileExclusiveLock   = 0x00000002
-	errorSharingViolation   = syscall.Errno(32)
-	errorLockViolation      = syscall.Errno(33)
-	wsaECONNREFUSED         = syscall.Errno(10061)
+	lockfileFailImmediately  = 0x00000001
+	lockfileExclusiveLock    = 0x00000002
+	errorSharingViolation    = syscall.Errno(32)
+	errorLockViolation       = syscall.Errno(33)
+	wsaECONNREFUSED          = syscall.Errno(10061)
+	seFileObject             = 1
+	ownerSecurityInformation = 0x00000001
 )
 
 // serverSocket is the listening AF_UNIX socket on Windows.
@@ -41,6 +46,7 @@ type serverSocket struct {
 	path     string
 	lockPath string
 	lock     *os.File
+	locked   bool
 	bound    os.FileInfo
 }
 
@@ -67,10 +73,10 @@ func mkdirSocketParents(dir string) error {
 	for part := dir; ; {
 		info, err := os.Lstat(part)
 		if err == nil {
-			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || isReparsePoint(part) {
 				return fmt.Errorf("socket directory %s must be a directory, not a symlink or file", part)
 			}
-			if len(missing) > 0 && !serverOwned(info) {
+			if len(missing) > 0 && !serverOwned(part, info) {
 				return fmt.Errorf("socket parent %s must be owned by the current user", part)
 			}
 			break
@@ -94,7 +100,7 @@ func mkdirSocketParents(dir string) error {
 			if statErr != nil {
 				return statErr
 			}
-			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || isReparsePoint(missing[i]) {
 				return fmt.Errorf("socket directory %s must be a directory, not a symlink or file", missing[i])
 			}
 		}
@@ -102,32 +108,105 @@ func mkdirSocketParents(dir string) error {
 	return nil
 }
 
-// serverOwned reports whether a path belongs to the current user.
-//
-// Windows has no POSIX owner id on os.FileInfo; the socket lives under the
-// user's own profile and its ACL governs access.
-func serverOwned(os.FileInfo) bool { return true }
+// isReparsePoint reports whether path carries the reparse-point attribute,
+// covering junctions and other reparse points os.ModeSymlink does not name.
+func isReparsePoint(path string) bool {
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return true
+	}
+	attrs, err := syscall.GetFileAttributes(name)
+	if err != nil {
+		return true
+	}
+	return attrs&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
 
-// serverDirPrivate reports whether a socket directory is private to the
-// current user.
-//
-// Windows has no POSIX permission bits on os.FileInfo; the ACL governs
-// access.
-func serverDirPrivate(os.FileInfo) bool { return true }
+// serverOwned reports whether a path is owned by the current user.
+func serverOwned(path string, _ os.FileInfo) bool {
+	return ownedByCurrentUser(path)
+}
+
+// serverDirPrivate reports whether a socket directory belongs to the
+// current user. Windows access control is carried by the ACL rather than
+// POSIX permission bits, so ownership is required here.
+func serverDirPrivate(path string, info os.FileInfo) bool {
+	return serverOwned(path, info)
+}
+
+// ownedByCurrentUser compares a path's owner SID with the process user's
+// SID.
+func ownedByCurrentUser(path string) bool {
+	current, err := currentUserSID()
+	if err != nil {
+		return false
+	}
+	name, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	var owner *syscall.SID
+	var sd uintptr
+	r1, _, _ := procGetNamedSecurityInfoW.Call(
+		uintptr(unsafe.Pointer(name)),
+		seFileObject,
+		ownerSecurityInformation,
+		uintptr(unsafe.Pointer(&owner)),
+		0,
+		0,
+		0,
+		uintptr(unsafe.Pointer(&sd)),
+	)
+	if r1 != 0 || owner == nil {
+		if sd != 0 {
+			_, _ = syscall.LocalFree(syscall.Handle(sd))
+		}
+		return false
+	}
+	defer func() { _, _ = syscall.LocalFree(syscall.Handle(sd)) }()
+	equal, _, _ := procEqualSid.Call(
+		uintptr(unsafe.Pointer(owner)),
+		uintptr(unsafe.Pointer(current)),
+	)
+	return equal != 0
+}
+
+// currentUserSID returns the SID of the user that owns the current process.
+func currentUserSID() (*syscall.SID, error) {
+	token, err := syscall.OpenCurrentProcessToken()
+	if err != nil {
+		return nil, err
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	return user.User.Sid, nil
+}
 
 func (s *serverSocket) bind(path string) error {
+	info, err := os.Lstat(s.dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || isReparsePoint(s.dir) || !serverOwned(s.dir, info) || !serverDirPrivate(s.dir, info) {
+		return fmt.Errorf("socket directory %s must be owned by the current user", s.dir)
+	}
 	s.lockPath = filepath.Join(s.dir, ".lock")
 	lock, err := openLockFile(s.lockPath)
 	if err != nil {
 		return err
 	}
-	s.lock = lock
 	if err := lockExclusive(lock); err != nil {
+		closeErr := lock.Close()
 		if isLockedErr(err) {
-			return fmt.Errorf("server already running in %s", s.dir)
+			return errors.Join(fmt.Errorf("server already running in %s", s.dir), closeErr)
 		}
-		return err
+		return errors.Join(err, closeErr)
 	}
+	s.lock = lock
+	s.locked = true
 	if err := s.probe(path); err != nil {
 		return err
 	}
@@ -137,14 +216,14 @@ func (s *serverSocket) bind(path string) error {
 	}
 	listener.SetUnlinkOnClose(false)
 	s.UnixListener = listener
-	info, err := os.Lstat(path)
+	bound, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSocket == 0 || !serverOwned(info) {
+	if bound.Mode()&os.ModeSocket == 0 || !serverOwned(path, bound) {
 		return fmt.Errorf("socket changed during bind: %s", path)
 	}
-	s.bound = info
+	s.bound = bound
 	return nil
 }
 
@@ -156,7 +235,7 @@ func (s *serverSocket) probe(path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSocket == 0 || !serverOwned(info) {
+	if info.Mode()&os.ModeSocket == 0 || !serverOwned(path, info) {
 		return fmt.Errorf("refusing to replace %s: not a socket owned by the current user", path)
 	}
 	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
@@ -181,7 +260,7 @@ func (s *serverSocket) remove(path string, info os.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	if current.Mode()&os.ModeSocket == 0 || !serverOwned(current) || !os.SameFile(current, info) || !current.ModTime().Equal(info.ModTime()) {
+	if current.Mode()&os.ModeSocket == 0 || !serverOwned(path, current) || !os.SameFile(current, info) || !current.ModTime().Equal(info.ModTime()) {
 		return fmt.Errorf("refusing to remove replaced socket %s", path)
 	}
 	return os.Remove(path)
@@ -200,10 +279,15 @@ func (s *serverSocket) release() error {
 	if s.lock != nil {
 		lock := s.lock
 		s.lock = nil
-		removeErr := os.Remove(s.lockPath)
-		unlockErr := unlockFile(lock)
-		closeErr := lock.Close()
-		err = errors.Join(err, removeErr, unlockErr, closeErr)
+		if s.locked {
+			s.locked = false
+			removeErr := os.Remove(s.lockPath)
+			unlockErr := unlockFile(lock)
+			closeErr := lock.Close()
+			err = errors.Join(err, removeErr, unlockErr, closeErr)
+		} else {
+			err = errors.Join(err, lock.Close())
+		}
 	}
 	return err
 }
