@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -164,8 +165,8 @@ func TestInlineBashKeepsItsShellAsDollarZero(t *testing.T) {
 		raw  string
 		want string
 	}{
-		{`{"command":"printf %s \"$0\""}`, "/bin/bash"},
-		{`{"command":"printf %s \"$0\"","args":["x"]}`, "/bin/bash"},
+		{`{"command":"printf %s \"$0\""}`, pooexec.BashPath()},
+		{`{"command":"printf %s \"$0\"","args":["x"]}`, pooexec.BashPath()},
 	} {
 		prepared, err := tool.Prepare([]byte(tc.raw), core.PrepareEnv{WorkingDir: dir})
 		if err != nil {

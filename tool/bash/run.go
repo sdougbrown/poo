@@ -83,9 +83,10 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	if runCtx.Err() != nil {
 		return stopped(runCtx), nil
 	}
-	argv := []string{"/bin/bash", "-c", command}
+	bashPath := exec.BashPath()
+	argv := []string{bashPath, "-c", command}
 	if len(args) > 0 {
-		argv = append(argv, "/bin/bash")
+		argv = append(argv, bashPath)
 		argv = append(argv, args...)
 	}
 	c := exec.Command{
