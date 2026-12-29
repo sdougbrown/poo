@@ -6,6 +6,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,7 +23,11 @@ import (
 // protocol, the tool's own header over the locator's rows.
 func buildFixture(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "lsp-fixture")
+	name := "lsp-fixture"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "..", "ext", "lsp", "testdata", "server"))
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -31,10 +36,19 @@ func buildFixture(t *testing.T) string {
 	return binary
 }
 
+func jsonString(t *testing.T, value string) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("encoding %q: %v", value, err)
+	}
+	return string(encoded)
+}
+
 func writeLSPManifest(t *testing.T, dir, binary string) {
 	t.Helper()
 	path := filepath.Join(dir, "lsp.json")
-	content := `{"servers": {"fixture": {"command": "` + binary + `", "extensions": [".py"]}}}`
+	content := `{"servers": {"fixture": {"command": ` + jsonString(t, binary) + `, "extensions": [".py"]}}}`
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("writing the manifest: %v", err)
 	}
@@ -230,7 +244,7 @@ func TestToolScopedCallSkipsServersThatCannotClaimTheFile(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
 	body := `{"servers": {
-		"py": {"command": "` + binary + `", "extensions": [".py"]},
+		"py": {"command": ` + jsonString(t, binary) + `, "extensions": [".py"]},
 		"rs": {"command": "/no/such/rust-analyzer", "extensions": [".rs"]}
 	}}`
 	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
@@ -265,7 +279,7 @@ func TestToolDefsListsAFileThroughTheServer(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
 	body := `{"servers": {
-		"py": {"command": "` + binary + `", "extensions": [".py"]},
+		"py": {"command": ` + jsonString(t, binary) + `, "extensions": [".py"]},
 		"rs": {"command": "/no/such/rust-analyzer", "extensions": [".rs"]}
 	}}`
 	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
@@ -306,7 +320,7 @@ func TestToolDefsListsAFileThroughTheServer(t *testing.T) {
 func TestToolDefsFileWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
-	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	body := `{"servers": {"rs": {"command": ` + jsonString(t, binary) + `, "extensions": [".rs"]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
 		t.Fatalf("writing the manifest: %v", err)
 	}
@@ -343,7 +357,7 @@ func TestToolDefsFileWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
 func TestToolDefsOnGoFileKeepsTheWalk(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
-	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	body := `{"servers": {"rs": {"command": ` + jsonString(t, binary) + `, "extensions": [".rs"]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
 		t.Fatalf("writing the manifest: %v", err)
 	}
@@ -373,7 +387,7 @@ func TestToolDefsOnGoFileKeepsTheWalk(t *testing.T) {
 func TestToolDefsFileRefusesAnUntabledFile(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
-	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	body := `{"servers": {"rs": {"command": ` + jsonString(t, binary) + `, "extensions": [".rs"]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
 		t.Fatalf("writing the manifest: %v", err)
 	}
@@ -438,7 +452,7 @@ func TestToolLSPRowsRespectReadGates(t *testing.T) {
 	// answer.
 	mustWrite(t, filepath.Join(dir, "answers.json"),
 		`{"defs": [{"uri": "pkg/app.py", "line": 0, "name": "run"},
-		           {"uri": "`+filepath.Join(t.TempDir(), "leak.py")+`", "line": 0, "name": "run"}],
+		           {"uri": `+jsonString(t, filepath.Join(t.TempDir(), "leak.py"))+`, "line": 0, "name": "run"}],
 		  "refs": [], "calls": []}`)
 	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
 
@@ -512,7 +526,7 @@ func TestToolLocatorFailureNotesInHeader(t *testing.T) {
 	// A manifest naming a command that is not executable: the locator's
 	// start fails, and the note names it.
 	path := filepath.Join(dir, "lsp.json")
-	if err := os.WriteFile(path, []byte(`{"servers": {"broken": {"command": "`+filepath.Join(dir, "no-such-binary")+`", "extensions": [".py"]}}}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"servers": {"broken": {"command": `+jsonString(t, filepath.Join(dir, "no-such-binary"))+`, "extensions": [".py"]}}}`), 0o644); err != nil {
 		t.Fatalf("writing the manifest: %v", err)
 	}
 	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n\nrun()\n")
@@ -543,7 +557,7 @@ func TestToolLSPRowsHonorAProtectedPathThroughALinkedRoot(t *testing.T) {
 	writeLSPManifest(t, parent, binary)
 	mustWrite(t, filepath.Join(target, "app.py"), "def run():\n    pass\n")
 	mustWrite(t, filepath.Join(parent, "answers.json"),
-		`{"defs": [{"uri": "`+filepath.Join(target, "app.py")+`", "line": 0, "name": "run"}], "refs": [], "calls": []}`)
+		`{"defs": [{"uri": `+jsonString(t, filepath.Join(target, "app.py"))+`, "line": 0, "name": "run"}], "refs": [], "calls": []}`)
 	link := filepath.Join(parent, "link")
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip("symlinks unavailable:", err)

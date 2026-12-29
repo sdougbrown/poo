@@ -8,6 +8,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,11 @@ import (
 
 func buildFake(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "fakeclaude")
+	name := "fakeclaude"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, "./testdata/fakeclaude")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {

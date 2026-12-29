@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -236,7 +237,11 @@ func TestInitWithALocalEndpoint(t *testing.T) {
 }
 
 func TestInitWithClaudeAgent(t *testing.T) {
-	fakeCLI := filepath.Join(t.TempDir(), "fakeclaude")
+	fakeName := "fakeclaude"
+	if runtime.GOOS == "windows" {
+		fakeName += ".exe"
+	}
+	fakeCLI := filepath.Join(t.TempDir(), fakeName)
 	build := exec.Command("go", "build", "-o", fakeCLI, "../../provider/claudeagent/testdata/fakeclaude")
 	build.Env = os.Environ()
 	if out, err := build.CombinedOutput(); err != nil {

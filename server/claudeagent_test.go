@@ -5,6 +5,8 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,7 +18,11 @@ import (
 
 func buildServerFakeCLI(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "fakeclaude")
+	name := "fakeclaude"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, "../provider/claudeagent/testdata/fakeclaude")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -34,7 +40,7 @@ func TestConfigureSameClaudeModelKeepsTheCLIProcess(t *testing.T) {
 	document := "version: 1\n" +
 		"endpoints:\n" +
 		"  claude-agent:\n" +
-		"    command: " + fake + "\n" +
+		"    command: " + strconv.Quote(fake) + "\n" +
 		"    skip_probe: true\n" +
 		"models:\n" +
 		"  opus:\n" +

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -38,14 +39,18 @@ func buildPoo(t *testing.T) string {
 			realPooErr = err
 			return
 		}
-		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, "poo"), "./cmd/poo")
+		name := "poo"
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		cmd := exec.Command("go", "build", "-o", filepath.Join(dir, name), "./cmd/poo")
 		cmd.Dir = root
 		cmd.Env = append(os.Environ(), "GOWORK=off")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			realPooErr = fmt.Errorf("%v: %s", err, out)
 			return
 		}
-		realPooPath = filepath.Join(dir, "poo")
+		realPooPath = filepath.Join(dir, name)
 	})
 	if realPooErr != nil {
 		t.Fatalf("building poo: %v", realPooErr)

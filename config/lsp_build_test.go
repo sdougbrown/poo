@@ -7,6 +7,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -438,7 +439,11 @@ profiles:
 // attach test: the same fixture the lsp package's own tests launch.
 func buildFixtureBinary(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "lsp-fixture")
+	name := "lsp-fixture"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "ext", "lsp", "testdata", "server"))
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -7,6 +7,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -27,6 +28,9 @@ import (
 // not what a function calls.
 func buildFixture(t *testing.T, name string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
 	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, "./testdata/"+name)
 	cmd.Env = os.Environ()

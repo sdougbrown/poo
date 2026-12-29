@@ -7,6 +7,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +23,11 @@ import (
 // calls.
 func buildFixture(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "lsp-fixture")
+	name := "lsp-fixture"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, "./testdata/server")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -443,11 +448,7 @@ func TestLocatorCallersFilterByBase(t *testing.T) {
 	})
 	t.Setenv("LSP_FIXTURE_ANSWERS", answers)
 
-	manifestPath := filepath.Join(dir, "lsp.json")
-	content := `{"servers": {"fixture": {"command": "` + buildFixture(t) + `", "extensions": [".py"]}}}`
-	if err := os.WriteFile(manifestPath, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	manifestPath := writeManifest(t, dir, buildFixture(t))
 	set, err := manifest.Load(manifestPath)
 	if err != nil {
 		t.Fatal(err)
@@ -495,8 +496,15 @@ func TestLocatorNoManifestIsNoAnswers(t *testing.T) {
 func writeManifest(t *testing.T, dir, command string) string {
 	t.Helper()
 	path := filepath.Join(dir, "lsp.json")
-	content := `{"servers": {"fixture": {"command": "` + command + `", "extensions": [".py"]}}}`
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	encoded, err := json.Marshal(map[string]any{
+		"servers": map[string]any{
+			"fixture": map[string]any{"command": command, "extensions": []string{".py"}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("encoding the manifest: %v", err)
+	}
+	if err := os.WriteFile(path, encoded, 0o644); err != nil {
 		t.Fatalf("writing the manifest: %v", err)
 	}
 	return path

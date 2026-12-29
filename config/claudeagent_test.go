@@ -10,6 +10,8 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +26,11 @@ import (
 
 func buildFakeCLI(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "fakeclaude")
+	name := "fakeclaude"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, "../provider/claudeagent/testdata/fakeclaude")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -100,7 +106,7 @@ func claudeSettings(fake string) string {
 	return "version: 1\n" +
 		"endpoints:\n" +
 		"  claude-agent:\n" +
-		"    command: " + fake + "\n" +
+		"    command: " + strconv.Quote(fake) + "\n" +
 		"    skip_probe: true\n" +
 		"models:\n" +
 		"  opus:\n" +
@@ -567,7 +573,7 @@ func TestAColdCacheResolvesTheRoleAtBuild(t *testing.T) {
 		"  hosted:\n" +
 		"    endpoint: " + hosted.URL + "/v1\n" +
 		"  claude-agent:\n" +
-		"    command: " + fake + "\n" +
+		"    command: " + strconv.Quote(fake) + "\n" +
 		"roles:\n" +
 		"  chat: claude-agent/opus\n"
 	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
@@ -613,7 +619,7 @@ func TestBuildRejectsModelRemovedByCLIProbe(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(stale), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	body := "version: 1\nendpoints:\n  claude-agent:\n    command: " + fake + "\nroles:\n  chat: claude-agent/retired\n"
+	body := "version: 1\nendpoints:\n  claude-agent:\n    command: " + strconv.Quote(fake) + "\nroles:\n  chat: claude-agent/retired\n"
 	settings, err := config.Parse([]byte(body), config.FormatYAML)
 	if err != nil {
 		t.Fatal(err)
@@ -644,7 +650,7 @@ func TestTheUnresolvedRoleNamesTheCommandBackedRemedy(t *testing.T) {
 		"  hosted:\n" +
 		"    endpoint: https://example.invalid/v1\n" +
 		"  claude-agent:\n" +
-		"    command: " + fake + "\n"
+		"    command: " + strconv.Quote(fake) + "\n"
 	for _, tc := range []struct {
 		name, model string
 		skipProbe   bool
@@ -953,7 +959,7 @@ func TestADeferredBuildLeavesAnUnrelatedCLIEndpointAlone(t *testing.T) {
 		"    endpoint: http://127.0.0.1:1/v1\n" +
 		"    skip_probe: true\n" +
 		"  claude-agent:\n" +
-		"    command: " + fake + "\n" +
+		"    command: " + strconv.Quote(fake) + "\n" +
 		"models:\n" +
 		"  chat-model:\n" +
 		"    endpoint: hosted\n" +
@@ -1005,7 +1011,7 @@ func TestADeferredBuildRejectsARoleTheCLIRetired(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(cached), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	settingsYAML := "version: 1\nendpoints:\n  claude-agent:\n    command: " + fake + "\nroles:\n  chat: claude-agent/retired\n"
+	settingsYAML := "version: 1\nendpoints:\n  claude-agent:\n    command: " + strconv.Quote(fake) + "\nroles:\n  chat: claude-agent/retired\n"
 	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding settings: %v", err)
@@ -1040,7 +1046,7 @@ func TestSharedCatalogDeferredBuildProbesChildCommandEndpoint(t *testing.T) {
 		"    endpoint: http://localhost:11434/v1\n" +
 		"    skip_probe: true\n" +
 		"  claude-agent:\n" +
-		"    command: " + fake + "\n" +
+		"    command: " + strconv.Quote(fake) + "\n" +
 		"models:\n" +
 		"  chat-model:\n" +
 		"    endpoint: hosted\n" +
