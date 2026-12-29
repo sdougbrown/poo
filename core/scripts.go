@@ -251,7 +251,6 @@ func (s *Session) saveScript(name, engine, source, description string) (Script, 
 		return Script{}, ErrSessionBroken
 	}
 	s.scripts[name] = &scriptDef{script: def}
-	s.scriptsNoticeQueued = true
 	s.mu.Unlock()
 	return def, nil
 }
@@ -303,7 +302,6 @@ func (s *Session) removeScript(name string) (Script, error) {
 		return Script{}, ErrSessionBroken
 	}
 	def.removed = true
-	s.scriptsNoticeQueued = true
 	s.mu.Unlock()
 	return prev, nil
 }
