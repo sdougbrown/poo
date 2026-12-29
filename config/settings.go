@@ -564,7 +564,9 @@ type ProfilePermission struct {
 	Rules []Rule `json:"rules,omitzero"`
 	// DoomLoop overrides doom-loop thresholds or action for this profile.
 	// Each omitted field inherits from the nearest defining ancestor, then
-	// top-level permission.doom_loop, then the linked profile's default.
+	// top-level permission.doom_loop. Action also falls back to the linked
+	// profile's default, while Threshold and NearThreshold fall back to the
+	// policy's defaults.
 	DoomLoop DoomLoop `json:"doom_loop,omitzero"`
 }
 
