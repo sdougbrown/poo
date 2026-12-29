@@ -176,7 +176,7 @@ For stdout line format, filter runtime behavior, and `feeds` with `action: "subs
 
 ## CLI Registry manifests
 
-CLI registry manifests are loaded by `github.com/sdougbrown/cli-registry` and exposed through `call_cli` (and `find_tool` when a decision model is active and the catalog exceeds 30 entries).
+CLI registry manifests are loaded by `github.com/sdougbrown/cli-registry` and exposed through `call_cli` (and `find_tool` when the catalog exceeds 30 entries).
 
 Top-level envelope:
 

@@ -311,13 +311,11 @@ func TestADisabledSearchLeavesTheMCPCatalogListed(t *testing.T) {
 	}
 }
 
-// TestMCPSelectionWithoutADeciderSearchesNothing covers the gate: the search
-// asks a decision model, so a session without one is offered the call alone
-// and lists the tools its servers offer.
-func TestMCPSelectionWithoutADeciderSearchesNothing(t *testing.T) {
+// TestMCPSelectionWithoutADeciderStillOffersFindTool covers a session with no
+// decision model: find_tool is still offered beside call_mcp via lexical
+// matching.
+func TestMCPSelectionWithoutADeciderStillOffersFindTool(t *testing.T) {
 	path := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
-	// withoutDeciderModel names a decider role the catalog cannot resolve, so
-	// the settings ask for a search the session does not get.
 	settings, err := config.Parse([]byte(withoutDeciderModel+theMCPPaths(path)+theMCPProfile("picky", "fixture")), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -325,8 +323,8 @@ func TestMCPSelectionWithoutADeciderSearchesNothing(t *testing.T) {
 	runtime := build(t, settings, config.Overrides{})
 	defer runtime.Store.Close()
 
-	if hasTool(runtime.Options.ToolOrder, cliregistry.FindToolName) {
-		t.Errorf("the session offers a search with no decision model: %v", runtime.Options.ToolOrder)
+	if !hasTool(runtime.Options.ToolOrder, cliregistry.FindToolName) {
+		t.Errorf("the session does not offer find_tool without a decider: %v", runtime.Options.ToolOrder)
 	}
 	if !hasTool(runtime.Options.ToolOrder, config.ToolCallMCP) {
 		t.Errorf("the session offers %v, and not call_mcp", runtime.Options.ToolOrder)
@@ -515,7 +513,8 @@ func TestALongMCPOfferingIsSearched(t *testing.T) {
 		searched bool
 	}{
 		{name: "with a decider", settings: withDecider, searched: true},
-		{name: "without a decider", settings: withoutDeciderModel},
+		{name: "without a decider", settings: withoutDeciderModel, searched: true},
+		{name: "with find_tool disabled", settings: withoutDeciderModel + "tools:\n  disabled: [" + cliregistry.FindToolName + "]\n", searched: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
@@ -591,12 +590,12 @@ func TestTheMCPRoutingMatrixOffersWhatTheSessionCanReach(t *testing.T) {
 			unwanted: []string{cliregistry.CallToolName},
 		},
 		{
-			name:     "a long catalog is called beside the servers",
+			name:     "a long catalog is searched beside the servers without a decider",
 			settings: withoutDeciderModel,
 			registry: large,
 			servers:  "fixture",
-			want:     []string{cliregistry.CallToolName, config.ToolCallMCP},
-			unwanted: []string{cliregistry.FindToolName, "entry-000"},
+			want:     []string{cliregistry.CallToolName, cliregistry.FindToolName, config.ToolCallMCP},
+			unwanted: []string{"entry-000"},
 		},
 		{
 			// The elevated entries are tools of their own, so the search the

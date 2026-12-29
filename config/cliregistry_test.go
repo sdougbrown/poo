@@ -292,8 +292,11 @@ roles:
 // TestASearchNeedsTheSessionsDecider covers the gate: the search is
 // offered, and the catalog hidden behind it, only when the session has
 // the decider the search asks, not when the settings name a decider
-// role the catalog cannot resolve.
-func TestASearchNeedsTheSessionsDecider(t *testing.T) {
+// TestASearchWorksWithoutTheSessionsDecider covers a catalog past the
+// threshold in a session with no decision model: find_tool is still offered
+// using deterministic lexical matching, and the prompt points at find_tool
+// instead of dumping all 200 entries inline.
+func TestASearchWorksWithoutTheSessionsDecider(t *testing.T) {
 	names := make([]string, 0, 200)
 	for i := 0; i < 200; i++ {
 		names = append(names, fmt.Sprintf("entry-%03d", i))
@@ -311,18 +314,18 @@ func TestASearchNeedsTheSessionsDecider(t *testing.T) {
 	if !hasTool(runtime.Options.ToolOrder, "call_cli") {
 		t.Errorf("the session offers %v, and not call_cli", runtime.Options.ToolOrder)
 	}
-	if hasTool(runtime.Options.ToolOrder, "find_tool") {
-		t.Errorf("the session offers find_tool without a decider to ask: %v", runtime.Options.ToolOrder)
+	if !hasTool(runtime.Options.ToolOrder, "find_tool") {
+		t.Errorf("the session does not offer find_tool without a decider: %v", runtime.Options.ToolOrder)
 	}
 	text := core.PromptBuilder(runtime.Options).Render()
-	if !strings.Contains(text, "entry-000:") {
-		t.Error("the prompt does not list the catalog the session can call")
+	if strings.Contains(text, "entry-000:") {
+		t.Error("the prompt dumps the 200-entry catalog inline instead of pointing at find_tool")
 	}
-	if strings.Contains(text, "find_tool") {
-		t.Error("the prompt names a search the session does not offer")
+	if !strings.Contains(text, "find_tool") {
+		t.Error("the prompt does not point at find_tool")
 	}
 
-	// An unknown name points at the search only when there is one.
+	// An unknown name points at find_tool when find_tool is offered.
 	tool := runtime.Options.Tools[cliregistry.CallToolName]
 	if tool == nil {
 		t.Fatal("the session has no call_cli tool")
@@ -331,11 +334,22 @@ func TestASearchNeedsTheSessionsDecider(t *testing.T) {
 	if err == nil {
 		t.Fatal("an unknown name prepared a call")
 	}
-	if strings.Contains(err.Error(), "search it") {
-		t.Errorf("the hint points at a search the session does not offer: %q", err)
+	if !strings.Contains(err.Error(), "search it") {
+		t.Errorf("the hint does not point at find_tool: %q", err)
 	}
-	if !strings.Contains(err.Error(), "200 entries") {
-		t.Errorf("the hint %q does not say how long the catalog is", err)
+
+	// find_tool itself returns lexical matches with env.Decider == nil.
+	find := runtime.Options.Tools[cliregistry.FindToolName]
+	if find == nil {
+		t.Fatal("the session has no find_tool")
+	}
+	prep, err := find.Prepare(json.RawMessage(`{"intent":"entry-042"}`), core.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("prepare find_tool: %v", err)
+	}
+	res, err := find.Call(context.Background(), prep, core.ToolEnv{})
+	if err != nil || res.IsError || !strings.Contains(res.Text, "entry-042:") {
+		t.Fatalf("lexical find_tool result = %+v err = %v, want entry-042 hit", res, err)
 	}
 }
 

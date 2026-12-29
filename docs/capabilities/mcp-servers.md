@@ -89,10 +89,10 @@ The model reaches MCP tools through a single dispatcher, `call_mcp`, using `<ser
 
 ### `find_tool` integration
 
-When a session has a [decision model](/capabilities/decision-model):
+When `call_mcp` is enabled and `find_tool` is not disabled:
 
 - If the MCP offering exceeds 30 tools, the prompt points the model at `find_tool` instead of listing every tool inline.
-- `find_tool` searches MCP tools and CLI registry commands together over a live snapshot of the session's offering. Each hit includes the tool's argument schema and tells the model which dispatcher (`call_mcp` or `call_cli`) and argument (`name` or `command`) to use.
+- `find_tool` searches MCP tools and CLI registry commands together over a live snapshot of the session's offering. It ranks with the [decision model](/capabilities/decision-model) when configured, and falls back to lexical and regex matching otherwise. Each hit includes the tool's argument schema and tells the model which dispatcher (`call_mcp` or `call_cli`) and argument (`name` or `command`) to use.
 - Because the snapshot is live, a down or relaunching server contributes no stale hits. Once it relaunches, its newly listed tools are immediately searchable.
 
 ## Resource feeds (`poo` block)
