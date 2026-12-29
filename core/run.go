@@ -2437,7 +2437,7 @@ func (s *Session) writeUsage(run *runState, turn int, resp *response) bool {
 		tx.commitLocked()
 	}
 	s.mu.Unlock()
-	return s.recordUsage(run.ctx, run, NewRecordMeta("usage"), turn, run.requests, usage, resp.requestChars, resp.sent)
+	return s.recordUsage(run.ctx, run, NewRecordMeta("usage"), turn, run.requests, usage, resp.requestChars, resp.sent, resp.requestID)
 }
 
 // writeCompactionUsage writes the usage of a request a compaction made.
@@ -2475,7 +2475,7 @@ func (s *Session) writeCompactionUsage(ctx context.Context, run *runState, turn 
 		wctx, cancel = s.recordContext(ctx)
 		defer cancel()
 	}
-	return s.recordUsage(wctx, run, NewRecordMetaFrom("usage", OriginCompaction), turn, 0, usage, requestChars, nil)
+	return s.recordUsage(wctx, run, NewRecordMetaFrom("usage", OriginCompaction), turn, 0, usage, requestChars, nil, "")
 }
 
 // accountNativeCompaction charges the request a native compaction made.
@@ -2552,7 +2552,7 @@ func (s *Session) chargeUsageLocked(run *runState, usage *UsageReport) {
 // The charge has already landed; this is what a reader and a subscriber
 // see. A turn's request says nothing about its origin, so the event keeps
 // the shape it had, and a request a compaction made says what it was for.
-func (s *Session) recordUsage(ctx context.Context, run *runState, meta RecordMeta, turn, request int, usage *UsageReport, requestChars int, sent *RequestMeta) bool {
+func (s *Session) recordUsage(ctx context.Context, run *runState, meta RecordMeta, turn, request int, usage *UsageReport, requestChars int, sent *RequestMeta, requestID string) bool {
 	s.observeUsage(usage, requestChars)
 	s.noteCompactedInput(meta, usage)
 	runID := ""
@@ -2569,6 +2569,7 @@ func (s *Session) recordUsage(ctx context.Context, run *runState, meta RecordMet
 		CacheReadTokens: usage.CacheReadTokens,
 		TTFTMS:          usage.TTFTMS,
 		Sent:            sent,
+		RequestID:       requestID,
 	}); err != nil {
 		if run != nil {
 			s.noteStoreError(&run.callOwner, err)
@@ -2783,6 +2784,7 @@ func (s *Session) settleForError(err error) (Reason, SettleDetail, error) {
 // response is what one provider request produced.
 type response struct {
 	repetitive bool
+	requestID  string
 	// sent describes the request this response answers.
 	sent *RequestMeta
 	// content is the assistant message's blocks.

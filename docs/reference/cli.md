@@ -242,6 +242,8 @@ poo inspect 01MAWP1S --json --goroutines
 
 Without a selector, the command lists all local sessions. Supply a session ID prefix, working directory path or directory name to see all matches.
 
+If the provider returns `X-Request-ID`, `poo inspect` shows the latest attempt’s `request_id`. You can also find it in the session’s `usage` record for that request. Include it when contacting provider support.
+
 | Flag | Description |
 |---|---|
 | `--json` | Print an array of process snapshots. Timestamps use UTC and timeout durations use nanoseconds. |

@@ -132,7 +132,7 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 		release()
 		return zero, perr
 	}
-	trace.Headers(resp.StatusCode)
+	trace.HeadersWithRequestID(resp.StatusCode, resp.Header.Get("X-Request-ID"))
 	if trace != nil {
 		resp.Body = tracedBody{resp.Body, trace}
 	}
