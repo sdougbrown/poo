@@ -3,44 +3,47 @@
 package sqlite
 
 import (
-	"errors"
 	"fmt"
-	"os"
+	"syscall"
 )
 
 // makePrivate creates or narrows one private file.
 //
-// Windows has no POSIX open flags to refuse a link, so the entry is
-// checked before the open and the opened handle is checked again: a
-// reparse point or directory is refused rather than written through.
+// The file is opened with FILE_FLAG_OPEN_REPARSE_POINT and its handle is
+// inspected before it is closed, so a reparse point, link or directory is
+// refused without a window between a path check and the open. Windows
+// access is governed by the inherited ACL rather than POSIX permission
+// bits.
 func makePrivate(p string) error {
-	info, err := os.Lstat(p)
-	if err == nil && !info.Mode().IsRegular() {
-		return fmt.Errorf("session/sqlite: making %s private: it is not a regular file", p)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("session/sqlite: making %s private: %w", p, err)
-	}
 	if beforePrivateOpen != nil {
 		beforePrivateOpen(p)
 	}
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY, 0o600)
+	name, err := syscall.UTF16PtrFromString(p)
 	if err != nil {
 		return fmt.Errorf("session/sqlite: making %s private: %w", p, err)
 	}
-	info, err = f.Stat()
+	handle, err := syscall.CreateFile(
+		name,
+		syscall.GENERIC_WRITE,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_ALWAYS,
+		syscall.FILE_ATTRIBUTE_NORMAL|syscall.FILE_FLAG_OPEN_REPARSE_POINT,
+		0,
+	)
 	if err != nil {
-		f.Close()
 		return fmt.Errorf("session/sqlite: making %s private: %w", p, err)
 	}
-	if !info.Mode().IsRegular() {
-		f.Close()
+	var info syscall.ByHandleFileInformation
+	if err := syscall.GetFileInformationByHandle(handle, &info); err != nil {
+		syscall.CloseHandle(handle)
+		return fmt.Errorf("session/sqlite: making %s private: %w", p, err)
+	}
+	if info.FileAttributes&(syscall.FILE_ATTRIBUTE_REPARSE_POINT|syscall.FILE_ATTRIBUTE_DIRECTORY) != 0 {
+		syscall.CloseHandle(handle)
 		return fmt.Errorf("session/sqlite: making %s private: it is not a regular file", p)
 	}
-	// Windows has no POSIX permission bits on a file: Chmod only toggles
-	// the read-only attribute, so the mode it reports is not 0600.
-	_ = f.Chmod(0o600)
-	if err := f.Close(); err != nil {
+	if err := syscall.CloseHandle(handle); err != nil {
 		return fmt.Errorf("session/sqlite: making %s private: %w", p, err)
 	}
 	return nil
