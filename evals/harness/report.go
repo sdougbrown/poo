@@ -383,6 +383,12 @@ func RenderMarkdown(report *Report, summary Summary) string {
 	fmt.Fprintf(&b, "- started: %s\n", report.StartedAt)
 	fmt.Fprintf(&b, "- finished: %s\n", report.FinishedAt)
 	fmt.Fprintf(&b, "- git sha: %s\n", report.GitSHA)
+	if report.Profile != "" {
+		fmt.Fprintf(&b, "- profile: %s\n", report.Profile)
+	}
+	if report.Settings != "" {
+		fmt.Fprintf(&b, "- settings: %s\n", report.Settings)
+	}
 	fmt.Fprintf(&b, "- runs: %d\n\n", len(report.Results))
 
 	b.WriteString("## By model\n\n")

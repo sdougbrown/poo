@@ -73,6 +73,12 @@ type RunOptions struct {
 	// KeepRecent pins the verbatim tail the compaction keeps, in
 	// tokens, when it is positive.
 	KeepRecent int
+	// Profile is the profile poo runs under, when it names one. Empty
+	// takes poo's own default.
+	Profile string
+	// Settings is the settings file passed to poo, when it names one.
+	// Empty lets poo discover its own settings.
+	Settings string
 	// Out is the directory the report and the logs go to.
 	Out string
 	// RunsDir is the root the per-invocation scratch working dirs are
@@ -152,6 +158,11 @@ type Report struct {
 	// Strategy is the compaction strategy the runs were pinned to,
 	// when the run pinned one.
 	Strategy string `json:"strategy,omitempty"`
+	// Profile is the profile the runs used, when the run pinned one.
+	Profile string `json:"profile,omitempty"`
+	// Settings is the settings file's base name, when the run pinned
+	// one. It is the base name so a report stays portable.
+	Settings string `json:"settings,omitempty"`
 	// Dir is where the report was written.
 	Dir string `json:"dir"`
 	// Results are the runs, in a stable order.
@@ -211,6 +222,11 @@ func NewRunner(opts RunOptions) *Runner {
 			opts.RunsDir = abs
 		}
 	}
+	if opts.Settings != "" {
+		if abs, err := filepath.Abs(opts.Settings); err == nil {
+			opts.Settings = abs
+		}
+	}
 	// The key variables the catalog names are known before the run, so
 	// every environment the runner builds can be scrubbed of them.
 	// The catalog the caller names holds every model the run set knows
@@ -250,6 +266,9 @@ func (r *Runner) Run(ctx context.Context) (*Report, error) {
 	if err := checkExecutor(r.opts.Executor); err != nil {
 		return nil, err
 	}
+	if err := r.checkSettings(); err != nil {
+		return nil, err
+	}
 	if err := r.checkRunsDir(); err != nil {
 		return nil, err
 	}
@@ -263,6 +282,10 @@ func (r *Runner) Run(ctx context.Context) (*Report, error) {
 		Sandbox:   r.opts.Sandbox,
 		Executor:  r.opts.Executor,
 		Strategy:  r.opts.Strategy,
+		Profile:   r.opts.Profile,
+	}
+	if r.opts.Settings != "" {
+		report.Settings = filepath.Base(r.opts.Settings)
 	}
 	if err := os.MkdirAll(r.opts.Out, 0o755); err != nil {
 		return nil, fmt.Errorf("eval: creating %s: %w", r.opts.Out, err)
@@ -350,6 +373,28 @@ func (r *Runner) newRunDir() (string, error) {
 		return "", fmt.Errorf("eval: creating %s: %w", dir, err)
 	}
 	return dir, nil
+}
+
+// checkSettings refuses a settings file poo could not read.
+//
+// A missing or unreadable settings file would fail every run the same
+// way, so it is refused before any cell starts.
+func (r *Runner) checkSettings() error {
+	if r.opts.Settings == "" {
+		return nil
+	}
+	info, err := os.Stat(r.opts.Settings)
+	if err != nil {
+		return fmt.Errorf("eval: settings file %s: %w", r.opts.Settings, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("eval: settings file %s is not a regular file", r.opts.Settings)
+	}
+	f, err := os.Open(r.opts.Settings)
+	if err != nil {
+		return fmt.Errorf("eval: settings file %s is not readable: %w", r.opts.Settings, err)
+	}
+	return f.Close()
 }
 
 // checkRunsDir refuses a work root the task set can be reached from.
@@ -755,6 +800,12 @@ func (r *Runner) runPoo(ctx context.Context, j cell, workdir, logPath string) (i
 	}
 	if r.opts.KeepRecent > 0 {
 		args = append(args, "--context-keep-recent", strconv.Itoa(r.opts.KeepRecent))
+	}
+	if r.opts.Profile != "" {
+		args = append(args, "--profile", r.opts.Profile)
+	}
+	if r.opts.Settings != "" {
+		args = append(args, "--settings", r.opts.Settings)
 	}
 	args = append(args, j.task.Prompt)
 
