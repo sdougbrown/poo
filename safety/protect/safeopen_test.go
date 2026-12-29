@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/sdougbrown/poo/safety/protect"
@@ -92,6 +93,11 @@ func TestOpenParentCheckedRefusesASwappedParentDir(t *testing.T) {
 }
 
 func TestPinnedDirKeepsOperatingOnTheOpenedDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// NTFS refuses to rename a directory while a process holds an open
+		// directory handle, and os.OpenRoot pins the directory open.
+		t.Skip("Windows does not rename a directory held open by os.OpenRoot")
+	}
 	dir := t.TempDir()
 	vault := filepath.Join(dir, "vault")
 	other := filepath.Join(dir, "other")

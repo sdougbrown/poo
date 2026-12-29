@@ -18,6 +18,14 @@ type masker interface {
 // The set is what an executor masks with.
 var _ masker = (*protect.Set)(nil)
 
+// absTestPath returns an absolute test path for parts under the filesystem
+// root the temporary directory lives on.
+func absTestPath(t *testing.T, parts ...string) string {
+	t.Helper()
+	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	return filepath.Join(append([]string{root}, parts...)...)
+}
+
 // tempDir returns a temporary directory with its symlinks resolved.
 //
 // The tests match resolved paths, and a temporary directory may sit
@@ -55,7 +63,7 @@ func TestAnEmptySetMatchesNothing(t *testing.T) {
 	if set.Len() != 0 {
 		t.Errorf("the set holds %d globs, want none", set.Len())
 	}
-	if set.Match("/etc/passwd") {
+	if set.Match(absTestPath(t, "etc", "passwd")) {
 		t.Error("the empty set matched a path")
 	}
 	found, err := set.Expand(tempDir(t))
@@ -92,23 +100,25 @@ func TestTheHomeDirectoryStandsForTheUser(t *testing.T) {
 
 // TestADoubleStarCrossesTheSeparators covers the "**" of a glob.
 func TestADoubleStarCrossesTheSeparators(t *testing.T) {
-	set, err := protect.Compile([]string{"/srv/**/secrets.yaml"})
+	srv := absTestPath(t, "srv")
+	other := absTestPath(t, "other")
+	set, err := protect.Compile([]string{filepath.Join(srv, "**", "secrets.yaml")})
 	if err != nil {
 		t.Fatalf("compiling: %v", err)
 	}
 	for _, path := range []string{
-		"/srv/secrets.yaml",
-		"/srv/app/secrets.yaml",
-		"/srv/app/deep/secrets.yaml",
+		filepath.Join(srv, "secrets.yaml"),
+		filepath.Join(srv, "app", "secrets.yaml"),
+		filepath.Join(srv, "app", "deep", "secrets.yaml"),
 	} {
 		if !set.Match(path) {
 			t.Errorf("the set did not match %s", path)
 		}
 	}
 	for _, path := range []string{
-		"/srv/app/secrets.yml",
-		"/other/app/secrets.yaml",
-		"/srv/app/deep/other.yaml",
+		filepath.Join(srv, "app", "secrets.yml"),
+		filepath.Join(other, "app", "secrets.yaml"),
+		filepath.Join(srv, "app", "deep", "other.yaml"),
 	} {
 		if set.Match(path) {
 			t.Errorf("the set matched %s", path)
@@ -119,14 +129,15 @@ func TestADoubleStarCrossesTheSeparators(t *testing.T) {
 // TestASingleStarStaysInsideOneSegment covers the "*" of a glob: it does
 // not cross a separator.
 func TestASingleStarStaysInsideOneSegment(t *testing.T) {
-	set, err := protect.Compile([]string{"/srv/*.env"})
+	srv := absTestPath(t, "srv")
+	set, err := protect.Compile([]string{filepath.Join(srv, "*.env")})
 	if err != nil {
 		t.Fatalf("compiling: %v", err)
 	}
-	if !set.Match("/srv/app.env") {
+	if !set.Match(filepath.Join(srv, "app.env")) {
 		t.Error("the set did not match a file in the directory")
 	}
-	if set.Match("/srv/app/app.env") {
+	if set.Match(filepath.Join(srv, "app", "app.env")) {
 		t.Error("the set matched a file in a subdirectory")
 	}
 }
@@ -292,7 +303,7 @@ func TestExpandDoesNotFollowSymlinks(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "private"), link); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
-	set, err := protect.Compile([]string{"/**/one.txt"})
+	set, err := protect.Compile([]string{absTestPath(t, "**", "one.txt")})
 	if err != nil {
 		t.Fatalf("compiling: %v", err)
 	}
@@ -483,14 +494,14 @@ func TestARelativeGlobIsRefused(t *testing.T) {
 
 // TestAMalformedGlobIsRefused covers the glob that cannot be matched.
 func TestAMalformedGlobIsRefused(t *testing.T) {
-	if _, err := protect.Compile([]string{"/srv/[a-"}); err == nil {
+	if _, err := protect.Compile([]string{absTestPath(t, "srv") + "/[a-"}); err == nil {
 		t.Error("a malformed glob was accepted")
 	}
 }
 
 // TestAnEmptyGlobIsSkipped covers the empty entry in a list of globs.
 func TestAnEmptyGlobIsSkipped(t *testing.T) {
-	set, err := protect.Compile([]string{"", "   ", "/srv/**"})
+	set, err := protect.Compile([]string{"", "   ", filepath.Join(absTestPath(t, "srv"), "**")})
 	if err != nil {
 		t.Fatalf("compiling: %v", err)
 	}
