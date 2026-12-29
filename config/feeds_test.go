@@ -15,7 +15,7 @@ import (
 func theFeedsSettings(paths ...string) string {
 	quoted := make([]string, 0, len(paths))
 	for _, path := range paths {
-		quoted = append(quoted, "\""+path+"\"")
+		quoted = append(quoted, quotedPath(path))
 	}
 	return theModelSettings + "feeds:\n  paths: [" + strings.Join(quoted, ", ") + "]\n"
 }

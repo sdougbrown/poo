@@ -27,6 +27,7 @@ func newMergeFixture(t *testing.T) mergeFixture {
 	t.Setenv(EnvSettings, "")
 	setHome(t, filepath.Join(root, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
+	t.Setenv("APPDATA", filepath.Join(root, "appdata"))
 	userDir, err := UserConfigDir()
 	if err != nil {
 		t.Fatal(err)
