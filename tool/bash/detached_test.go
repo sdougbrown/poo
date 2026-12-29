@@ -7,7 +7,6 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -35,7 +34,7 @@ func TestDetachedNohup(t *testing.T) {
 			}
 			number, _, _ := strings.Cut(strings.TrimPrefix(output, "Detached PID "), " ")
 			pid := atoi(t, number)
-			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+			t.Cleanup(func() { _ = killProcess(pid) })
 			waitForLog(t, filepath.Join(dir, tt.log), tt.want)
 			if tt.checkPID {
 				raw, err := os.ReadFile(filepath.Join(dir, "pid"))

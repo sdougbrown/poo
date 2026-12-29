@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -808,7 +807,7 @@ func TestTheSessionStopsTheServersItStarted(t *testing.T) {
 	// reaping's own bound.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := syscall.Kill(pid, syscall.Signal(0)); err != nil {
+		if !processAlive(pid) {
 			break
 		}
 		if time.Now().After(deadline) {

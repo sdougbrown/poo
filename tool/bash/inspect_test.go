@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -168,7 +167,10 @@ func TestJobsInspectServiceLogUnavailable(t *testing.T) {
 				case "directory":
 					err = os.Mkdir(path, 0700)
 				case "FIFO":
-					err = syscall.Mkfifo(path, 0600)
+					if runtime.GOOS == "windows" {
+						t.Skip("FIFO is not available on Windows")
+					}
+					err = makeFIFO(path)
 				default:
 					err = nil
 				}

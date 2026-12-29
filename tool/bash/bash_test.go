@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -219,16 +218,6 @@ func TestACancelledCallReturnsBeforeItsTimeout(t *testing.T) {
 	if rc, ok := obs["returncode"]; ok && rc != nil {
 		t.Errorf("returncode is %v, want null for a killed process", rc)
 	}
-}
-
-// processAlive reports whether a pid names a live process.
-func processAlive(pid int) bool {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	// Signal 0 checks for existence without disturbing the process.
-	return p.Signal(syscall.Signal(0)) == nil
 }
 
 // atoi parses a decimal pid, failing the test when the pid file does not

@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -90,9 +89,6 @@ func waitForPID(t *testing.T, path string) int {
 	t.Fatalf("the fixture never recorded its pid")
 	return 0
 }
-
-// gone reports that a process no longer exists.
-func gone(pid int) bool { return syscall.Kill(pid, 0) != nil }
 
 // TestTheCLIRunsInTheSessionDirectory covers the directory: a registered
 // tool runs where every other tool runs, not wherever poo's own process
@@ -563,10 +559,7 @@ func TestACancelledCallStopsTheCLI(t *testing.T) {
 		_, _ = tool.Call(ctx, prepared, core.ToolEnv{})
 	}()
 	pid := waitForPID(t, pidPath)
-	defer func() {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}()
+	defer cleanupProcess(pid)
 
 	cancel()
 	select {
@@ -618,10 +611,7 @@ func TestAClosedSessionStopsTheCLI(t *testing.T) {
 		t.Fatalf("starting the run: %v", err)
 	}
 	pid := waitForPID(t, pidPath)
-	defer func() {
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}()
+	defer cleanupProcess(pid)
 
 	start := time.Now()
 	if err := session.Close(); err != nil {
@@ -653,7 +643,7 @@ func TestASameGroupChildDoesNotOutliveTheCall(t *testing.T) {
 	}
 	took := time.Since(start)
 	pid := waitForPID(t, pidPath)
-	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+	defer cleanupProcess(pid)
 
 	if output, _ := observation(t, res)[bash.EnvelopeOutput].(string); output != "parent-done" {
 		t.Errorf("the observation lost the tool's output: %q", output)

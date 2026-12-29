@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -499,7 +498,7 @@ func TestMCPConstructionFailureLeavesNoChild(t *testing.T) {
 		// reaping's own bound, not a wait for the failure.
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			if err := syscall.Kill(pid, syscall.Signal(0)); err != nil {
+			if !processAlive(pid) {
 				break
 			}
 			if time.Now().After(deadline) {

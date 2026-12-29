@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -196,8 +195,8 @@ func TestBwrapNohupRunsAsContainedService(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer lock.Close()
-			check := func() error { return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) }
-			if err := check(); !errors.Is(err, syscall.EWOULDBLOCK) {
+			check := func() error { return lockFileNonBlocking(lock) }
+			if err := check(); !isWouldBlock(err) {
 				t.Fatalf("service not holding lock: %v", err)
 			}
 			if stop == "cancel" {
