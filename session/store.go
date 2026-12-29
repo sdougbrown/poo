@@ -1065,18 +1065,6 @@ func openLog(path string, seq int64, now func() time.Time) (*Log, error) {
 	return &Log{f: f, path: path, seq: seq, now: now}, nil
 }
 
-// syncDir puts a directory's entries on disk.
-//
-// A rename is only durable when the directory that holds it is synced.
-func syncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-
 // lastNewline returns the offset of the last newline in some bytes, or
 // -1 when there is none.
 func lastNewline(data []byte) int {

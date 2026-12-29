@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -384,7 +383,7 @@ func takeLeaseFlock(path string) (*os.File, error) {
 	}
 	deadline := time.Now().Add(acquireProbeWait)
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := lockExclusive(f)
 		if err == nil {
 			return f, nil
 		}

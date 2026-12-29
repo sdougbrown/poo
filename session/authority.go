@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -72,7 +71,7 @@ func Acquire(path string) (*Authority, error) {
 	}
 	deadline := time.Now().Add(acquireProbeWait)
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := lockExclusive(f)
 		if err == nil {
 			break
 		}
@@ -114,7 +113,7 @@ func (a *Authority) Release() error {
 	}
 	f := a.f
 	a.f = nil
-	unlockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	unlockErr := unlock(f)
 	closeErr := f.Close()
 	if unlockErr != nil {
 		return &Error{Code: CodeStoreError, Message: "unlocking " + a.path, Err: unlockErr}
@@ -140,7 +139,7 @@ func Locked(path string) (bool, error) {
 		return false, &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+	if err := lockShared(f); err != nil {
 		if isLockedErr(err) {
 			return true, nil
 		}
@@ -148,11 +147,6 @@ func Locked(path string) (bool, error) {
 	}
 	// The check took the lock and gives it up again: the session is
 	// free.
-	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	_ = unlock(f)
 	return false, nil
-}
-
-// isLockedErr reports whether a flock failure means the lock is held.
-func isLockedErr(err error) bool {
-	return err == syscall.EWOULDBLOCK || err == syscall.EAGAIN
 }
