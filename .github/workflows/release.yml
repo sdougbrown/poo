@@ -7,17 +7,48 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
+  # Skip re-running Checks when the tagged commit already has a passing full
+  # push CI run on main. Commits skipped by ci.yml's paths-ignore (docs-only)
+  # or tags cut from untested commits fall through to the full Checks suite.
+  gate:
+    name: Check main CI
+    runs-on: ubuntu-latest
+    outputs:
+      needs_checks: ${{ steps.check.outputs.needs_checks }}
+    steps:
+      - name: Check for passing push CI run on tagged commit
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          PASSED="$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&per_page=20" \
+            --jq '[.workflow_runs[] | select(.status == "completed" and .conclusion == "success" and .event == "push")] | length')"
+          if [ "${PASSED}" -ge 1 ]; then
+            echo "Found ${PASSED} passing push CI run(s) on ${SHA}; skipping redundant Checks."
+            echo "needs_checks=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "No passing push CI run found on ${SHA}; running full Checks."
+            echo "needs_checks=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # A tag can point at a commit CI never saw, so the release gate is the
   # same workflow CI runs, not a second copy of it.
   checks:
     name: Checks
+    needs: gate
+    if: needs.gate.outputs.needs_checks == 'true'
     uses: ./.github/workflows/checks.yml
 
   release:
     name: Release
-    needs: checks
+    needs: [gate, checks]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
