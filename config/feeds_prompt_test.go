@@ -284,7 +284,7 @@ func TestTheFilterPromptReplacesTheManifestsQuestion(t *testing.T) {
 		return 0.99
 	}}
 	sess, sink := promptFeedSession(t, "chat", map[string]any{
-		"command":  []string{feedScript(t, "chat")},
+		"command":  feedCommand(t, "chat"),
 		"optional": true,
 		"filter":   map[string]any{"question": theManifestQuestion, "min_no_probability": 0.9},
 	}, decider,
@@ -363,7 +363,7 @@ func TestAPlainSubscriptionKeepsTheFilterPrompt(t *testing.T) {
 	// The manifest asks no question, so the prompt is the only thing that
 	// screens the feed's records.
 	sess, sink := promptFeedSession(t, "chat", map[string]any{
-		"command":  []string{feedScript(t, "chat")},
+		"command":  feedCommand(t, "chat"),
 		"optional": true,
 	}, decider,
 		subscribePromptTurn("chat", map[string]any{"prompt": theFirstOnly}),
@@ -443,7 +443,7 @@ func TestTheFilterPromptsProbability(t *testing.T) {
 			answer, undecided := tc.answer, tc.undecided
 			decider := &promptDecider{answer: func(string, string) float64 { return answer }, undecided: undecided}
 			entry := map[string]any{
-				"command":  []string{feedScript(t, "chat")},
+				"command":  feedCommand(t, "chat"),
 				"optional": true,
 			}
 			if tc.filter != nil {
@@ -483,9 +483,9 @@ func TestTheFilterPromptIsRefusedWhenTheFeedCannotTakeIt(t *testing.T) {
 		{
 			name: "the feed runs a filter of its own",
 			entry: map[string]any{
-				"command":  []string{feedScript(t, "chat")},
+				"command":  feedCommand(t, "chat"),
 				"optional": true,
-				"filter":   map[string]any{"command": []string{filterScript(t, "filter-echo")}},
+				"filter":   map[string]any{"command": filterCommand(t, "filter-echo")},
 			},
 			args: map[string]any{"prompt": theFirstOnly},
 			want: "runs a filter of its own",
@@ -493,7 +493,7 @@ func TestTheFilterPromptIsRefusedWhenTheFeedCannotTakeIt(t *testing.T) {
 		{
 			name: "the threshold is out of range",
 			entry: map[string]any{
-				"command":  []string{feedScript(t, "chat")},
+				"command":  feedCommand(t, "chat"),
 				"optional": true,
 			},
 			args: map[string]any{"prompt": theFirstOnly, "min_no_probability": 0.2},
@@ -544,7 +544,7 @@ func TestAnExplicitMinNoProbabilityWithNoPromptIsRefused(t *testing.T) {
 	// The manifest asks no question, so the prompt is the only thing that
 	// screens the feed's records: a clear would leave nothing to ask.
 	sess, sink := promptFeedSession(t, "chat", map[string]any{
-		"command":  []string{feedScript(t, "chat")},
+		"command":  feedCommand(t, "chat"),
 		"optional": true,
 	}, decider,
 		subscribePromptTurn("chat", map[string]any{"prompt": theFirstOnly}),

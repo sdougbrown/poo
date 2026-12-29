@@ -156,6 +156,7 @@ func (l *Locator) clientByName(name, dir, sessionID string) (*Client, error) {
 	if dir == "" {
 		dir = "."
 	}
+	dir = canonicalPath(dir)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if client, ok := l.clients[name]; ok {
@@ -295,6 +296,7 @@ func (l *Locator) Stop() {
 // FilterPaths narrows locations to the tree the tool walked: a
 // location outside base is not a row this answer reports.
 func FilterPaths(locs []Location, base string) []Location {
+	canonBase := canonicalPath(base)
 	kept := make([]Location, 0, len(locs))
 	for _, loc := range locs {
 		path, ok := URIToPath(loc.URI)
@@ -305,7 +307,7 @@ func FilterPaths(locs []Location, base string) []Location {
 		if err != nil {
 			continue
 		}
-		rel, err := filepath.Rel(base, abs)
+		rel, err := filepath.Rel(canonBase, canonicalPath(abs))
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
@@ -318,6 +320,31 @@ func FilterPaths(locs []Location, base string) []Location {
 		return kept[i].Range.Start.Line < kept[j].Range.Start.Line
 	})
 	return kept
+}
+
+// canonicalPath resolves symlinks and Windows 8.3 short path segments along p,
+// walking up to the deepest existing ancestor when p itself does not exist on
+// disk.
+func canonicalPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	var tail []string
+	cur := filepath.Clean(p)
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved
+		}
+	}
 }
 
 // FilterAnswers narrows resolved rows the way FilterPaths narrows

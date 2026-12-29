@@ -39,6 +39,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Vet (Windows)
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
   go-test:
     name: Go test (race)
     if: github.event.pull_request.draft != true
@@ -127,6 +130,41 @@ jobs:
 
       - name: Config tests
         run: go test -race ./config
+
+  windows-test:
+    name: Go test (Windows)
+    if: github.event.pull_request.draft != true
+    runs-on: windows-latest
+    steps:
+      - name: Preserve LF line endings on Windows checkout
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # Run every package by default so new packages get Windows coverage
+          # automatically. Excluded until follow-up work lands:
+          # - cmd/poo: daemon/auth CLI tests and elevated TokenOwner socket checks
+          # - evals/harness: test fixtures invoke Unix shell scripts as fake poo binaries
+          # - ext/codemode/quickjs: wazero inert-mount trap probe differs on Windows
+          $pkgs = go list ./... | Where-Object {
+            $_ -ne 'github.com/sdougbrown/poo/cmd/poo' -and
+            $_ -ne 'github.com/sdougbrown/poo/evals/harness' -and
+            $_ -ne 'github.com/sdougbrown/poo/ext/codemode/quickjs'
+          }
+          go test -count=1 @pkgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -count=1 -run TestRunInProcessGroupKillsDescendants ./evals/harness
 
   cross:
     name: Cross-build

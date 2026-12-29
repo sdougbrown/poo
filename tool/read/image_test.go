@@ -66,7 +66,11 @@ func TestAnImageIsReturnedAsTheImage(t *testing.T) {
 	}
 	// The text names the file and its size, so a front end that cannot draw
 	// the image still says what the model saw.
-	if !strings.Contains(res.Text, path) {
+	wantPath := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		wantPath = resolved
+	}
+	if !strings.Contains(res.Text, wantPath) {
 		t.Errorf("the text %q does not name the path", res.Text)
 	}
 	if !strings.Contains(res.Text, fmt.Sprintf("%d bytes", size)) {

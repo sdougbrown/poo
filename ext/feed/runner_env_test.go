@@ -9,12 +9,13 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/ext/feed"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
 func TestRunnerWithEnvDeliversStdin(t *testing.T) {
 	input := "hello from stdin\n"
-	argv := []string{"/bin/bash", "-c", `printf '{"text":"%s"}\n' "$(cat)"`}
+	argv := []string{pooexec.BashPath(), "-c", `printf '{"text":"%s"}\n' "$(cat)"`}
 	run := feed.RunnerWithEnv(argv, []string{"PATH=/usr/bin:/bin"}, &input, bash.NewLocal())
 	var got []string
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -39,12 +40,12 @@ func TestRunnerWithEnvClassifiesFailuresWithSentinels(t *testing.T) {
 	}{
 		{
 			name: "command failed",
-			argv: []string{"/bin/bash", "-c", "exit 7"},
+			argv: []string{pooexec.BashPath(), "-c", "exit 7"},
 			want: feed.ErrCommandFailed,
 		},
 		{
 			name: "malformed output",
-			argv: []string{"/bin/bash", "-c", `printf 'not-json\n'`},
+			argv: []string{pooexec.BashPath(), "-c", `printf 'not-json\n'`},
 			want: feed.ErrMalformedOutput,
 		},
 	}

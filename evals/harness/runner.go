@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -784,17 +783,11 @@ func (r *Runner) runPoo(ctx context.Context, j cell, workdir, logPath string) (i
 	// when the run's context ends. Killing only the process would leave
 	// its children holding the output pipe, and the runner would wait
 	// for a run that was already over.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// The cancel function kills the whole group, and the wait delay
-	// bounds the time after it: the pipes are closed even if a child
-	// holds them.
-	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
-	cmd.WaitDelay = KillWaitDelay
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
-	err := cmd.Run()
+	err := runInProcessGroup(cmd)
 	exit := 0
 	if err != nil {
 		var exitErr *exec.ExitError
@@ -845,23 +838,6 @@ func hasLog(path string) bool {
 	return err == nil && info.Size() > 0
 }
 
-// killGroup kills a process group.
-//
-// The group gets a SIGTERM first and a SIGKILL after a two-second
-// grace, so a process that needs a moment to write its settle record
-// still has the time to write it.
-func killGroup(pid int) error {
-	if pid <= 0 {
-		return nil
-	}
-	// A negative pid names the process group.
-	if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
-		return err
-	}
-	time.Sleep(KillGrace)
-	return syscall.Kill(-pid, syscall.SIGKILL)
-}
-
 // runCheck runs a task's check.sh in the working dir.
 //
 // The check gets three environment variables, so it can see what the run
@@ -888,7 +864,7 @@ func (r *Runner) runCheck(ctx context.Context, t Task, workdir, logPath string, 
 	checkCtx, cancel := context.WithTimeout(context.Background(), CheckTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(checkCtx, "/bin/bash", filepath.Join(t.Dir, "check.sh"))
+	cmd := exec.CommandContext(checkCtx, checkShellPath(), filepath.Join(t.Dir, "check.sh"))
 	cmd.Dir = workdir
 	cmd.Env = r.checkEnv(
 		"POO_CHECK=1",
@@ -903,14 +879,11 @@ func (r *Runner) runCheck(ctx context.Context, t Task, workdir, logPath string, 
 	// The check runs in its own process group, and the group is killed
 	// when the check's context ends. A check that leaves a child behind
 	// must not hold the runner up.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
-	cmd.WaitDelay = KillWaitDelay
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 
-	err := cmd.Run()
+	err := runInProcessGroup(cmd)
 	exit := 0
 	if err != nil {
 		var exitErr *exec.ExitError

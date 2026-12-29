@@ -1058,6 +1058,14 @@ func displayPath(path, base string) string {
 		return filepath.ToSlash(path)
 	}
 	rel, err := filepath.Rel(base, path)
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return filepath.ToSlash(rel)
+	}
+	if resolvedBase := protect.Resolve(base); resolvedBase != base {
+		if rrel, rerr := filepath.Rel(resolvedBase, path); rerr == nil && rrel != ".." && !strings.HasPrefix(rrel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rrel)
+		}
+	}
 	if err != nil {
 		return filepath.ToSlash(path)
 	}

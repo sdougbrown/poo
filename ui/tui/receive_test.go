@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,9 @@ func TestReceiveReceiptRecognizesCancelled(t *testing.T) {
 }
 
 func TestReceiveTrzszFrames(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("trzsz.TrzMain requires a Windows console handle rather than os.Pipe")
+	}
 	for _, tc := range []struct {
 		name                            string
 		badDigest, directory, cancelled bool
@@ -118,8 +122,9 @@ func TestReceiveTrzszFrames(t *testing.T) {
 				mode = "D"
 			}
 			grammar := regexp.MustCompile(`^\x1b\[s::TRZSZ:TRANSFER:` + mode + `:1\.2\.1:[0-9]{13}:[0-9]+\r\n$`)
-			if got := line(); !grammar.MatchString(got) {
-				t.Fatalf("trigger = %q", got)
+			trigger := line()
+			if !grammar.MatchString(trigger) {
+				t.Fatalf("trigger = %q", trigger)
 			}
 			send("#ACT:" + encodedFrame([]byte(`{"confirm":true,"newline":"\n","support_dir":true}`)))
 			if tc.cancelled {

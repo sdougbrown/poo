@@ -6,8 +6,8 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -23,7 +23,7 @@ func TestDetachedNohup(t *testing.T) {
 		checkPID           bool
 	}{
 		{command: `nohup sleep 30 >test.log 2>&1 &`, log: "test.log", want: ""},
-		{command: `nohup sh -c 'echo $$ >pid; echo out; echo err >&2; exec sleep 30' &`, log: "nohup.out", want: "out\nerr\n", checkPID: true},
+		{command: `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo out; echo err >&2; exec sleep 30' &`, log: "nohup.out", want: "out\nerr\n", checkPID: true},
 		{command: `nohup sh -c 'echo out; echo err >&2; exec sleep 30' >'test log' & # service`, log: "test log", want: "out\nerr\n"},
 	} {
 		t.Run(tt.log, func(t *testing.T) {
@@ -35,9 +35,9 @@ func TestDetachedNohup(t *testing.T) {
 			}
 			number, _, _ := strings.Cut(strings.TrimPrefix(output, "Detached PID "), " ")
 			pid := atoi(t, number)
-			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+			t.Cleanup(func() { _ = killProcess(pid) })
 			waitForLog(t, filepath.Join(dir, tt.log), tt.want)
-			if tt.checkPID {
+			if tt.checkPID && runtime.GOOS != "windows" {
 				raw, err := os.ReadFile(filepath.Join(dir, "pid"))
 				if err != nil {
 					t.Fatalf("reading service pid: %v", err)
@@ -67,7 +67,7 @@ func TestDetachedSetsid(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
 	t.Cleanup(func() { killEscaped(t, pidFile) })
-	launch(t, dir, `setsid sh -c 'echo $$ >pid; echo ready; exec sleep 30' </dev/null >srv.log 2>&1 &`)
+	launch(t, dir, `setsid sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; exec sleep 30' </dev/null >srv.log 2>&1 &`)
 	waitForLog(t, filepath.Join(dir, "srv.log"), "ready\n")
 	checkService(t, pidFile)
 }

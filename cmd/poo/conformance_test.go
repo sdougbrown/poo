@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -79,6 +80,9 @@ func build(t *testing.T, pkg string, tags []string) string {
 	name := filepath.Base(pkg)
 	if pkg == "." {
 		name = "poo"
+	}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
 	binary := filepath.Join(dir, name)
 	args := []string{"build", "-o", binary}

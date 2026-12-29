@@ -91,7 +91,7 @@ func recordFeed(t *testing.T, dir string, lines ...string) feed.Spec {
 	}
 	return feed.Spec{
 		Name:    "fixture",
-		Command: []string{"sh", "-c", `cat "$1"; sleep 60`, "feed", path},
+		Command: []string{exec.BashPath(), "-c", `cat "$1"; sleep 60`, "feed", path},
 	}
 }
 

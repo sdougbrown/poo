@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,15 @@ import (
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+func jsonStringForTest(t *testing.T, value string) string {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("encoding %q: %v", value, err)
+	}
+	return string(encoded)
+}
 
 // startupDiscoveryServer builds the server a connection's handshake serves: a
 // declared chat model on an endpoint that is never asked, beside a
@@ -49,7 +59,7 @@ func startupDiscoveryServer(t *testing.T, gate string) (*server.Server, string) 
   "session": {"mode": "logged"},
   "endpoints": {
     "hosted": {"endpoint": "http://127.0.0.1:1/v1", "skip_probe": true},
-    "claude-agent": {"command": "` + fake + `"}
+    "claude-agent": {"command": ` + jsonStringForTest(t, fake) + `}
   },
   "models": {"chat-model": {"endpoint": "hosted", "model_id": "chat-model", "ops": ["chat"], "context_limit": 32768}},
   "roles": {"chat": "chat-model"}
@@ -276,7 +286,7 @@ func TestTheHandshakeAsksNoCLI(t *testing.T) {
   "session": {"mode": "logged"},
   "endpoints": {
     "hosted": {"endpoint": "http://127.0.0.1:1/v1", "skip_probe": true},
-    "claude-agent": {"command": "` + fake + `"}
+    "claude-agent": {"command": ` + jsonStringForTest(t, fake) + `}
   },
   "models": {"chat-model": {"endpoint": "hosted", "model_id": "chat-model", "ops": ["chat"], "context_limit": 32768}},
   "roles": {"chat": "chat-model"}

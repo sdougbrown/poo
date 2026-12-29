@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -51,7 +52,11 @@ func (yesDecider) Decide(_ context.Context, _ any, _ string, questions []decide.
 // fixtureMCPServer builds the mcp package's fixture server and returns its path.
 func fixtureMCPServer(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "server")
+	name := "server"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := exec.Command("go", "build", "-o", binary, "github.com/sdougbrown/poo/ext/mcp/testdata/server")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {

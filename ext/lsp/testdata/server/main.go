@@ -18,6 +18,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/sdougbrown/poo/ext/lsp/wire"
 )
 
 type location struct {
@@ -251,10 +254,10 @@ func rangeAt(line int) map[string]any {
 }
 
 func fileURI(root, rel string) string {
-	if filepath.IsAbs(rel) {
-		return "file://" + rel
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, `\`) {
+		return wire.PathToURI(rel)
 	}
-	return "file://" + filepath.Join(root, rel)
+	return wire.PathToURI(filepath.Join(root, rel))
 }
 
 func reply(id *int, result any) {

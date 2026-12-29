@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -293,7 +294,7 @@ func holdCallTool(t *testing.T) *cliregistry.CallTool {
 	body, err := json.Marshal(map[string]any{"version": 1, "tools": map[string]any{
 		"hold": map[string]any{
 			"description": "Hold until released",
-			"command":     []string{"/bin/bash", "-c", "echo $$ > started; until [ -f release ]; do /bin/sleep 0.02; done; echo held-$$"},
+			"command":     []string{pooexec.BashPath(), "-c", "echo $$ > started; until [ -f release ]; do /bin/sleep 0.02; done; echo held-$$"},
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		},
 	}})

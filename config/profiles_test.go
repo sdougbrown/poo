@@ -818,7 +818,7 @@ profiles:
 // never force-enables what the settings turned off.
 func TestProfileInheritsSkillsDefaults(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	writeSkillFile(t, filepath.Join(home, ".agents", "skills", "review"), "Reviews a diff.\n")
 
 	settings, err := config.Parse([]byte(theModelSettings+`

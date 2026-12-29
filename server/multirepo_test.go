@@ -49,7 +49,7 @@ func repo(t *testing.T, name string) string {
 	dir := t.TempDir()
 	projectSettings(t, dir, name)
 	projectFile(t, filepath.Join(dir, ".agents", "skills", name, "SKILL.md"), fmt.Sprintf("---\nname: %s\ndescription: Test skill\n---\nInstructions\n", name))
-	projectFile(t, filepath.Join(dir, ".poo", "cli-registry", "tools.json"), fmt.Sprintf(`{"version":1,"tools":{"%s":{"description":"command","command":["true"],"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}}}`, name))
+	projectFile(t, filepath.Join(dir, ".poo", "cli-registry", "tools.json"), fmt.Sprintf(`{"version":1,"tools":{"%s":{"description":"command","command":[%s],"inputSchema":{"type":"object","properties":{},"additionalProperties":false}}}}`, name, commandJSON(t)))
 	return dir
 }
 func sharedOptions(t *testing.T) server.Options {

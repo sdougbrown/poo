@@ -608,7 +608,7 @@ func TestTheCatalogOmitsEmptyArguments(t *testing.T) {
 	body, err := json.Marshal(map[string]any{"version": 1, "tools": map[string]any{
 		"bare": map[string]any{
 			"description": "Run bare",
-			"command":     []string{"true"},
+			"command":     []string{testCommand(t)},
 			"inputSchema": map[string]any{
 				"type": "object", "properties": map[string]any{}, "additionalProperties": false,
 			},

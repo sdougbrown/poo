@@ -25,8 +25,9 @@ func newMergeFixture(t *testing.T) mergeFixture {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv(EnvSettings, "")
-	t.Setenv("HOME", filepath.Join(root, "home"))
+	setHome(t, filepath.Join(root, "home"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
+	t.Setenv("APPDATA", filepath.Join(root, "appdata"))
 	userDir, err := UserConfigDir()
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +205,7 @@ func TestMergePrependsProjectPermissionRules(t *testing.T) {
 
 func TestMergeAppendsAndDeduplicatesAdditiveLists(t *testing.T) {
 	f := newMergeFixture(t)
-	f.user(`tools: {disabled: [fetch, grep], protected_paths: ["/a/**"], env: {scrub: [A]}, bwrap: {ro_binds: [/u]}}
+	f.user(`tools: {disabled: [fetch, grep], protected_paths: ["~/a/**"], env: {scrub: [A]}, bwrap: {ro_binds: [/u]}}
 cli_registry: {paths: [u, shared]}
 feeds: {paths: [u]}
 mcp: {paths: [u]}
@@ -212,7 +213,7 @@ lsp: {paths: [u]}
 skills: {paths: [u]}
 system_prompt: {remove: [one]}
 `)
-	f.proj(`tools: {disabled: [grep, edit], protected_paths: ["/b/**"], env: {scrub: [B]}, bwrap: {ro_binds: [/p]}}
+	f.proj(`tools: {disabled: [grep, edit], protected_paths: ["~/b/**"], env: {scrub: [B]}, bwrap: {ro_binds: [/p]}}
 cli_registry: {paths: [shared, p]}
 feeds: {paths: [p]}
 mcp: {paths: [p]}
@@ -223,7 +224,7 @@ system_prompt: {remove: [two]}
 	s := f.mustLoad()
 	for name, pair := range map[string][2][]string{
 		"tools.disabled":        {s.Tools.Disabled, {"fetch", "grep", "edit"}},
-		"tools.protected_paths": {s.Tools.ProtectedPaths, {"/a/**", "/b/**"}},
+		"tools.protected_paths": {s.Tools.ProtectedPaths, {"~/a/**", "~/b/**"}},
 		"tools.env.scrub":       {s.Tools.Env.Scrub, {"A", "B"}},
 		"cli_registry.paths":    {s.CLIRegistry.Paths, {"u", "shared", "p"}},
 		"feeds.paths":           {s.Feeds.Paths, {"u", "p"}},

@@ -54,8 +54,12 @@ func TestCodexCredentialsRetryWhenTheAuthFileIsLocked(t *testing.T) {
 	if !failure.Retryable() {
 		t.Errorf("the lock is not retryable: %+v", failure)
 	}
-	if !strings.Contains(failure.Message, lockPath) {
-		t.Errorf("the failure is %q, and it does not name the lock %q", failure.Message, lockPath)
+	wantLock := lockPath
+	if resolved, err := filepath.EvalSymlinks(lockPath); err == nil {
+		wantLock = resolved
+	}
+	if !strings.Contains(failure.Message, wantLock) {
+		t.Errorf("the failure is %q, and it does not name the lock %q", failure.Message, wantLock)
 	}
 }
 
@@ -415,7 +419,7 @@ func TestAHandBuiltSettingsResolvesItsAuthFile(t *testing.T) {
 	// directory.
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
-	t.Setenv("HOME", config)
+	setHome(t, config)
 	t.Setenv("APPDATA", config)
 	dir, err := os.UserConfigDir()
 	if err != nil {

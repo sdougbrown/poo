@@ -5,15 +5,16 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
+	lspwire "github.com/sdougbrown/poo/ext/lsp/wire"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/sanitize"
 )
@@ -44,12 +45,12 @@ func fileCandidate(text string) (string, bool) {
 	if len(ref) >= 2 && (ref[0] == '\'' || ref[0] == '"') && ref[len(ref)-1] == ref[0] {
 		ref = ref[1 : len(ref)-1]
 	}
-	if u, err := url.Parse(ref); err == nil && strings.EqualFold(u.Scheme, "file") {
-		// A URI naming another host names a file that is not here.
-		if u.Host != "" && u.Host != "localhost" {
+	if len(ref) >= 5 && strings.EqualFold(ref[:5], "file:") {
+		path, ok := lspwire.URIToPath(ref)
+		if !ok {
 			return "", false
 		}
-		ref = u.Path
+		ref = path
 	}
 	if !filepath.IsAbs(ref) || strings.ContainsFunc(ref, unicode.IsControl) {
 		return "", false
@@ -76,6 +77,11 @@ func confirmFile(candidate string) (string, bool) {
 // unescape removes the backslashes a terminal puts before a dropped path's
 // spaces and other shell characters.
 func unescape(path string) string {
+	if runtime.GOOS == "windows" {
+		// A Windows path keeps its separator backslashes; only the
+		// backslash a terminal puts before an escaped space is removed.
+		return strings.ReplaceAll(path, `\ `, " ")
+	}
 	var b strings.Builder
 	escaped := false
 	for _, r := range path {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,19 +55,26 @@ func decisionState(t *testing.T, state any) filterStateFields {
 func TestTheFilterCapTakesTheSettingsValue(t *testing.T) {
 	const question = "Does this message need attention?"
 	const cap = 1024
-	path := filepath.Join(t.TempDir(), "feed.json")
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "inbox": {
-      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
-        "{\"text\":\"` + strings.Repeat("x", 4000) + `\"}"],
-      "on_idle": "wake",
-      "filter": {"question": "` + question + `", "min_no_probability": 0.9}
-    }
-  }
-}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	dir := t.TempDir()
+	records := filepath.Join(dir, "records.jsonl")
+	if err := os.WriteFile(records, []byte(`{"text":"`+strings.Repeat("x", 4000)+`"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "feed.json")
+	manifest, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"inbox": map[string]any{
+				"command": []string{exec.BashPath(), "-c", `cat "$1"`, "feed", filepath.ToSlash(records)},
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": question, "min_no_probability": 0.9},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)+"  filter:\n    max_bytes: "+strconv.Itoa(cap)+"\n"), config.FormatYAML)
@@ -105,28 +113,38 @@ func TestTheFilterCapTakesTheSettingsValue(t *testing.T) {
 
 func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 	const question = "Does this message need attention?"
-	path := filepath.Join(t.TempDir(), "feed.json")
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "inbox": {
-      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
-        "{\"text\":\"routine\",\"data\":{\"author\":{\"name\":\"ci\"},\"private\":true}}",
-        "{\"from\":\"ci\",\"text\":\"uncertain\"}",
-        "{\"text\":\"unavailable\"}",
-        "{\"text\":\"required check failed\"}",
-        "{\"text\":\"bad confidence\"}",
-        "{\"text\":\"mass uncertain\"}",
-        "{\"text\":\"mass beats confidence\"}",
-        "{\"text\":\"mass sure\"}",
-        "{\"text\":\"slow\"}",
-        "{\"text\":\"` + strings.Repeat("x", 17000) + `\"}"],
-      "on_idle": "wake",
-      "filter": {"question": "` + question + `", "min_no_probability": 0.9, "data": ["author", "missing"]}
-    }
-  }
-}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	dir := t.TempDir()
+	records := filepath.Join(dir, "records.jsonl")
+	lines := strings.Join([]string{
+		`{"text":"routine","data":{"author":{"name":"ci"},"private":true}}`,
+		`{"from":"ci","text":"uncertain"}`,
+		`{"text":"unavailable"}`,
+		`{"text":"required check failed"}`,
+		`{"text":"bad confidence"}`,
+		`{"text":"mass uncertain"}`,
+		`{"text":"mass beats confidence"}`,
+		`{"text":"mass sure"}`,
+		`{"text":"slow"}`,
+		`{"text":"` + strings.Repeat("x", 17000) + `"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(records, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "feed.json")
+	manifest, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"inbox": map[string]any{
+				"command": []string{exec.BashPath(), "-c", `cat "$1"`, "feed", filepath.ToSlash(records)},
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": question, "min_no_probability": 0.9, "data": []string{"author", "missing"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
@@ -267,21 +285,30 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "shot.png"), png, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	records := filepath.Join(dir, "records.jsonl")
+	lines := strings.Join([]string{
+		`{"text":"the look","image":{"path":"shot.png","media":"image/png"}}`,
+		`{"image":{"path":"shot.png"}}`,
+		`{"text":"routine"}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(records, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "feed.json")
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "inbox": {
-      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
-        "{\"text\":\"the look\",\"image\":{\"path\":\"shot.png\",\"media\":\"image/png\"}}",
-        "{\"image\":{\"path\":\"shot.png\"}}",
-        "{\"text\":\"routine\"}"],
-      "on_idle": "wake",
-      "filter": {"question": "` + question + `", "min_no_probability": 0.9}
-    }
-  }
-}`
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	manifest, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"inbox": map[string]any{
+				"command": []string{exec.BashPath(), "-c", `cat "$1"`, "feed", filepath.ToSlash(records)},
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": question, "min_no_probability": 0.9},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, manifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
@@ -407,18 +434,21 @@ func (c *warnCapture) filterWarns() []slog.Record {
 // manifest filter the session cannot run is not silent, and every message
 // still delivers.
 func TestAFeedFilterWithoutADeciderWarnsOnceAndDelivers(t *testing.T) {
-	manifest := `{
-  "version": 1,
-  "feeds": {
-    "chat": {
-      "command": ["` + feedScript(t, "chat") + `"],
-      "on_idle": "wake",
-      "filter": {"question": "Does this message need attention?", "min_no_probability": 0.9}
-    }
-  }
-}`
+	encoded, err := json.Marshal(map[string]any{
+		"version": 1,
+		"feeds": map[string]any{
+			"chat": map[string]any{
+				"command": feedCommand(t, "chat"),
+				"on_idle": "wake",
+				"filter":  map[string]any{"question": "Does this message need attention?", "min_no_probability": 0.9},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(t.TempDir(), "feed.json")
-	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+	if err := os.WriteFile(path, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
@@ -472,13 +502,31 @@ func feedScript(t *testing.T, name string) string {
 	return path
 }
 
+func feedCommand(t *testing.T, name string) []string {
+	t.Helper()
+	path := feedScript(t, name)
+	if goruntime.GOOS == "windows" {
+		return []string{exec.BashPath(), filepath.ToSlash(path)}
+	}
+	return []string{path}
+}
+
+func filterCommand(t *testing.T, name string) []string {
+	t.Helper()
+	path := filterScript(t, name)
+	if goruntime.GOOS == "windows" {
+		return []string{exec.BashPath(), filepath.ToSlash(path)}
+	}
+	return []string{path}
+}
+
 // feedRunManifest writes a manifest with one long-lived feed and returns
 // its path.
 func feedRunManifest(t *testing.T, name, script, description string, env map[string]string) string {
 	t.Helper()
 	feed := map[string]any{
 		"description": description,
-		"command":     []string{feedScript(t, script)},
+		"command":     feedCommand(t, script),
 		"on_idle":     "wake",
 	}
 	if env != nil {
@@ -537,7 +585,7 @@ func theModelRead(tr *pootest.Transport, text string, origin core.Origin) bool {
 func TestASessionRunsTheFeedItsSettingsName(t *testing.T) {
 	workDir := t.TempDir()
 	manifest := feedRunManifest(t, "chat", "chat", "Messages from the fixture feed.", nil)
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -595,13 +643,16 @@ func TestASessionRunsTheFeedItsSettingsName(t *testing.T) {
 // a session created in another directory reads that directory. The
 // fixture prints the directory its process runs in as the message's text.
 func TestASessionRunsItsFeedInItsOwnDirectory(t *testing.T) {
-	sessionDir := t.TempDir()
-	want, err := filepath.EvalSymlinks(sessionDir)
+	sessionDir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatalf("resolving the session's directory: %v", err)
 	}
+	want := sessionDir
+	if goruntime.GOOS == "windows" {
+		want = filepath.ToSlash(want)
+	}
 	manifest := feedRunManifest(t, "here", "pwd", "The directory the feed runs in.", nil)
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -641,7 +692,7 @@ func TestASessionRunsItsFeedInItsOwnDirectory(t *testing.T) {
 // build's or the first session's.
 func TestTwoSessionsResolveTheirOwnSessionID(t *testing.T) {
 	manifest := feedRunManifest(t, "sid", "sessionid", "The session's ID.", map[string]string{"WHINNY_SESSION_ID": "session:id"})
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -678,7 +729,7 @@ func TestTwoSessionsResolveTheirOwnSessionID(t *testing.T) {
 // the restored session resolves the same `session:id` the original did.
 func TestARestoredSessionResolvesTheSameSessionID(t *testing.T) {
 	manifest := feedRunManifest(t, "sid", "sessionid", "The session's ID.", map[string]string{"WHINNY_SESSION_ID": "session:id"})
-	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(theFeedsSettings(manifest)+"session:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -765,7 +816,7 @@ func TestTheSettingsExecutorRunsTheFeedCommand(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Fatalf("the feed ended before it emitted: %v", err)
 	}
-	if got, want := counting.started(), [][]string{{feedScript(t, "chat")}}; !reflect.DeepEqual(got, want) {
+	if got, want := counting.started(), [][]string{feedCommand(t, "chat")}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the settings' executor started %q, want only the feed's command %q", got, want)
 	}
 }

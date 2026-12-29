@@ -5,10 +5,34 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
+
+// testCommand returns an absolute executable path that resolves on every
+// platform.
+func testCommand(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolving the test executable: %v", err)
+	}
+	return exe
+}
+
+// shellPath is the shell the fixture commands run through.
+func shellPath() string { return pooexec.BashPath() }
+
+// pwdScript reports the working directory in the platform's own spelling.
+func pwdScript() string {
+	if runtime.GOOS == "windows" {
+		return "pwd -W"
+	}
+	return "pwd"
+}
 
 // The fixture registry is two tools whose commands are the scripts in
 // testdata/bin: a real command-line interface with a flag, an array
@@ -20,6 +44,9 @@ import (
 // script returns the absolute path of a fixture tool.
 func script(t *testing.T, name string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture commands are shell scripts without a Windows launcher")
+	}
 	path, err := filepath.Abs(filepath.Join("testdata", "bin", name))
 	if err != nil {
 		t.Fatalf("resolving the fixture %q: %v", name, err)

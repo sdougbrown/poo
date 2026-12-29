@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -176,6 +177,9 @@ func TestMCPFeedWakesAnIdleSession(t *testing.T) {
 }
 
 func TestMCPChannelFeedDeliversStartupNotification(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture is a shell script without a Windows launcher")
+	}
 	server := filepath.Join(t.TempDir(), "channel")
 	if err := os.WriteFile(server, []byte(`#!/bin/sh
 while IFS= read -r line; do
@@ -314,6 +318,9 @@ func TestMCPFeedIsAJob(t *testing.T) {
 // drops the batch, so a message the filter says nothing about delivers
 // nothing.
 func TestMCPFeedFansOutThroughAScriptFilter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture is a shell script without a Windows launcher")
+	}
 	// The filter reads the record and answers by its text: the fanned
 	// message becomes two inputs, and the quiet one becomes none.
 	script := filepath.Join(t.TempDir(), "shape.sh")

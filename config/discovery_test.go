@@ -118,7 +118,7 @@ func tempUserConfigDir(t *testing.T) string {
 	t.Helper()
 	config := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", config)
-	t.Setenv("HOME", config)
+	setHome(t, config)
 	t.Setenv("APPDATA", config)
 	t.Setenv(EnvSettings, "")
 	dir, err := os.UserConfigDir()
@@ -301,7 +301,7 @@ func TestDarwinConfigFallback(t *testing.T) {
 	}
 	t.Setenv(EnvSettings, "")
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 
@@ -331,7 +331,7 @@ func TestDarwinConfigFallbackDoesNotSearchRelativeHome(t *testing.T) {
 		t.Skip("macOS settings discovery")
 	}
 	t.Setenv(EnvSettings, "")
-	t.Setenv("HOME", ".")
+	setHome(t, ".")
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 	writeSettingsFile(t, filepath.Join(cwd, ".config", "poo"), "settings.yaml", "version: 1\n")
@@ -366,7 +366,7 @@ func TestTheUsersSettingsAreFoundUnderAnyName(t *testing.T) {
 func TestAnUnreadableUserConfigDirectoryIsNoSettings(t *testing.T) {
 	t.Setenv(EnvSettings, "")
 	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("HOME", "")
+	setHome(t, "")
 	t.Setenv("APPDATA", "")
 	if _, err := os.UserConfigDir(); err == nil {
 		t.Skip("this platform names a user config directory without any of the variables")

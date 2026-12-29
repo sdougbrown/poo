@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -66,6 +65,17 @@ func endedService(t *testing.T, sink *pootest.Sink) *core.JobEndedRecord {
 	return nil
 }
 
+// detachedLeaderPID parses the PID the detach receipt names.
+func detachedLeaderPID(t *testing.T, receipt string) int {
+	t.Helper()
+	_, rest, ok := strings.Cut(receipt, "Detached PID ")
+	if !ok {
+		t.Fatalf("receipt has no PID: %q", receipt)
+	}
+	number, _, _ := strings.Cut(rest, " ")
+	return atoi(t, number)
+}
+
 func servicePID(t *testing.T, dir string) int {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(dir, "pid"))
@@ -77,7 +87,13 @@ func servicePID(t *testing.T, dir string) int {
 
 func TestNohupContainedUntilClose(t *testing.T) {
 	dir := t.TempDir()
-	s, _, _ := serviceSession(t, dir, bash.New(), `nohup sh -c 'echo $$ >pid; echo ready; exec sleep 30' &`, false)
+	cmd := `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; exec sleep 30' &`
+	if runtime.GOOS == "windows" {
+		// MSYS2 exec spawns a new Windows process and exits the shell, so
+		// record sleep's own winpid and wait inside the shell instead.
+		cmd = `nohup sh -c 'sleep 30 & echo $(cat /proc/$!/winpid) >pid; echo ready; wait' &`
+	}
+	s, _, _ := serviceSession(t, dir, bash.New(), cmd, false)
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\n")
 	pid := servicePID(t, dir)
 	if !processAlive(pid) || len(s.JobsRunning()) != 1 {
@@ -93,7 +109,7 @@ func TestNohupContainedUntilClose(t *testing.T) {
 
 func TestServiceLeaderExitKillsSurvivors(t *testing.T) {
 	dir := t.TempDir()
-	_, sink, _ := serviceSession(t, dir, bash.New(), `nohup sh -c 'sleep 30 & echo $! >pid; exit 0' &`, false)
+	_, sink, _ := serviceSession(t, dir, bash.New(), `nohup sh -c 'sleep 30 & echo $(cat /proc/$!/winpid 2>/dev/null || echo $!) >pid; exit 0' &`, false)
 	end := endedService(t, sink)
 	if end.Outcome != core.OutcomeOK {
 		t.Fatal(end.Text)
@@ -119,8 +135,24 @@ func TestServiceCrashReportsLog(t *testing.T) {
 
 func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 	dir := t.TempDir()
-	t.Cleanup(func() { killEscaped(t, filepath.Join(dir, "pid")) })
-	s, sink, opts := serviceSession(t, dir, bash.New(), `nohup sh -c 'echo $$ >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; exec sleep 30' &`, true)
+	var leaderPID int
+	t.Cleanup(func() {
+		killEscaped(t, filepath.Join(dir, "pid"))
+		if leaderPID > 0 {
+			if p, err := os.FindProcess(leaderPID); err == nil {
+				_ = p.Kill()
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for processAlive(leaderPID) && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+	})
+	cmd := `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; exec sleep 30' &`
+	if runtime.GOOS == "windows" {
+		cmd = `nohup sh -c 'echo $(cat /proc/$$/winpid) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; sleep 30 & echo $(cat /proc/$!/winpid) >pid; wait' &`
+	}
+	s, sink, opts := serviceSession(t, dir, bash.New(), cmd, true)
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\n")
 	pid := servicePID(t, dir)
 	end := endedService(t, sink)
@@ -133,7 +165,12 @@ func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 			receipt = r.Text
 		}
 	}
-	if !strings.Contains(receipt, fmt.Sprintf("Detached PID %d (log: nohup.out)", pid)) {
+	if runtime.GOOS == "windows" {
+		leaderPID = detachedLeaderPID(t, receipt)
+		if !strings.Contains(receipt, "(log: nohup.out)") || !processAlive(leaderPID) || !processAlive(pid) {
+			t.Fatalf("receipt: %q (leader %d, service %d)", receipt, leaderPID, pid)
+		}
+	} else if !strings.Contains(receipt, fmt.Sprintf("Detached PID %d (log: nohup.out)", pid)) {
 		t.Fatalf("receipt: %q", receipt)
 	}
 	if err := s.Close(); err != nil {
@@ -143,6 +180,17 @@ func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\nafter\nclose\n")
+	if runtime.GOOS == "windows" {
+		// Wait until the script updates pid to the sleeping child's winpid.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if next := servicePID(t, dir); next != pid && processAlive(next) {
+				pid = next
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 	opts.Sink = pootest.NewSink()
 	header := &core.SessionCreatedRecord{RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion, SessionID: opts.SessionID, WorkingDir: dir}}
 	for _, spec := range opts.Transport.(*pootest.Transport).Requests()[0].Tools {
@@ -196,8 +244,8 @@ func TestBwrapNohupRunsAsContainedService(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer lock.Close()
-			check := func() error { return syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) }
-			if err := check(); !errors.Is(err, syscall.EWOULDBLOCK) {
+			check := func() error { return lockFileNonBlocking(lock) }
+			if err := check(); !isWouldBlock(err) {
 				t.Fatalf("service not holding lock: %v", err)
 			}
 			if stop == "cancel" {
@@ -232,7 +280,7 @@ func TestLocalLaunchRejectsEmptyArgv(t *testing.T) {
 }
 
 func TestServiceDetachAfterExit(t *testing.T) {
-	proc, err := bash.NewLocal().StartService(t.Context(), exec.Command{Argv: []string{"/bin/true"}}, exec.ServiceOptions{})
+	proc, err := bash.NewLocal().StartService(t.Context(), exec.Command{Argv: []string{exec.BashPath(), "-c", "true"}}, exec.ServiceOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +298,7 @@ func TestServiceDetachAfterExit(t *testing.T) {
 func TestServiceRace(t *testing.T) {
 	for i := range 32 {
 		ctx, cancel := context.WithCancel(t.Context())
-		proc, err := bash.NewLocal().StartService(ctx, exec.Command{Argv: []string{"/bin/true"}}, exec.ServiceOptions{})
+		proc, err := bash.NewLocal().StartService(ctx, exec.Command{Argv: []string{exec.BashPath(), "-c", "true"}}, exec.ServiceOptions{})
 		if err != nil {
 			cancel()
 			t.Fatal(err)
@@ -273,7 +321,7 @@ func TestServiceRace(t *testing.T) {
 func TestServiceFailedCommitKeepsContainment(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	proc, err := bash.NewLocal().StartService(ctx, exec.Command{Argv: []string{"/bin/sleep", "30"}}, exec.ServiceOptions{})
+	proc, err := bash.NewLocal().StartService(ctx, exec.Command{Argv: []string{exec.BashPath(), "-c", "sleep 30"}}, exec.ServiceOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

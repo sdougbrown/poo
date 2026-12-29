@@ -9,7 +9,6 @@ import (
 
 	"github.com/sdougbrown/poo/safety/exec"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -61,7 +60,7 @@ func (l *Local) Start(ctx context.Context, c exec.Command, out io.Writer) (exec.
 	cmd.Env = c.Env
 	// The command runs in its own process group, so the whole group can
 	// be signalled at once.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	setProcessGroup(cmd)
 
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -108,6 +107,21 @@ func (l *Local) Start(ctx context.Context, c exec.Command, out io.Writer) (exec.
 		}
 		return nil, err
 	}
+	guard, err := newProcessGuard(cmd.Process.Pid, true)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		pr.Close()
+		pw.Close()
+		if errW != nil {
+			errPr.Close()
+			errW.Close()
+		}
+		if stdin != nil {
+			stdin.Abort()
+		}
+		return nil, err
+	}
 	// The parent's copies of the write ends are closed, so a pipe
 	// reaches EOF once every writer is gone.
 	pw.Close()
@@ -117,8 +131,6 @@ func (l *Local) Start(ctx context.Context, c exec.Command, out io.Writer) (exec.
 	if stdin != nil {
 		stdin.CloseReader()
 	}
-
-	pgid := cmd.Process.Pid
 
 	pipes := []*os.File{pr}
 	writers := []io.Writer{out}
@@ -141,7 +153,7 @@ func (l *Local) Start(ctx context.Context, c exec.Command, out io.Writer) (exec.
 
 	p := &localProcess{
 		cmd:      cmd,
-		pgid:     pgid,
+		guard:    guard,
 		pipes:    pipes,
 		waited:   waited,
 		drains:   drains,
@@ -162,8 +174,8 @@ func (l *Local) Start(ctx context.Context, c exec.Command, out io.Writer) (exec.
 
 // localProcess is a command running in its own process group.
 type localProcess struct {
-	cmd  *osexec.Cmd
-	pgid int
+	cmd   *osexec.Cmd
+	guard *processGuard
 	// pipes are the read ends of the capture, one per stream.
 	pipes  []*os.File
 	waited chan error
@@ -208,7 +220,7 @@ func (p *localProcess) Wait() (int, error) {
 		// of what it left behind does, this is its outcome.
 		p.mu.Lock()
 		p.stopped = p.stopping
-		p.code = exitCode(p.cmd)
+		p.code = stoppedExitCode(exitCode(p.cmd), p.stopped)
 		p.signal = exec.WaitSignal(p.cmd.ProcessState)
 		p.exited = true
 		p.mu.Unlock()
@@ -224,7 +236,7 @@ func (p *localProcess) Wait() (int, error) {
 
 		// Nothing may outlive the call: SIGTERM the group, then
 		// SIGKILL it once the grace period is up.
-		terminateGroup(p.pgid)
+		p.guard.terminate()
 
 		// A descendant may still hold a pipe open. Wait for the
 		// drains, then close the pipes so the goroutines cannot hang.
@@ -233,11 +245,12 @@ func (p *localProcess) Wait() (int, error) {
 			select {
 			case <-drained:
 			case <-deadline:
-				killGroup(p.pgid, syscall.SIGKILL)
+				p.guard.kill()
 				exec.FlushPipes(p.pipes)
 				<-drained
 			}
 		}
+		p.guard.close()
 		p.closePipes()
 
 		p.mu.Lock()
@@ -286,53 +299,7 @@ func (p *localProcess) Kill() {
 	}
 	p.stopping = true
 	p.mu.Unlock()
-	terminateGroup(p.pgid)
-}
-
-// terminateGroup kills the process group and returns when the group is
-// gone.
-//
-// The group gets SIGTERM, then SIGKILL after the grace period. The wait
-// is bounded, so the call cannot hang on a process that ignores
-// SIGTERM.
-func terminateGroup(pgid int) {
-	killGroup(pgid, syscall.SIGTERM)
-	deadline := time.Now().Add(KillGrace)
-	for time.Now().Before(deadline) {
-		if !groupAlive(pgid) {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	killGroup(pgid, syscall.SIGKILL)
-	// The kill is not instant, and a caller that checks for survivors
-	// right after the call has to find none.
-	deadline = time.Now().Add(KillGrace)
-	for time.Now().Before(deadline) {
-		if !groupAlive(pgid) {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-// groupAlive reports whether any process is left in the group.
-func groupAlive(pgid int) bool {
-	if pgid <= 0 {
-		return false
-	}
-	// Signal 0 checks for existence without disturbing the process.
-	return syscall.Kill(-pgid, syscall.Signal(0)) == nil
-}
-
-// killGroup signals a whole process group. A group that is already gone
-// is not an error.
-func killGroup(pgid int, sig syscall.Signal) {
-	if pgid <= 0 {
-		return
-	}
-	// A negative pid signals the process group.
-	_ = syscall.Kill(-pgid, sig)
+	p.guard.terminate()
 }
 
 // exitCode returns the command's exit code.

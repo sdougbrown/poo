@@ -196,11 +196,14 @@ func TestJobsInspectFeed(t *testing.T) {
 	})
 	sink := &recordingSink{}
 	opts := jobOptions(t, tr, newServiceTool(), sink)
+	started := make(chan struct{})
 	opts.Feeds = []core.FeedSpec{{Name: "events", Run: func(ctx context.Context, _ core.FeedIO) error {
+		close(started)
 		<-ctx.Done()
 		return ctx.Err()
 	}}}
 	s := newTestSession(t, opts)
+	<-started
 	runSession(t, s, "start")
 	results := toolResults(sink, "jobs")
 	if len(results) != 4 || !strings.Contains(results[0].Text, "feed:events") || !strings.Contains(results[3].Text, "feed:events was cancelled") {

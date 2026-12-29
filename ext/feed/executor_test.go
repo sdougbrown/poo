@@ -38,6 +38,9 @@ func fixtureDir(t *testing.T) string {
 // script returns the absolute path of one fixture feed.
 func script(t *testing.T, name string) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture feeds are shell scripts without a Windows launcher")
+	}
 	return filepath.Join(fixtureDir(t), name)
 }
 

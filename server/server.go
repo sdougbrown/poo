@@ -1053,7 +1053,7 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 func (f *Server) existingStores(dir string) ([]session.Store, error) {
 	// Opening a missing store would recreate a deleted root.
 	if _, err := os.Stat(dir); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) && !pathRunsThroughFile(dir) {
 			return nil, session.ErrSessionNotFound
 		}
 		return nil, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
@@ -1075,6 +1075,27 @@ func (f *Server) existingStores(dir string) ([]session.Store, error) {
 		stores = append(stores, fileStore)
 	}
 	return stores, nil
+}
+
+// pathRunsThroughFile reports whether path is absent because an ancestor is a
+// regular file rather than a directory. Windows reports that as a not-exist
+// error where Unix reports ENOTDIR, so a missing-path check that only tests
+// fs.ErrNotExist would misread a broken path as an absent store there.
+func pathRunsThroughFile(path string) bool {
+	for {
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		info, err := os.Stat(parent)
+		if err == nil {
+			return !info.IsDir()
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		path = parent
+	}
 }
 
 func (f *Server) sessionStore(ctx context.Context, id, explicit string) (session.Store, session.Metadata, string, error) {

@@ -508,7 +508,7 @@ func (finished) Stopped() bool { return false }
 // empty one rather than the host's.
 func TestAFeedWithNoEnvironmentIsGivenAnEmptyOne(t *testing.T) {
 	recorder := &recordingExecutor{}
-	run := feed.Runner(feed.Spec{Name: "quiet", Command: []string{"/bin/true"}}, recorder, envLookup())
+	run := feed.Runner(feed.Spec{Name: "quiet", Command: []string{exec.BashPath(), "-c", "true"}}, recorder, envLookup())
 	if err := run(context.Background(), t.TempDir(), exec.SessionScope("sess-fixture"), func(string, string, *feed.Image) error { return nil }, silent()); err != nil {
 		t.Fatalf("the attempt failed: %v", err)
 	}

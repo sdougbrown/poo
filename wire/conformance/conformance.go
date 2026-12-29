@@ -378,9 +378,12 @@ func (s *suite) markerCommand(marker string) string {
 // a test can watch the wait give up without waiting the flow's ten
 // seconds.
 func markerCommandSteps(marker string, steps int) string {
+	// The shell reads Windows paths more safely with forward slashes.
+	marker = filepath.ToSlash(marker)
+	receipt := filepath.ToSlash(markerReceipt(marker))
 	return fmt.Sprintf(
 		`i=0; while [ "$i" -lt %d ]; do if [ -e %s ]; then printf seen > %s; exit 0; fi; sleep 0.05; i=$((i+1)); done; echo 'the marker did not appear' >&2; exit 1`,
-		steps, shellQuote(marker), shellQuote(markerReceipt(marker)))
+		steps, shellQuote(marker), shellQuote(receipt))
 }
 
 // shellQuote returns s as one shell word.
@@ -414,13 +417,34 @@ func awaitMarkerReceipt(marker string, timeout time.Duration) error {
 		if err == nil {
 			return nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) {
+		if !errors.Is(err, fs.ErrNotExist) || pathRunsThroughFile(receipt) {
 			return fmt.Errorf("checking for the tool's receipt for %s: %w", marker, err)
 		}
 		if !time.Now().Before(deadline) {
 			return fmt.Errorf("the tool never saw %s: no receipt while its call was open", marker)
 		}
 		time.Sleep(markerReceiptPoll)
+	}
+}
+
+// pathRunsThroughFile reports whether path is absent because an ancestor is a
+// regular file rather than a directory. Windows reports that as a not-exist
+// error where Unix reports ENOTDIR, so a waiter that treats ErrNotExist as
+// "not yet" would poll out on a path the filesystem cannot report there.
+func pathRunsThroughFile(path string) bool {
+	for {
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		info, err := os.Stat(parent)
+		if err == nil {
+			return !info.IsDir()
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		path = parent
 	}
 }
 

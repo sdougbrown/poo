@@ -21,7 +21,7 @@ func jsonTool(t *testing.T, script string) string {
 	return writeManifest(t, t.TempDir(), "json.json", map[string]any{
 		"json": map[string]any{
 			"description": "Take a json object on stdin and print json",
-			"command":     []string{"/bin/sh", "-c", script},
+			"command":     []string{shellPath(), "-c", script},
 			"output":      map[string]any{"mode": "json"},
 			"inputSchema": map[string]any{
 				"type": "object",

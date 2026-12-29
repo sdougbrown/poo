@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -244,7 +243,7 @@ func TestADisabledMCPCallOffersTheServersToNobody(t *testing.T) {
 func TestADisabledMCPCallLeavesNoMCPEntryInTheSearch(t *testing.T) {
 	path := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
 	settings, err := config.Parse([]byte(withDecider+theSessionDir(t)+"tools:\n  disabled: ["+config.ToolCallMCP+"]\n"+
-		"cli_registry:\n  paths: [\""+thresholdRegistry(t, 40, 0)+"\"]\n"+
+		"cli_registry:\n  paths: ["+quotedPath(thresholdRegistry(t, 40, 0))+"]\n"+
 		theMCPPaths(path)+theMCPProfile("picky", "fixture")), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -345,7 +344,7 @@ func theSessionDir(t *testing.T) string {
 func theMCPPaths(paths ...string) string {
 	quoted := make([]string, 0, len(paths))
 	for _, path := range paths {
-		quoted = append(quoted, "\""+path+"\"")
+		quoted = append(quoted, quotedPath(path))
 	}
 	return "mcp:\n  paths: [" + strings.Join(quoted, ", ") + "]\n"
 }
@@ -622,7 +621,7 @@ func TestTheMCPRoutingMatrixOffersWhatTheSessionCanReach(t *testing.T) {
 			path := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
 			document := tc.settings + theSessionDir(t) + theMCPPaths(path)
 			if tc.registry != "" {
-				document += "cli_registry:\n  paths: [\"" + tc.registry + "\"]\n"
+				document += "cli_registry:\n  paths: [" + quotedPath(tc.registry) + "]\n"
 			}
 			settings, err := config.Parse([]byte(document+theMCPProfile("picky", tc.servers)), config.FormatYAML)
 			if err != nil {
@@ -667,7 +666,7 @@ func TestTheMCPRoutingMatrixOffersWhatTheSessionCanReach(t *testing.T) {
 func TestASearchDoesNotReturnAnElevatedEntry(t *testing.T) {
 	path := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
 	settings, err := config.Parse([]byte(withDecider+theSessionDir(t)+
-		"cli_registry:\n  paths: [\""+registry(t, "deploy", "logs")+"\"]\n"+
+		"cli_registry:\n  paths: ["+quotedPath(registry(t, "deploy", "logs"))+"]\n"+
 		theMCPPaths(path)+theMCPProfile("picky", "fixture")), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -742,7 +741,7 @@ func TestACatalogBehindTheCallIsListedBesideTheSearchedServers(t *testing.T) {
 	}
 	path := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
 	settings, err := config.Parse([]byte(withDecider+theSessionDir(t)+
-		"cli_registry:\n  paths: [\""+registry(t, names...)+"\"]\n"+
+		"cli_registry:\n  paths: ["+quotedPath(registry(t, names...))+"]\n"+
 		theMCPPaths(path)+theMCPProfile("picky", "fixture")), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -808,7 +807,7 @@ func TestTheSessionStopsTheServersItStarted(t *testing.T) {
 	// reaping's own bound.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := syscall.Kill(pid, syscall.Signal(0)); err != nil {
+		if !processAlive(pid) {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -1167,7 +1166,7 @@ func TestTheSearchBesideTheServersNarrowsOnlyTheCallDispatches(t *testing.T) {
 	registryPath := thresholdRegistry(t, 40, 0)
 	path := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
 	settings, err := config.Parse([]byte(withDecider+theSessionDir(t)+theMCPPaths(path)+
-		"cli_registry:\n  paths: [\""+registryPath+"\"]\n"+
+		"cli_registry:\n  paths: ["+quotedPath(registryPath)+"]\n"+
 		theMCPProfile("picky", "fixture")), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)

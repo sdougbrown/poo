@@ -8,6 +8,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,8 +36,20 @@ func runLocal(t *testing.T, c pooexec.Command) (int, string, error) {
 // TestLocalNilStdinIsTheNullDevice covers the absent input: a command with no
 // bound stdin reads the null device, not an open pipe.
 func TestLocalNilStdinIsTheNullDevice(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Git Bash does not resolve Windows' NUL device through the
+		// /dev/stdin -ef /dev/null identity check. Assert the same
+		// observable behavior: stdin is not a pipe and reads EOF at once.
+		code, out, err := runLocal(t, pooexec.Command{
+			Argv: []string{pooexec.BashPath(), "-c", "test ! -p /dev/stdin && cat"},
+		})
+		if err != nil || code != 0 || out != "" {
+			t.Fatalf("stdin is not the null device: exit %d, output %q: %v", code, out, err)
+		}
+		return
+	}
 	code, _, err := runLocal(t, pooexec.Command{
-		Argv: []string{"/bin/sh", "-c", "test /dev/stdin -ef /dev/null"},
+		Argv: []string{pooexec.BashPath(), "-c", "test /dev/stdin -ef /dev/null"},
 	})
 	if err != nil || code != 0 {
 		t.Fatalf("stdin is not the null device: exit %d: %v", code, err)
@@ -47,7 +60,7 @@ func TestLocalNilStdinIsTheNullDevice(t *testing.T) {
 // gets a pipe that reaches EOF at once, not the null device.
 func TestLocalEmptyStdinIsAnOpenPipe(t *testing.T) {
 	code, _, err := runLocal(t, pooexec.Command{
-		Argv:  []string{"/bin/sh", "-c", "test -p /dev/stdin"},
+		Argv:  []string{pooexec.BashPath(), "-c", "test -p /dev/stdin"},
 		Stdin: stdinPtr(""),
 	})
 	if err != nil || code != 0 {
@@ -70,7 +83,7 @@ func TestLocalDeliversStdinExactly(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out, err := runLocal(t, pooexec.Command{
-				Argv:  []string{"/bin/cat"},
+				Argv:  []string{pooexec.BashPath(), "-c", "cat"},
 				Stdin: stdinPtr(tc.input),
 			})
 			if err != nil || code != 0 {
@@ -90,7 +103,7 @@ func TestLocalReportsStdinTheCommandDidNotRead(t *testing.T) {
 	input := strings.Repeat("secret", 1<<18)
 	start := time.Now()
 	code, err := startLocal(t, pooexec.Command{
-		Argv:  []string{"/bin/sh", "-c", "exit 0"},
+		Argv:  []string{pooexec.BashPath(), "-c", "exit 0"},
 		Stdin: &input,
 	})
 	elapsed := time.Since(start)
@@ -114,7 +127,7 @@ func TestLocalReportsStdinTheCommandDidNotRead(t *testing.T) {
 func TestLocalReportsIncompleteStdinAlongsideAFailedChild(t *testing.T) {
 	input := strings.Repeat("secret", 1<<18)
 	code, err := startLocal(t, pooexec.Command{
-		Argv:  []string{"/bin/sh", "-c", "exit 3"},
+		Argv:  []string{pooexec.BashPath(), "-c", "exit 3"},
 		Stdin: &input,
 	})
 	if code != 3 {
@@ -142,7 +155,7 @@ func TestLocalCancellationDoesNotWaitForStdin(t *testing.T) {
 	input := strings.Repeat("x", 1<<20)
 	ctx, cancel := context.WithCancel(context.Background())
 	proc, err := bash.NewLocal().Start(ctx, pooexec.Command{
-		Argv:  []string{"/bin/sh", "-c", "sleep 30"},
+		Argv:  []string{pooexec.BashPath(), "-c", "sleep 30"},
 		Stdin: &input,
 	}, io.Discard)
 	if err != nil {
@@ -179,7 +192,7 @@ func TestLocalEscapedReaderDoesNotHoldWait(t *testing.T) {
 	t.Cleanup(func() { killEscaped(t, pidFile) })
 	start := time.Now()
 	code, err := startLocal(t, pooexec.Command{
-		Argv:  []string{"/bin/sh", "-c", script, "probe", pidFile},
+		Argv:  []string{pooexec.BashPath(), "-c", script, "probe", pidFile},
 		Stdin: &input,
 	})
 	elapsed := time.Since(start)

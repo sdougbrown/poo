@@ -15,7 +15,7 @@ import (
 func theFeedsSettings(paths ...string) string {
 	quoted := make([]string, 0, len(paths))
 	for _, path := range paths {
-		quoted = append(quoted, "\""+path+"\"")
+		quoted = append(quoted, quotedPath(path))
 	}
 	return theModelSettings + "feeds:\n  paths: [" + strings.Join(quoted, ", ") + "]\n"
 }
@@ -123,7 +123,7 @@ func TestAFeedPathRelativeToTheWorkingDirectory(t *testing.T) {
 // the directory the session works in.
 func TestAFeedPathMayNameTheHomeDirectory(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	dir := filepath.Join(home, "manifests")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("making the manifest directory: %v", err)
@@ -179,7 +179,7 @@ func TestAFeedPathThatDoesNotLoadNamesTheField(t *testing.T) {
 	if failure.Field != "feeds.paths" {
 		t.Errorf("the failure names %q, want feeds.paths", failure.Field)
 	}
-	if !strings.Contains(err.Error(), "no such file") {
+	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the failure %q does not keep the cause", err)
 	}
 }

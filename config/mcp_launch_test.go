@@ -8,9 +8,9 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -285,7 +285,11 @@ func TestMCPInvalidDeclaredFeedFailsBeforeAnyLaunch(t *testing.T) {
 // the server is a process the client can start.
 func fixtureServer(t *testing.T) string {
 	t.Helper()
-	binary := filepath.Join(t.TempDir(), "server")
+	name := "server"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	binary := filepath.Join(t.TempDir(), name)
 	cmd := osexec.Command("go", "build", "-o", binary, "github.com/sdougbrown/poo/ext/mcp/testdata/server")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -499,7 +503,7 @@ func TestMCPConstructionFailureLeavesNoChild(t *testing.T) {
 		// reaping's own bound, not a wait for the failure.
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			if err := syscall.Kill(pid, syscall.Signal(0)); err != nil {
+			if !processAlive(pid) {
 				break
 			}
 			if time.Now().After(deadline) {

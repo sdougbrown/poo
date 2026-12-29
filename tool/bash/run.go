@@ -83,13 +83,8 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	if runCtx.Err() != nil {
 		return stopped(runCtx), nil
 	}
-	argv := []string{"/bin/bash", "-c", command}
-	if len(args) > 0 {
-		argv = append(argv, "/bin/bash")
-		argv = append(argv, args...)
-	}
 	c := exec.Command{
-		Argv: argv,
+		Argv: exec.BashCall(command, args),
 		Dir:  env.WorkingDir,
 		Env:  t.childEnv(env.Env),
 	}
@@ -179,7 +174,7 @@ func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter
 	if !stderr {
 		merge = " 2>&1"
 	}
-	c.Argv[2] = command[:start] + "exec " + command[start:end] + merge + command[end:]
+	c.Argv[2] = command[:start] + serviceExecPrefix + command[start:end] + merge + command[end:]
 	_, local := starter.(*Local)
 	inspect := local && env.SetInspect != nil && !env.RestrictRead
 	log, startOffset := opts.StdoutFile, int64(0)

@@ -727,13 +727,31 @@ func TestTheMaxRunTokensBudgetSettlesTheRun(t *testing.T) {
 	}
 }
 
+// slowStreamTransport delays its first request so a run budget has a
+// wall-clock span to expire across, independent of timer resolution.
+type slowStreamTransport struct {
+	*pootest.Transport
+	delay time.Duration
+}
+
+func (t *slowStreamTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	timer := time.NewTimer(t.delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+		return nil, core.Rendered{}, ctx.Err()
+	}
+	return t.Transport.Stream(ctx, req)
+}
+
 // TestTheMaxDurationBudgetSettlesTheRun covers the time budget.
 func TestTheMaxDurationBudgetSettlesTheRun(t *testing.T) {
-	tr := scripted([]fakeResponse{{text: "the answer"}})
+	tr := &slowStreamTransport{Transport: scripted([]fakeResponse{{text: "the answer"}}), delay: 200 * time.Millisecond}
 	tool := &echoTool{result: "echoed"}
 
 	opts := testOptions(t, tr, tool, &recordingSink{})
-	opts.MaxDuration = time.Nanosecond
+	opts.MaxDuration = 20 * time.Millisecond
 
 	s := newTestSession(t, opts)
 	res := runSession(t, s, "do the thing")

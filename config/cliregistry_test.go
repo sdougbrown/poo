@@ -55,7 +55,7 @@ roles:
 func registryEntry(description string) map[string]any {
 	return map[string]any{
 		"description": description,
-		"command":     []string{"true"},
+		"command":     []string{testCommand()},
 		"inputSchema": map[string]any{
 			"type":                 "object",
 			"properties":           map[string]any{},
@@ -244,7 +244,7 @@ func TestALargeRegistryIsSearchedInsteadOfListed(t *testing.T) {
 	}
 	dir := registry(t, names...)
 	// The decider role needs a model that answers systemone questions.
-	settings, err := config.Parse([]byte(withDecider+"cli_registry:\n  paths: [\""+dir+"\"]\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(withDecider+"cli_registry:\n  paths: ["+quotedPath(dir)+"]\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestASearchNeedsTheSessionsDecider(t *testing.T) {
 		names = append(names, fmt.Sprintf("entry-%03d", i))
 	}
 	dir := registry(t, names...)
-	settings, err := config.Parse([]byte(withoutDeciderModel+"cli_registry:\n  paths: [\""+dir+"\"]\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(withoutDeciderModel+"cli_registry:\n  paths: ["+quotedPath(dir)+"]\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestAResumedSessionKeepsOneCatalog(t *testing.T) {
 		names = append(names, fmt.Sprintf("entry-%03d", i))
 	}
 	dir := registry(t, names...)
-	settings, err := config.Parse([]byte(withDecider+"cli_registry:\n  paths: [\""+dir+"\"]\nsession:\n  mode: logged\n  dir: "+t.TempDir()+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(withDecider+"cli_registry:\n  paths: ["+quotedPath(dir)+"]\nsession:\n  mode: logged\n  dir: "+quotedPath(t.TempDir())+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestTheFindThresholdIsThirtyEntries(t *testing.T) {
 			for i := 0; i < tt.entries; i++ {
 				names = append(names, fmt.Sprintf("entry-%03d", i))
 			}
-			settings, err := config.Parse([]byte(withDecider+"cli_registry:\n  paths: [\""+registry(t, names...)+"\"]\n"), config.FormatYAML)
+			settings, err := config.Parse([]byte(withDecider+"cli_registry:\n  paths: ["+quotedPath(registry(t, names...))+"]\n"), config.FormatYAML)
 			if err != nil {
 				t.Fatalf("decoding the settings: %v", err)
 			}
@@ -542,7 +542,7 @@ func TestARegistryPathIsRelativeToTheWorkingDirectory(t *testing.T) {
 // home directory, not the directory the session works in.
 func TestARegistryPathMayNameTheHomeDirectory(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	dir := filepath.Join(home, "reg")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("making the registry directory: %v", err)
@@ -925,7 +925,7 @@ func TestASearchIsRequiredOnlyOverAWholeCatalog(t *testing.T) {
 // decider a search would ask.
 func buildGatedDoc(t *testing.T, doc, dir, profileName string, tools map[string]config.ToolFactory) (*config.Runtime, error) {
 	t.Helper()
-	settings, err := config.Parse([]byte(doc+"cli_registry:\n  paths: [\""+dir+"\"]\nprofile: "+profileName+"\n"), config.FormatYAML)
+	settings, err := config.Parse([]byte(doc+"cli_registry:\n  paths: ["+quotedPath(dir)+"]\nprofile: "+profileName+"\n"), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}

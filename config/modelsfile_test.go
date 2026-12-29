@@ -4,12 +4,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
+
+// quotedJSON returns s as a JSON string literal, escaping the backslashes
+// in a Windows path so it does not read as an escape sequence.
+func quotedJSON(s string) string { return strconv.Quote(s) }
 
 func TestEmbeddingPrefixesResolveFromModelsAndSettings(t *testing.T) {
 	file := writePIModels(t, `{"endpoints":{"home":{"endpoint":"http://localhost:1234","models":{"embed":{"ops":["embed"],"embedding_prefixes":{"query":"file query: ","document":"file document: "}}}}}}`)
@@ -18,7 +23,7 @@ func TestEmbeddingPrefixesResolveFromModelsAndSettings(t *testing.T) {
 		{"settings override", `,"models":{"home/embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":{"query":"settings query: "}}}`, "settings query: ", "file document: ", catalog.LayerSettings, catalog.LayerModelsFile},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := Parse([]byte(`{"version":1,"models_file":"`+file+`"`+tc.extra+`}`), FormatJSON)
+			s, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(file)+tc.extra+`}`), FormatJSON)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +123,7 @@ func TestASettingsFileImportsPIModels(t *testing.T) {
 			}
 		}
 	}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -181,7 +186,7 @@ func TestTheSettingsOwnEntriesWinOverAnImport(t *testing.T) {
 	}`)
 	settings, err := Parse([]byte(`{
 		"version":1,
-		"models_file":"`+modelsFile+`",
+		"models_file":`+quotedJSON(modelsFile)+`,
 		"endpoints":{"home":{"endpoint":"http://mine:4000/v1"}},
 		"models":{"home/qwen":{"endpoint":"home","model_id":"qwen","context_limit":1000}}
 	}`), FormatJSON)
@@ -202,7 +207,7 @@ func TestPIImportRefusesUnsupportedAPIs(t *testing.T) {
 	for _, api := range []string{"openai-responses"} {
 		t.Run(api, func(t *testing.T) {
 			modelsFile := writePIModels(t, `{"providers":{"remote":{"api":"`+api+`","baseUrl":"https://example.com","models":[{"id":"model"}]}}}`)
-			_, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+			_, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 			if err == nil || !strings.Contains(err.Error(), api) {
 				t.Fatalf("unsupported API %q was not refused: %v", api, err)
 			}
@@ -215,7 +220,7 @@ func TestPIImportRefusesUnsupportedAPIs(t *testing.T) {
 // name onto the one poo speaks.
 func TestPIImportReadsTheMessagesAPI(t *testing.T) {
 	modelsFile := writePIModels(t, `{"providers":{"remote":{"api":"anthropic-messages","baseUrl":"https://example.com","models":[{"id":"model"}]}}}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not read: %v", err)
 	}
@@ -254,7 +259,7 @@ func TestAThinkingLevelMapBecomesTheModelSLevels(t *testing.T) {
 			}
 		}
 	}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -290,7 +295,7 @@ func TestAnUnknownPIAPPIsARefusal(t *testing.T) {
 			}
 		}
 	}`)
-	_, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	_, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err == nil || !strings.Contains(err.Error(), "smoke-signals") {
 		t.Errorf("an unknown api loaded: %v", err)
 	}
@@ -306,7 +311,7 @@ func TestAnUnknownPIInputIsARefusal(t *testing.T) {
 			}
 		}
 	}`)
-	_, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	_, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err == nil || !strings.Contains(err.Error(), "smell") {
 		t.Errorf("an unknown input loaded: %v", err)
 	}
@@ -334,7 +339,7 @@ func TestAModelThatDoesNotReasonTakesNoControl(t *testing.T) {
 			}
 		}
 	}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -356,7 +361,7 @@ func TestAnImportWithoutTheEffortCompatStaysDefault(t *testing.T) {
 			}
 		}
 	}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -370,7 +375,7 @@ func TestAnImportWithoutTheEffortCompatStaysDefault(t *testing.T) {
 // signal.
 func TestABrokenModelsFileIsARefusal(t *testing.T) {
 	modelsFile := writePIModels(t, `{"providers": {`)
-	_, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	_, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err == nil {
 		t.Error("a broken models file loaded")
 	}
@@ -381,7 +386,7 @@ func TestABrokenModelsFileIsARefusal(t *testing.T) {
 // with zero imported models in silence.
 func TestAModelsFileWithoutProvidersIsARefusal(t *testing.T) {
 	modelsFile := writePIModels(t, `{"providers": {}}`)
-	_, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	_, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err == nil {
 		t.Error("a models file without providers loaded")
 	}
@@ -395,7 +400,7 @@ func TestAModelsFileWithoutProvidersIsARefusal(t *testing.T) {
 // models_file of ~/models.json reads the operator's home directory.
 func TestAModelsFileUnderHomeLoads(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	setHome(t, home)
 	path := filepath.Join(home, "models.json")
 	if err := os.WriteFile(path, []byte(`{
 		"providers": {
@@ -441,7 +446,7 @@ func TestAModelsFileThatCannotRunIsARefusal(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			modelsFile := writePIModels(t, tc.file)
-			_, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+			_, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("the refusal was %v, want it to say %q", err, tc.want)
 			}
@@ -464,7 +469,7 @@ func TestAnImportedModelJoinsASettingsEndpoint(t *testing.T) {
 	}`)
 	settings, err := Parse([]byte(`{
 		"version":1,
-		"models_file":"`+modelsFile+`",
+		"models_file":`+quotedJSON(modelsFile)+`,
 		"endpoints":{"home":{"endpoint":"http://mine:4000/v1"}}
 	}`), FormatJSON)
 	if err != nil {
@@ -505,7 +510,7 @@ func TestAProviderWithoutAKeyTakesPiAuthsKey(t *testing.T) {
 		}
 	}`)
 	writePIAuth(t, modelsFile, `{"home": {"type": "api_key", "key": "test-key-123"}}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -529,7 +534,7 @@ func TestAPisAuthFileThatOpensWithABOMIsRead(t *testing.T) {
 		}
 	}`)
 	writePIAuth(t, modelsFile, "\ufeff"+`{"home": {"type": "api_key", "key": "test-key-123"}}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -558,7 +563,7 @@ func TestPiAuthFileNamesTheKeyFileToo(t *testing.T) {
 	if err := os.WriteFile(named, []byte(`{"home": {"type": "api_key", "key": "named-by-the-settings"}}`), 0o600); err != nil {
 		t.Fatalf("writing the named auth file: %v", err)
 	}
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`","pi_auth_file":"`+named+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`,"pi_auth_file":`+quotedJSON(named)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -580,7 +585,7 @@ func TestAnAuthKeyInTheEnvironmentNamesTheEnvironment(t *testing.T) {
 		}
 	}`)
 	writePIAuth(t, modelsFile, `{"home": {"type": "api_key", "key": "$HOME_KEY"}}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -610,7 +615,7 @@ func TestAModelsFileKeyFollowsTheSameRules(t *testing.T) {
 					}
 				}
 			}`)
-			settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+			settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 			if err != nil {
 				t.Fatalf("the settings did not load: %v", err)
 			}
@@ -648,7 +653,7 @@ func TestACommandAPIKeyFallsThroughToPIAuth(t *testing.T) {
 		}
 	}`)
 	writePIAuth(t, modelsFile, `{"away": {"type": "api_key", "key": "auth-key-123"}}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -671,7 +676,7 @@ func TestTheModelsFilesKeyWinsOverPIAuth(t *testing.T) {
 		}
 	}`)
 	writePIAuth(t, modelsFile, `{"home": {"type": "api_key", "key": "test-key-123"}}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -695,7 +700,7 @@ func TestTheSettingsOwnEndpointWinsOverPIAuth(t *testing.T) {
 	writePIAuth(t, modelsFile, `{"home": {"type": "api_key", "key": "test-key-123"}}`)
 	settings, err := Parse([]byte(`{
 		"version":1,
-		"models_file":"`+modelsFile+`",
+		"models_file":`+quotedJSON(modelsFile)+`,
 		"endpoints":{"home":{"endpoint":"http://mine:4000/v1","api_key":"settings-key-789"}}
 	}`), FormatJSON)
 	if err != nil {
@@ -734,7 +739,7 @@ func TestACredentialPooCannotUseIsSkipped(t *testing.T) {
 				}
 			}`)
 			writePIAuth(t, modelsFile, auth)
-			settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+			settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 			if err != nil {
 				t.Fatalf("the settings did not load: %v", err)
 			}
@@ -759,7 +764,7 @@ func TestAMissingPIAuthFileIsFine(t *testing.T) {
 			}
 		}
 	}`)
-	settings, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("the settings did not load: %v", err)
 	}
@@ -781,7 +786,7 @@ func TestABrokenPIAuthFileIsARefusal(t *testing.T) {
 		}
 	}`)
 	writePIAuth(t, modelsFile, `{"home": {`)
-	_, err := Parse([]byte(`{"version":1,"models_file":"`+modelsFile+`"}`), FormatJSON)
+	_, err := Parse([]byte(`{"version":1,"models_file":`+quotedJSON(modelsFile)+`}`), FormatJSON)
 	if err == nil || !strings.Contains(err.Error(), "auth.json") {
 		t.Errorf("a broken auth file loaded: %v", err)
 	}
@@ -835,7 +840,7 @@ func TestANamedModelsFileWinsOverTheOneBeside(t *testing.T) {
 	if err := os.WriteFile(named, []byte(`{"providers":{"chosen":{"baseUrl":"http://example.test/v1","api":"openai-completions","models":[{"id":"m","contextWindow":8192}]}}}`), 0o644); err != nil {
 		t.Fatalf("writing the named models file: %v", err)
 	}
-	path := writeSettingsWith(t, dir, `{"version":1,"models_file":"`+named+`"}`)
+	path := writeSettingsWith(t, dir, `{"version":1,"models_file":`+quotedJSON(named)+`}`)
 
 	settings, err := Load(path)
 	if err != nil {
@@ -872,7 +877,7 @@ func TestARelativeModelsFileResolvesAgainstTheSettings(t *testing.T) {
 func TestThePIModelsFileKeyStillLoads(t *testing.T) {
 	dir := t.TempDir()
 	models := writeModelsFile(t, dir, "shared.json")
-	settings, err := Parse([]byte(`{"version":1,"pi_models_file":"`+models+`"}`), FormatJSON)
+	settings, err := Parse([]byte(`{"version":1,"pi_models_file":`+quotedJSON(models)+`}`), FormatJSON)
 	if err != nil {
 		t.Fatalf("a settings file with the old key was refused: %v", err)
 	}
@@ -1238,7 +1243,7 @@ func TestAPIImportIsTheModelsFileLayer(t *testing.T) {
 	}`)
 	settings, err := Parse([]byte(`{
 		"version":1,
-		"models_file":"`+modelsFile+`",
+		"models_file":`+quotedJSON(modelsFile)+`,
 		"models":{"home/qwen":{"endpoint":"home","model_id":"qwen","context_limit":1024}}
 	}`), FormatJSON)
 	if err != nil {

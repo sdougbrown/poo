@@ -22,7 +22,7 @@ func theMCPSettings(paths ...string) string {
 	}
 	quoted := make([]string, 0, len(paths))
 	for _, path := range paths {
-		quoted = append(quoted, "\""+path+"\"")
+		quoted = append(quoted, quotedPath(path))
 	}
 	return theModelSettings + "mcp:\n  paths: [" + strings.Join(quoted, ", ") + "]\n"
 }
@@ -235,7 +235,7 @@ func TestAMCPPathThatDoesNotLoadNamesTheField(t *testing.T) {
 	if failure.Field != "mcp.paths" {
 		t.Errorf("the failure names %q, want mcp.paths", failure.Field)
 	}
-	if !strings.Contains(err.Error(), "no such file") {
+	if !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the failure %q does not keep the cause", err)
 	}
 }
@@ -430,7 +430,7 @@ func TestMCPFeedNameCollision(t *testing.T) {
 		"inbox": map[string]any{"resource": "avenor://inbox"},
 	}}}}
 	path := mcpManifest(t, map[string]any{"avenor": stdioServer()}, poo)
-	document := theMCPSettings(path) + "feeds:\n  paths: [\"" + feeds + "\"]\nprofiles:\n  inbox:\n    base: code\n    mcp_servers: [avenor]\nprofile: inbox\n"
+	document := theMCPSettings(path) + "feeds:\n  paths: [" + quotedPath(feeds) + "]\nprofiles:\n  inbox:\n    base: code\n    mcp_servers: [avenor]\nprofile: inbox\n"
 	settings, err := config.Parse([]byte(document), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -467,7 +467,7 @@ func TestAListingDropsACollidingResourceFeed(t *testing.T) {
 		}},
 	}}
 	path := mcpManifest(t, map[string]any{"avenor": stdioServer(), "notes": stdioServer()}, poo)
-	document := theMCPSettings(path) + "feeds:\n  paths: [\"" + feeds + "\"]\nprofiles:\n  watcher:\n    base: base\n    mcp_servers: [avenor]\n  mixed:\n    base: base\n    mcp_servers: [avenor, notes]\nprofile: code\n"
+	document := theMCPSettings(path) + "feeds:\n  paths: [" + quotedPath(feeds) + "]\nprofiles:\n  watcher:\n    base: base\n    mcp_servers: [avenor]\n  mixed:\n    base: base\n    mcp_servers: [avenor, notes]\nprofile: code\n"
 	settings, err := config.Parse([]byte(document), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)

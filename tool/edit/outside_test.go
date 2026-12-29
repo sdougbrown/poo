@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -57,6 +58,9 @@ func TestEditExpandsLeadingTilde(t *testing.T) {
 	work := t.TempDir()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	}
 	target := filepath.Join(home, "note.txt")
 	if err := os.WriteFile(target, []byte("before\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -110,6 +114,9 @@ func TestEditExpandsLeadingTilde(t *testing.T) {
 
 	t.Run("unset HOME fails closed", func(t *testing.T) {
 		t.Setenv("HOME", "")
+		if runtime.GOOS == "windows" {
+			t.Setenv("USERPROFILE", "")
+		}
 		if _, err := os.UserHomeDir(); err == nil {
 			t.Skip("this platform resolves a home directory without HOME")
 		}

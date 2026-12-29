@@ -7,7 +7,6 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"syscall"
 
 	"github.com/sdougbrown/poo/safety/exec"
 	"mvdan.cc/sh/v3/syntax"
@@ -44,7 +43,7 @@ func (l *Local) LaunchDetached(ctx context.Context, c exec.Command, opts exec.De
 		// on exit could kill the child before it gets to call setsid(2).
 		cmd := osexec.CommandContext(ctx, c.Argv[0], c.Argv[1:]...)
 		cmd.Dir, cmd.Env = c.Dir, c.Env
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		setProcessGroup(cmd)
 		if err := cmd.Run(); err != nil {
 			return exec.DetachedResult{}, err
 		}
@@ -82,13 +81,13 @@ func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*os
 	var startOffset int64
 	cmd := osexec.Command(c.Argv[0], c.Argv[1:]...)
 	cmd.Dir, cmd.Env = c.Dir, c.Env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	setDetachedProcessGroup(cmd)
 	if stdoutFile != "" {
 		path := stdoutFile
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(c.Dir, path)
 		}
-		log, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NONBLOCK, 0600)
+		log, err := openServiceStdoutFile(path)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -99,6 +98,7 @@ func startSetsidCmd(ctx context.Context, c exec.Command, stdoutFile string) (*os
 		}
 		startOffset = info.Size()
 		cmd.Stdout = log
+		cmd.Stderr = log
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err

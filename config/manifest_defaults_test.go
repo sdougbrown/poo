@@ -55,7 +55,7 @@ func theDefaultRegistry(t *testing.T, pooDir string) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("making the default registry directory: %v", err)
 	}
-	doc := `{"version": 1, "tools": {"ticker": {"description": "The ticker command.", "command": ["true"], "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}}}}`
+	doc := `{"version": 1, "tools": {"ticker": {"description": "The ticker command.", "command": [` + quotedPath(testCommand()) + `], "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}}}}`
 	if err := os.WriteFile(filepath.Join(dir, "registry.json"), []byte(doc), 0o600); err != nil {
 		t.Fatalf("writing the registry: %v", err)
 	}

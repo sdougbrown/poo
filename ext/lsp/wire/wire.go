@@ -12,6 +12,7 @@ package wire
 import (
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -58,8 +59,25 @@ func PathToURI(path string) string {
 // it names one. A non-file URI is not a file the tree holds.
 func URIToPath(uri string) (string, bool) {
 	u, err := url.Parse(uri)
-	if err != nil || u.Scheme != "file" {
+	if err != nil || !strings.EqualFold(u.Scheme, "file") {
 		return "", false
 	}
-	return u.Path, true
+	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+		return "", false
+	}
+	path := u.Path
+	if runtime.GOOS == "windows" {
+		// RFC 8089 spells a drive path as file:///C:/..., which url.Parse
+		// exposes as /C:/... . Strip the leading slash so the Windows
+		// filesystem functions see the drive path.
+		if len(path) >= 3 && path[0] == '/' && path[2] == ':' && isASCIIAlpha(path[1]) {
+			path = path[1:]
+		}
+		path = filepath.FromSlash(path)
+	}
+	return path, true
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
