@@ -39,10 +39,10 @@ func TestScriptDescriptionFollowsRevision(t *testing.T) {
 	scriptCall := func(id, raw string) fakeResponse {
 		return fakeResponse{calls: []core.ToolCall{{CallID: id, Name: core.ScriptsToolName, Arguments: json.RawMessage(raw)}}}
 	}
-	s, sink, tr := scriptNoticeSession(t,
+	s, sink, _ := scriptNoticeSession(t,
 		scriptCall("s", `{"action":"save","name":"checks","command":"echo ok","description":"checks(pkg): run tests"}`),
 		scriptCall("l", `{"action":"list"}`), scriptCall("i", `{"action":"inspect","name":"checks"}`), fakeResponse{text: "done"},
-		scriptCall("r", `{"action":"save","name":"checks","command":"echo ok"}`), fakeResponse{text: "done"}, fakeResponse{text: "done"})
+		scriptCall("r", `{"action":"save","name":"checks","command":"echo ok"}`), scriptCall("again", `{"action":"list"}`), fakeResponse{text: "done"})
 	runSession(t, s, "save")
 	var saved core.ScriptSavedRecord
 	for _, record := range sink.allRecords() {
@@ -68,114 +68,15 @@ func TestScriptDescriptionFollowsRevision(t *testing.T) {
 			t.Errorf("missing description: %q", res.Text)
 		}
 	}
-	for _, want := range []string{"- checks (bash, revision 1) — checks(pkg): run tests", "- checks (bash, revision 2)"} {
-		runSession(t, s, "next")
-		reqs := tr.Requests()
-		var latest string
-		for _, m := range reqs[len(reqs)-1].Messages {
-			if m.Origin == core.OriginNotice && strings.Contains(m.Text(), "Saved scripts in this session") {
-				latest = m.Text()
-			}
-		}
-		if !strings.HasSuffix(latest, want) {
-			t.Errorf("got notice %q, want suffix %q", latest, want)
-		}
+	runSession(t, s, "replace")
+	results = toolResults(sink, core.ScriptsToolName)
+	if len(results) != 5 || strings.Contains(results[4].Text, "checks(pkg): run tests") {
+		t.Fatalf("unexpected results after replacement: %v", results)
 	}
 }
 
-// TestTheChangedScriptLibraryIsAnnouncedAtRunStart covers the rule: a
-// change to the saved scripts is announced ahead of the run's input, as
-// a notice the session owns, and the announcement rides the request the
-// run already builds.
-func TestTheChangedScriptLibraryIsAnnouncedAtRunStart(t *testing.T) {
+func TestScriptEditsDoNotAnnounceTheLibrary(t *testing.T) {
 	s, sink, tr := scriptNoticeSession(t,
-		fakeResponse{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"checks","command":"echo one"}`)}}},
-		fakeResponse{text: "done"},
-	)
-	runSession(t, s, "save and run")
-	runSession(t, s, "use the script")
-
-	// The second run's first request carries the announcement ahead of
-	// the user's message.
-	reqs := tr.Requests()
-	if len(reqs) < 2 {
-		t.Fatalf("the transport got %d requests, want at least 2", len(reqs))
-	}
-	second := reqs[len(reqs)-1]
-	noticeAt, userAt := -1, -1
-	for i, m := range second.Messages {
-		text := textOfMessage(m)
-		if noticeAt < 0 && strings.Contains(text, "Saved scripts in this session") {
-			noticeAt = i
-		}
-		if userAt < 0 && strings.Contains(text, "use the script") {
-			userAt = i
-		}
-	}
-	if noticeAt < 0 {
-		t.Fatalf("the second run's request carries no script library announcement:\n%s", promptMessages(second.Messages))
-	}
-	if userAt < 0 || noticeAt > userAt {
-		t.Errorf("the announcement at %d does not precede the user's message at %d", noticeAt, userAt)
-	}
-	if !strings.Contains(textOfMessage(second.Messages[noticeAt]), "- checks (bash, revision 1)") {
-		t.Errorf("the announcement does not name the saved script:\n%s", textOfMessage(second.Messages[noticeAt]))
-	}
-
-	// The announcement is recorded as the session's own.
-	for _, rec := range sink.allRecords() {
-		m, ok := rec.(*core.MessageRecord)
-		if !ok || !strings.Contains(recordText(m), "Saved scripts in this session") {
-			continue
-		}
-		if m.Origin != core.OriginNotice {
-			t.Errorf("the announcement carries origin %q, want %q", m.Origin, core.OriginNotice)
-		}
-		return
-	}
-	t.Errorf("the sink holds no script library announcement record")
-}
-
-// TestAnUnchangedScriptLibraryAnnouncesNothing covers the quiet half: a
-// library that did not change announces nothing, so the announcement
-// never repeats, and the runs share the one system prompt the session
-// rendered at construction.
-func TestAnUnchangedScriptLibraryAnnouncesNothing(t *testing.T) {
-	s, sink, tr := scriptNoticeSession(t,
-		fakeResponse{calls: []core.ToolCall{{CallID: "c1", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"checks","command":"echo one"}`)}}},
-		fakeResponse{text: "saved"},
-		fakeResponse{text: "done"},
-		fakeResponse{text: "done"},
-	)
-	runSession(t, s, "save a script")
-	runSession(t, s, "run two")
-	runSession(t, s, "run three")
-
-	reqs := tr.Requests()
-	if len(reqs) < 3 {
-		t.Fatalf("the transport got %d requests, want at least 3", len(reqs))
-	}
-	// The second run announced the library. The third must not carry a
-	// second announcement of a library that did not change.
-	last := reqs[len(reqs)-1]
-	// The run-2 announcement is in the history the third request carries;
-	// an unchanged library adds no second one.
-	count := 0
-	for _, m := range last.Messages {
-		if strings.Contains(textOfMessage(m), "Saved scripts in this session") {
-			count++
-		}
-	}
-	if count != 1 {
-		t.Errorf("the third request carries %d announcements, want the one the second run announced", count)
-	}
-	if n := sink.count("system_prompt"); n != 1 {
-		t.Errorf("the session recorded %d system prompts, want 1", n)
-	}
-}
-
-func TestRemovingTheLastScriptAnnouncesAnEmptyLibrary(t *testing.T) {
-	s, _, tr := scriptNoticeSession(t,
 		fakeResponse{calls: []core.ToolCall{{CallID: "save", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"save","name":"checks","command":"echo one"}`)}}},
 		fakeResponse{text: "saved"},
 		fakeResponse{calls: []core.ToolCall{{CallID: "remove", Name: core.ScriptsToolName, Arguments: json.RawMessage(`{"action":"remove","name":"checks"}`)}}},
@@ -188,11 +89,11 @@ func TestRemovingTheLastScriptAnnouncesAnEmptyLibrary(t *testing.T) {
 
 	reqs := tr.Requests()
 	last := promptMessages(reqs[len(reqs)-1].Messages)
-	previous := strings.LastIndex(last, "- checks (bash, revision 1)")
-	empty := strings.LastIndex(last, "No saved scripts remain in this session.")
-	input := strings.LastIndex(last, "what scripts remain?")
-	if previous < 0 || empty <= previous || input <= empty {
-		t.Fatalf("expected the empty library to supersede the old list before the new input:\n%s", last)
+	if strings.Contains(last, "Saved scripts in this session") || strings.Contains(last, "No saved scripts remain") {
+		t.Fatalf("unexpected library notice:\n%s", last)
+	}
+	if n := sink.count("system_prompt"); n != 1 {
+		t.Errorf("got %d system prompts, want 1", n)
 	}
 }
 

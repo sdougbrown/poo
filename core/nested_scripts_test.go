@@ -110,8 +110,8 @@ call_script("helper")`},
 				}
 				runSession(t, s, "check library")
 				requests := tr.Requests()
-				if !strings.Contains(promptMessages(requests[len(requests)-1].Messages), "No saved scripts remain in this session.") {
-					t.Error("next run did not announce the empty library")
+				if strings.Contains(promptMessages(requests[len(requests)-1].Messages), "No saved scripts remain in this session.") {
+					t.Error("unexpected empty library notice")
 				}
 			})
 		}
@@ -274,9 +274,8 @@ return [saves[0].ok, saves[1].ok, await scripts.call("a"), await scripts.call("b
 			continue
 		}
 		text := recordText(m)
-		if strings.Contains(text, "- a (codemode, revision 1)") && strings.Contains(text, "- b (codemode, revision 1)") {
-			return
+		if strings.Contains(text, "Saved scripts in this session") {
+			t.Fatal("unexpected library notice after parallel saves")
 		}
 	}
-	t.Fatal("next run did not announce both scripts")
 }
