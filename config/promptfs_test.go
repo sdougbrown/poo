@@ -152,8 +152,8 @@ func TestTheReplaceSettingWinsOverABinarysPromptDirectory(t *testing.T) {
 // precedence. The replacement supplies the base text. The embedded catalog
 // is restored so the model can see the offered registry entries.
 //
-// The catalog is one the session lists behind the call tool: a short catalog
-// is offered entry by entry, and its section is not the build's to restore.
+// The 200-entry catalog is offered behind find_tool: the prompt points at the
+// search instead of listing the entries.
 func TestTheReplaceSettingKeepsTheCatalog(t *testing.T) {
 	names := make([]string, 0, 200)
 	names = append(names, "deploy")

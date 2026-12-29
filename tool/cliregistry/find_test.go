@@ -430,6 +430,20 @@ func TestFindToolLexicalSearchWithoutDecider(t *testing.T) {
 		if !strings.Contains(res.Text, "git_status") {
 			t.Fatalf("description match missed git_status: %q", res.Text)
 		}
+
+		// "message" appears only in fixture/echo's schema properties, not in
+		// any tool name or description.
+		argRes, err := preparedCall(t, tool, `{"intent":"message"}`, core.ToolEnv{})
+		if err != nil || argRes.IsError {
+			t.Fatalf("arg result=%+v err=%v", argRes, err)
+		}
+		var argBody found
+		if err := json.Unmarshal(argRes.Structured, &argBody); err != nil {
+			t.Fatal(err)
+		}
+		if len(argBody.Results) != 1 || argBody.Results[0].Name != "fixture/echo" {
+			t.Fatalf("argument-token match results = %+v, want only fixture/echo", argBody.Results)
+		}
 	})
 
 	t.Run("wildcard lists available tools up to topK", func(t *testing.T) {
@@ -470,6 +484,37 @@ func TestFindToolLexicalSearchWithoutDecider(t *testing.T) {
 		}
 		if !strings.Contains(res.Text, "HTTPServer:") {
 			t.Fatalf("acronym split missed HTTPServer for query %q: %q", "tcp server", res.Text)
+		}
+	})
+
+	t.Run("exact tool name beats wildcard keyword", func(t *testing.T) {
+		large := make([]cli.Offered, 0, 21)
+		for i := 0; i < 20; i++ {
+			large = append(large, cli.Offered{
+				Name:        fmt.Sprintf("entry-%03d", i),
+				Description: "Unrelated entry",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			})
+		}
+		large = append(large, cli.Offered{
+			Name:        "list",
+			Description: "List items",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+			Dispatcher:  cliregistry.CallToolName,
+			Argument:    cli.CommandArgument,
+		})
+		res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(large)), `{"intent":"list"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		var body found
+		if err := json.Unmarshal(res.Structured, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Results) != 1 || body.Results[0].Name != "list" || body.Results[0].Probability != 1.0 {
+			t.Fatalf("results = %+v, want only exact match list at 1.0", body.Results)
 		}
 	})
 

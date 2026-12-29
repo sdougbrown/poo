@@ -261,7 +261,8 @@ func compileIntentRegex(intent string) *regexp.Regexp {
 // lexicalRank scores offered entries deterministically by name, regex,
 // description, and schema property names.
 func lexicalRank(entries []cli.Offered, intent string, topK int) []ranked {
-	if isWildcardIntent(intent) {
+	lowerIntent := strings.ToLower(strings.TrimSpace(intent))
+	if isWildcardIntent(intent) && !exactNameBatch(entries, []string{lowerIntent}) {
 		best := make([]ranked, 0, len(entries))
 		for _, entry := range entries {
 			best = append(best, ranked{entry: entry, probability: 0.5})
@@ -273,7 +274,6 @@ func lexicalRank(entries []cli.Offered, intent string, topK int) []ranked {
 		return best[:topK]
 	}
 
-	lowerIntent := strings.ToLower(strings.TrimSpace(intent))
 	batchNames := splitBatchNames(intent)
 	rawTokens := tokenize.Words(intent)
 	queryTokens := filterStopWords(rawTokens)

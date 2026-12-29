@@ -2695,9 +2695,9 @@ func registryToolNames(find bool) []string {
 // load. The tools the session offers are the ones over the servers it will
 // start: a selection the manifests do not load starts nothing, so it earns
 // neither the call nor the search, and the listing judges the same way. The
-// search comes with the call when the session has a decision model, because a
-// server may list more tools than the prompt holds. Both are the profile's
-// offering, so a tool the settings disable does not come back here.
+// search comes with the call, because a server may list more tools than the
+// prompt holds. Both are the profile's offering, so a tool the settings
+// disable does not come back here.
 //
 // Adding MCP tools never changes what the catalog's entries are offered as: a
 // session whose catalog is short enough to show still offers each entry as a
