@@ -399,6 +399,21 @@ type Tool interface {
 	Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResult, error)
 }
 
+// SpecOptions describes session capabilities that affect a tool's advertised
+// schema or parameter descriptions.
+type SpecOptions struct {
+	// JobsDisabled reports that background jobs are disabled for the session.
+	JobsDisabled bool
+	// ScriptsDisabled reports that saved scripts are disabled for the session.
+	ScriptsDisabled bool
+}
+
+// ConfigurableSpecTool is an optional interface for tools whose advertised
+// spec adapts to session capabilities.
+type ConfigurableSpecTool interface {
+	SpecFor(opts SpecOptions) ToolSpec
+}
+
 // SessionToolCloser is implemented by a tool that owns per-session resources
 // such as retained output files. A session closes its own resources when it
 // closes; a tool shared by several sessions keeps the others' resources.

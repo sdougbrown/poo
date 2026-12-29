@@ -191,6 +191,17 @@ func TestPromptSectionAdaptsToScriptsDisabled(t *testing.T) {
 					t.Errorf("ScriptsDisabled %s prompt still contains %q:\n%s", tc.name, needle, disabled)
 				}
 			}
+
+			spec := tc.tool.SpecFor(core.SpecOptions{ScriptsDisabled: true})
+			var parsed map[string]any
+			if err := json.Unmarshal(spec.Schema, &parsed); err != nil {
+				t.Fatalf("SpecFor(ScriptsDisabled) produced invalid JSON: %v\n%s", err, spec.Schema)
+			}
+			for _, unwanted := range []string{`"saved"`, "call_script", "scripts.call", "saved calls"} {
+				if strings.Contains(string(spec.Schema), unwanted) {
+					t.Errorf("ScriptsDisabled %s schema still contains %q:\n%s", tc.name, unwanted, spec.Schema)
+				}
+			}
 		})
 	}
 }

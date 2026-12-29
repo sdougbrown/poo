@@ -21,7 +21,9 @@ type feedsSectionData struct {
 	OptionalFeeds     []prompt.Feed
 	OptionalFeedsText string
 	// AdHoc reports that the session offers agent-supplied feed commands.
-	AdHoc bool
+	AdHoc           bool
+	JobsDisabled    bool
+	ScriptsDisabled bool
 }
 
 // compileFeedsSection renders the section for a session with or
@@ -37,6 +39,8 @@ func compileFeedsSection(adHoc bool) *prompt.Template {
 			OptionalFeeds:     e.OptionalFeeds,
 			OptionalFeedsText: formatOptionalFeeds(e.OptionalFeeds),
 			AdHoc:             adHoc,
+			JobsDisabled:      e.JobsDisabled,
+			ScriptsDisabled:   e.ScriptsDisabled,
 		}
 	})
 }

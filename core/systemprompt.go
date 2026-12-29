@@ -79,6 +79,8 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		JobsDisabled:                opts.Jobs.Disabled,
 		BackgroundShorthandDisabled: opts.Jobs.ShorthandDisabled(),
 		ScriptsDisabled:             opts.DisableScripts,
+		WaitGuardDisabled:           opts.Jobs.WaitGuard.Disabled,
+		SleepWaitDisabled:           opts.Jobs.WaitGuard.SleepDisabled(),
 	}
 }
 

@@ -66,6 +66,10 @@ type Env struct {
 	BackgroundShorthandDisabled bool
 	// ScriptsDisabled reports that saved scripts are disabled for the session.
 	ScriptsDisabled bool
+	// WaitGuardDisabled reports that wait/poll refusal guards are disabled.
+	WaitGuardDisabled bool
+	// SleepWaitDisabled reports that bash leading-sleep and no-op refusals are disabled.
+	SleepWaitDisabled bool
 }
 
 // DefaultVariant is the name of a section's default text.

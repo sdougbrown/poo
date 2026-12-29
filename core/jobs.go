@@ -36,6 +36,11 @@ type WaitGuardOptions struct {
 	AutoWaitThreshold int
 }
 
+// SleepDisabled reports whether bash leading-sleep and no-op refusals are off.
+func (o WaitGuardOptions) SleepDisabled() bool {
+	return o.Disabled || o.SleepThreshold < 0
+}
+
 // JobOptions configure a session's jobs.
 //
 // Every jobs setting maps to one of these fields, and nothing about jobs
@@ -3291,7 +3296,7 @@ func (s *Session) autoWaitThreshold() int {
 
 func (s *Session) sleepWaitThreshold() time.Duration {
 	wg := s.opts.Jobs.WaitGuard
-	if wg.Disabled || wg.SleepThreshold < 0 {
+	if wg.SleepDisabled() {
 		return -1
 	}
 	return wg.SleepThreshold

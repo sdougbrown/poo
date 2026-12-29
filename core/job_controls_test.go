@@ -56,6 +56,9 @@ func TestJobsDisabledOmitsJobsToolAndRunsBashSynchronously(t *testing.T) {
 			if core.SchemaDefinesBackground(spec.Schema) {
 				t.Errorf("bash schema still defines background property: %s", spec.Schema)
 			}
+			if strings.Contains(string(spec.Schema), "background call") || strings.Contains(string(spec.Schema), "job timeout") {
+				t.Errorf("bash schema still mentions background timeout when Jobs.Disabled=true: %s", spec.Schema)
+			}
 		}
 	}
 
@@ -94,14 +97,15 @@ func TestJobsDisabledOmitsJobsToolAndRunsBashSynchronously(t *testing.T) {
 
 func TestJobsDisabledWithFeedsOmitsBackgroundJobsPrompt(t *testing.T) {
 	opts := core.Options{
-		Transport:  scripted(nil),
-		Tools:      map[string]core.Tool{"bash": bash.New()},
-		ToolOrder:  []string{"bash"},
-		Sink:       &recordingSink{},
-		SessionID:  "s-jobs-disabled-feeds",
-		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
-		WorkingDir: t.TempDir(),
-		Jobs:       core.JobOptions{Disabled: true},
+		Transport:      scripted(nil),
+		Tools:          map[string]core.Tool{"bash": bash.New()},
+		ToolOrder:      []string{"bash"},
+		Sink:           &recordingSink{},
+		SessionID:      "s-jobs-disabled-feeds",
+		Model:          core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir:     t.TempDir(),
+		Jobs:           core.JobOptions{Disabled: true},
+		DisableScripts: true,
 		Feeds: []core.FeedSpec{{
 			Name:        "inbox",
 			Description: "Incoming events.",
@@ -127,6 +131,9 @@ func TestJobsDisabledWithFeedsOmitsBackgroundJobsPrompt(t *testing.T) {
 		"Background jobs:",
 		`"background": true`,
 		"use a background command",
+		"Checking in on a job:",
+		"Use a background job instead",
+		"or `saved`",
 	} {
 		if strings.Contains(promptText, forbidden) {
 			t.Errorf("prompt with Jobs.Disabled=true and feeds still contains %q:\n%s", forbidden, promptText)
@@ -214,6 +221,12 @@ func TestDisableScriptsOmitsScriptsToolAndRefusesSavedBash(t *testing.T) {
 		if spec.Name == core.ScriptsToolName {
 			t.Fatalf("PreviewTools offered %q with DisableScripts=true", spec.Name)
 		}
+		if spec.Name == "bash" && strings.Contains(string(spec.Schema), `"saved"`) {
+			t.Errorf("bash schema still advertises saved property when DisableScripts=true: %s", spec.Schema)
+		}
+	}
+	if _, err := bash.New().Prepare([]byte(`{"saved":"check"}`), core.PrepareEnv{}); err == nil || !strings.Contains(err.Error(), "saved scripts are not available") {
+		t.Fatalf("direct Prepare with Scripts=nil err = %v, want unavailable error", err)
 	}
 	s := newTestSession(t, opts)
 	if _, err := s.Prompt(context.Background(), "go"); err != nil {
@@ -223,8 +236,8 @@ func TestDisableScriptsOmitsScriptsToolAndRefusesSavedBash(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := toolResults(sink, "bash")
-	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "saved scripts are not available") {
-		t.Fatalf("saved bash result = %+v, want unavailable error", results)
+	if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "saved") {
+		t.Fatalf("saved bash result = %+v, want rejection mentioning saved", results)
 	}
 }
 
@@ -254,6 +267,9 @@ func TestWaitGuardControls(t *testing.T) {
 		opts.ToolOrder = append(opts.ToolOrder, "bash")
 		opts.Jobs.WaitGuard = core.WaitGuardOptions{Disabled: true}
 		s := newTestSession(t, opts)
+		if promptText := s.PromptState().Text; strings.Contains(promptText, "Do not wait with sleep") || strings.Contains(promptText, "repeated jobs polling") {
+			t.Errorf("prompt with WaitGuard.Disabled still carries wait-guard prohibition:\n%s", promptText)
+		}
 		if _, err := s.Prompt(context.Background(), "start"); err != nil {
 			t.Fatal(err)
 		}
@@ -291,6 +307,9 @@ func TestWaitGuardControls(t *testing.T) {
 		opts.ToolOrder = append(opts.ToolOrder, "bash")
 		opts.Jobs.WaitGuard = core.WaitGuardOptions{SleepThreshold: -1}
 		s := newTestSession(t, opts)
+		if promptText := s.PromptState().Text; strings.Contains(promptText, "Do not wait with sleep") || !strings.Contains(promptText, "Do not wait with repeated jobs polling.") {
+			t.Errorf("prompt with SleepThreshold=-1 should omit sleep prohibition while keeping jobs polling prohibition:\n%s", promptText)
+		}
 		if _, err := s.Prompt(context.Background(), "start"); err != nil {
 			t.Fatal(err)
 		}

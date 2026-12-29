@@ -150,15 +150,18 @@ func (s *Session) toolSpecFor(name string) ToolSpec {
 	if !ok {
 		return ToolSpec{Name: name}
 	}
-	spec := shownSpecFor(tool, !s.opts.Jobs.Disabled)
+	spec := shownSpecFor(tool, SpecOptions{
+		JobsDisabled:    s.opts.Jobs.Disabled,
+		ScriptsDisabled: s.opts.DisableScripts,
+	})
 	if target, ok := workspaceTargets[name]; ok && s.workspaceEnabled() {
 		spec.Schema = target.schema(spec.Schema)
 	}
 	return spec
 }
 
-// shownSpec returns the spec the model sees for a tool with jobs enabled.
-func shownSpec(tool Tool) ToolSpec { return shownSpecFor(tool, true) }
+// shownSpec returns the spec the model sees for a tool with default capabilities.
+func shownSpec(tool Tool) ToolSpec { return shownSpecFor(tool, SpecOptions{}) }
 
 // shownSpecFor returns the spec the model sees for a tool.
 //
@@ -166,9 +169,14 @@ func shownSpec(tool Tool) ToolSpec { return shownSpecFor(tool, true) }
 // background argument, so the schema the model reads, the schema the
 // session validates against, and the vocabulary a refusal renders are
 // one and the same. A tool with no schema opts out of all of it.
-func shownSpecFor(tool Tool, jobsEnabled bool) ToolSpec {
-	spec := tool.Spec()
-	if !jobsEnabled {
+func shownSpecFor(tool Tool, opts SpecOptions) ToolSpec {
+	var spec ToolSpec
+	if configurable, ok := tool.(ConfigurableSpecTool); ok {
+		spec = configurable.SpecFor(opts)
+	} else {
+		spec = tool.Spec()
+	}
+	if opts.JobsDisabled {
 		spec.Background = BackgroundNever
 		return spec
 	}

@@ -277,16 +277,47 @@ var bashAcceptedArgs = func() string {
 
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
+	return t.SpecFor(core.SpecOptions{})
+}
+
+// SpecFor describes the tool adapted to the session's capabilities.
+func (t *Tool) SpecFor(opts core.SpecOptions) core.ToolSpec {
 	return core.ToolSpec{
 		Name:        "bash",
 		Description: "Run a shell command in the working directory and return its output.",
-		Schema:      bashSchemaRaw,
+		Schema:      bashSchema(opts),
 		Class:       core.ClassSideEffecting,
 		PrimaryArg:  "command",
 		// A command may be long, and the model may know it is long
 		// before it starts it.
 		Background: core.BackgroundAllowed,
 	}
+}
+
+func bashSchema(opts core.SpecOptions) json.RawMessage {
+	if !opts.JobsDisabled && !opts.ScriptsDisabled {
+		return bashSchemaRaw
+	}
+	commandDesc := "The command to run with the Bash tool's shell (-c). Supply either command or saved, not both."
+	savedProp := "\n    \"saved\": {\"type\": \"string\", \"description\": \"The name of a saved Bash script to run instead of an inline command. Supply either command or saved, not both.\"},"
+	if opts.ScriptsDisabled {
+		commandDesc = "The command to run with the Bash tool's shell (-c)."
+		savedProp = ""
+	}
+	timeoutDesc := "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."
+	if opts.JobsDisabled {
+		timeoutDesc = "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set."
+	}
+	return json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "command": {"type": "string", "description": ` + strconv.Quote(commandDesc) + `},` + savedProp + `
+    "args": {"type": "array", "items": {"type": "string"}, "description": "Optional string arguments bound to $1, $2, ... as data, never as source text."},
+    "input": {"type": "string", "description": "Optional text supplied to the command on stdin. Omitted reads the null device."},
+    "timeout": {"type": "number", "description": ` + strconv.Quote(timeoutDesc) + `},
+    "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
+  }
+,"additionalProperties":false}`)
 }
 
 // args are the tool's arguments.
