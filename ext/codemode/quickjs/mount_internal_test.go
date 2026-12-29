@@ -36,7 +36,8 @@ func TestTheGuestMountCannotOpenHostFiles(t *testing.T) {
 			trapped, err := probe(t, `
 const f = `+open+`;
 if (f !== null) throw new Error("the mount opened a host file");
-0`)
+throw new Error("the mount refused the file operation");
+`)
 			if err != nil && strings.Contains(err.Error(), "the mount opened a host file") {
 				t.Fatal("the mount opened a host file")
 			}
