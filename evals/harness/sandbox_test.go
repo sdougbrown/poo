@@ -254,17 +254,10 @@ func TestTheBwrapSandboxMountsTheSettingsFileReadOnly(t *testing.T) {
 	if err := os.WriteFile(settingsPath, []byte("profile: test\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	poo := fakePoo(t, `
-settings=""
-log=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --settings) settings="$2"; shift 2 ;;
-    --log) log="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-seen="$(dirname "$log")/settings-seen.txt"
+	script := strings.Replace(logWritingPoo,
+		`    --log) log="$2"; shift 2 ;;`,
+		"    --settings) settings=\"$2\"; shift 2 ;;\n    --log) log=\"$2\"; shift 2 ;;", 1)
+	script = strings.Replace(script, "exit 0", `seen="$(dirname "$log")/settings-seen.txt"
 echo "path=$settings" > "$seen"
 echo "content=$(cat "$settings")" >> "$seen"
 if echo broken > "$settings" 2>/dev/null; then
@@ -277,7 +270,8 @@ if [ -e '`+settingsDir+`' ]; then
 else
   echo "parent=hidden" >> "$seen"
 fi
-`+logWritingPoo)
+exit 0`, 1)
+	poo := fakePoo(t, "settings=\"\"\n"+script)
 
 	out := t.TempDir()
 	runner := NewRunner(RunOptions{
@@ -295,7 +289,14 @@ fi
 	if err != nil {
 		t.Fatalf("the run failed: %v", err)
 	}
-	seen, err := os.ReadFile(filepath.Join(filepath.Dir(report.Results[0].LogPath), "settings-seen.txt"))
+	res := report.Results[0]
+	if !res.Success {
+		t.Fatalf("the sandboxed run did not succeed: %+v", res)
+	}
+	if res.Metrics.SettleReason != "end_turn" {
+		t.Errorf("the settle reason is %q, want the log read back from the sandbox", res.Metrics.SettleReason)
+	}
+	seen, err := os.ReadFile(filepath.Join(filepath.Dir(res.LogPath), "settings-seen.txt"))
 	if err != nil {
 		t.Fatalf("reading what the run saw: %v", err)
 	}

@@ -45,7 +45,9 @@ poo-eval compare <baseline-dir> <candidate-dir>
 
 ### Profiles and settings
 
-Pass `--profile <name>` and `--settings <path>` to `poo-eval run` to forward them to `poo run`. The report records the profile name and the settings file's basename, keeping reports portable. Under `--isolation bwrap`, the settings file is mounted read-only inside the sandbox at `/poo/settings<ext>`. Only the settings file is mounted, never its parent directory. The extension is preserved so `poo` keeps the right parser format.
+Pass `--profile <name>` and `--settings <path>` to `poo-eval run` to forward them to `poo run`. The report records the profile name and the settings file's basename, keeping reports portable.
+
+Under `--isolation bwrap`, the settings file is mounted read-only inside the sandbox at `/poo/settings<ext>`. Only the settings file is mounted, never its parent directory. The extension is preserved so `poo` keeps the right parser format. Settings files used under `bwrap` must be self-contained, since sibling and host paths are not mounted.
 
 ### Isolation (`--isolation bwrap`)
 

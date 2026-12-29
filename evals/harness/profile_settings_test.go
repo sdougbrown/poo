@@ -15,9 +15,8 @@ func argsCapturingPoo(t *testing.T, capture string) string {
 	t.Helper()
 	return fakePoo(t, `
 args=""
-while [ "$#" -gt 0 ]; do
-  args="$args|$1"
-  shift
+for a in "$@"; do
+  args="$args|$a"
 done
 printf '%s' "$args" > "`+capture+`"
 `+logWritingPoo)
@@ -49,6 +48,13 @@ func TestRunPooPassesProfileAndSettingsToPoo(t *testing.T) {
 	report, err := runner.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the run failed: %v", err)
+	}
+	res := report.Results[0]
+	if !res.Success {
+		t.Fatalf("the run did not succeed: %+v", res)
+	}
+	if res.Metrics.SettleReason != "end_turn" {
+		t.Errorf("the settle reason is %q, want end_turn", res.Metrics.SettleReason)
 	}
 
 	data, err := os.ReadFile(capture)
@@ -130,8 +136,16 @@ func TestTheRunnerMakesASettingsPathAbsolute(t *testing.T) {
 		Settings:  "relative.yaml",
 		Sandbox:   SandboxNone,
 	})
-	if _, err := runner.Run(context.Background()); err != nil {
+	report, err := runner.Run(context.Background())
+	if err != nil {
 		t.Fatalf("the run failed: %v", err)
+	}
+	res := report.Results[0]
+	if !res.Success {
+		t.Fatalf("the run did not succeed: %+v", res)
+	}
+	if res.Metrics.SettleReason != "end_turn" {
+		t.Errorf("the settle reason is %q, want end_turn", res.Metrics.SettleReason)
 	}
 
 	data, err := os.ReadFile(capture)
