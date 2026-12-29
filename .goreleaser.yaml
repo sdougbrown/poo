@@ -79,3 +79,15 @@ nfpms:
     formats:
       - deb
       - rpm
+
+scoops:
+  - name: poo
+    repository:
+      owner: sdougbrown
+      name: scoop-bucket
+      branch: main
+      token: "{{ .Env.SCOOP_BUCKET_GITHUB_TOKEN }}"
+    skip_upload: '{{ if not .Env.SCOOP_BUCKET_GITHUB_TOKEN }}true{{ else }}auto{{ end }}'
+    homepage: https://gopoo.dev
+    description: "Modular Go agent harness — headless CLI and embeddable library"
+    license: Apache-2.0
