@@ -233,7 +233,7 @@ func TestTheCLIRunsUnderBothExecutors(t *testing.T) {
 	const name = "POO_CLI_BOTH_KEY"
 	t.Setenv(name, "not-a-secret")
 	dir := canonicalTempDir(t)
-	command := []string{shellPath(), "-c", `printf 'cwd=%s\n' "$(pwd)"; printf 'key=%s\n' "$` + name + `"`}
+	command := []string{shellPath(), "-c", `printf 'cwd=%s\n' "$(` + pwdScript() + `)"; printf 'key=%s\n' "$` + name + `"`}
 
 	for _, name := range []string{"local", "bwrap"} {
 		t.Run(name, func(t *testing.T) {

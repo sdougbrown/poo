@@ -286,7 +286,7 @@ func TestACreateWriteHasTheFileMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	if info.Mode().Perm() != fileio.FileMode {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != fileio.FileMode {
 		t.Errorf("the mode is %v, want %v", info.Mode().Perm(), fileio.FileMode)
 	}
 }

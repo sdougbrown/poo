@@ -3,6 +3,7 @@ package server_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -51,7 +52,7 @@ func TestRootIndexConcurrentRestartAndPagination(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Mode().Perm() != mode {
+		if runtime.GOOS != "windows" && st.Mode().Perm() != mode {
 			t.Errorf("%s: %v", path, st.Mode())
 		}
 	}

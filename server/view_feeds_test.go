@@ -228,7 +228,7 @@ func TestAViewOnlyBinaryNeedsNoExecutorWithoutNegotiation(t *testing.T) {
 	writeUserFeedsManifest(t, "view.json", map[string]any{
 		"status": map[string]any{
 			"description": "View-only status feed.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"ok":true}}\n'`},
 			"kind":        "state",
 			"target":      "view",
 		},
@@ -268,7 +268,7 @@ func TestANegotiatedOpeningWithoutAnExecutorFaultsItsViewFeeds(t *testing.T) {
 	writeUserFeedsManifest(t, "view.json", map[string]any{
 		"status": map[string]any{
 			"description": "View-only status feed.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"ok":true}}\n'`},
 			"kind":        "state",
 			"target":      "view",
 		},
@@ -336,13 +336,13 @@ func TestAViewFeedRunsWhenNegotiated(t *testing.T) {
 	userDir := writeUserFeedsManifest(t, "mixed.json", map[string]any{
 		"status": map[string]any{
 			"description": "View-only status.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"branch":"main","dirty":true}}\n'; exec sleep 60`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"branch":"main","dirty":true}}\n'; exec sleep 60`},
 			"kind":        "state",
 			"target":      "view",
 		},
 		"alerts": map[string]any{
 			"description": "Model-facing alerts.",
-			"command":     []string{"/bin/sh", "-c", `exec sleep 60`},
+			"command":     []string{exec.BashPath(), "-c", `exec sleep 60`},
 			"kind":        "messages",
 			"target":      "model",
 		},
@@ -460,7 +460,7 @@ func TestAStateFeedValueReachesLiveStateAndNoLog(t *testing.T) {
 	writeUserFeedsManifest(t, "state.json", map[string]any{
 		"status": map[string]any{
 			"description": "View-only status.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"sentinel":"` + sentinel + `"}}\n'; exec sleep 60`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"sentinel":"` + sentinel + `"}}\n'; exec sleep 60`},
 			"kind":        "state",
 			"target":      "view",
 		},
@@ -602,13 +602,13 @@ func mixedFeedFile(t *testing.T, dir, prefix string) string {
 	return writeFeedFile(t, dir, prefix+".json", map[string]any{
 		prefix + "-view": map[string]any{
 			"description": "A view feed in the same file.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"ok":true}}\n'`},
 			"kind":        "state",
 			"target":      "view",
 		},
 		prefix + "-model": map[string]any{
 			"description": "A model feed in the same file.",
-			"command":     []string{"/bin/sh", "-c", `exec sleep 60`},
+			"command":     []string{exec.BashPath(), "-c", `exec sleep 60`},
 		},
 	})
 }
@@ -744,7 +744,7 @@ func TestAnExplicitUserFeedsPathLoadsItsViewFeedWithDefaultsOff(t *testing.T) {
 	userDir := writeUserFeedsManifest(t, "view.json", map[string]any{
 		"status": map[string]any{
 			"description": "View-only status feed.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'; exec sleep 60`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"ok":true}}\n'; exec sleep 60`},
 			"kind":        "state",
 			"target":      "view",
 		},
@@ -789,7 +789,7 @@ func TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest(t *testing.T) {
 	writeUserFeedsManifest(t, "view.json", map[string]any{
 		"status": map[string]any{
 			"description": "View-only status feed.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'; exec sleep 60`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"ok":true}}\n'; exec sleep 60`},
 			"kind":        "state",
 			"target":      "view",
 		},
@@ -886,14 +886,14 @@ func TestTheSeventeenthStateFeedValueIsRefusedWithoutEndingTheAttempt(t *testing
 	for i := range 16 {
 		feeds[fmt.Sprintf("feed-%02d", i)] = map[string]any{
 			"description": "A state feed that takes a value slot at once.",
-			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"n":1}}\n'; exec sleep 60`},
+			"command":     []string{exec.BashPath(), "-c", `printf '{"data":{"n":1}}\n'; exec sleep 60`},
 			"kind":        "state",
 			"target":      "view",
 		}
 	}
 	feeds["feed-16"] = map[string]any{
 		"description": "A state feed that asks for a slot after the other sixteen.",
-		"command":     []string{"/bin/sh", "-c", fmt.Sprintf(`while [ ! -f %s ]; do sleep 0.05; done; printf '{"data":{"n":1}}\n'; exec sleep 60`, markerPath)},
+		"command":     []string{exec.BashPath(), "-c", fmt.Sprintf(`while [ ! -f %q ]; do sleep 0.05; done; printf '{"data":{"n":1}}\n'; exec sleep 60`, filepath.ToSlash(markerPath))},
 		"kind":        "state",
 		"target":      "view",
 	}

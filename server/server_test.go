@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1012,7 +1013,7 @@ func TestTheSettingsDocNamesTheModelsFileEndpoints(t *testing.T) {
   "version": 1,
   "profile": "` + search.Name + `",
   "session": {"mode": "logged"},
-  "models_file": "` + models + `",
+  "models_file": ` + strconv.Quote(models) + `,
   "endpoints": {"grace": {"endpoint": "http://grace:4000/v1"}},
   "models": {"chat-model": {"endpoint": "grace", "model_id": "chat-model", "api": "chat_completions", "tools_mode": "native", "ops": ["chat"], "inputs": ["text"], "context_limit": 32768}},
   "roles": {"chat": "chat-model"}
@@ -1059,7 +1060,7 @@ func TestASessionNamesAModelTheModelsFileDeclares(t *testing.T) {
   "version": 1,
   "profile": "`+search.Name+`",
   "session": {"mode": "logged"},
-  "models_file": "`+models+`",
+  "models_file": `+strconv.Quote(models)+`,
   "endpoints": {"grace": {"endpoint": "http://grace:4000/v1"}},
   "models": {"chat-model": {"endpoint": "grace", "model_id": "chat-model", "api": "chat_completions", "tools_mode": "native", "ops": ["chat"], "inputs": ["text"], "context_limit": 32768}},
   "roles": {"chat": "chat-model"}

@@ -122,9 +122,20 @@ func TestReceiveTrzszFrames(t *testing.T) {
 			if tc.directory {
 				mode = "D"
 			}
-			grammar := regexp.MustCompile(`^\x1b\[s::TRZSZ:TRANSFER:` + mode + `:1\.2\.1:[0-9]{13}:[0-9]+\r\n$`)
-			if got := line(); !grammar.MatchString(got) {
-				t.Fatalf("trigger = %q", got)
+			newline := `\r\n`
+			if runtime.GOOS == "windows" {
+				// Windows console newline translation can double the CR.
+				newline = `\r?\r?\n`
+			}
+			grammar := regexp.MustCompile(`^\x1b\[s::TRZSZ:TRANSFER:` + mode + `:1\.2\.1:[0-9]{13}:[0-9]+` + newline + `$`)
+			trigger := line()
+			if runtime.GOOS == "windows" {
+				// trzsz clears the Windows console before printing the
+				// trigger, and the sequence carries no newline.
+				trigger = strings.TrimPrefix(trigger, "\x1b[?1049h\x1b[H\x1b[2J")
+			}
+			if !grammar.MatchString(trigger) {
+				t.Fatalf("trigger = %q", trigger)
 			}
 			send("#ACT:" + encodedFrame([]byte(`{"confirm":true,"newline":"\n","support_dir":true}`)))
 			if tc.cancelled {

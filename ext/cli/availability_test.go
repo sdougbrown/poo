@@ -3,6 +3,7 @@ package cli_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -334,7 +335,7 @@ func TestEmptyManifestWithUnloadedRuleValidatesConditionInputs(t *testing.T) {
 }
 
 func TestInMemoryYAMLWithNonYAMLSuffixAndDuplicateReasons(t *testing.T) {
-	yamlManifest := []byte("version: 1\ntools:\n  ytool:\n    description: YAML tool\n    command: [\"true\"]\n    inputSchema:\n      type: object\n      properties: {}\n      additionalProperties: false\navailability:\n  conditions:\n    flag:\n      type: boolean\n  rules:\n    - type: enabledWhen\n      field: ytool\n      when:\n        op: cond\n        condition: flag\n      reason: blocked by yaml\n")
+	yamlManifest := []byte(fmt.Sprintf("version: 1\ntools:\n  ytool:\n    description: YAML tool\n    command: [%q]\n    inputSchema:\n      type: object\n      properties: {}\n      additionalProperties: false\navailability:\n  conditions:\n    flag:\n      type: boolean\n  rules:\n    - type: enabledWhen\n      field: ytool\n      when:\n        op: cond\n        condition: flag\n      reason: blocked by yaml\n", testCommand(t)))
 	extraRule := []byte(`{
 		"version": 1,
 		"tools": {},
