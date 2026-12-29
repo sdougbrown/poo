@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/poo/config/profile/lite"
 	syncprofile "github.com/sdougbrown/poo/config/profile/sync"
 )
 
@@ -44,6 +45,9 @@ func TestProfilePrompt(t *testing.T) {
 	prompt := syncprofile.Profile().Prompt
 	if strings.TrimSpace(prompt) == "" {
 		t.Fatal("prompt is empty")
+	}
+	if want := lite.Profile().Prompt; prompt != want {
+		t.Errorf("sync prompt diverged from lite prompt:\ngot:\n%s\nwant:\n%s", prompt, want)
 	}
 	for _, name := range []string{"patch", "fetch", "codemode", "codegraph", "background", "jobs", "feeds", "scripts"} {
 		if strings.Contains(strings.ToLower(prompt), name) {

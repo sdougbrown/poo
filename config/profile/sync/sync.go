@@ -7,25 +7,22 @@
 package sync
 
 import (
-	_ "embed"
-
 	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/lite"
 )
 
 // Name is the profile's name.
 const Name = "sync"
 
-//go:embed prompt.md
-var promptText string
-
 // Profile returns the sync profile.
 func Profile() profile.Profile {
 	disabled := false
+	base := lite.Profile()
 	return profile.Profile{
 		Name:      Name,
-		Tools:     []string{"bash", "read", "grep", "history", "edit", "write"},
-		Unmatched: "allow",
-		Prompt:    promptText,
+		Tools:     base.Tools,
+		Unmatched: base.Unmatched,
+		Prompt:    base.Prompt,
 		Defaults: profile.Defaults{
 			JobsEnabled:    &disabled,
 			FeedsTimer:     &disabled,
