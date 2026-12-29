@@ -928,7 +928,8 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	// run in the background or the session runs feeds, and the profile
 	// offers them with it; the tool that starts an optional feed comes
 	// with them.
-	feeds := r.hasFeeds()
+	feeds := r.hasFeeds() || (r.Settings.Feeds.AdHoc.Enabled != nil && *r.Settings.Feeds.AdHoc.Enabled &&
+		slices.ContainsFunc(r.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == ToolBash }))
 	jobsOn := r.jobsEnabled(r.Profile.Name)
 	if !jobsOn {
 		r.Profile.Tools = withoutBackground(r.Profile.Tools)
@@ -1046,7 +1047,8 @@ func (r *Runtime) checkHookProbes() error {
 	return nil
 }
 
-// coreFeed is one feed the core itself offers every session.
+// coreFeed is one feed the core itself may offer a session when the
+// active profile enables it.
 type coreFeed struct {
 	// spec is the feed's declaration.
 	spec poo.FeedSpec
@@ -1230,8 +1232,8 @@ func firstInt(values ...*int) *int {
 
 // sessionFeeds returns the feeds the session runs. They are the feed
 // manifests' feeds, the resource feeds the selected MCP servers declare,
-// and the core's own feeds, including the timer. A resource feed is a feed
-// the session runs.
+// and the core's own feeds, including the timer when enabled. A resource
+// feed is a feed the session runs.
 //
 // Each entry is the feed's name and whether the model may start it. A
 // manifest's feed follows its own word. A core feed follows the core. A
@@ -1259,9 +1261,10 @@ func (r *Runtime) hasFeed(name string) bool {
 	return ok
 }
 
-// hasFeeds reports whether the session offers feeds. It is always true:
-// the core's timer feed is part of every session. A check that needs a feed
-// to run a command or a server must use hasCommandFeeds instead.
+// hasFeeds reports whether the session offers feeds. It is false when the
+// profile disables the core's timer feed and no manifest or resource feed
+// runs; a check that needs a feed to run a command or a server must use
+// hasCommandFeeds instead.
 func (r *Runtime) hasFeeds() bool {
 	return len(r.sessionFeeds()) > 0
 }

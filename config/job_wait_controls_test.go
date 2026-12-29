@@ -3,6 +3,7 @@ package config_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -308,4 +309,42 @@ permission:
 			t.Errorf("top-level doom_loop action=deny did not deny at threshold=3")
 		}
 	})
+}
+
+func TestFeedsTimerDisabledOmitsTimerPromptGuidance(t *testing.T) {
+	const timerGuidance = "Use the timer feed for a timed check-in or recurring ticks"
+
+	render := func(yamlExtra string) (*config.Runtime, string) {
+		t.Helper()
+		settings, err := config.ParseStrict([]byte(theModelSettings+yamlExtra), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("ParseStrict: %v", err)
+		}
+		rt := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+		previewOpts, _, err := core.PreviewTools(rt.Options)
+		if err != nil {
+			t.Fatalf("PreviewTools: %v", err)
+		}
+		return rt, core.PromptBuilder(previewOpts).Render()
+	}
+
+	_, withoutTimer := render("feeds:\n  defaults: false\n  timer: false\n")
+	if strings.Contains(withoutTimer, timerGuidance) {
+		t.Errorf("prompt with feeds.timer=false still mentions timer feed:\n%s", withoutTimer)
+	}
+
+	_, withTimer := render("feeds:\n  defaults: false\n  timer: true\n")
+	if !strings.Contains(withTimer, timerGuidance) {
+		t.Errorf("prompt with feeds.timer=true missing timer guidance:\n%s", withTimer)
+	}
+
+	rtAdHoc, adHocPrompt := render("jobs:\n  enabled: false\nfeeds:\n  defaults: false\n  timer: false\n  ad_hoc:\n    enabled: true\n")
+	if strings.Contains(adHocPrompt, timerGuidance) {
+		t.Errorf("prompt with feeds.timer=false and ad_hoc=true still mentions timer feed:\n%s", adHocPrompt)
+	}
+	for _, want := range []string{core.JobsToolName, core.FeedsToolName} {
+		if !slices.ContainsFunc(rtAdHoc.Profile.Tools, func(ti core.ToolInfo) bool { return ti.Name == want }) {
+			t.Errorf("Profile.Tools missing %q when feeds.timer=false and feeds.ad_hoc.enabled=true", want)
+		}
+	}
 }

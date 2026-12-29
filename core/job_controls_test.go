@@ -575,6 +575,58 @@ func TestForegroundTimeoutEnforcedInLiveCall(t *testing.T) {
 	})
 }
 
+func TestJobsPromptGatesTimerFeedGuidance(t *testing.T) {
+	const timerGuidance = "Use the timer feed for a timed check-in or recurring ticks"
+
+	base := func(feeds ...core.FeedSpec) string {
+		t.Helper()
+		s := newTestSession(t, core.Options{
+			Transport:  scripted(nil),
+			Tools:      map[string]core.Tool{"bash": bash.New()},
+			ToolOrder:  []string{"bash"},
+			Sink:       &recordingSink{},
+			SessionID:  "s-timer-prompt",
+			Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+			WorkingDir: t.TempDir(),
+			Feeds:      feeds,
+		})
+		return s.PromptState().Text
+	}
+
+	withoutTimer := base()
+	if strings.Contains(withoutTimer, timerGuidance) {
+		t.Errorf("prompt without timer feed still mentions timer feed:\n%s", withoutTimer)
+	}
+
+	withTimer := base(core.TimerFeed())
+	if !strings.Contains(withTimer, timerGuidance) {
+		t.Errorf("prompt with timer feed missing timer guidance:\n%s", withTimer)
+	}
+	const timerUntilJob = "Pass until_job to tie a timer check-in to one job."
+	if !strings.Contains(withTimer, timerUntilJob) {
+		t.Errorf("prompt with timer feed and jobs enabled missing until_job guidance:\n%s", withTimer)
+	}
+
+	sNoJobs := newTestSession(t, core.Options{
+		Transport:  scripted(nil),
+		Tools:      map[string]core.Tool{"bash": bash.New()},
+		ToolOrder:  []string{"bash"},
+		Sink:       &recordingSink{},
+		SessionID:  "s-timer-no-jobs-prompt",
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+		Jobs:       core.JobOptions{Disabled: true},
+		Feeds:      []core.FeedSpec{core.TimerFeed()},
+	})
+	noJobsPrompt := sNoJobs.PromptState().Text
+	if !strings.Contains(noJobsPrompt, timerGuidance) {
+		t.Errorf("prompt with timer feed and jobs disabled missing timer guidance:\n%s", noJobsPrompt)
+	}
+	if strings.Contains(noJobsPrompt, timerUntilJob) {
+		t.Errorf("prompt with jobs disabled still mentions jobs timer until_job:\n%s", noJobsPrompt)
+	}
+}
+
 func stripHandle(text string) string {
 	if _, rest, ok := strings.Cut(text, "\n"); ok {
 		return rest
