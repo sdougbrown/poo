@@ -34,6 +34,14 @@ func (c *testClock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
+// expire joins the real heartbeat before moving time past expiry. The
+// owner keeps its token so a late tick or release sees the takeover.
+func (c *testClock) expire(a *LeaseAuthority) {
+	a.stopOnce.Do(func() { close(a.stop) })
+	<-a.done
+	c.Advance(a.ttl + time.Second)
+}
+
 // eventually polls cond until it holds, on a deadline, so a heartbeat
 // that never lands fails the test instead of hanging it.
 func eventually(t *testing.T, what string, cond func() bool) {
@@ -133,39 +141,17 @@ func TestLeaseACancelledCallerContextKeepsTheHeartbeatBeating(t *testing.T) {
 	if !errors.Is(err, ErrSessionLocked) {
 		t.Fatalf("the second acquire returned %v, want the session locked", err)
 	}
-	lastHeartbeat := state.HeartbeatAt
-	// The release stops the heartbeat.
+
 	if err := a.Release(); err != nil {
 		t.Fatalf("releasing the lease: %v", err)
 	}
 	select {
-	case <-a.stop:
+	case <-a.done:
 	default:
-		t.Error("the release did not stop the heartbeat")
+		t.Fatal("release returned before the heartbeat stopped")
 	}
-	// Step the clock: a tick that would follow does not renew. The
-	// release closed the heartbeat's stop channel before it returned,
-	// and the heartbeat renews only from its ticker's case, so no
-	// renewal can follow. The release removed the lease, so the wait is
-	// for one heartbeat interval to pass with the file still gone: a
-	// heartbeat that stopped listening would write it again.
-	clk.Advance(60 * time.Millisecond)
-	const interval = 20 * time.Millisecond
-	gone := time.Now().Add(interval * 3)
-	for time.Now().Before(gone) {
-		if _, err := readLease(LeasePath(dir, "s1")); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("the released heartbeat wrote the lease again: %v", err)
-		}
-		time.Sleep(interval / 2)
-	}
-	after, err := readLease(LeasePath(dir, "s1"))
-	switch {
-	case err == nil:
-		if !after.HeartbeatAt.Equal(lastHeartbeat) {
-			t.Errorf("the heartbeat advanced after the release: %v, want %v", after.HeartbeatAt, lastHeartbeat)
-		}
-	case !errors.Is(err, fs.ErrNotExist):
-		t.Fatalf("reading the lease after the release: %v", err)
+	if _, err := readLease(LeasePath(dir, "s1")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("reading the released lease: %v, want no file", err)
 	}
 }
 
@@ -201,11 +187,7 @@ func TestLeaseAnExpiredLeaseAllowsATakeover(t *testing.T) {
 		t.Fatalf("acquiring the lease: %v", err)
 	}
 	defer a.Close()
-	// The first owner dies: the heartbeat stops, but the lease
-	// remains.
-	a.markLost()
-	// Let the lease expire.
-	clk.Advance(60 * time.Millisecond)
+	clk.expire(a)
 	// A second owner takes over.
 	b, err := AcquireLease(dir, "s1", LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner2", Now: clk.Now})
 	if err != nil {
@@ -237,8 +219,7 @@ func TestLeaseALateReleaseDoesNotDeleteTheNewOwnersLease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acquiring the lease: %v", err)
 	}
-	// Let the lease expire.
-	clk.Advance(60 * time.Millisecond)
+	clk.expire(a)
 	// A second owner takes over.
 	b, err := AcquireLease(dir, "s1", LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner2", Now: clk.Now})
 	if err != nil {
@@ -265,7 +246,7 @@ func TestLeaseALateReleaseDoesNotDeleteTheNewOwnersLease(t *testing.T) {
 func TestLeaseFencedWritesFailWithLeaseLost(t *testing.T) {
 	dir := t.TempDir()
 	clk := &testClock{t: time.Now()}
-	store, err := NewStore(dir, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, HeartbeatInterval: 500 * time.Millisecond, OwnerID: "owner1", Now: clk.Now}))
+	store, err := NewStore(dir, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner1", Now: clk.Now}))
 	if err != nil {
 		t.Fatalf("opening the store: %v", err)
 	}
@@ -273,9 +254,11 @@ func TestLeaseFencedWritesFailWithLeaseLost(t *testing.T) {
 	if _, err := store.Create(context.Background(), createdRecord("s1")); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
-	// The first owner is slow: the lease expires, but its heartbeat is
-	// still running.
-	clk.Advance(60 * time.Millisecond)
+	first, ok := store.open.owner.(*LeaseAuthority)
+	if !ok {
+		t.Fatalf("the store's owner is %T, want a lease authority", store.open.owner)
+	}
+	clk.expire(first)
 	// A second owner takes over.
 	other, err := NewStore(dir, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner2", Now: clk.Now}))
 	if err != nil {
@@ -285,12 +268,10 @@ func TestLeaseFencedWritesFailWithLeaseLost(t *testing.T) {
 	if _, err := other.Load(context.Background(), "s1"); err != nil {
 		t.Fatalf("loading the session: %v", err)
 	}
-	// Wait for the first owner's heartbeat to observe the takeover.
-	first, ok := store.open.owner.(*LeaseAuthority)
-	if !ok {
-		t.Fatalf("the store's owner is %T, want a lease authority", store.open.owner)
+	first.heartbeatTick()
+	if !first.isLost() {
+		t.Fatal("the former owner's heartbeat missed the takeover")
 	}
-	eventually(t, "the first owner's lease lost", first.isLost)
 	// The fenced former owner's writes fail, and they write nothing.
 	if err := store.Append(context.Background(), runStarted("r1")); !errors.Is(err, ErrLeaseLost) {
 		t.Errorf("the fenced append returned %v, want the lease lost", err)
@@ -346,11 +327,11 @@ func TestLeaseAFileStoresLeaseRunsOnTheStoresClock(t *testing.T) {
 	// The renewal is the heartbeat's tick, and it stamps the same clock:
 	// a renewal on wall time would put the expiry decades past the
 	// store's now, which the listing would then read as live forever.
-	clk.Advance(ttl + time.Second)
 	owner, ok := store.open.owner.(*LeaseAuthority)
 	if !ok {
 		t.Fatalf("the store's owner is %T, want a lease authority", store.open.owner)
 	}
+	clk.expire(owner)
 	owner.heartbeatTick()
 	renewed, err := readLease(path)
 	if err != nil {
@@ -464,8 +445,7 @@ func TestLeaseATakeoverOfTheSameOwnerNameIsFenced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the lease: %v", err)
 	}
-	// The first owner stalls: the lease expires.
-	clk.Advance(60 * time.Millisecond)
+	clk.expire(stale)
 	// A second owner takes over, under the same default name.
 	fresh, err := AcquireLease(dir, "s1", LeaseOptions{TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, Now: clk.Now})
 	if err != nil {
@@ -538,8 +518,7 @@ func TestLeaseSummarizeReportsAnExpiredLeasedSessionAsUnlocked(t *testing.T) {
 	if !ok {
 		t.Fatalf("the store's owner is %T, want a lease authority", store.open.owner)
 	}
-	owner.markLost()
-	clk.Advance(60 * time.Millisecond)
+	clk.expire(owner)
 	if _, err := readLease(LeasePath(dir, "s1")); err != nil {
 		t.Fatalf("reading the expired lease: %v", err)
 	}

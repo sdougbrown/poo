@@ -39,20 +39,12 @@ func (c *testClock) Advance(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// eventually polls cond until it holds, on a deadline, so a heartbeat
-// that never lands fails the test instead of hanging it.
-func eventually(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if cond() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("waiting for %s: it did not happen within 5s", what)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+// expire joins the real heartbeat before moving time past expiry. The
+// owner keeps its token so a late tick or release sees the takeover.
+func (c *testClock) expire(a *LeaseAuthority) {
+	a.stopOnce.Do(func() { close(a.stop) })
+	<-a.done
+	c.Advance(a.ttl + time.Second)
 }
 
 // newTestStore returns a store over a temporary database, and the
@@ -655,7 +647,7 @@ func TestADefaultStoresLeaseRenewsAndReleases(t *testing.T) {
 	if live, err := LeaseLocked(store.db, "s1", clk.Now()); err != nil || !live {
 		t.Fatalf("the default lease is live = %v, %v, want it live", live, err)
 	}
-	clk.Advance(session.DefaultLeaseTTL + time.Second)
+	clk.expire(authority)
 	if live, err := LeaseLocked(store.db, "s1", clk.Now()); err != nil || live {
 		t.Fatalf("the lease is live = %v, %v after its TTL, want it expired", live, err)
 	}
@@ -765,11 +757,7 @@ func TestAnExpiredLeaseIsTakenOverWithAWarning(t *testing.T) {
 	if _, err := store.Create(context.Background(), createdRecord("s1")); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
-	// The first owner dies: the heartbeat stops, but the lease
-	// remains.
-	store.open.owner.markLost()
-	// Let the lease expire.
-	clk.Advance(60 * time.Millisecond)
+	clk.expire(store.open.owner)
 
 	// A second owner takes over.
 	other, err := New(path, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner2", Now: clk.Now}))
@@ -794,7 +782,7 @@ func TestAnExpiredLeaseIsTakenOverWithAWarning(t *testing.T) {
 func TestAFencedOwnersAppendFailsWithLeaseLost(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 	clk := &testClock{t: time.Now()}
-	store, err := New(path, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, HeartbeatInterval: 500 * time.Millisecond, OwnerID: "owner1", Now: clk.Now}))
+	store, err := New(path, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner1", Now: clk.Now}))
 	if err != nil {
 		t.Fatalf("opening the store: %v", err)
 	}
@@ -802,9 +790,8 @@ func TestAFencedOwnersAppendFailsWithLeaseLost(t *testing.T) {
 	if _, err := store.Create(context.Background(), createdRecord("s1")); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
-	// The first owner is slow: the lease expires, but its heartbeat is
-	// still running.
-	clk.Advance(60 * time.Millisecond)
+	first := store.open.owner
+	clk.expire(first)
 	// A second owner takes over.
 	other, err := New(path, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner2", Now: clk.Now}))
 	if err != nil {
@@ -814,8 +801,10 @@ func TestAFencedOwnersAppendFailsWithLeaseLost(t *testing.T) {
 	if _, err := other.Load(context.Background(), "s1"); err != nil {
 		t.Fatalf("loading the session: %v", err)
 	}
-	// Wait for the first owner's heartbeat to observe the takeover.
-	eventually(t, "the first owner's lease lost", store.open.owner.isLost)
+	first.heartbeatTick()
+	if !first.isLost() {
+		t.Fatal("the former owner's heartbeat missed the takeover")
+	}
 	// The fenced former owner's writes fail, and they write nothing.
 	if err := store.Append(context.Background(), runStarted("r1")); !errors.Is(err, session.ErrLeaseLost) {
 		t.Errorf("the fenced append returned %v, want the lease lost", err)
@@ -847,8 +836,7 @@ func TestAForeignTokenReleaseNeverDeletesAnotherAcquisitionsLease(t *testing.T) 
 	if _, err := store.Create(context.Background(), createdRecord("s1")); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
-	// Let the lease expire.
-	clk.Advance(60 * time.Millisecond)
+	clk.expire(store.open.owner)
 	// A second owner takes over.
 	other, err := New(path, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, OwnerID: "owner2", Now: clk.Now}))
 	if err != nil {
