@@ -718,6 +718,12 @@ func (s *Session) loop(run *runState) []candidate {
 		}
 
 		s.mu.Lock()
+		// A run finalized since the gate opens no turn: the session's
+		// turns belong to the run that replaced it.
+		if run.finalizing || run.committed {
+			s.mu.Unlock()
+			return nil
+		}
 		run.turn++
 		run.requests++
 		turn := run.turn
@@ -1916,10 +1922,19 @@ type requestResult struct {
 // limit the resend was told to ask for, and replaces the one the window and
 // the model compute.
 func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens int, recovery string) requestResult {
+	s.raceHook("request")
 	// The model is read once, here: the request's body, its token limit and
 	// every model info-derived decision come from this one value, so a
 	// switch between runs cannot reach a request half way.
 	s.mu.Lock()
+	// A run that was finalized before its request was built sends none: the
+	// history and the current run's prompt belong to the run that replaced
+	// it. The check and the snapshot are one step, because the finalization
+	// can begin between them.
+	if run.finalizing || run.committed {
+		s.mu.Unlock()
+		return requestResult{last: &pendingAttempt{}, err: errFinalizing}
+	}
 	model := s.opts.Model
 	reasoning := s.opts.ReasoningEffort
 	messages := s.modelMessagesLocked()

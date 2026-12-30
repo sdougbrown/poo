@@ -67,6 +67,11 @@ type JobRaceHooks struct {
 	// BeforeFaultDelivery is called when a fault report is taken for
 	// delivery, before the report is re-rendered and written.
 	BeforeFaultDelivery func()
+	// BeforeRequest is called before a request takes its snapshot of the
+	// history. A hook that finalizes the run here is the run a cancel can
+	// settle between the gate and the request: the request must not go out,
+	// because the snapshot would describe the run that replaced it.
+	BeforeRequest func()
 	// BeforeRequestStream is called after a request's stream opened and
 	// before the session moves to streaming. A hook that finalizes the
 	// run here is the run a cancel can settle between the stream and
@@ -162,6 +167,10 @@ func (s *Session) raceHook(name string) {
 	case "fault-delivery":
 		if hooks.BeforeFaultDelivery != nil {
 			hooks.BeforeFaultDelivery()
+		}
+	case "request":
+		if hooks.BeforeRequest != nil {
+			hooks.BeforeRequest()
 		}
 	case "request-stream":
 		if hooks.BeforeRequestStream != nil {
