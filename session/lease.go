@@ -20,6 +20,11 @@ import (
 // is created with the session's own mode.
 const leaseFileMode = 0o600
 
+const (
+	leaseRenameRetryLimit = 50 * time.Millisecond
+	leaseRenameRetryDelay = time.Millisecond
+)
+
 // DefaultLeaseTTL is how long a lease lasts before it expires when the
 // options set no TTL.
 //
@@ -197,7 +202,7 @@ func AcquireLease(dir, id string, opts LeaseOptions) (*LeaseAuthority, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if err := writeLease(path, state); err != nil {
+	if err := writeLease(path, state, ttl); err != nil {
 		return nil, err
 	}
 
@@ -365,7 +370,7 @@ func (a *LeaseAuthority) heartbeatTick() {
 	nowT := a.now()
 	state.HeartbeatAt = nowT
 	state.ExpiresAt = nowT.Add(a.ttl)
-	if err := writeLease(a.path, *state); err != nil {
+	if err := writeLease(a.path, *state, a.ttl); err != nil {
 		a.markLost()
 		return
 	}
@@ -456,7 +461,7 @@ func readLease(path string) (*leaseState, error) {
 // The lease is built in a temporary file and renamed into place, and the
 // directory is synced: a failure leaves the previous lease whole, and a
 // rename is only durable when the directory that holds it is synced.
-func writeLease(path string, state leaseState) error {
+func writeLease(path string, state leaseState, ttl time.Duration) error {
 	tmp := path + ".tmp"
 	os.Remove(tmp)
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, leaseFileMode)
@@ -483,9 +488,19 @@ func writeLease(path string, state leaseState) error {
 		os.Remove(tmp)
 		return &Error{Code: CodeStoreError, Message: "closing " + tmp, Err: err}
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return &Error{Code: CodeStoreError, Message: "renaming " + tmp, Err: err}
+	// A Windows reader can briefly block replacement of the lease file.
+	deadline := time.Now().Add(min(leaseRenameRetryLimit, ttl/4))
+	for {
+		err := os.Rename(tmp, path)
+		if err == nil {
+			break
+		}
+		remaining := time.Until(deadline)
+		if !retryLeaseRename(err) || remaining < leaseRenameRetryDelay {
+			os.Remove(tmp)
+			return &Error{Code: CodeStoreError, Message: "renaming " + tmp, Err: err}
+		}
+		time.Sleep(leaseRenameRetryDelay)
 	}
 	if err := syncDir(filepath.Dir(path)); err != nil {
 		return &Error{Code: CodeStoreError, Message: "syncing " + filepath.Dir(path), Err: err}
