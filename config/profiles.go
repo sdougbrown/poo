@@ -266,7 +266,7 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			skillsDefaults:       parent.skillsDefaults,
 			userPrompt:           parent.userPrompt,
 			DisabledTools:        slices.Clone(parent.DisabledTools),
-			DeferredTools:        cloneStringList(parent.DeferredTools),
+			DeferredTools:        slices.Clone(parent.DeferredTools),
 			deferredToolsField:   parent.deferredToolsField,
 			mcpServers:           slices.Clone(parent.mcpServers),
 			mcpDefaults:          parent.mcpDefaults,
@@ -368,7 +368,7 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			}
 		}
 		if definition.Tools.Defer != nil {
-			merged.DeferredTools = cloneStringList(definition.Tools.Defer)
+			merged.DeferredTools = slices.Clone(definition.Tools.Defer)
 			merged.deferredToolsField = field + ".tools.defer"
 		}
 		merged.promptSections = make(map[string]string, len(parent.promptSections)+len(definition.SystemPrompt.Sections))
@@ -609,15 +609,6 @@ func (r *Runtime) deferredTools(name string) []string {
 		}
 		out = append(out, canonicalToolName(trimmed))
 	}
-	return out
-}
-
-func cloneStringList(list []string) []string {
-	if list == nil {
-		return nil
-	}
-	out := make([]string, len(list))
-	copy(out, list)
 	return out
 }
 
