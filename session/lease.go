@@ -483,9 +483,18 @@ func writeLease(path string, state leaseState) error {
 		os.Remove(tmp)
 		return &Error{Code: CodeStoreError, Message: "closing " + tmp, Err: err}
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return &Error{Code: CodeStoreError, Message: "renaming " + tmp, Err: err}
+	// A Windows reader can briefly block replacement of the lease file.
+	deadline := time.Now().Add(50 * time.Millisecond)
+	for {
+		err := os.Rename(tmp, path)
+		if err == nil {
+			break
+		}
+		if !retryLeaseRename(err) || time.Now().After(deadline) {
+			os.Remove(tmp)
+			return &Error{Code: CodeStoreError, Message: "renaming " + tmp, Err: err}
+		}
+		time.Sleep(acquireProbeRetry)
 	}
 	if err := syncDir(filepath.Dir(path)); err != nil {
 		return &Error{Code: CodeStoreError, Message: "syncing " + filepath.Dir(path), Err: err}
