@@ -153,7 +153,7 @@ func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 	})
 	cmd := `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; exec sleep 30' &`
 	if runtime.GOOS == "windows" {
-		cmd = `nohup sh -c 'echo $(cat /proc/$$/winpid) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; sleep 30 & echo $(cat /proc/$!/winpid) >child.pid; wait' &`
+		cmd = `nohup sh -c 'echo $(cat /proc/$$/winpid) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; bash -c "echo \$(cat /proc/\$\$/winpid) >child.pid; while (( SECONDS < 30 )); do sleep .05; done" & wait' &`
 	}
 	s, sink, opts := serviceSession(t, dir, bash.New(), cmd, true)
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\n")
