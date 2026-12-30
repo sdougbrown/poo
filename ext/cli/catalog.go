@@ -92,10 +92,14 @@ type Offered struct {
 	// hit, in name order, or an empty string when the entry declares no
 	// arguments.
 	Args string
-	// Dispatcher is the tool that calls this entry.
+	// Dispatcher is the tool that calls this entry. Empty means a native
+	// session tool called directly by Name.
 	Dispatcher string
 	// Argument is the dispatcher's argument that names the entry.
 	Argument string
+	// Guidance is optional usage guidance returned beside the schema for
+	// deferred native tools.
+	Guidance string
 	// ReadOnly and Destructive are the entry's own hints about itself, and
 	// zero for an entry that gives none. They are hints, never a permission
 	// class.

@@ -54,14 +54,27 @@ func NewFind(offered cli.Offerings) *FindTool {
 	return &FindTool{offered: offered}
 }
 
-// entries returns one snapshot of the offering, in name order, so two
-// searches over the same offering return the same list. The list is a
-// copy: a search never writes into the offering it read.
-func (t *FindTool) entries() []cli.Offered {
-	if t.offered == nil {
-		return nil
+// entriesFor returns one sorted snapshot of the session's searchable offerings:
+// registered commands, MCP tools, and any deferred native session tools.
+func (t *FindTool) entriesFor(env core.ToolEnv) []cli.Offered {
+	var all []cli.Offered
+	if t.offered != nil {
+		all = append(all, t.offered()...)
 	}
-	return sortOffered(t.offered())
+	for _, d := range env.DeferredTools {
+		var schema map[string]any
+		if len(d.Schema) > 0 {
+			_ = json.Unmarshal(d.Schema, &schema)
+		}
+		all = append(all, cli.Offered{
+			Name:        d.Name,
+			Description: d.Description,
+			Schema:      schema,
+			Guidance:    d.Guidance,
+			ReadOnly:    d.Class == core.ClassReadOnly,
+		})
+	}
+	return sortOffered(all)
 }
 
 // sortOffered orders the entries by name, so two searches over the same
@@ -84,11 +97,11 @@ func (t *FindTool) WithTopK(k int) *FindTool {
 func (t *FindTool) Spec() core.ToolSpec {
 	return core.ToolSpec{
 		Name:        FindToolName,
-		Description: "Search the tools this session offers — registered commands and MCP tools — for the ones that fit what you want to do.",
+		Description: "Search available tools — deferred built-in tools, registered commands, and MCP tools — and load their argument schemas and usage guidance.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "intent": {"type": "string", "description": "What you want to do, in your own words."}
+    "intent": {"type": "string", "description": "Tool name(s), keywords, regex pattern, or what you want to do."}
   },
   "required": ["intent"]
 ,"additionalProperties":false}`),
@@ -104,7 +117,11 @@ func (t *FindTool) Spec() core.ToolSpec {
 //go:embed find.md
 var findSectionText string
 
-var findSection = prompt.MustCompile(FindToolName, findSectionText, nil)
+var findSection = prompt.MustCompile(FindToolName, findSectionText, func(env prompt.Env) any {
+	return struct {
+		HasDeferred bool
+	}{HasDeferred: len(env.DeferredTools) > 0}
+})
 
 // PromptSection renders the tool's guidance.
 func (t *FindTool) PromptSection(env prompt.Env) string { return findSection.Render(env) }
@@ -169,7 +186,7 @@ func (t *FindTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv)
 	if !ok {
 		return core.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", FindToolName, FindToolName)
 	}
-	entries := t.entries()
+	entries := t.entriesFor(env)
 	k := t.topK
 	if k <= 0 {
 		k = DefaultTopK
@@ -462,10 +479,14 @@ func questionIDs(entries []cli.Offered) []string {
 // calls it: a model that answered for the wrong dispatcher would still have
 // chosen the same tool.
 func findQuestion(entry cli.Offered, id, intent string) decide.Question {
+	invocation := "It is called directly as a native tool."
+	if entry.Dispatcher != "" {
+		invocation = fmt.Sprintf("It is called with %s.", entry.Dispatcher)
+	}
 	return decide.Question{
 		ID: id,
-		Instructions: fmt.Sprintf("Does %q fit this intent? The intent is %q. The tool: %s It is called with %s.",
-			entry.Name, intent, entry.Description, entry.Dispatcher),
+		Instructions: fmt.Sprintf("Does %q fit this intent? The intent is %q. The tool: %s %s",
+			entry.Name, intent, entry.Description, invocation),
 		Kind: decide.Predicate{
 			True:  "the tool does what the intent asks for",
 			False: "the tool does something else",
@@ -506,6 +527,15 @@ func result(intent string, entries []cli.Offered, hits []ranked) core.ToolResult
 	} else {
 		fmt.Fprintf(&b, "%d of %d tools fit %q, best first:\n", len(hits), total, intent)
 		for _, r := range hits {
+			if r.entry.Dispatcher == "" {
+				fmt.Fprintf(&b, "%s%s: %s\n  args: %s\n  call it directly as tool %q.\n",
+					r.entry.Name, r.entry.Hint(), r.entry.Description, string(jsonutil.Marshal(r.entry.Schema)),
+					r.entry.Name)
+				if r.entry.Guidance != "" {
+					fmt.Fprintf(&b, "  guidance:\n%s\n", r.entry.Guidance)
+				}
+				continue
+			}
 			fmt.Fprintf(&b, "%s%s: %s\n  args: %s\n  call it with %s, passing %q as %q.\n",
 				r.entry.Name, r.entry.Hint(), r.entry.Description, string(jsonutil.Marshal(r.entry.Schema)),
 				r.entry.Dispatcher, r.entry.Name, r.entry.Argument)
@@ -529,8 +559,9 @@ type found struct {
 	Description string         `json:"description"`
 	Probability float64        `json:"probability"`
 	Schema      map[string]any `json:"schema"`
-	Dispatcher  string         `json:"dispatcher"`
-	Argument    string         `json:"argument"`
+	Guidance    string         `json:"guidance,omitempty"`
+	Dispatcher  string         `json:"dispatcher,omitempty"`
+	Argument    string         `json:"argument,omitempty"`
 	ReadOnly    bool           `json:"read_only,omitempty"`
 	Destructive bool           `json:"destructive,omitempty"`
 }
@@ -544,6 +575,7 @@ func foundEntries(hits []ranked) []found {
 			Description: r.entry.Description,
 			Probability: r.probability,
 			Schema:      r.entry.Schema,
+			Guidance:    r.entry.Guidance,
 			Dispatcher:  r.entry.Dispatcher,
 			Argument:    r.entry.Argument,
 			ReadOnly:    r.entry.ReadOnly,

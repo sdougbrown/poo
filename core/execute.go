@@ -435,13 +435,22 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	// job reserves the name: a never-background tool may define its
 	// own background property. The tool.call record keeps the
 	// original arguments.
+	rawArgs := call.Arguments
+	coerced := false
+	if s.deferredTools[call.Name] && len(rawArgs) > 0 {
+		rawArgs = coerceDeferredArgs(rawArgs, s.toolSpecFor(call.Name).Schema)
+		coerced = true
+	}
 	asked := false
 	present := false
-	stripped := call.Arguments
+	stripped := rawArgs
 	if s.backgroundModeOf(call.Name) != BackgroundNever {
 		var err error
-		asked, present, stripped, err = backgroundArg(call.Arguments)
+		asked, present, stripped, err = backgroundArg(rawArgs)
 		if err != nil {
+			if s.deferredTools[call.Name] {
+				err = fmt.Errorf("%w (schema is deferred; call find_tool with %q to load its argument schema)", err, call.Name)
+			}
 			plan.invalid = true
 			plan.prepareErr = err
 			// A call that failed the reserved argument did not
@@ -460,9 +469,9 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		var err error
 		switch t := tool.(type) {
 		case BackgroundClassifier:
-			intent, err = t.ClassifyBackground(call.Arguments)
+			intent, err = t.ClassifyBackground(rawArgs)
 		case BackgroundShorthander:
-			intent.Effective, err = t.BackgroundShorthand(call.Arguments)
+			intent.Effective, err = t.BackgroundShorthand(rawArgs)
 		}
 		if err != nil {
 			plan.invalid, plan.prepareErr, plan.complete = true, err, !truncated
@@ -481,6 +490,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 					plan.invalid, plan.prepareErr, plan.complete = true, err, !truncated
 					return plan
 				}
+				coerced = false
 			}
 			plan.background = true
 			plan.service, plan.shorthand = intent.Service, intent.Effective
@@ -488,10 +498,20 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	// Normalize known argument aliases before schema validation and Prepare.
 	if normalizer, ok := tool.(ArgNormalizer); ok && len(plan.stripped) > 0 {
-		plan.stripped = normalizer.NormalizeArgs(plan.stripped)
+		normalized := normalizer.NormalizeArgs(plan.stripped)
+		if !slices.Equal(normalized, plan.stripped) {
+			plan.stripped = normalized
+			coerced = false
+		}
+	}
+	if s.deferredTools[call.Name] && !coerced && len(plan.stripped) > 0 {
+		plan.stripped = coerceDeferredArgs(plan.stripped, s.toolSpecFor(call.Name).Schema)
 	}
 	// Validate the advertised arguments before resolving the selected workspace.
 	if err := s.argSchemas.validate(call.Name, plan.stripped); err != nil {
+		if s.deferredTools[call.Name] {
+			err = fmt.Errorf("%w (schema is deferred; call find_tool with %q to load its argument schema)", err, call.Name)
+		}
 		plan.invalid = true
 		plan.prepareErr = err
 		if truncated {
@@ -514,6 +534,10 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	prepared, err := tool.Prepare(plan.stripped, prepEnv)
 	if err != nil {
+		var inv *ErrInvalidArgs
+		if s.deferredTools[call.Name] && errors.As(err, &inv) {
+			err = fmt.Errorf("%w (schema is deferred; call find_tool with %q to load its argument schema)", err, call.Name)
+		}
 		plan.invalid = true
 		plan.prepareErr = err
 		// A call that fails Prepare did not pass the plan's
@@ -1331,6 +1355,9 @@ func (s *Session) prepareEnv() PrepareEnv {
 // context-relative ones. The calling tool caps what it passes on.
 func (s *Session) toolEnv(owner *callOwner, turn int, handle string, plan callPlan) ToolEnv {
 	env := s.toolEnvFor(owner.id, handle)
+	if plan.call.Name == findToolName {
+		env.DeferredTools = s.deferredToolDefs()
+	}
 	if plan.parent == "" {
 		env.Nested = &nestedCaller{session: s, owner: owner, turn: turn, parent: handle}
 	} else {

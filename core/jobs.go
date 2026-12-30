@@ -1115,6 +1115,9 @@ func stoppedText(partial string, err error, reason string) string {
 // the turn.
 func (s *Session) jobToolEnv(job *jobState) ToolEnv {
 	env := s.toolEnvFor(job.runID, job.handle)
+	if job.tool == findToolName {
+		env.DeferredTools = s.deferredToolDefs()
+	}
 	env.JobID = job.id
 	env.Service = job.service
 	env.SetProgress, env.SetInspect = job.output.setProgress, job.output.setInspect

@@ -181,6 +181,9 @@ type Session struct {
 	// argSchemas holds the compiled input schemas of the session's
 	// tools, compiled once at registration and read on every call.
 	argSchemas *argSchemas
+	// deferredTools holds the tool names whose wire schemas and system-prompt
+	// sections are deferred to find_tool.
+	deferredTools map[string]bool
 	// nowFn supplies the current time; nil defaults to time.Now.
 	nowFn func() time.Time
 
@@ -922,6 +925,10 @@ type Options struct {
 	// DisableScripts omits the core scripts tool even when bash or codemode
 	// is offered.
 	DisableScripts bool
+	// DeferredTools names tools whose wire schemas and prompt sections are
+	// deferred to on-demand lookup via find_tool. "*" or "all" defers every
+	// offered tool except find_tool.
+	DeferredTools []string
 	// Feeds are the long-lived sources the session runs.
 	//
 	// A feed's input joins the session's job queue, so the idle policy,
@@ -1014,6 +1021,7 @@ func constructSession(opts Options) (*Session, error) {
 		opts.Tools = tools
 	}
 	opts.ToolOrder = append([]string(nil), opts.ToolOrder...)
+	opts.DeferredTools = append([]string(nil), opts.DeferredTools...)
 	if opts.Transport == nil {
 		return nil, &ErrSessionInit{Cause: errors.New("poo: the session has no chat transport")}
 	}

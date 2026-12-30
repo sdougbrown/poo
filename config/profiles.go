@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/core"
@@ -75,6 +76,11 @@ type resolvedProfile struct {
 	// instructions, or nil when no profile in it sets one.
 	userPrompt    *bool
 	DisabledTools []string
+	// DeferredTools is the profile chain's deferred tool list, or nil when
+	// no profile in it sets one. A non-nil empty slice is an explicit empty
+	// list that clears top-level or inherited deferrals.
+	DeferredTools      []string
+	deferredToolsField string
 	// mcpServers are the MCP servers the profile selects: its base
 	// chain's selection followed by its own, each name once, in the order
 	// of first appearance.
@@ -134,6 +140,9 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		}
 		definition := r.Settings.Profiles[name]
 		if err := validateDisabledTools(opts, field+".tools.disabled", definition.Tools.Disabled); err != nil {
+			return nil, nil, err
+		}
+		if err := validateDeferredTools(opts, field+".tools.defer", definition.Tools.Defer); err != nil {
 			return nil, nil, err
 		}
 		if definition.PromptAppend != "" && definition.PromptAppendFile != "" {
@@ -257,6 +266,8 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			skillsDefaults:       parent.skillsDefaults,
 			userPrompt:           parent.userPrompt,
 			DisabledTools:        slices.Clone(parent.DisabledTools),
+			DeferredTools:        slices.Clone(parent.DeferredTools),
+			deferredToolsField:   parent.deferredToolsField,
 			mcpServers:           slices.Clone(parent.mcpServers),
 			mcpDefaults:          parent.mcpDefaults,
 			lspServers:           slices.Clone(parent.lspServers),
@@ -355,6 +366,10 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			if !slices.Contains(merged.DisabledTools, canonical) {
 				merged.DisabledTools = append(merged.DisabledTools, canonical)
 			}
+		}
+		if definition.Tools.Defer != nil {
+			merged.DeferredTools = slices.Clone(definition.Tools.Defer)
+			merged.deferredToolsField = field + ".tools.defer"
 		}
 		merged.promptSections = make(map[string]string, len(parent.promptSections)+len(definition.SystemPrompt.Sections))
 		maps.Copy(merged.promptSections, parent.promptSections)
@@ -574,6 +589,26 @@ func (r *Runtime) disabledTools(name string) []string {
 		out = append(out, canonicalToolName(tool))
 	}
 	out = append(out, local...)
+	return out
+}
+
+func (r *Runtime) deferredTools(name string) []string {
+	raw := r.resolvedProfiles[name].DeferredTools
+	if raw == nil {
+		raw = r.Settings.Tools.Defer
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "*" || strings.EqualFold(trimmed, "all") {
+			out = append(out, strings.ToLower(trimmed))
+			continue
+		}
+		out = append(out, canonicalToolName(trimmed))
+	}
 	return out
 }
 

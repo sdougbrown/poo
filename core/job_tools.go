@@ -1,9 +1,13 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // coreToolNames reserves the core's names even when a session does not
@@ -129,6 +133,7 @@ func (s *Session) registerJobTools() error {
 // compileToolSchemas compiles the input schemas of every tool the
 // session offers, the core's own included.
 func (s *Session) compileToolSchemas() error {
+	s.deferredTools = deferredToolSet(s.opts.ToolOrder, s.opts.DeferredTools)
 	specs := make([]ToolSpec, 0, len(s.opts.Tools))
 	for name := range s.opts.Tools {
 		specs = append(specs, s.toolSpecFor(name))
@@ -139,6 +144,208 @@ func (s *Session) compileToolSchemas() error {
 	}
 	s.argSchemas = schemas
 	return nil
+}
+
+const (
+	findToolName     = "find_tool"
+	deferredStubHint = " Schema deferred: call find_tool with this tool's name to load its argument schema and usage before first use."
+)
+
+var deferredStubSchema = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":true}`)
+
+// deferredToolSet resolves Options.DeferredTools against the offered tool
+// order. find_tool itself is never deferred.
+func deferredToolSet(toolOrder, requested []string) map[string]bool {
+	if len(requested) == 0 {
+		return nil
+	}
+	deferAll := false
+	named := make(map[string]bool, len(requested))
+	for _, raw := range requested {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if name == "*" || strings.EqualFold(name, "all") {
+			deferAll = true
+			continue
+		}
+		if name != findToolName {
+			named[name] = true
+		}
+	}
+	out := make(map[string]bool)
+	for _, name := range toolOrder {
+		if name == findToolName {
+			continue
+		}
+		if deferAll || named[name] {
+			out[name] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// wireToolSpecFor returns the ToolSpec sent to the model provider on the wire.
+// Deferred tools keep their name and description with a minimal open schema so
+// the model can load the full schema and guidance via find_tool without
+// mutating the provider's cached tool prefix.
+func (s *Session) wireToolSpecFor(name string) ToolSpec {
+	spec := s.toolSpecFor(name)
+	if !s.deferredTools[name] {
+		return spec
+	}
+	spec.Description = strings.TrimSpace(spec.Description) + deferredStubHint
+	spec.Schema = deferredStubSchema
+	return spec
+}
+
+// deferredToolDefs builds the full capability-adapted specs and rendered
+// prompt guidance for every deferred tool in offer order.
+func (s *Session) deferredToolDefs() []DeferredTool {
+	if len(s.deferredTools) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	env := s.promptBuilder.Env()
+	env.Variant = s.promptVariant
+	s.mu.Unlock()
+	defs := make([]DeferredTool, 0, len(s.deferredTools))
+	for _, name := range s.opts.ToolOrder {
+		if !s.deferredTools[name] {
+			continue
+		}
+		tool, ok := s.opts.Tools[name]
+		if !ok || tool == nil {
+			continue
+		}
+		spec := s.toolSpecFor(name)
+		var guidance string
+		if vc, ok := tool.(PromptVariantContributor); ok && env.Variant != "" {
+			if text, found := vc.PromptVariants(env)[env.Variant]; found {
+				guidance = text
+			}
+		}
+		if guidance == "" {
+			if pc, ok := tool.(PromptContributor); ok {
+				guidance = pc.PromptSection(env)
+			}
+		}
+		defs = append(defs, DeferredTool{
+			Name:        spec.Name,
+			Description: spec.Description,
+			Schema:      slices.Clone(spec.Schema),
+			Guidance:    strings.TrimSpace(guidance),
+			Class:       spec.Class,
+			Background:  spec.Background,
+		})
+	}
+	return defs
+}
+
+// coerceDeferredArgs coerces string-encoded scalars and JSON containers back
+// into the types declared by a deferred tool's real schema. Inference servers
+// that parse XML or text tool calls (for example Qwen on vLLM) rely on wire
+// property types to cast integers, booleans, arrays, and objects; when a
+// deferred tool sends an empty stub schema on the wire, those parsers emit
+// every parameter value as a JSON string.
+func coerceDeferredArgs(raw, schema json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || len(schema) == 0 {
+		return raw
+	}
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &args); err != nil || len(args) == 0 {
+		return raw
+	}
+	var sch struct {
+		Properties map[string]struct {
+			Type any `json:"type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(schema, &sch); err != nil || len(sch.Properties) == 0 {
+		return raw
+	}
+	changed := false
+	for key, val := range args {
+		prop, ok := sch.Properties[key]
+		if !ok {
+			continue
+		}
+		var str string
+		if err := json.Unmarshal(val, &str); err != nil {
+			continue
+		}
+		types := schemaTypes(prop.Type)
+		if len(types) == 0 || slices.Contains(types, "string") {
+			continue
+		}
+		if coerced, ok := coerceStringToSchemaType(str, types); ok {
+			args[key] = coerced
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(args)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func schemaTypes(raw any) []string {
+	switch v := raw.(type) {
+	case string:
+		if v == "" {
+			return nil
+		}
+		return []string{v}
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func coerceStringToSchemaType(s string, types []string) (json.RawMessage, bool) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return nil, false
+	}
+	if slices.Contains(types, "boolean") {
+		switch strings.ToLower(trimmed) {
+		case "true":
+			return json.RawMessage("true"), true
+		case "false":
+			return json.RawMessage("false"), true
+		}
+	}
+	if slices.Contains(types, "integer") {
+		if n, err := strconv.ParseInt(trimmed, 10, 64); err == nil {
+			return json.RawMessage(strconv.FormatInt(n, 10)), true
+		}
+	}
+	if slices.Contains(types, "number") {
+		if f, err := strconv.ParseFloat(trimmed, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return json.RawMessage(strconv.FormatFloat(f, 'f', -1, 64)), true
+		}
+	}
+	if slices.Contains(types, "array") && strings.HasPrefix(trimmed, "[") && json.Valid([]byte(trimmed)) {
+		return json.RawMessage(trimmed), true
+	}
+	if slices.Contains(types, "object") && strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+		return json.RawMessage(trimmed), true
+	}
+	return nil, false
 }
 
 // toolSpecFor returns the spec the model sees for a tool.

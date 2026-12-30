@@ -151,6 +151,9 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 	}
 
 	env := s.toolEnvFor(c.runID, "")
+	if name == findToolName {
+		env.DeferredTools = s.deferredToolDefs()
+	}
 	env.Nested = nil
 	env.Decider = nil
 	env.Settings.ObservationCapChars = HookToolMaxOutputChars

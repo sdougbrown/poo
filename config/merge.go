@@ -44,6 +44,7 @@ var replacedLists = map[string]bool{
 	"permission.askers":     true,
 	"tools.bwrap.ro_binds":  true,
 	"tools.bwrap.rw_binds":  true,
+	"tools.defer":           true,
 	"tools.env.passthrough": true,
 	"cli_registry.commands": true,
 	"feeds.commands":        true,

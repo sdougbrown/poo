@@ -2414,7 +2414,7 @@ func (s *Session) toolSpecs() []ToolSpec {
 	specs := make([]ToolSpec, 0, len(s.opts.ToolOrder))
 	for _, name := range s.opts.ToolOrder {
 		if _, ok := s.opts.Tools[name]; ok {
-			specs = append(specs, s.toolSpecFor(name))
+			specs = append(specs, s.wireToolSpecFor(name))
 		}
 	}
 	return specs

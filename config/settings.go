@@ -544,6 +544,10 @@ type ProfileJobs struct {
 
 type ProfileTools struct {
 	Disabled []string `json:"disabled,omitempty"`
+	// Defer replaces the inherited deferred tool list for this profile.
+	// Nil inherits the nearest defining ancestor, then top-level tools.defer.
+	// An explicit empty list clears inherited deferrals.
+	Defer []string `json:"defer,omitzero"`
 }
 
 type ProfilePromptSettings struct {
@@ -689,6 +693,10 @@ type Tools struct {
 	// is ignored; a name the binary does not link, or one the core adds
 	// by itself, is an error.
 	Disabled []string `json:"disabled,omitempty"`
+	// Defer are the names of tools whose full argument schema and prompt
+	// guidance are deferred until loaded through find_tool. Use "*" or
+	// "all" to defer every offered tool except find_tool.
+	Defer []string `json:"defer,omitempty"`
 }
 
 // Codegraph configures the codegraph tool.

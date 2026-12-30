@@ -254,6 +254,9 @@
     "tools.disabled": {
       "isEmpty": "array"
     },
+    "tools.defer": {
+      "isEmpty": "array"
+    },
     "limits.max_tokens_per_run": {
       "isEmpty": "number"
     },

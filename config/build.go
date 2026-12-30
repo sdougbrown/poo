@@ -924,6 +924,10 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	if err := r.addMCPTools(opts); err != nil {
 		return err
 	}
+	// Deferred tool schemas require find_tool so the model can load them on demand.
+	if err := r.addDeferredTools(opts); err != nil {
+		return err
+	}
 	// The core adds the job tools on its own whenever a linked tool may
 	// run in the background or the session runs feeds, and the profile
 	// offers them with it; the tool that starts an optional feed comes
@@ -2962,6 +2966,72 @@ func validateDisabledTools(opts BuildOptions, field string, disabled []string) e
 	return nil
 }
 
+func (r *Runtime) addDeferredTools(opts BuildOptions) error {
+	if err := validateDeferredTools(opts, "tools.defer", r.Settings.Tools.Defer); err != nil {
+		return err
+	}
+	deferred := r.deferredTools(r.Profile.Name)
+	if len(deferred) == 0 {
+		return nil
+	}
+	field := r.resolvedProfiles[r.Profile.Name].deferredToolsField
+	if field == "" {
+		field = "tools.defer"
+	}
+	disabled := r.disabledTools(r.Profile.Name)
+	if slices.Contains(disabled, cli.FindToolName) {
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   field,
+			Message: fmt.Sprintf("%s requires %q, which is disabled", field, cli.FindToolName),
+		}
+	}
+	if !linksTool(opts, cli.FindToolName) {
+		return &Error{
+			Code:    CodeUnsupported,
+			Field:   field,
+			Message: fmt.Sprintf("%s requires %q, and this binary does not link it", field, cli.FindToolName),
+		}
+	}
+	if !slices.Contains(r.toolNames, cli.FindToolName) {
+		r.Profile.Tools = append(r.Profile.Tools, toolInfo(opts.Tools[cli.FindToolName]))
+		r.toolNames = append(r.toolNames, cli.FindToolName)
+	}
+	return nil
+}
+
+func validateDeferredTools(opts BuildOptions, field string, deferred []string) error {
+	for _, raw := range deferred {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   field,
+				Message: fmt.Sprintf("%s contains an empty tool name", field),
+			}
+		}
+		if trimmed == "*" || strings.EqualFold(trimmed, "all") {
+			continue
+		}
+		name := canonicalToolName(trimmed)
+		if name == cli.FindToolName {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   field,
+				Message: fmt.Sprintf("%q cannot be deferred", cli.FindToolName),
+			}
+		}
+		if !linkedTool(opts, name) {
+			return &Error{
+				Code:    CodeUnsupported,
+				Field:   field,
+				Message: fmt.Sprintf("the settings defer the %q tool, and this binary does not link it", raw),
+			}
+		}
+	}
+	return nil
+}
+
 // canonicalToolName resolves retired tool names to the current name so
 // existing settings files keep working without advertising the old name.
 func canonicalToolName(name string) string {
@@ -3151,6 +3221,11 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 					continue
 				}
 				resolved.Tools = append(resolved.Tools, toolInfo(opts.Tools[name]))
+			}
+		}
+		if len(r.deferredTools(definition.Name)) > 0 && linksTool(opts, cli.FindToolName) && !slices.Contains(disabled, cli.FindToolName) {
+			if !slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool { return tool.Name == cli.FindToolName }) {
+				resolved.Tools = append(resolved.Tools, toolInfo(opts.Tools[cli.FindToolName]))
 			}
 		}
 		resolved.Tools = r.applyCoreTools(resolved, feeds, offersScriptEngine(resolved.Tools))
@@ -3728,6 +3803,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	}
 	r.Options.Tools = tools
 	r.Options.ToolOrder = order
+	r.Options.DeferredTools = r.deferredTools(r.Profile.Name)
 	r.classifyJobs(opts, protected)
 	return nil
 }
