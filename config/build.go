@@ -2517,12 +2517,10 @@ func (r *Runtime) resolveDecider() {
 // findTool reports whether the session searches the catalog instead of
 // listing it.
 //
-// A search needs a decision model to ask, and it pays for itself only
-// when the catalog is too long to show: below the threshold the whole
-// catalog is in the prompt, and a search would cost a round trip to say
-// what the model could already read. The decider is the session's own: a
-// decider role the settings name and the catalog cannot resolve gives
-// the session none.
+// A search pays for itself only when the catalog is too long to show: below
+// the threshold the whole catalog is in the prompt, and a search would cost a
+// round trip to say what the model could already read. Search works with a
+// decision model when configured, or via lexical matching otherwise.
 func (r *Runtime) findTool() bool {
 	return r.Registry != nil && r.findToolFor(r.Registry.Len())
 }
@@ -2531,7 +2529,7 @@ func (r *Runtime) findTool() bool {
 // of listed. The session and the profiles the binary lists share the rule, so
 // a listing and a session agree about the tool they offer.
 func (r *Runtime) findToolFor(count int) bool {
-	return count > cli.FindThreshold && r.deciderErr == nil && r.decider != nil
+	return count > cli.FindThreshold
 }
 
 // modelInputs returns the modalities the session's chat model declares.
@@ -2554,8 +2552,8 @@ func (r *Runtime) modelInputs() []poo.Modality {
 // off lists the catalog its prompt shows, and points the model at nothing it
 // cannot call. A search another offering brought — the one over the MCP tools
 // — says nothing about this catalog: its entries are few enough to list, and a
-// catalog that vanished behind a search would cost a decision-model round trip
-// for a list the model could read.
+// catalog that vanished behind a search would cost a search round trip for a
+// list the model could read.
 func (r *Runtime) offersSearch() bool {
 	return r.findTool() && slices.Contains(r.toolNames, cli.FindToolName)
 }
@@ -2679,9 +2677,8 @@ func (r *Runtime) requireRegistryTools(opts BuildOptions, names []string) error 
 
 // registryToolNames names the tools over a registry.
 //
-// The catalog is searched when there is a decision model and enough
-// entries to need one; otherwise the whole catalog is listed, and
-// call_tool is all the model needs.
+// The catalog is searched when it has enough entries to need one; otherwise
+// the whole catalog is listed, and call_cli is all the model needs.
 func registryToolNames(find bool) []string {
 	if find {
 		return []string{cli.CallToolName, cli.FindToolName}
@@ -2698,9 +2695,9 @@ func registryToolNames(find bool) []string {
 // load. The tools the session offers are the ones over the servers it will
 // start: a selection the manifests do not load starts nothing, so it earns
 // neither the call nor the search, and the listing judges the same way. The
-// search comes with the call when the session has a decision model, because a
-// server may list more tools than the prompt holds. Both are the profile's
-// offering, so a tool the settings disable does not come back here.
+// search comes with the call, because a server may list more tools than the
+// prompt holds. Both are the profile's offering, so a tool the settings
+// disable does not come back here.
 //
 // Adding MCP tools never changes what the catalog's entries are offered as: a
 // session whose catalog is short enough to show still offers each entry as a
@@ -2743,22 +2740,18 @@ func (r *Runtime) addMCPTools(opts BuildOptions) error {
 
 // mcpToolNames names the tools over a session's MCP servers.
 //
-// The call is the one a selection needs. The search comes with it when the
-// session has a decision model to ask, because a server may list more tools
-// than the prompt holds; a session without one lists the tools the servers
-// offer instead. The search is bound with the call, so the operator's disabled
-// call leaves it out too: a session with no way to call an MCP tool needs no way
-// to search for one, and a search that named a tool the model cannot call would
-// be worse than no hit.
+// The call is the one a selection needs. The search comes with it so servers
+// that list more tools than the prompt holds stay searchable even without a
+// decision model. The search is bound with the call, so the operator's
+// disabled call leaves it out too: a session with no way to call an MCP tool
+// needs no way to search for one, and a search that named a tool the model
+// cannot call would be worse than no hit.
 func (r *Runtime) mcpToolNames(disabled []string) []string {
 	names := []string{ToolCallMCP}
 	if slices.Contains(disabled, ToolCallMCP) {
 		return names
 	}
-	if r.deciderErr == nil && r.decider != nil {
-		names = append(names, cli.FindToolName)
-	}
-	return names
+	return append(names, cli.FindToolName)
 }
 
 // mcpSelectionOffers reports whether a selection starts a server the set

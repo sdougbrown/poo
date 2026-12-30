@@ -7,8 +7,9 @@
 //   - call_cli runs one registered command, naming it and passing its
 //     arguments. It is side-effecting, so it goes through the permission
 //     policy like any command.
-//   - find_tool searches a large catalog with a decision model, because a
-//     catalog of hundreds of entries does not fit in a prompt.
+//   - find_tool searches a large catalog (with a decision model when one is
+//     configured, lexically otherwise), because a catalog of hundreds of
+//     entries does not fit in a prompt.
 //
 // # Direct tools
 //
@@ -75,8 +76,8 @@ const (
 	// CommandArgument is the call tool's argument that names a registered
 	// command.
 	CommandArgument = cli.CommandArgument
-	// FindThreshold is the number of entries above which a session with
-	// a decision model searches the catalog instead of reading it.
+	// FindThreshold is the number of entries above which a session searches
+	// the catalog instead of reading it.
 	FindThreshold = cli.FindThreshold
 )
 

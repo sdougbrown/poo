@@ -152,8 +152,8 @@ func TestTheReplaceSettingWinsOverABinarysPromptDirectory(t *testing.T) {
 // precedence. The replacement supplies the base text. The embedded catalog
 // is restored so the model can see the offered registry entries.
 //
-// The catalog is one the session lists behind the call tool: a short catalog
-// is offered entry by entry, and its section is not the build's to restore.
+// The 200-entry catalog is offered behind find_tool: the prompt points at the
+// search instead of listing the entries.
 func TestTheReplaceSettingKeepsTheCatalog(t *testing.T) {
 	names := make([]string, 0, 200)
 	names = append(names, "deploy")
@@ -169,7 +169,7 @@ func TestTheReplaceSettingKeepsTheCatalog(t *testing.T) {
 		t.Fatalf("building the runtime: %v", err)
 	}
 	text := core.PromptBuilder(runtime.Options).Render()
-	for _, want := range []string{"the operator's whole prompt", "Registered tools:", "deploy: The deploy command"} {
+	for _, want := range []string{"the operator's whole prompt", "Registered tools:", "find_tool"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the prompt does not hold %q:\n%s", want, text)
 		}

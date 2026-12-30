@@ -106,8 +106,8 @@ How registered entries appear to the model depends on the catalog size after ava
 | Catalog size | Tools offered | Prompt catalog section |
 |---|---|---|
 | `1` to `30` entries | One direct tool per entry (manifest name + `inputSchema`) | None (the tool list already carries every schema) |
-| `> 30` entries with a [decision model](/capabilities/decision-model) | `call_cli` + `find_tool` | Search guidance pointing to `find_tool` |
-| `> 30` entries without a decision model | `call_cli` | Full catalog listing every entry and argument hint |
+| `> 30` entries | `call_cli` + `find_tool` | Search guidance pointing to `find_tool` |
+| `> 30` entries with `find_tool` disabled | `call_cli` | Full catalog listing every entry and argument hint |
 
 Both shapes execute through the exact same runner, executor, sandbox, timeout, environment resolution, and observation cap.
 
@@ -123,7 +123,7 @@ When behind `call_cli`, the model invokes an entry by name:
 }
 ```
 
-With a decision model configured, `find_tool` takes `{"intent": "..."}` and asks the decider one predicate question per entry. It returns the top 8 matches with their argument schemas and dispatcher (`call_cli` or `call_mcp`).
+`find_tool` takes `{"intent": "..."}` and returns up to 8 matches with their argument schemas and dispatcher (`call_cli` or `call_mcp`). When a [decision model](/capabilities/decision-model) is configured, it asks one predicate question per entry. Without a decision model, or if the decider fails, it falls back to deterministic name, keyword, and regex matching.
 
 ### Collision behavior
 

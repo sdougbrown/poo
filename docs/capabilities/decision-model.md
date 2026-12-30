@@ -162,9 +162,9 @@ Question filters **fail open**. Image-only messages and sessions without a decid
 
 ### 3. Large CLI and MCP catalog search (`find_tool`)
 
-Sessions with [CLI Registry](/capabilities/cli-registry) manifests and [MCP servers](/capabilities/mcp-servers) can accumulate dozens or hundreds of entries. When the catalog exceeds 30 entries (`cli.FindThreshold`) and a decision model is configured, `poo` offers `find_tool` instead of dumping the full catalog into the system prompt.
+Sessions with [CLI Registry](/capabilities/cli-registry) manifests and [MCP servers](/capabilities/mcp-servers) can accumulate dozens or hundreds of entries. When the catalog exceeds 30 entries (`cli.FindThreshold`), `poo` offers `find_tool` instead of dumping the full catalog into the system prompt.
 
-When the model calls `find_tool` with a natural-language `intent`, `poo` asks the decision model one `Predicate` question per offered entry. Requests batch up to 64 questions each, with up to 4 requests in flight. `find_tool` returns the top 8 matching entries ranked best-first with their schemas. If the search fails or the decider is unavailable, `find_tool` returns a short notice instead of dumping the catalog.
+When `roles.decider` is configured, `find_tool` asks the decision model one `Predicate` question per offered entry. Requests batch up to 64 questions each, with up to 4 requests in flight. `find_tool` returns up to 8 matching entries ranked best-first with their schemas. Without a decider, or if the decider fails, `find_tool` falls back to deterministic lexical and regex matching.
 
 ### 4. Declarative hooks (`safety/hook/`)
 

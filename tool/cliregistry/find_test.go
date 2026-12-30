@@ -255,25 +255,26 @@ func malformedDecider(kind string) decide.Decider {
 	})
 }
 
-// TestMalformedAnswersAreRecoverable covers the search's own answer check:
-// answers that do not match the questions make the search fail the
-// recoverable way, not return a list built from an answer set that does
-// not add up.
-func TestMalformedAnswersAreRecoverable(t *testing.T) {
+// TestMalformedAnswersFallBackToLexical covers the search's own answer check:
+// answers that do not match the questions fall back to deterministic lexical
+// matching instead of returning a ranking built from broken probabilities.
+func TestMalformedAnswersFallBackToLexical(t *testing.T) {
 	for _, kind := range []string{"missing", "duplicate", "bad-distribution"} {
 		t.Run(kind, func(t *testing.T) {
 			res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered())), `{"intent":"say hello"}`, core.ToolEnv{Decider: malformedDecider(kind)})
-			if err != nil || !res.IsError || res.Text != catalogUnavailable || len(res.Structured) != 0 {
+			if err != nil || res.IsError {
 				t.Fatalf("bad answers produced result=%+v err=%v", res, err)
+			}
+			if !strings.Contains(res.Text, "say: Say hello") {
+				t.Fatalf("lexical fallback missed matching entry: %q", res.Text)
 			}
 		})
 	}
 }
 
 // TestMalformedAnswersKeepDiagnostic covers the record: the session's
-// recording wrapper writes the reason the answers did not add up, so a
-// search a decider answered badly is not recorded as a successful
-// decision.
+// recording wrapper writes the reason the answers did not add up even though
+// find_tool falls back cleanly to lexical search for the model.
 func TestMalformedAnswersKeepDiagnostic(t *testing.T) {
 	sink := pootest.NewSink()
 	transport := pootest.NewTransport(
@@ -297,8 +298,8 @@ func TestMalformedAnswersKeepDiagnostic(t *testing.T) {
 	if _, err := session.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := lastToolResult(t, transport); got != core.HandleLine("r1", cliregistry.FindToolName)+"\n"+catalogUnavailable {
-		t.Fatalf("wrong model result %q", got)
+	if got := lastToolResult(t, transport); !strings.Contains(got, "say: Say hello") {
+		t.Fatalf("model did not receive lexical fallback result: %q", got)
 	}
 	var records []*core.DecisionRecord
 	for _, record := range sink.Records() {
@@ -358,106 +359,244 @@ func TestTheSearchRanksByProbability(t *testing.T) {
 	}
 }
 
-// catalogUnavailable is what a failed search over the catalog alone reads: the
-// one dispatcher its view holds, named with the argument that carries an
-// entry's name.
-const catalogUnavailable = `tool search unavailable; call_cli takes "command"`
+// TestFindToolLexicalSearchWithoutDecider covers deterministic lexical and
+// regex ranking when no decision model is configured.
+func TestFindToolLexicalSearchWithoutDecider(t *testing.T) {
+	offered := append(fixtureCatalog(t).Offered(),
+		cli.Offered{
+			Name:        "fixture/echo",
+			Description: "Answers with the text it is given",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{"message": map[string]any{"type": "string"}}},
+			Dispatcher:  callmcpName,
+			Argument:    "name",
+			ReadOnly:    true,
+		},
+		cli.Offered{
+			Name:        "git_status",
+			Description: "Inspect working tree changes",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{"short": map[string]any{"type": "boolean"}}},
+			Dispatcher:  cliregistry.CallToolName,
+			Argument:    cli.CommandArgument,
+		},
+	)
+	tool := cliregistry.NewFind(cli.FixedOfferings(offered))
 
-// TestAFailedSearchPointsAtTheCallsInView covers the words a failed search
-// leaves the model with: every dispatcher the view holds is named with its
-// argument, so the model can make the call itself, and a view that holds no
-// entry points at the prompt instead of at a tool the session does not offer.
-func TestAFailedSearchPointsAtTheCallsInView(t *testing.T) {
-	catalogOnly := cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered()))
-	both := cliregistry.NewFind(cli.FixedOfferings(append(fixtureCatalog(t).Offered(), cli.Offered{
-		Name:        "fixture/echo",
-		Description: "answers with what it is given",
-		Dispatcher:  callmcpName,
-		Argument:    "name",
-	})))
-	for _, tc := range []struct {
-		name   string
-		tool   *cliregistry.FindTool
-		want   string
-		unwant string
-	}{
-		{
-			name:   "the catalog alone",
-			tool:   catalogOnly,
-			want:   catalogUnavailable,
-			unwant: callmcpName,
-		},
-		{
-			name: "the catalog and the servers",
-			tool: both,
-			want: `tool search unavailable; call_cli takes "command", or ` + callmcpName + ` takes "name"`,
-		},
-		{
-			name: "no entry at all",
-			tool: cliregistry.NewFind(nil),
-			want: cliregistry.UnavailableText,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := preparedCall(t, tc.tool, `{"intent":"say hello"}`, core.ToolEnv{Decider: &searcher{err: errors.New("the decision model is down")}})
-			if err != nil {
-				t.Fatalf("the failure came back as an error: %v", err)
-			}
-			if !res.IsError || res.Text != tc.want {
-				t.Errorf("the model reads %q (an error: %v), want %q", res.Text, res.IsError, tc.want)
-			}
-			if tc.unwant != "" && strings.Contains(res.Text, tc.unwant) {
-				t.Errorf("the failure names %q, which the view does not hold: %q", tc.unwant, res.Text)
-			}
+	t.Run("exact name match ranks first", func(t *testing.T) {
+		res, err := preparedCall(t, tool, `{"intent":"git_status"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		var body found
+		if err := json.Unmarshal(res.Structured, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Results) == 0 || body.Results[0].Name != "git_status" || body.Results[0].Probability != 1.0 {
+			t.Fatalf("results = %+v, want git_status at 1.0", body.Results)
+		}
+	})
+
+	t.Run("multi-name batch query matches only the named tools", func(t *testing.T) {
+		res, err := preparedCall(t, tool, `{"intent":"say, git_status"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		var body found
+		if err := json.Unmarshal(res.Structured, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Results) != 2 || body.Results[0].Probability != 0.95 || body.Results[1].Probability != 0.95 {
+			t.Fatalf("expected exactly 2 exact-batch hits, got %+v", body.Results)
+		}
+		if !strings.Contains(res.Text, "say:") || !strings.Contains(res.Text, "git_status:") {
+			t.Fatalf("expected both say and git_status in %q", res.Text)
+		}
+	})
+
+	t.Run("regex pattern matches names", func(t *testing.T) {
+		res, err := preparedCall(t, tool, `{"intent":"echo|status"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		if !strings.Contains(res.Text, "fixture/echo") || !strings.Contains(res.Text, "git_status") {
+			t.Fatalf("regex missed expected hits: %q", res.Text)
+		}
+	})
+
+	t.Run("description and argument token matching", func(t *testing.T) {
+		res, err := preparedCall(t, tool, `{"intent":"working tree changes"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		if !strings.Contains(res.Text, "git_status") {
+			t.Fatalf("description match missed git_status: %q", res.Text)
+		}
+
+		// "message" appears only in fixture/echo's schema properties, not in
+		// any tool name or description.
+		argRes, err := preparedCall(t, tool, `{"intent":"message"}`, core.ToolEnv{})
+		if err != nil || argRes.IsError {
+			t.Fatalf("arg result=%+v err=%v", argRes, err)
+		}
+		var argBody found
+		if err := json.Unmarshal(argRes.Structured, &argBody); err != nil {
+			t.Fatal(err)
+		}
+		if len(argBody.Results) != 1 || argBody.Results[0].Name != "fixture/echo" {
+			t.Fatalf("argument-token match results = %+v, want only fixture/echo", argBody.Results)
+		}
+	})
+
+	t.Run("wildcard lists available tools up to topK", func(t *testing.T) {
+		res, err := preparedCall(t, tool, `{"intent":"*"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		var body found
+		if err := json.Unmarshal(res.Structured, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Results) != len(offered) {
+			t.Fatalf("got %d results, want %d", len(body.Results), len(offered))
+		}
+	})
+
+	t.Run("zero matches on small offering lists available names without error", func(t *testing.T) {
+		res, err := preparedCall(t, tool, `{"intent":"zzzz_nonexistent"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		if !strings.Contains(res.Text, "0 of ") || !strings.Contains(res.Text, "Available tools:") || !strings.Contains(res.Text, "git_status") {
+			t.Fatalf("unexpected zero-match output: %q", res.Text)
+		}
+	})
+
+	t.Run("acronym boundaries split for lexical matching", func(t *testing.T) {
+		acronymTool := cliregistry.NewFind(cli.FixedOfferings([]cli.Offered{{
+			Name:        "HTTPServer",
+			Description: "Listens for connections",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+			Dispatcher:  cliregistry.CallToolName,
+			Argument:    cli.CommandArgument,
+		}}))
+		res, err := preparedCall(t, acronymTool, `{"intent":"tcp server"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		if !strings.Contains(res.Text, "HTTPServer:") {
+			t.Fatalf("acronym split missed HTTPServer for query %q: %q", "tcp server", res.Text)
+		}
+	})
+
+	t.Run("exact tool name beats wildcard keyword", func(t *testing.T) {
+		large := make([]cli.Offered, 0, 21)
+		for i := 0; i < 20; i++ {
+			large = append(large, cli.Offered{
+				Name:        fmt.Sprintf("entry-%03d", i),
+				Description: "Unrelated entry",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			})
+		}
+		large = append(large, cli.Offered{
+			Name:        "list",
+			Description: "List items",
+			Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+			Dispatcher:  cliregistry.CallToolName,
+			Argument:    cli.CommandArgument,
 		})
-	}
+		res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(large)), `{"intent":"list"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		var body found
+		if err := json.Unmarshal(res.Structured, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Results) != 1 || body.Results[0].Name != "list" || body.Results[0].Probability != 1.0 {
+			t.Fatalf("results = %+v, want only exact match list at 1.0", body.Results)
+		}
+	})
+
+	t.Run("space-separated phrase does not drop compound tool match", func(t *testing.T) {
+		phraseTool := cliregistry.NewFind(cli.FixedOfferings([]cli.Offered{
+			{
+				Name:        "git",
+				Description: "Run git",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			},
+			{
+				Name:        "status",
+				Description: "Show service status",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			},
+			{
+				Name:        "git_status",
+				Description: "Inspect working tree changes",
+				Schema:      map[string]any{"type": "object", "properties": map[string]any{}},
+				Dispatcher:  cliregistry.CallToolName,
+				Argument:    cli.CommandArgument,
+			},
+		}))
+		res, err := preparedCall(t, phraseTool, `{"intent":"git status"}`, core.ToolEnv{})
+		if err != nil || res.IsError {
+			t.Fatalf("result=%+v err=%v", res, err)
+		}
+		var body found
+		if err := json.Unmarshal(res.Structured, &body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.Results) == 0 || body.Results[0].Name != "git_status" {
+			t.Fatalf("results = %+v, want git_status ranked first", body.Results)
+		}
+	})
+
+	t.Run("nil offering returns zero hits cleanly", func(t *testing.T) {
+		res, err := preparedCall(t, cliregistry.NewFind(nil), `{"intent":"anything"}`, core.ToolEnv{})
+		if err != nil || res.IsError || !strings.Contains(res.Text, "0 of 0") {
+			t.Fatalf("nil offering result=%+v err=%v", res, err)
+		}
+	})
 }
 
-// TestFindToolFailsRecoverably covers a search the decision model could
-// not answer: the model is told the search is unavailable and how to go
-// on, in exactly those words, and no list of entries takes its place.
-func TestFindToolFailsRecoverably(t *testing.T) {
+// TestFindToolFallsBackToLexicalOnDeciderError covers decider failures: the
+// tool falls back to lexical matching instead of stranding the session or
+// returning a fatal error.
+func TestFindToolFallsBackToLexicalOnDeciderError(t *testing.T) {
 	tool := cliregistry.NewFind(cli.FixedOfferings(wideCatalog(t).Offered()))
 	model := &searcher{err: errors.New("the decision model is down")}
 
-	res, err := preparedCall(t, tool, `{"intent":"print something"}`, core.ToolEnv{Decider: model})
-	if err != nil {
-		t.Fatalf("the failure came back as an error: %v", err)
+	res, err := preparedCall(t, tool, `{"intent":"tool-042"}`, core.ToolEnv{Decider: model})
+	if err != nil || res.IsError {
+		t.Fatalf("result=%+v err=%v", res, err)
 	}
-	if !res.IsError {
-		t.Error("the failure is not an error result")
+	if !strings.Contains(res.Text, wideName(42)) {
+		t.Fatalf("fallback missed %q: %q", wideName(42), res.Text)
 	}
-	if res.Text != catalogUnavailable {
-		t.Errorf("the model reads %q, want %q", res.Text, catalogUnavailable)
+
+	// Unmatched query over a large catalog stays concise and never dumps all 200 names.
+	none, err := preparedCall(t, tool, `{"intent":"zzzz_nonexistent"}`, core.ToolEnv{Decider: model})
+	if err != nil || none.IsError {
+		t.Fatalf("none result=%+v err=%v", none, err)
 	}
-	if strings.Contains(res.Text, wideName(0)) || strings.Contains(string(res.Structured), wideName(0)) {
-		t.Errorf("the failure carries a fallback list: %q", res.Text)
+	if strings.Contains(none.Text, wideName(0)) || !strings.Contains(none.Text, "0 of 200") {
+		t.Fatalf("large-catalog zero-match output unexpected: %q", none.Text)
 	}
 }
 
-// TestFindToolNeedsADecider covers a session that offers the search
-// without a decision model: the search says so rather than answering
-// with a made-up ranking.
-func TestFindToolNeedsADecider(t *testing.T) {
-	tool := cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered()))
-	res, err := preparedCall(t, tool, `{"intent":"say hello"}`, core.ToolEnv{})
-	if err != nil {
-		t.Fatalf("the failure came back as an error: %v", err)
-	}
-	if !res.IsError || res.Text != catalogUnavailable {
-		t.Errorf("the model reads %q (an error: %v), want %q", res.Text, res.IsError, catalogUnavailable)
-	}
-}
-
-// TestAFailedSearchIsNotFatal covers the session: the failure a search
-// reports cannot settle a run, even when the decider's own error would
-// have. The model reads the search's text and the run goes on.
+// TestAFailedSearchIsNotFatal covers the session: a decider error — even one
+// wrapping core.ErrFatal — falls back to lexical search and never settles the
+// run as tool_fatal.
 func TestAFailedSearchIsNotFatal(t *testing.T) {
 	model := &searcher{err: fmt.Errorf("%w: %w", decide.ErrDeferred, core.ErrFatal)}
 	transport := pootest.NewTransport(
 		pootest.Turn{Calls: []pootest.Call{{
 			Name:      cliregistry.FindToolName,
-			Arguments: json.RawMessage(`{"intent":"print the words"}`),
+			Arguments: json.RawMessage(`{"intent":"tool-007"}`),
 		}}},
 		pootest.Turn{Text: "recovered"},
 	)
@@ -485,10 +624,8 @@ func TestAFailedSearchIsNotFatal(t *testing.T) {
 	if result.Reason == core.ReasonToolFatal {
 		t.Errorf("a failed search settled %q", result.Reason)
 	}
-	// The model saw the search's own text and nothing of the cause.
-	got := lastToolResult(t, transport)
-	if want := core.HandleLine("r1", cliregistry.FindToolName) + "\n" + catalogUnavailable; got != want {
-		t.Errorf("the model reads %q, want %q", got, want)
+	if got := lastToolResult(t, transport); !strings.Contains(got, wideName(7)) {
+		t.Errorf("the model reads %q, want lexical fallback hit %q", got, wideName(7))
 	}
 }
 

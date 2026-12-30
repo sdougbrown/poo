@@ -5,9 +5,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/sdougbrown/poo/core"
@@ -15,20 +15,12 @@ import (
 	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/internal/jsonutil"
+	"github.com/sdougbrown/poo/internal/tokenize"
 )
 
 // DefaultTopK is how many entries a search returns when nothing says
 // otherwise.
 const DefaultTopK = 8
-
-// UnavailableText is what the model reads when the search cannot run and its
-// view names no entry at all.
-//
-// A failed search does not fall back to the whole offering: a list of
-// hundreds of entries is what the search was there to avoid, and a model
-// told "here is everything" learns nothing about which entry fits. The
-// model is told the search failed and how to go on without it.
-const UnavailableText = "tool search unavailable; call a tool the prompt lists"
 
 // FindInstructions tell the decision model what the questions are.
 const FindInstructions = "Each question names one tool and asks whether that tool fits the intent. " +
@@ -36,8 +28,10 @@ const FindInstructions = "Each question names one tool and asks whether that too
 
 // FindTool searches the offered entries for the tools that fit an intent.
 //
-// The search is a decision-model question per entry, so it needs a
-// decision model: a session without one shows the whole catalog instead.
+// When the session has a decision model, a search asks it one predicate
+// question per entry. Without a decision model — or when the decision model
+// fails — a search falls back to deterministic lexical and regex matching over
+// names, descriptions, and argument names.
 type FindTool struct {
 	// offered reads the session's offering as it is now: one read is
 	// one snapshot, so a search never names a call the session cannot
@@ -153,63 +147,79 @@ func (t *FindTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepa
 	return &preparedFind{intent: a.Intent}, nil
 }
 
-// ranked is one entry with the model's answer about it.
+// ranked is one entry with its ranking score.
 type ranked struct {
 	// entry is the offered entry.
 	entry cli.Offered
-	// probability is the model's probability that the entry fits.
+	// probability is the decision model's probability that the entry fits,
+	// or a lexical heuristic score when the search fell back to lexical
+	// matching.
 	probability float64
 }
 
 // Call searches the offering.
 //
-// One question per entry goes to the decision model, in one call: the
-// decider splits a long question set into requests of its own, so one
-// search is one decision and one record. The entries the model is most
-// sure about come back first, the default eight of them, with their
-// descriptions and the schema of their arguments, each beside the tool that
-// calls it.
+// When a decision model is available, one question per entry goes to it in a
+// single logical decision and the best matches come back first. When no
+// decision model is configured, or the decision model fails or returns
+// malformed answers, the search falls back to deterministic lexical and regex
+// matching so the session is never stranded.
 func (t *FindTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(*preparedFind)
 	if !ok {
 		return core.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", FindToolName, FindToolName)
 	}
-	if env.Decider == nil {
-		return t.unavailable(), nil
-	}
 	entries := t.entries()
+	k := t.topK
+	if k <= 0 {
+		k = DefaultTopK
+	}
+	if len(entries) == 0 {
+		return result(p.intent, entries, nil), nil
+	}
+	if env.Decider != nil {
+		if hits, ok := t.decideRank(ctx, env.Decider, entries, p.intent, k); ok {
+			return result(p.intent, entries, hits), nil
+		}
+	}
+	return result(p.intent, entries, lexicalRank(entries, p.intent, k)), nil
+}
+
+// decideRank asks the decision model to score every offered entry.
+func (t *FindTool) decideRank(ctx context.Context, decider decide.Decider, entries []cli.Offered, intent string, topK int) ([]ranked, bool) {
 	// Two entries of different dispatchers may share a name, and a question
 	// is identified by its entry: the identifier is the name unless another
 	// entry already holds it.
 	ids := questionIDs(entries)
 	questions := make([]decide.Question, 0, len(entries))
 	for i, entry := range entries {
-		questions = append(questions, findQuestion(entry, ids[i], p.intent))
+		questions = append(questions, findQuestion(entry, ids[i], intent))
 	}
-	answers, err := env.Decider.Decide(ctx, map[string]string{"intent": p.intent}, FindInstructions, questions)
+	answers, err := decider.Decide(ctx, map[string]string{"intent": intent}, FindInstructions, questions)
 	if err == nil {
-		// A model that answered badly has not answered, and the search
-		// fails the same way as one the decider refused.
+		// A model that answered badly has not answered.
 		err = decide.ValidateAnswers(questions, answers)
 	}
 	if err != nil {
-		return t.unavailable(), nil
+		return nil, false
 	}
 
 	best := make([]ranked, 0, len(entries))
 	for i, entry := range entries {
 		probability, ok := answerFor(answers, ids[i])
 		if !ok {
-			// The answers were checked against the questions, so an
-			// entry without an answer cannot happen; leaving it out
-			// keeps a missing entry out of the list rather than
-			// giving it a made-up rank.
 			continue
 		}
 		best = append(best, ranked{entry: entry, probability: probability})
 	}
-	// The best first, and the name breaks a tie, so two searches with
-	// the same answers return the same list.
+	sortRanked(best)
+	if topK > len(best) {
+		topK = len(best)
+	}
+	return best[:topK], true
+}
+
+func sortRanked(best []ranked) {
 	sort.SliceStable(best, func(i, j int) bool {
 		if best[i].probability != best[j].probability {
 			return best[i].probability > best[j].probability
@@ -219,14 +229,205 @@ func (t *FindTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv)
 		}
 		return best[i].entry.Dispatcher < best[j].entry.Dispatcher
 	})
-	k := t.topK
-	if k <= 0 {
-		k = DefaultTopK
+}
+
+// findIntentFiller holds tool-search filler words beyond the shared English
+// stop-word list in internal/tokenize. Keeping them local avoids stripping
+// domain identifiers such as "tool" from code search surfaces.
+var findIntentFiller = map[string]bool{
+	"need": true, "tool": true, "tools": true, "use": true, "want": true,
+}
+
+func isWildcardIntent(intent string) bool {
+	switch strings.ToLower(strings.TrimSpace(intent)) {
+	case "*", ".*", "all", "list", "list all", "list tools", "all tools":
+		return true
 	}
-	if k > len(best) {
-		k = len(best)
+	return false
+}
+
+func compileIntentRegex(intent string) *regexp.Regexp {
+	if !strings.ContainsAny(intent, "|*?+[(^$") {
+		return nil
 	}
-	return result(p.intent, len(entries), best[:k]), nil
+	re, err := regexp.Compile("(?i)" + intent)
+	if err != nil {
+		return nil
+	}
+	return re
+}
+
+// lexicalRank scores offered entries deterministically by name, regex,
+// description, and schema property names.
+func lexicalRank(entries []cli.Offered, intent string, topK int) []ranked {
+	lowerIntent := strings.ToLower(strings.TrimSpace(intent))
+	if isWildcardIntent(intent) && !exactNameBatch(entries, []string{lowerIntent}) {
+		best := make([]ranked, 0, len(entries))
+		for _, entry := range entries {
+			best = append(best, ranked{entry: entry, probability: 0.5})
+		}
+		sortRanked(best)
+		if topK > len(best) {
+			topK = len(best)
+		}
+		return best[:topK]
+	}
+
+	batchNames := splitBatchNames(intent)
+	rawTokens := tokenize.Words(intent)
+	queryTokens := filterStopWords(rawTokens)
+	re := compileIntentRegex(intent)
+
+	best := make([]ranked, 0, len(entries))
+	for _, entry := range entries {
+		score := lexicalScore(entry, lowerIntent, batchNames, queryTokens, re)
+		if score <= 0 {
+			continue
+		}
+		best = append(best, ranked{entry: entry, probability: score})
+	}
+	sortRanked(best)
+	// When the intent — or every comma/semicolon-separated item in it — names
+	// an exact offered tool (for example "say" or "say, git_status"), return
+	// only those exact matches instead of padding with low-score overlap.
+	if len(batchNames) > 0 && exactNameBatch(entries, batchNames) {
+		filtered := best[:0]
+		for _, item := range best {
+			if item.probability >= 0.95 {
+				filtered = append(filtered, item)
+			}
+		}
+		best = filtered
+	}
+	if topK > len(best) {
+		topK = len(best)
+	}
+	return best[:topK]
+}
+
+func splitBatchNames(intent string) []string {
+	fields := strings.FieldsFunc(intent, func(r rune) bool {
+		return r == ',' || r == ';'
+	})
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		f = strings.ToLower(strings.TrimSpace(f))
+		if f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func exactNameBatch(entries []cli.Offered, names []string) bool {
+	offered := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		offered[strings.ToLower(entry.Name)] = true
+	}
+	for _, name := range names {
+		if !offered[name] {
+			return false
+		}
+	}
+	return true
+}
+
+func lexicalScore(entry cli.Offered, lowerIntent string, batchNames, queryTokens []string, re *regexp.Regexp) float64 {
+	lowerName := strings.ToLower(entry.Name)
+	if lowerName == lowerIntent {
+		return 1.0
+	}
+
+	best := 0.0
+	for _, tok := range batchNames {
+		if tok == lowerName {
+			best = max(best, 0.95)
+			break
+		}
+	}
+	if re != nil {
+		if re.MatchString(entry.Name) {
+			best = max(best, 0.90)
+		} else if re.MatchString(entry.Description) {
+			best = max(best, 0.60)
+		}
+	}
+	if len(lowerIntent) >= 2 && strings.Contains(lowerName, lowerIntent) {
+		best = max(best, 0.85)
+	}
+	lowerDesc := strings.ToLower(entry.Description)
+	if len(lowerIntent) >= 3 && strings.Contains(lowerDesc, lowerIntent) {
+		best = max(best, 0.70)
+	}
+
+	if len(queryTokens) == 0 {
+		return best
+	}
+	nameTokens := tokenize.Words(entry.Name)
+	descTokens := tokenize.Words(entry.Description)
+	argTokens := schemaPropertyTokens(entry.Schema)
+
+	var matched float64
+	for _, q := range queryTokens {
+		switch {
+		case hasExactToken(nameTokens, q):
+			matched += 3.0
+		case len(q) >= 3 && hasPrefixToken(nameTokens, q):
+			matched += 2.0
+		case hasExactToken(descTokens, q):
+			matched += 1.5
+		case len(q) >= 4 && hasPrefixToken(descTokens, q):
+			matched += 1.0
+		case hasExactToken(argTokens, q):
+			matched += 0.75
+		}
+	}
+	if matched > 0 {
+		norm := matched / (float64(len(queryTokens)) * 3.0)
+		if norm > 0.89 {
+			norm = 0.89
+		}
+		best = max(best, norm)
+	}
+	return best
+}
+
+func filterStopWords(tokens []string) []string {
+	filtered := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if !tokenize.IsStopWord(tok) && !findIntentFiller[tok] {
+			filtered = append(filtered, tok)
+		}
+	}
+	if len(filtered) == 0 {
+		return tokens
+	}
+	return filtered
+}
+
+func schemaPropertyTokens(schema map[string]any) []string {
+	props, ok := schema["properties"].(map[string]any)
+	if !ok || len(props) == 0 {
+		return nil
+	}
+	var out []string
+	for name := range props {
+		out = append(out, tokenize.Words(name)...)
+	}
+	return out
+}
+
+func hasExactToken(tokens []string, want string) bool {
+	return slices.Contains(tokens, want)
+}
+
+func hasPrefixToken(tokens []string, want string) bool {
+	for _, tok := range tokens {
+		if strings.HasPrefix(tok, want) || (len(tok) >= 3 && strings.HasPrefix(want, tok)) {
+			return true
+		}
+	}
+	return false
 }
 
 // questionIDs returns the identifier each entry's question is asked under.
@@ -253,42 +454,6 @@ func questionIDs(entries []cli.Offered) []string {
 		ids[i] = id
 	}
 	return ids
-}
-
-// unavailable is the result of a search that cannot run.
-//
-// A failed search is recoverable: the model is told the search is
-// unavailable and how to go on without it, and the cause stays in the
-// decision record. The result is the same whatever went wrong, so a
-// search never settles a run.
-func (t *FindTool) unavailable() core.ToolResult {
-	return core.ToolResult{Text: t.unavailableText(), IsError: true}
-}
-
-// unavailableText says where the names are when the search cannot answer.
-//
-// The view is what the session can reach, so each dispatcher it holds is
-// named with the argument that carries an entry's name: a model sent to a
-// tool the session does not offer, or to a search that just failed, has
-// nowhere to go. A view that holds no entry names no tool, and the prompt's
-// catalog is all that is left.
-func (t *FindTool) unavailableText() string {
-	var parts []string
-	for _, entry := range t.entries() {
-		part := entry.Dispatcher + " takes " + strconv.Quote(entry.Argument)
-		if slices.Contains(parts, part) {
-			continue
-		}
-		parts = append(parts, part)
-	}
-	if len(parts) == 0 {
-		return UnavailableText
-	}
-	// The offering's order is the entries' own, so the words are ordered by the
-	// call: the same dispatchers read the same way whatever the entries are
-	// called.
-	sort.Strings(parts)
-	return "tool search unavailable; " + strings.Join(parts, ", or ")
 }
 
 // findQuestion asks whether one entry fits the intent.
@@ -324,13 +489,27 @@ func answerFor(answers []decide.Answer, id string) (float64, bool) {
 // what the tool does, the schema of its arguments, and the tool that calls
 // it. A hit that named only the entry would leave the model to guess between
 // call_cli and call_mcp.
-func result(intent string, total int, hits []ranked) core.ToolResult {
+func result(intent string, entries []cli.Offered, hits []ranked) core.ToolResult {
+	total := len(entries)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d of %d tools fit %q, best first:\n", len(hits), total, intent)
-	for _, r := range hits {
-		fmt.Fprintf(&b, "%s%s: %s\n  args: %s\n  call it with %s, passing %q as %q.\n",
-			r.entry.Name, r.entry.Hint(), r.entry.Description, string(jsonutil.Marshal(r.entry.Schema)),
-			r.entry.Dispatcher, r.entry.Name, r.entry.Argument)
+	if len(hits) == 0 {
+		fmt.Fprintf(&b, "0 of %d tools fit %q.", total, intent)
+		if total > 0 && total <= 20 {
+			names := make([]string, 0, total)
+			for _, e := range entries {
+				names = append(names, e.Name)
+			}
+			fmt.Fprintf(&b, " Available tools: %s.", strings.Join(names, ", "))
+		} else if total > 20 {
+			b.WriteString(" Try different keywords, a tool name, or a regex pattern.")
+		}
+	} else {
+		fmt.Fprintf(&b, "%d of %d tools fit %q, best first:\n", len(hits), total, intent)
+		for _, r := range hits {
+			fmt.Fprintf(&b, "%s%s: %s\n  args: %s\n  call it with %s, passing %q as %q.\n",
+				r.entry.Name, r.entry.Hint(), r.entry.Description, string(jsonutil.Marshal(r.entry.Schema)),
+				r.entry.Dispatcher, r.entry.Name, r.entry.Argument)
+		}
 	}
 
 	structured, err := json.Marshal(struct {

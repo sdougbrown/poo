@@ -256,6 +256,7 @@ func (c Checker) rules() []rule {
 		{path: m + "/internal/fileio", allowed: []string{m + "/core", m + "/safety/protect"}},
 		{path: m + "/internal/caps"},
 		{path: m + "/internal/jsonutil"},
+		{path: m + "/internal/tokenize"},
 		{path: m + "/internal/schematext", allowed: []string{"github.com/sdougbrown/cli-registry/schema"}},
 		{path: m + "/ext/cli", allowed: []string{m + "/core/prompt", m + "/internal/schematext"}, external: true},
 		{path: m + "/internal/feedrecord"},
@@ -429,6 +430,7 @@ func (c Checker) rules() []rule {
 				m + "/internal/diff",
 				m + "/internal/fileio",
 				m + "/internal/jsonutil",
+				m + "/internal/tokenize",
 				m + "/provider/anthropic",
 				m + "/provider/auth",
 				m + "/provider/catalog",
@@ -521,7 +523,7 @@ func (c Checker) rules() []rule {
 		},
 		{
 			path:     m + "/tool/cliregistry",
-			allowed:  []string{m + "/core", m + "/ext/cli", m + "/core/decide", m + "/safety/exec", m + "/internal/caps", m + "/internal/envelope", m + "/internal/jsonutil", m + "/internal/schematext", m + "/core/prompt", m + "/tool/bash"},
+			allowed:  []string{m + "/core", m + "/ext/cli", m + "/core/decide", m + "/safety/exec", m + "/internal/caps", m + "/internal/envelope", m + "/internal/jsonutil", m + "/internal/schematext", m + "/internal/tokenize", m + "/core/prompt", m + "/tool/bash"},
 			external: true,
 		},
 		{
