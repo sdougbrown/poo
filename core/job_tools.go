@@ -166,7 +166,7 @@ func deferredToolSet(toolOrder, requested []string) map[string]bool {
 		if name == "" {
 			continue
 		}
-		if name == "*" || name == "all" {
+		if name == "*" || strings.EqualFold(name, "all") {
 			deferAll = true
 			continue
 		}
@@ -209,13 +209,10 @@ func (s *Session) deferredToolDefs() []DeferredTool {
 	if len(s.deferredTools) == 0 {
 		return nil
 	}
-	env := systemPromptEnv(&s.opts)
 	s.mu.Lock()
-	variant := s.promptVariant
+	env := s.promptBuilder.Env()
+	env.Variant = s.promptVariant
 	s.mu.Unlock()
-	if variant != "" {
-		env.Variant = variant
-	}
 	defs := make([]DeferredTool, 0, len(s.deferredTools))
 	for _, name := range s.opts.ToolOrder {
 		if !s.deferredTools[name] {

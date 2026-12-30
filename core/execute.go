@@ -435,13 +435,20 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	// job reserves the name: a never-background tool may define its
 	// own background property. The tool.call record keeps the
 	// original arguments.
+	rawArgs := call.Arguments
+	if s.deferredTools[call.Name] && len(rawArgs) > 0 {
+		rawArgs = coerceDeferredArgs(rawArgs, s.toolSpecFor(call.Name).Schema)
+	}
 	asked := false
 	present := false
-	stripped := call.Arguments
+	stripped := rawArgs
 	if s.backgroundModeOf(call.Name) != BackgroundNever {
 		var err error
-		asked, present, stripped, err = backgroundArg(call.Arguments)
+		asked, present, stripped, err = backgroundArg(rawArgs)
 		if err != nil {
+			if s.deferredTools[call.Name] {
+				err = fmt.Errorf("%w (schema is deferred; call find_tool with %q to load its argument schema)", err, call.Name)
+			}
 			plan.invalid = true
 			plan.prepareErr = err
 			// A call that failed the reserved argument did not
@@ -460,9 +467,9 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		var err error
 		switch t := tool.(type) {
 		case BackgroundClassifier:
-			intent, err = t.ClassifyBackground(call.Arguments)
+			intent, err = t.ClassifyBackground(rawArgs)
 		case BackgroundShorthander:
-			intent.Effective, err = t.BackgroundShorthand(call.Arguments)
+			intent.Effective, err = t.BackgroundShorthand(rawArgs)
 		}
 		if err != nil {
 			plan.invalid, plan.prepareErr, plan.complete = true, err, !truncated

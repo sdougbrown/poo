@@ -604,7 +604,7 @@ func (r *Runtime) deferredTools(name string) []string {
 	for _, entry := range raw {
 		trimmed := strings.TrimSpace(entry)
 		if trimmed == "*" || strings.EqualFold(trimmed, "all") {
-			out = append(out, trimmed)
+			out = append(out, strings.ToLower(trimmed))
 			continue
 		}
 		out = append(out, canonicalToolName(trimmed))

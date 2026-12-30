@@ -1021,6 +1021,7 @@ func constructSession(opts Options) (*Session, error) {
 		opts.Tools = tools
 	}
 	opts.ToolOrder = append([]string(nil), opts.ToolOrder...)
+	opts.DeferredTools = append([]string(nil), opts.DeferredTools...)
 	if opts.Transport == nil {
 		return nil, &ErrSessionInit{Cause: errors.New("poo: the session has no chat transport")}
 	}

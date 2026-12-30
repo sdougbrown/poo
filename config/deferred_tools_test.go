@@ -3,10 +3,12 @@ package config_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
@@ -170,5 +172,61 @@ profiles:
 	}
 	if cerr.Code != config.CodeInvalid || cerr.Field != "profiles.bad-defer.tools.defer" {
 		t.Errorf("got code=%q field=%q (%v), want invalid profiles.bad-defer.tools.defer", cerr.Code, cerr.Field, cerr)
+	}
+}
+
+func TestToolsDeferAllKeywordCaseInsensitiveAppliesToSession(t *testing.T) {
+	yaml := theModelSettings + "tools:\n  defer: [\"All\"]\n"
+	settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	rt := build(t, settings, config.Overrides{})
+	if !slices.Equal(rt.Options.DeferredTools, []string{"all"}) {
+		t.Errorf("Options.DeferredTools = %v, want [all]", rt.Options.DeferredTools)
+	}
+
+	tr := pootest.NewTransport(pootest.Turn{Text: "ok"})
+	opts := rt.Options
+	opts.Transport = tr
+	opts.Sink = pootest.NewSink()
+	s, err := core.New(opts)
+	if err != nil {
+		t.Fatalf("new session: %v", err)
+	}
+	defer s.Close()
+	if _, err := s.Prompt(t.Context(), "hi"); err != nil {
+		t.Fatalf("prompt: %v", err)
+	}
+	if _, err := s.Wait(t.Context()); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+
+	reqs := tr.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("expected at least one transport request")
+	}
+	var sawFind, sawDeferred int
+	for _, sp := range reqs[0].Tools {
+		if sp.Name == cliregistry.FindToolName {
+			sawFind++
+			if strings.Contains(sp.Description, "Schema deferred") {
+				t.Errorf("%q was deferred under tools.defer: [\"All\"]", sp.Name)
+			}
+			continue
+		}
+		if !strings.Contains(sp.Description, "Schema deferred") {
+			t.Errorf("tool %q was not deferred under tools.defer: [\"All\"] (description: %q)", sp.Name, sp.Description)
+		}
+		if string(sp.Schema) != `{"type":"object","properties":{},"additionalProperties":true}` {
+			t.Errorf("tool %q did not receive deferred stub schema: %s", sp.Name, sp.Schema)
+		}
+		sawDeferred++
+	}
+	if sawFind != 1 {
+		t.Errorf("expected 1 %q tool, got %d", cliregistry.FindToolName, sawFind)
+	}
+	if sawDeferred == 0 {
+		t.Errorf("expected at least one deferred tool in request")
 	}
 }

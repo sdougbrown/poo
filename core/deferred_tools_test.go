@@ -190,34 +190,38 @@ func TestDeferredToolsSendStubSchemasAndKeepValidation(t *testing.T) {
 }
 
 func TestDeferredToolsWildcardNeverDefersFindTool(t *testing.T) {
-	find := &probeFindTool{}
-	tr := scripted([]fakeResponse{{text: "ok"}})
-	sink := &recordingSink{}
-	opts := testOptions(t, tr, &echoTool{}, sink)
-	opts.SystemPrompt = ""
-	opts.Tools = map[string]core.Tool{
-		"alpha":     guidedTool{name: "alpha", section: "ALPHA_GUIDE"},
-		"beta":      guidedTool{name: "beta", section: "BETA_GUIDE"},
-		"find_tool": find,
-	}
-	opts.ToolOrder = []string{"alpha", "beta", "find_tool"}
-	opts.DeferredTools = []string{"*"}
-
-	s := newTestSession(t, opts)
-	runSession(t, s, "wildcard")
-
-	req := tr.Requests()[0]
-	for _, sp := range req.Tools {
-		switch sp.Name {
-		case "find_tool":
-			if strings.Contains(sp.Description, "Schema deferred") {
-				t.Errorf("find_tool was deferred under wildcard")
+	for _, wildcard := range []string{"*", "all", "All", "ALL"} {
+		t.Run(wildcard, func(t *testing.T) {
+			find := &probeFindTool{}
+			tr := scripted([]fakeResponse{{text: "ok"}})
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.SystemPrompt = ""
+			opts.Tools = map[string]core.Tool{
+				"alpha":     guidedTool{name: "alpha", section: "ALPHA_GUIDE"},
+				"beta":      guidedTool{name: "beta", section: "BETA_GUIDE"},
+				"find_tool": find,
 			}
-		case "alpha", "beta":
-			if !strings.Contains(sp.Description, "Schema deferred") {
-				t.Errorf("%s was not deferred under wildcard", sp.Name)
+			opts.ToolOrder = []string{"alpha", "beta", "find_tool"}
+			opts.DeferredTools = []string{wildcard}
+
+			s := newTestSession(t, opts)
+			runSession(t, s, "wildcard")
+
+			req := tr.Requests()[0]
+			for _, sp := range req.Tools {
+				switch sp.Name {
+				case "find_tool":
+					if strings.Contains(sp.Description, "Schema deferred") {
+						t.Errorf("find_tool was deferred under wildcard %q", wildcard)
+					}
+				case "alpha", "beta":
+					if !strings.Contains(sp.Description, "Schema deferred") {
+						t.Errorf("%s was not deferred under wildcard %q", sp.Name, wildcard)
+					}
+				}
 			}
-		}
+		})
 	}
 }
 
@@ -284,5 +288,77 @@ func TestDeferredToolsCoerceStringifiedScalarAndArrayArgs(t *testing.T) {
 	}
 	if !results[1].IsError || !strings.Contains(results[1].Text, "must be an integer") {
 		t.Errorf("invalid non-integer string should still be rejected: %+v", results[1])
+	}
+}
+
+type backgroundDeferredTool struct {
+	sawBackground bool
+}
+
+func (b *backgroundDeferredTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        "bgwork",
+		Description: "Background-capable tool",
+		Class:       core.ClassReadOnly,
+		Background:  core.BackgroundAllowed,
+		Schema: json.RawMessage(`{
+			"type": "object",
+			"properties": {"target": {"type": "string"}},
+			"required": ["target"],
+			"additionalProperties": false
+		}`),
+	}
+}
+
+func (b *backgroundDeferredTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
+	var in struct {
+		Target string `json:"target"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return nil, core.InvalidArgsf("decode: %v", err)
+	}
+	b.sawBackground = env.Background
+	return guidedPrepared{target: in.Target}, nil
+}
+
+func (b *backgroundDeferredTool) Call(_ context.Context, prepared core.Prepared, _ core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "bg:" + prepared.(guidedPrepared).target}, nil
+}
+
+func TestDeferredToolsCoerceStringifiedBackgroundArg(t *testing.T) {
+	bg := &backgroundDeferredTool{}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{
+			{CallID: "c1", Name: "bgwork", Arguments: json.RawMessage(`{"target":"hello","background":"true"}`)},
+			{CallID: "c2", Name: "bgwork", Arguments: json.RawMessage(`{"target":"hello","background":"maybe"}`)},
+		}},
+		{text: "started"},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{
+		"bgwork":    bg,
+		"find_tool": &probeFindTool{},
+	}
+	opts.ToolOrder = []string{"bgwork", "find_tool"}
+	opts.DeferredTools = []string{"*"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "coerce background arg")
+
+	results := toolResults(sink, "bgwork")
+	if len(results) != 2 {
+		t.Fatalf("got %d bgwork results, want 2: %+v", len(results), results)
+	}
+	byCall := make(map[string]*core.ToolResultRecord, len(results))
+	for _, r := range results {
+		byCall[r.CallID] = r
+	}
+	if r := byCall["c1"]; r == nil || r.IsError || r.Outcome != core.OutcomeStarted || !bg.sawBackground {
+		t.Errorf("stringified background arg failed to launch background job (sawBackground=%v): %+v", bg.sawBackground, r)
+	}
+	if r := byCall["c2"]; r == nil || !r.IsError || !strings.Contains(r.Text, `call find_tool with "bgwork"`) {
+		t.Errorf("invalid background arg missing deferred recovery hint: %+v", r)
 	}
 }
