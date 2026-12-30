@@ -436,8 +436,10 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	// own background property. The tool.call record keeps the
 	// original arguments.
 	rawArgs := call.Arguments
+	coerced := false
 	if s.deferredTools[call.Name] && len(rawArgs) > 0 {
 		rawArgs = coerceDeferredArgs(rawArgs, s.toolSpecFor(call.Name).Schema)
+		coerced = true
 	}
 	asked := false
 	present := false
@@ -488,6 +490,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 					plan.invalid, plan.prepareErr, plan.complete = true, err, !truncated
 					return plan
 				}
+				coerced = false
 			}
 			plan.background = true
 			plan.service, plan.shorthand = intent.Service, intent.Effective
@@ -495,9 +498,13 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	// Normalize known argument aliases before schema validation and Prepare.
 	if normalizer, ok := tool.(ArgNormalizer); ok && len(plan.stripped) > 0 {
-		plan.stripped = normalizer.NormalizeArgs(plan.stripped)
+		normalized := normalizer.NormalizeArgs(plan.stripped)
+		if !slices.Equal(normalized, plan.stripped) {
+			plan.stripped = normalized
+			coerced = false
+		}
 	}
-	if s.deferredTools[call.Name] && len(plan.stripped) > 0 {
+	if s.deferredTools[call.Name] && !coerced && len(plan.stripped) > 0 {
 		plan.stripped = coerceDeferredArgs(plan.stripped, s.toolSpecFor(call.Name).Schema)
 	}
 	// Validate the advertised arguments before resolving the selected workspace.
@@ -1348,6 +1355,9 @@ func (s *Session) prepareEnv() PrepareEnv {
 // context-relative ones. The calling tool caps what it passes on.
 func (s *Session) toolEnv(owner *callOwner, turn int, handle string, plan callPlan) ToolEnv {
 	env := s.toolEnvFor(owner.id, handle)
+	if plan.call.Name == findToolName {
+		env.DeferredTools = s.deferredToolDefs()
+	}
 	if plan.parent == "" {
 		env.Nested = &nestedCaller{session: s, owner: owner, turn: turn, parent: handle}
 	} else {
@@ -1373,17 +1383,16 @@ func (s *Session) toolEnvFor(runID, handle string) ToolEnv {
 	model := s.opts.Model
 	s.mu.Unlock()
 	env := ToolEnv{
-		PrepareEnv:    s.prepareEnv(),
-		Model:         model,
-		SessionID:     s.opts.SessionID,
-		RunID:         runID,
-		Handle:        handle,
-		Env:           s.opts.Env,
-		Tools:         s.toolInfos(),
-		DeferredTools: s.deferredToolDefs(),
-		Policy:        s.opts.Policy,
-		Settings:      s.opts.Settings,
-		Decider:       s.Decider(),
+		PrepareEnv: s.prepareEnv(),
+		Model:      model,
+		SessionID:  s.opts.SessionID,
+		RunID:      runID,
+		Handle:     handle,
+		Env:        s.opts.Env,
+		Tools:      s.toolInfos(),
+		Policy:     s.opts.Policy,
+		Settings:   s.opts.Settings,
+		Decider:    s.Decider(),
 	}
 	env.History = s.retainedHistory()
 	return env

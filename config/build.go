@@ -3007,7 +3007,7 @@ func validateDeferredTools(opts BuildOptions, field string, deferred []string) e
 			return &Error{
 				Code:    CodeInvalid,
 				Field:   field,
-				Message: "tools.defer contains an empty tool name",
+				Message: fmt.Sprintf("%s contains an empty tool name", field),
 			}
 		}
 		if trimmed == "*" || strings.EqualFold(trimmed, "all") {

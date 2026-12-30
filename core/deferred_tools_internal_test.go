@@ -66,6 +66,7 @@ func TestDeferredToolDefsModelSwitchRaceAndVariantReset(t *testing.T) {
 		defer wg.Done()
 		for i := 0; i < 200; i++ {
 			_ = s.toolEnvFor("r1", "r1")
+			_ = s.deferredToolDefs()
 		}
 	}()
 	go func() {

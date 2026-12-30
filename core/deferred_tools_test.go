@@ -362,3 +362,95 @@ func TestDeferredToolsCoerceStringifiedBackgroundArg(t *testing.T) {
 		t.Errorf("invalid background arg missing deferred recovery hint: %+v", r)
 	}
 }
+
+type countingDeferredTool struct {
+	name             string
+	promptRenderCnt  int
+	sawDeferredInEnv int
+}
+
+func (c *countingDeferredTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name:        c.name,
+		Description: "Counting tool",
+		Class:       core.ClassReadOnly,
+		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+	}
+}
+
+func (c *countingDeferredTool) PromptSection(prompt.Env) string {
+	c.promptRenderCnt++
+	return "COUNTING_GUIDE"
+}
+
+func (c *countingDeferredTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
+	return guidedPrepared{target: c.name}, nil
+}
+
+func (c *countingDeferredTool) Call(_ context.Context, _ core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	c.sawDeferredInEnv = len(env.DeferredTools)
+	return core.ToolResult{Text: "ok"}, nil
+}
+
+func TestDeferredToolDefsAreOnlyBuiltForFindTool(t *testing.T) {
+	tool := &countingDeferredTool{name: "alpha"}
+	find := &probeFindTool{}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: "alpha", Arguments: json.RawMessage(`{}`)}}},
+		{calls: []core.ToolCall{{CallID: "c2", Name: "find_tool", Arguments: json.RawMessage(`{"intent":"alpha"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	opts.Tools = map[string]core.Tool{
+		"alpha":     tool,
+		"find_tool": find,
+	}
+	opts.ToolOrder = []string{"alpha", "find_tool"}
+	opts.DeferredTools = []string{"alpha"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "only build deferred defs for find_tool")
+
+	if tool.sawDeferredInEnv != 0 {
+		t.Errorf("non-find_tool call received %d DeferredTools in ToolEnv, want 0", tool.sawDeferredInEnv)
+	}
+	if tool.promptRenderCnt != 1 {
+		t.Errorf("deferred tool PromptSection rendered %d times (once for find_tool expected), want 1", tool.promptRenderCnt)
+	}
+	if len(find.sawDefs) != 1 || find.sawDefs[0].Name != "alpha" {
+		t.Errorf("find_tool sawDefs = %+v, want [alpha]", find.sawDefs)
+	}
+}
+
+type aliasedDeferredTool struct {
+	typedDeferredTool
+}
+
+func (aliasedDeferredTool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	return json.RawMessage(strings.ReplaceAll(string(raw), `"line"`, `"offset"`))
+}
+
+func TestDeferredToolsCoerceArgsRenamedByNormalizer(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "c1", Name: "paged", Arguments: json.RawMessage(`{"line":"42"}`)}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools = map[string]core.Tool{
+		"paged":     aliasedDeferredTool{},
+		"find_tool": &probeFindTool{},
+	}
+	opts.ToolOrder = []string{"paged", "find_tool"}
+	opts.DeferredTools = []string{"*"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "coerce aliased deferred arg")
+
+	results := toolResults(sink, "paged")
+	if len(results) != 1 || results[0].IsError || !strings.Contains(results[0].Text, `"offset":42`) {
+		t.Errorf("aliased deferred arg failed coercion after NormalizeArgs: %+v", results)
+	}
+}

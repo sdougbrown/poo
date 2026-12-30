@@ -144,34 +144,57 @@ profiles:
 }
 
 func TestProfileToolsDeferValidationRejectsInvalidNames(t *testing.T) {
-	yaml := theModelSettings + `
+	cases := []struct {
+		name        string
+		deferYAML   string
+		wantMessage string
+	}{
+		{
+			name:        "cannot defer find_tool",
+			deferYAML:   "[find_tool]",
+			wantMessage: `"find_tool" cannot be deferred`,
+		},
+		{
+			name:        "empty entry names profile field",
+			deferYAML:   `[""]`,
+			wantMessage: "profiles.bad-defer.tools.defer contains an empty tool name",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			yaml := theModelSettings + `
 profiles:
   bad-defer:
     base: code
     tools:
-      defer: [find_tool]
-`
-	settings, err := config.Parse([]byte(yaml), config.FormatYAML)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	_, err = config.Build(config.BuildOptions{
-		Settings:       settings,
-		WorkingDir:     t.TempDir(),
-		DefaultProfile: "code",
-		Tools:          theTools(),
-		Profiles:       theProfiles(),
-		Executors:      theExecutors(),
-	})
-	if err == nil {
-		t.Fatal("expected error for profiles.bad-defer.tools.defer")
-	}
-	var cerr *config.Error
-	if !errors.As(err, &cerr) {
-		t.Fatalf("expected *config.Error, got %T: %v", err, err)
-	}
-	if cerr.Code != config.CodeInvalid || cerr.Field != "profiles.bad-defer.tools.defer" {
-		t.Errorf("got code=%q field=%q (%v), want invalid profiles.bad-defer.tools.defer", cerr.Code, cerr.Field, cerr)
+      defer: ` + tc.deferYAML + "\n"
+			settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+			if err != nil {
+				t.Fatalf("parse: %v", err)
+			}
+			_, err = config.Build(config.BuildOptions{
+				Settings:       settings,
+				WorkingDir:     t.TempDir(),
+				DefaultProfile: "code",
+				Tools:          theTools(),
+				Profiles:       theProfiles(),
+				Executors:      theExecutors(),
+			})
+			if err == nil {
+				t.Fatal("expected error for profiles.bad-defer.tools.defer")
+			}
+			var cerr *config.Error
+			if !errors.As(err, &cerr) {
+				t.Fatalf("expected *config.Error, got %T: %v", err, err)
+			}
+			if cerr.Code != config.CodeInvalid || cerr.Field != "profiles.bad-defer.tools.defer" {
+				t.Errorf("got code=%q field=%q (%v), want invalid profiles.bad-defer.tools.defer", cerr.Code, cerr.Field, cerr)
+			}
+			if !strings.Contains(cerr.Message, tc.wantMessage) {
+				t.Errorf("message = %q, want substring %q", cerr.Message, tc.wantMessage)
+			}
+		})
 	}
 }
 
