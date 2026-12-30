@@ -2988,7 +2988,7 @@ func (r *Runtime) addDeferredTools(opts BuildOptions) error {
 		profile:    r.Profile.Name,
 		tools:      r.Profile.Tools,
 		disabled:   disabled,
-		catalog:    r.loaded,
+		catalogs:   []*cli.Catalog{r.loaded},
 		mcpSet:     r.mcpSet,
 		mcpServers: r.MCPServers,
 	}); err != nil {
@@ -3076,10 +3076,13 @@ func validateDeferredSyntax(field string, deferred []string) error {
 }
 
 type deferredTargetContext struct {
+	// profile names the profile whose offering is checked; empty means a
+	// replaced top-level tools.defer check where MCP patterns require only
+	// that call_mcp is linked.
 	profile    string
 	tools      []poo.ToolInfo
 	disabled   []string
-	catalog    *cli.Catalog
+	catalogs   []*cli.Catalog
 	mcpSet     *manifest.Set
 	mcpServers []string
 }
@@ -3091,7 +3094,7 @@ func validateDeferredTargets(opts BuildOptions, field string, deferred []string,
 		case poo.DeferredPatternEmpty, poo.DeferredPatternAll:
 			continue
 		case poo.DeferredPatternMCP:
-			if slices.Contains(ctx.disabled, ToolCallMCP) {
+			if ctx.profile != "" && slices.Contains(ctx.disabled, ToolCallMCP) {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
@@ -3105,7 +3108,7 @@ func validateDeferredTargets(opts BuildOptions, field string, deferred []string,
 					Message: fmt.Sprintf("%s defers MCP pattern %q, and this binary does not link %q", field, raw, ToolCallMCP),
 				}
 			}
-			if poo.IsGlobPattern(p.Server) {
+			if ctx.profile == "" || poo.IsGlobPattern(p.Server) {
 				continue
 			}
 			if !slices.Contains(ctx.mcpServers, p.Server) {
@@ -3137,45 +3140,8 @@ func validateDeferredTargets(opts BuildOptions, field string, deferred []string,
 			if name == cli.FindToolName || linkedTool(opts, name) {
 				continue
 			}
-			if ctx.catalog != nil {
-				if _, ok := ctx.catalog.Lookup(name); ok {
-					continue
-				}
-			}
-			return &Error{
-				Code:    CodeUnsupported,
-				Field:   field,
-				Message: fmt.Sprintf("the settings defer the %q tool, and this binary does not link it", raw),
-			}
-		}
-	}
-	return nil
-}
-
-func validateTopLevelDeferredTargets(opts BuildOptions, deferred []string, catalogs []*cli.Catalog) error {
-	for _, raw := range deferred {
-		p := poo.ParseDeferredPattern(raw)
-		switch p.Kind {
-		case poo.DeferredPatternEmpty, poo.DeferredPatternAll:
-			continue
-		case poo.DeferredPatternMCP:
-			if !linksTool(opts, ToolCallMCP) {
-				return &Error{
-					Code:    CodeUnsupported,
-					Field:   "tools.defer",
-					Message: fmt.Sprintf("tools.defer defers MCP pattern %q, and this binary does not link %q", raw, ToolCallMCP),
-				}
-			}
-		case poo.DeferredPatternFlat:
-			if poo.IsGlobPattern(p.Text) {
-				continue
-			}
-			name := canonicalToolName(p.Text)
-			if name == cli.FindToolName || linkedTool(opts, name) {
-				continue
-			}
 			found := false
-			for _, cat := range catalogs {
+			for _, cat := range ctx.catalogs {
 				if cat != nil {
 					if _, ok := cat.Lookup(name); ok {
 						found = true
@@ -3188,7 +3154,7 @@ func validateTopLevelDeferredTargets(opts BuildOptions, deferred []string, catal
 			}
 			return &Error{
 				Code:    CodeUnsupported,
-				Field:   "tools.defer",
+				Field:   field,
 				Message: fmt.Sprintf("the settings defer the %q tool, and this binary does not link it", raw),
 			}
 		}
@@ -3419,7 +3385,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				profile:    definition.Name,
 				tools:      resolved.Tools,
 				disabled:   disabled,
-				catalog:    pair.registry,
+				catalogs:   []*cli.Catalog{pair.registry},
 				mcpSet:     pair.mcp,
 				mcpServers: variant.mcpServers,
 			}); err != nil {
@@ -3439,7 +3405,9 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		for _, pair := range sets {
 			catalogs = append(catalogs, pair.registry)
 		}
-		if err := validateTopLevelDeferredTargets(opts, r.Settings.Tools.Defer, catalogs); err != nil {
+		if err := validateDeferredTargets(opts, "tools.defer", r.Settings.Tools.Defer, deferredTargetContext{
+			catalogs: catalogs,
+		}); err != nil {
 			return nil, err
 		}
 	}
