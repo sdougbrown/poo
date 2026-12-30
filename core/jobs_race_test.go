@@ -210,7 +210,7 @@ func TestASettledRunSendsNoRequest(t *testing.T) {
 	waitRecords(t, sink, "run.settled", 2)
 	letRequestGo()
 	waitFor(t, "the settled run's goroutine to end", func() bool {
-		return len(logs.find("provider response after commit point")) == 1
+		return len(logs.find("request withheld while the run was finalizing")) == 1
 	})
 
 	got := tr.Requests()

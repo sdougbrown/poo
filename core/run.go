@@ -755,9 +755,14 @@ func (s *Session) loop(run *runState) []candidate {
 		// What the request produced then is a late completion: it
 		// never mutates the history, the records or the events. The
 		// response is dropped and logged once; its deltas are not
-		// logged one by one.
+		// logged one by one. A request the finalization withheld was
+		// never sent, so it has no response to report.
 		if s.runWindingDown(&run.callOwner) {
-			s.logLateProviderResponse(run.id, turn)
+			if errors.Is(err, errFinalizing) {
+				s.logWithheldRequest(run.id, turn)
+			} else {
+				s.logLateProviderResponse(run.id, turn)
+			}
 			return nil
 		}
 		if rendered.Body != nil || rendered.Messages > 0 {
