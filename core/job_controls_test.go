@@ -15,7 +15,6 @@ import (
 func TestJobsDisabledOmitsJobsToolAndRunsBashSynchronously(t *testing.T) {
 	dir := t.TempDir()
 	bt := bash.New()
-	bt.Timeout = 150 * time.Millisecond
 
 	tr := scripted([]fakeResponse{
 		// Rejects explicit background argument via schema validation.
@@ -23,7 +22,7 @@ func TestJobsDisabledOmitsJobsToolAndRunsBashSynchronously(t *testing.T) {
 		// Compound trailing-& is passed straight to bash instead of being refused by shorthand rewriting.
 		{calls: []core.ToolCall{{CallID: "c2", Name: "bash", Arguments: []byte(`{"command":"echo first; true &"}`)}}},
 		// Foreground timeout applies directly and omits background-job advice.
-		{calls: []core.ToolCall{{CallID: "c3", Name: "bash", Arguments: []byte(`{"command":"sleep 2"}`)}}},
+		{calls: []core.ToolCall{{CallID: "c3", Name: "bash", Arguments: []byte(`{"command":"sleep 2","timeout":150}`)}}},
 		{text: "done"},
 	})
 	sink := &recordingSink{}

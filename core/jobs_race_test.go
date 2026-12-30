@@ -168,6 +168,62 @@ func TestAJobFinishingBeforeTheFinalizeCheckAbandonsTheFinalize(t *testing.T) {
 	}
 }
 
+// TestASettledRunSendsNoRequest covers the window between the gate and the
+// request: a run is cancelled there, a job result wakes the next run, and only
+// then does the settled run's goroutine go on. The request it would send
+// describes a session that is no longer its own, so it must not go out.
+func TestASettledRunSendsNoRequest(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{jobCall("one", true)}},
+		{text: "the woken answer"},
+	})
+	sink := &recordingSink{}
+	tool := pootest.NewJobTool("job", core.BackgroundAlways)
+	tool.SetResult("the job's output")
+	logger, logs := newCaptureLogger()
+	opts := jobOptions(t, tr, tool, sink)
+	opts.Logger = logger
+	s := newTestSession(t, opts)
+
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	letRequestGo := sync.OnceFunc(func() { close(release) })
+	defer letRequestGo()
+	// The first run's second request is the one held. The woken run's
+	// request is the third.
+	var requests atomic.Int32
+	restore := s.SetJobRaceHooks(&core.JobRaceHooks{BeforeRequest: func() {
+		if requests.Add(1) == 2 {
+			close(reached)
+			<-release
+		}
+	}})
+	defer restore()
+
+	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	awaitSignal(t, reached, "the first run's second request")
+	<-tool.Started()
+	s.Cancel("cancel:test")
+	tool.ReleaseAll()
+	waitRecords(t, sink, "run.settled", 2)
+	letRequestGo()
+	waitFor(t, "the settled run's goroutine to end", func() bool {
+		return len(logs.find("request withheld while the run was finalizing")) == 1
+	})
+
+	got := tr.Requests()
+	if len(got) != 2 {
+		t.Errorf("the model was asked %d times, want 2: the settled run's request went out", len(got))
+	}
+	for i, req := range got {
+		if req.Messages[0].Role != core.RoleSystem {
+			t.Errorf("request %d starts with %q, want the system message", i, req.Messages[0].Role)
+		}
+	}
+}
+
 // TestAJobFinishingAfterTheCommitWakesAfterTheSettle covers the race: a result that arrives after the commit point stays
 // queued and wakes the session after the run has settled.
 func TestAJobFinishingAfterTheCommitWakesAfterTheSettle(t *testing.T) {

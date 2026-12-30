@@ -212,6 +212,14 @@ func (s *Session) logLateProviderResponse(runID string, turn int) {
 		slog.Int("turn", turn))
 }
 
+// logWithheldRequest records a request the finalization stopped before it
+// was sent. Nothing went out, so no response is reported as late.
+func (s *Session) logWithheldRequest(runID string, turn int) {
+	s.logWarn("request withheld while the run was finalizing",
+		slog.String("run_id", runID),
+		slog.Int("turn", turn))
+}
+
 // logLateHookPoint records a start, turn or settle hook decision that
 // arrived after its activity ended. The decision's text is not logged.
 func (s *Session) logLateHookPoint(runID, point, hook string, turn int) {

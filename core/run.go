@@ -718,6 +718,12 @@ func (s *Session) loop(run *runState) []candidate {
 		}
 
 		s.mu.Lock()
+		// A run finalized since the gate opens no turn: the session's
+		// turns belong to the run that replaced it.
+		if run.finalizing || run.committed {
+			s.mu.Unlock()
+			return nil
+		}
 		run.turn++
 		run.requests++
 		turn := run.turn
@@ -749,9 +755,14 @@ func (s *Session) loop(run *runState) []candidate {
 		// What the request produced then is a late completion: it
 		// never mutates the history, the records or the events. The
 		// response is dropped and logged once; its deltas are not
-		// logged one by one.
+		// logged one by one. A request the finalization withheld was
+		// never sent, so it has no response to report.
 		if s.runWindingDown(&run.callOwner) {
-			s.logLateProviderResponse(run.id, turn)
+			if errors.Is(err, errFinalizing) {
+				s.logWithheldRequest(run.id, turn)
+			} else {
+				s.logLateProviderResponse(run.id, turn)
+			}
 			return nil
 		}
 		if rendered.Body != nil || rendered.Messages > 0 {
@@ -1916,10 +1927,19 @@ type requestResult struct {
 // limit the resend was told to ask for, and replaces the one the window and
 // the model compute.
 func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens int, recovery string) requestResult {
+	s.raceHook("request")
 	// The model is read once, here: the request's body, its token limit and
 	// every model info-derived decision come from this one value, so a
 	// switch between runs cannot reach a request half way.
 	s.mu.Lock()
+	// A run that was finalized before its request was built sends none: the
+	// history and the current run's prompt belong to the run that replaced
+	// it. The check and the snapshot are one step, because the finalization
+	// can begin between them.
+	if run.finalizing || run.committed {
+		s.mu.Unlock()
+		return requestResult{last: &pendingAttempt{}, err: errFinalizing}
+	}
 	model := s.opts.Model
 	reasoning := s.opts.ReasoningEffort
 	messages := s.modelMessagesLocked()
