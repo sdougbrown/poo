@@ -142,7 +142,7 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		if err := validateDisabledTools(opts, field+".tools.disabled", definition.Tools.Disabled); err != nil {
 			return nil, nil, err
 		}
-		if err := validateDeferredTools(opts, field+".tools.defer", definition.Tools.Defer); err != nil {
+		if err := validateDeferredSyntax(field+".tools.defer", definition.Tools.Defer); err != nil {
 			return nil, nil, err
 		}
 		if definition.PromptAppend != "" && definition.PromptAppendFile != "" {
@@ -602,12 +602,15 @@ func (r *Runtime) deferredTools(name string) []string {
 	}
 	out := make([]string, 0, len(raw))
 	for _, entry := range raw {
-		trimmed := strings.TrimSpace(entry)
-		if trimmed == "*" || strings.EqualFold(trimmed, "all") {
-			out = append(out, strings.ToLower(trimmed))
-			continue
+		p := core.ParseDeferredPattern(entry)
+		switch p.Kind {
+		case core.DeferredPatternAll:
+			out = append(out, strings.ToLower(p.Text))
+		case core.DeferredPatternMCP:
+			out = append(out, p.Text)
+		case core.DeferredPatternFlat:
+			out = append(out, canonicalToolName(p.Text))
 		}
-		out = append(out, canonicalToolName(trimmed))
 	}
 	return out
 }

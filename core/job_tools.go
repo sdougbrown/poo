@@ -154,32 +154,16 @@ const (
 var deferredStubSchema = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":true}`)
 
 // deferredToolSet resolves Options.DeferredTools against the offered tool
-// order. find_tool itself is never deferred.
+// order using the shared DeferredMatcher grammar. Entries containing "/" target
+// qualified MCP tools and are ignored here. find_tool itself is never deferred.
 func deferredToolSet(toolOrder, requested []string) map[string]bool {
 	if len(requested) == 0 {
 		return nil
 	}
-	deferAll := false
-	named := make(map[string]bool, len(requested))
-	for _, raw := range requested {
-		name := strings.TrimSpace(raw)
-		if name == "" {
-			continue
-		}
-		if name == "*" || strings.EqualFold(name, "all") {
-			deferAll = true
-			continue
-		}
-		if name != findToolName {
-			named[name] = true
-		}
-	}
+	matcher := NewDeferredMatcher(requested)
 	out := make(map[string]bool)
 	for _, name := range toolOrder {
-		if name == findToolName {
-			continue
-		}
-		if deferAll || named[name] {
+		if matcher.MatchTool(name) {
 			out[name] = true
 		}
 	}

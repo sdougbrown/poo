@@ -89,7 +89,8 @@ func theTools() map[string]config.ToolFactory {
 			}
 			return callmcp.New(mcpServers(opts.MCP), offered).
 				WithInputs(opts.Inputs...).
-				WithSearch(offersTool(opts.ToolNames, cliregistry.FindToolName))
+				WithSearch(offersTool(opts.ToolNames, cliregistry.FindToolName)).
+				WithDeferred(opts.DeferredTools)
 		},
 	}
 }

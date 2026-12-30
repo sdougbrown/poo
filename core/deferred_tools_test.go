@@ -454,3 +454,78 @@ func TestDeferredToolsCoerceArgsRenamedByNormalizer(t *testing.T) {
 		t.Errorf("aliased deferred arg failed coercion after NormalizeArgs: %+v", results)
 	}
 }
+
+func TestDeferredToolsMatchGlobsAndIgnoreMCPPatterns(t *testing.T) {
+	find := &probeFindTool{}
+	tr := scripted([]fakeResponse{{text: "ok"}})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	opts.Tools = map[string]core.Tool{
+		"avenor_spawn":  guidedTool{name: "avenor_spawn", section: "SPAWN_GUIDE"},
+		"avenor_status": guidedTool{name: "avenor_status", section: "STATUS_GUIDE"},
+		"other_tool":    guidedTool{name: "other_tool", section: "OTHER_GUIDE"},
+		"find_tool":     find,
+	}
+	opts.ToolOrder = []string{"avenor_spawn", "avenor_status", "other_tool", "find_tool"}
+	opts.DeferredTools = []string{"avenor_*", "find_*", "avenor/*"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "glob deferral")
+
+	req := tr.Requests()[0]
+	specs := make(map[string]core.ToolSpec, len(req.Tools))
+	for _, sp := range req.Tools {
+		specs[sp.Name] = sp
+	}
+	for _, name := range []string{"avenor_spawn", "avenor_status"} {
+		if !strings.Contains(specs[name].Description, "Schema deferred") {
+			t.Errorf("%q was not deferred by glob avenor_*", name)
+		}
+		if strings.Contains(string(specs[name].Schema), `"target"`) {
+			t.Errorf("%q leaked full schema: %s", name, specs[name].Schema)
+		}
+	}
+	if strings.Contains(specs["other_tool"].Description, "Schema deferred") {
+		t.Errorf("other_tool should not match avenor_*")
+	}
+	if strings.Contains(specs["find_tool"].Description, "Schema deferred") {
+		t.Errorf("find_tool must never be deferred even under find_*")
+	}
+}
+
+func TestDeferredMatcherSharedGrammar(t *testing.T) {
+	matcher := core.NewDeferredMatcher([]string{"  ", "avenor_*", "find_tool", "find_*", "avenor/sp*", "browse/*"})
+
+	if !matcher.MatchTool("avenor_spawn") || !matcher.MatchTool("avenor_status") {
+		t.Errorf("flat glob avenor_* did not match expected tools")
+	}
+	if matcher.MatchTool("read") || matcher.MatchTool("avenor/spawn") {
+		t.Errorf("flat matcher should not match unrelated or MCP-qualified names")
+	}
+	if matcher.MatchTool("find_tool") {
+		t.Errorf("find_tool must never match MatchTool")
+	}
+	if !matcher.HasMCP() {
+		t.Fatal("HasMCP = false, want true")
+	}
+	if !matcher.MatchMCP("avenor/spawn") || !matcher.MatchMCP("browse/tabs") {
+		t.Errorf("MatchMCP did not match expected qualified MCP tools")
+	}
+	if matcher.MatchMCP("avenor/status") || matcher.MatchMCP("other/tabs") {
+		t.Errorf("MatchMCP matched non-matching qualified MCP tool")
+	}
+	if !matcher.MatchMCPServer("avenor") || !matcher.MatchMCPServer("browse") || matcher.MatchMCPServer("other") {
+		t.Errorf("MatchMCPServer returned unexpected results")
+	}
+
+	all := core.NewDeferredMatcher([]string{" All "})
+	if !all.MatchTool("read") || all.MatchTool("find_tool") || all.HasMCP() {
+		t.Errorf("All matcher behaved unexpectedly: read=%v find_tool=%v hasMCP=%v",
+			all.MatchTool("read"), all.MatchTool("find_tool"), all.HasMCP())
+	}
+
+	if err := core.ParseDeferredPattern("avenor/bad[glob").ValidateGlob(); err == nil {
+		t.Errorf("ValidateGlob accepted malformed glob in MCP tool segment")
+	}
+}

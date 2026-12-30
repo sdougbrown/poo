@@ -544,7 +544,7 @@ type ProfileJobs struct {
 
 type ProfileTools struct {
 	Disabled []string `json:"disabled,omitempty"`
-	// Defer replaces the inherited deferred tool list for this profile.
+	// Defer replaces the inherited deferred tool patterns for this profile.
 	// Nil inherits the nearest defining ancestor, then top-level tools.defer.
 	// An explicit empty list clears inherited deferrals.
 	Defer []string `json:"defer,omitzero"`
@@ -693,9 +693,12 @@ type Tools struct {
 	// is ignored; a name the binary does not link, or one the core adds
 	// by itself, is an error.
 	Disabled []string `json:"disabled,omitempty"`
-	// Defer are the names of tools whose full argument schema and prompt
-	// guidance are deferred until loaded through find_tool. Use "*" or
-	// "all" to defer every offered tool except find_tool.
+	// Defer are tool names or path.Match globs whose full argument schema and
+	// prompt guidance are deferred until loaded through find_tool. Flat
+	// patterns (for example "codegraph", "avenor_*", or "*"/"all") match
+	// built-in, core, and elevated CLI tools; qualified patterns containing
+	// "/" (for example "avenor/*" or "*/*") defer matching MCP tools from
+	// call_mcp's inline prompt catalog.
 	Defer []string `json:"defer,omitempty"`
 }
 
