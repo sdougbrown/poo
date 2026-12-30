@@ -552,6 +552,9 @@ func TestDeferredMCPPatternsRenderCompactToolLists(t *testing.T) {
 		if strings.Contains(section, "Spawn an agent run") {
 			t.Errorf("deferred server description leaked into inline catalog:\n%s", section)
 		}
+		if strings.Contains(section, "They are the only ones") {
+			t.Errorf("inline catalog claimed exclusivity while deferred MCP tools exist:\n%s", section)
+		}
 		if !strings.Contains(section, "Deferred MCP (Model Context Protocol) tools:") || !strings.Contains(section, "avenor: peers, spawn, status") {
 			t.Errorf("missing compact deferred tool list:\n%s", section)
 		}
@@ -581,6 +584,9 @@ func TestDeferredMCPPatternsRenderCompactToolLists(t *testing.T) {
 		if strings.Contains(section, "Spawn an agent run") {
 			t.Errorf("deferred tool description leaked:\n%s", section)
 		}
+		if strings.Contains(section, "They are the only ones") {
+			t.Errorf("inline catalog claimed exclusivity while deferred MCP subset exists:\n%s", section)
+		}
 		if !strings.Contains(section, "\navenor: spawn") {
 			t.Errorf("missing deferred subset line:\n%s", section)
 		}
@@ -596,6 +602,9 @@ func TestDeferredMCPPatternsRenderCompactToolLists(t *testing.T) {
 		}
 		if strings.Contains(section, "Deferred MCP (Model Context Protocol) tools:") {
 			t.Errorf("deferred section rendered without search:\n%s", section)
+		}
+		if !strings.Contains(section, "They are the only ones call_mcp runs.") {
+			t.Errorf("inline catalog lost exclusivity sentence when no MCP tools are deferred:\n%s", section)
 		}
 	})
 }

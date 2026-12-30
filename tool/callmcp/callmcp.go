@@ -35,7 +35,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 
@@ -86,9 +85,10 @@ type Tool struct {
 	// so an unknown name can point at the search, and a long offering can be
 	// left to it.
 	search bool
-	// deferred holds qualified "<server>/<tool>" glob patterns whose matching
-	// entries are summarized as compact tool lists instead of expanded inline.
-	deferred []string
+	// deferred holds compiled qualified "<server>/<tool>" patterns whose
+	// matching entries are summarized as compact tool lists instead of expanded
+	// inline.
+	deferred core.DeferredMatcher
 	// inputs are the modalities the session's model reads, for a caller that
 	// names no model of its own.
 	inputs map[core.Modality]bool
@@ -111,15 +111,16 @@ type Tool struct {
 func New(servers []Server, offered []cli.Offered) *Tool {
 	t := &Tool{servers: servers, offered: dispatched(offered)}
 	t.catalog = prompt.MustCompile("call_mcp_catalog", catalogText, func(prompt.Env) any {
-		inline, _ := t.partitionOffered()
+		inline, deferred := t.partitionOffered()
 		searchAll := t.search && len(inline) > cli.FindThreshold
 		return catalogData{
-			Search:   searchAll,
-			Count:    len(t.offered),
-			Find:     cli.FindToolName,
-			Call:     CallToolName,
-			Argument: NameArgument,
-			Tools:    inline,
+			Search:      searchAll,
+			HasDeferred: len(deferred) > 0,
+			Count:       len(t.offered),
+			Find:        cli.FindToolName,
+			Call:        CallToolName,
+			Argument:    NameArgument,
+			Tools:       inline,
 		}
 	})
 	t.deferredCatalog = prompt.MustCompile("call_mcp_deferred", deferredCatalogText, func(prompt.Env) any {
@@ -135,14 +136,14 @@ func New(servers []Server, offered []cli.Offered) *Tool {
 }
 
 func (t *Tool) partitionOffered() ([]cli.Offered, []deferredServerGroup) {
-	if !t.search || len(t.deferred) == 0 {
+	if !t.search || !t.deferred.HasMCP() {
 		return t.offered, nil
 	}
 	var inline []cli.Offered
 	var groups []deferredServerGroup
 	byServer := make(map[string]int)
 	for _, entry := range t.offered {
-		if !matchesAnyMCPPattern(entry.Name, t.deferred) {
+		if !t.deferred.MatchMCP(entry.Name) {
 			inline = append(inline, entry)
 			continue
 		}
@@ -160,15 +161,6 @@ func (t *Tool) partitionOffered() ([]cli.Offered, []deferredServerGroup) {
 		}
 	}
 	return inline, groups
-}
-
-func matchesAnyMCPPattern(name string, patterns []string) bool {
-	for _, pat := range patterns {
-		if matched, err := path.Match(pat, name); err == nil && matched {
-			return true
-		}
-	}
-	return false
 }
 
 // Entries returns the entries one server's listed tools become.
@@ -240,14 +232,7 @@ func (t *Tool) WithSearch(search bool) *Tool {
 // are omitted from the verbose inline catalog and summarized by server tool
 // list instead (when find_tool is offered).
 func (t *Tool) WithDeferred(patterns []string) *Tool {
-	var mcpPatterns []string
-	for _, raw := range patterns {
-		pat := strings.TrimSpace(raw)
-		if pat != "" && strings.Contains(pat, "/") {
-			mcpPatterns = append(mcpPatterns, pat)
-		}
-	}
-	t.deferred = mcpPatterns
+	t.deferred = core.NewDeferredMatcher(patterns)
 	return t
 }
 
@@ -343,6 +328,9 @@ func (t *Tool) PromptSection(env prompt.Env) string {
 type catalogData struct {
 	// Search says the tools are behind a search rather than listed whole.
 	Search bool
+	// HasDeferred says additional MCP tools are listed in the deferred section
+	// rather than inline here.
+	HasDeferred bool
 	// Count is the number of tools the servers offer.
 	Count int
 	// Find and Call are the tools that search the offering and that call one

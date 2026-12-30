@@ -602,12 +602,15 @@ func (r *Runtime) deferredTools(name string) []string {
 	}
 	out := make([]string, 0, len(raw))
 	for _, entry := range raw {
-		trimmed := strings.TrimSpace(entry)
-		if trimmed == "*" || strings.EqualFold(trimmed, "all") {
-			out = append(out, strings.ToLower(trimmed))
-			continue
+		p := core.ParseDeferredPattern(entry)
+		switch p.Kind {
+		case core.DeferredPatternAll:
+			out = append(out, strings.ToLower(p.Text))
+		case core.DeferredPatternMCP:
+			out = append(out, p.Text)
+		case core.DeferredPatternFlat:
+			out = append(out, canonicalToolName(p.Text))
 		}
-		out = append(out, canonicalToolName(trimmed))
 	}
 	return out
 }

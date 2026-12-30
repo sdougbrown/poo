@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -155,34 +154,16 @@ const (
 var deferredStubSchema = json.RawMessage(`{"type":"object","properties":{},"additionalProperties":true}`)
 
 // deferredToolSet resolves Options.DeferredTools against the offered tool
-// order. Entries may be exact tool names, "*"/"all", or path.Match globs
-// (for example "avenor_*"). Entries containing "/" target qualified MCP tools
-// and are ignored here. find_tool itself is never deferred.
+// order using the shared DeferredMatcher grammar. Entries containing "/" target
+// qualified MCP tools and are ignored here. find_tool itself is never deferred.
 func deferredToolSet(toolOrder, requested []string) map[string]bool {
 	if len(requested) == 0 {
 		return nil
 	}
-	deferAll := false
-	var patterns []string
-	for _, raw := range requested {
-		pat := strings.TrimSpace(raw)
-		if pat == "" || strings.Contains(pat, "/") {
-			continue
-		}
-		if pat == "*" || strings.EqualFold(pat, "all") {
-			deferAll = true
-			continue
-		}
-		if pat != findToolName {
-			patterns = append(patterns, pat)
-		}
-	}
+	matcher := NewDeferredMatcher(requested)
 	out := make(map[string]bool)
 	for _, name := range toolOrder {
-		if name == findToolName {
-			continue
-		}
-		if deferAll || matchesAnyPattern(name, patterns) {
+		if matcher.MatchTool(name) {
 			out[name] = true
 		}
 	}
@@ -190,15 +171,6 @@ func deferredToolSet(toolOrder, requested []string) map[string]bool {
 		return nil
 	}
 	return out
-}
-
-func matchesAnyPattern(name string, patterns []string) bool {
-	for _, pat := range patterns {
-		if matched, err := path.Match(pat, name); err == nil && matched {
-			return true
-		}
-	}
-	return false
 }
 
 // wireToolSpecFor returns the ToolSpec sent to the model provider on the wire.

@@ -407,3 +407,149 @@ profiles:
 		t.Errorf("ToolOrder missing find_tool: %v", rt.Options.ToolOrder)
 	}
 }
+
+func TestToolsDeferMCPTargetValidation(t *testing.T) {
+	manifestPath := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
+
+	t.Run("typo in concrete MCP server fails build", func(t *testing.T) {
+		yaml := theModelSettings + theMCPPaths(manifestPath) + `
+profile: picky
+profiles:
+  picky:
+    base: code
+    mcp_servers: [fixture]
+    tools:
+      defer: ["fixure/*"]
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		_, err = config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "code",
+			Tools:          theTools(),
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+			MCPLauncher:    theStubMCPLauncher(),
+		})
+		var cerr *config.Error
+		if !errors.As(err, &cerr) || cerr.Code != config.CodeInvalid || cerr.Field != "profiles.picky.tools.defer" {
+			t.Fatalf("got %v, want invalid profiles.picky.tools.defer", err)
+		}
+	})
+
+	t.Run("selected but unloaded MCP server fails build", func(t *testing.T) {
+		yaml := theModelSettings + theMCPPaths(manifestPath) + `
+profile: picky
+profiles:
+  picky:
+    base: code
+    mcp_servers: [missing]
+    tools:
+      defer: ["missing/*"]
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		_, err = config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "code",
+			Tools:          theTools(),
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+			MCPLauncher:    theStubMCPLauncher(),
+		})
+		var cerr *config.Error
+		if !errors.As(err, &cerr) || cerr.Code != config.CodeInvalid || cerr.Field != "profiles.picky.tools.defer" {
+			t.Fatalf("got %v, want invalid profiles.picky.tools.defer", err)
+		}
+	})
+
+	t.Run("disabled call_mcp rejects qualified MCP defer pattern", func(t *testing.T) {
+		yaml := theModelSettings + theMCPPaths(manifestPath) + `
+profile: picky
+profiles:
+  picky:
+    base: code
+    mcp_servers: [fixture]
+    tools:
+      disabled: [call_mcp]
+      defer: ["fixture/*"]
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		_, err = config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "code",
+			Tools:          theTools(),
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+			MCPLauncher:    theStubMCPLauncher(),
+		})
+		var cerr *config.Error
+		if !errors.As(err, &cerr) || cerr.Code != config.CodeInvalid || cerr.Field != "profiles.picky.tools.defer" {
+			t.Fatalf("got %v, want invalid profiles.picky.tools.defer", err)
+		}
+	})
+
+	t.Run("unlinked call_mcp rejects qualified MCP defer pattern", func(t *testing.T) {
+		yaml := theModelSettings + "tools:\n  defer: [\"*/*\"]\n"
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		tools := theTools()
+		delete(tools, config.ToolCallMCP)
+		_, err = config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "code",
+			Tools:          tools,
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+		})
+		var cerr *config.Error
+		if !errors.As(err, &cerr) || cerr.Code != config.CodeUnsupported || cerr.Field != "tools.defer" {
+			t.Fatalf("got %v, want unsupported tools.defer", err)
+		}
+	})
+
+	t.Run("glob server pattern with no MCP servers skips find_tool", func(t *testing.T) {
+		yaml := theModelSettings + "tools:\n  defer: [\"*/*\"]\n"
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		rt := build(t, settings, config.Overrides{})
+		if slices.Contains(rt.Options.ToolOrder, cliregistry.FindToolName) {
+			t.Errorf("unmatched */* should not attach find_tool: %v", rt.Options.ToolOrder)
+		}
+	})
+
+	t.Run("profile clearing inherited MCP defer does not fail without MCP servers", func(t *testing.T) {
+		yaml := theModelSettings + `
+tools:
+  defer: ["fixture/*"]
+profiles:
+  bare:
+    base: code
+    tools:
+      defer: []
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		rt := build(t, settings, config.Overrides{Profile: "bare"})
+		if len(rt.Options.DeferredTools) != 0 {
+			t.Errorf("DeferredTools = %v, want empty", rt.Options.DeferredTools)
+		}
+	})
+}

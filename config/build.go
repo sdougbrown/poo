@@ -42,7 +42,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -2975,17 +2974,18 @@ func (r *Runtime) addDeferredTools(opts BuildOptions) error {
 	if err := validateDeferredSyntax("tools.defer", r.Settings.Tools.Defer); err != nil {
 		return err
 	}
-	if err := validateDeferredTargets(opts, "tools.defer", r.Settings.Tools.Defer, r.loaded); err != nil {
-		return err
+	disabled := r.disabledTools(r.Profile.Name)
+	local := r.resolvedProfiles[r.Profile.Name]
+	field := local.deferredToolsField
+	if field == "" {
+		field = "tools.defer"
 	}
-	if local := r.resolvedProfiles[r.Profile.Name]; local.DeferredTools != nil {
-		field := local.deferredToolsField
-		if field == "" {
-			field = "tools.defer"
-		}
-		if err := validateDeferredTargets(opts, field, local.DeferredTools, r.loaded); err != nil {
-			return err
-		}
+	effectiveRaw := local.DeferredTools
+	if effectiveRaw == nil {
+		effectiveRaw = r.Settings.Tools.Defer
+	}
+	if err := r.validateDeferredTargets(opts, field, effectiveRaw, disabled); err != nil {
+		return err
 	}
 	deferred := r.deferredTools(r.Profile.Name)
 	if len(deferred) == 0 {
@@ -2994,11 +2994,6 @@ func (r *Runtime) addDeferredTools(opts BuildOptions) error {
 	if !deferredMatchesAny(deferred, r.Profile.Tools, r.mcpSet, r.MCPServers) {
 		return nil
 	}
-	field := r.resolvedProfiles[r.Profile.Name].deferredToolsField
-	if field == "" {
-		field = "tools.defer"
-	}
-	disabled := r.disabledTools(r.Profile.Name)
 	if slices.Contains(disabled, cli.FindToolName) {
 		return &Error{
 			Code:    CodeInvalid,
@@ -3020,33 +3015,27 @@ func (r *Runtime) addDeferredTools(opts BuildOptions) error {
 	return nil
 }
 
-func isGlobPattern(s string) bool {
-	return strings.ContainsAny(s, "*?[")
-}
-
 func validateDeferredSyntax(field string, deferred []string) error {
 	for _, raw := range deferred {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
+		p := poo.ParseDeferredPattern(raw)
+		switch p.Kind {
+		case poo.DeferredPatternEmpty:
 			return &Error{
 				Code:    CodeInvalid,
 				Field:   field,
 				Message: fmt.Sprintf("%s contains an empty tool name", field),
 			}
-		}
-		if trimmed == "*" || strings.EqualFold(trimmed, "all") {
+		case poo.DeferredPatternAll:
 			continue
-		}
-		if strings.Contains(trimmed, "/") {
-			serverPat, toolPat, _ := strings.Cut(trimmed, "/")
-			if serverPat == "" || toolPat == "" {
+		case poo.DeferredPatternMCP:
+			if p.Server == "" || p.Tool == "" {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
 					Message: fmt.Sprintf("%s has invalid MCP pattern %q (expected \"server/tool\" or \"server/*\")", field, raw),
 				}
 			}
-			if _, err := path.Match(trimmed, ""); err != nil {
+			if err := p.ValidateGlob(); err != nil {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
@@ -3054,51 +3043,94 @@ func validateDeferredSyntax(field string, deferred []string) error {
 					Err:     err,
 				}
 			}
-			continue
-		}
-		if isGlobPattern(trimmed) {
-			if _, err := path.Match(trimmed, ""); err != nil {
+		case poo.DeferredPatternFlat:
+			if poo.IsGlobPattern(p.Text) {
+				if err := p.ValidateGlob(); err != nil {
+					return &Error{
+						Code:    CodeInvalid,
+						Field:   field,
+						Message: fmt.Sprintf("%s has invalid glob pattern %q", field, raw),
+						Err:     err,
+					}
+				}
+				continue
+			}
+			name := canonicalToolName(p.Text)
+			if name == cli.FindToolName {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
-					Message: fmt.Sprintf("%s has invalid glob pattern %q", field, raw),
-					Err:     err,
+					Message: fmt.Sprintf("%q cannot be deferred", cli.FindToolName),
 				}
-			}
-			continue
-		}
-		name := canonicalToolName(trimmed)
-		if name == cli.FindToolName {
-			return &Error{
-				Code:    CodeInvalid,
-				Field:   field,
-				Message: fmt.Sprintf("%q cannot be deferred", cli.FindToolName),
 			}
 		}
 	}
 	return nil
 }
 
-func validateDeferredTargets(opts BuildOptions, field string, deferred []string, catalog *cli.Catalog) error {
+func (r *Runtime) validateDeferredTargets(opts BuildOptions, field string, deferred, disabled []string) error {
 	for _, raw := range deferred {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" || trimmed == "*" || strings.EqualFold(trimmed, "all") ||
-			strings.Contains(trimmed, "/") || isGlobPattern(trimmed) {
+		p := poo.ParseDeferredPattern(raw)
+		switch p.Kind {
+		case poo.DeferredPatternEmpty, poo.DeferredPatternAll:
 			continue
-		}
-		name := canonicalToolName(trimmed)
-		if name == cli.FindToolName || linkedTool(opts, name) {
-			continue
-		}
-		if catalog != nil {
-			if _, ok := catalog.Lookup(name); ok {
+		case poo.DeferredPatternMCP:
+			if slices.Contains(disabled, ToolCallMCP) {
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   field,
+					Message: fmt.Sprintf("%s defers MCP pattern %q, but %q is disabled", field, raw, ToolCallMCP),
+				}
+			}
+			if !linksTool(opts, ToolCallMCP) {
+				return &Error{
+					Code:    CodeUnsupported,
+					Field:   field,
+					Message: fmt.Sprintf("%s defers MCP pattern %q, and this binary does not link %q", field, raw, ToolCallMCP),
+				}
+			}
+			if poo.IsGlobPattern(p.Server) {
 				continue
 			}
-		}
-		return &Error{
-			Code:    CodeUnsupported,
-			Field:   field,
-			Message: fmt.Sprintf("the settings defer the %q tool, and this binary does not link it", raw),
+			if !slices.Contains(r.MCPServers, p.Server) {
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   field,
+					Message: fmt.Sprintf("%s defers MCP pattern %q, and profile %q does not select MCP server %q", field, raw, r.Profile.Name, p.Server),
+				}
+			}
+			if _, ok := r.mcpSet.Lookup(p.Server); !ok {
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   field,
+					Message: fmt.Sprintf("%s defers MCP pattern %q, and MCP server %q is not loaded", field, raw, p.Server),
+				}
+			}
+			if !slices.ContainsFunc(r.Profile.Tools, func(t poo.ToolInfo) bool { return t.Name == ToolCallMCP }) {
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   field,
+					Message: fmt.Sprintf("%s defers MCP pattern %q, but %q is not offered", field, raw, ToolCallMCP),
+				}
+			}
+		case poo.DeferredPatternFlat:
+			if poo.IsGlobPattern(p.Text) {
+				continue
+			}
+			name := canonicalToolName(p.Text)
+			if name == cli.FindToolName || linkedTool(opts, name) {
+				continue
+			}
+			if r.loaded != nil {
+				if _, ok := r.loaded.Lookup(name); ok {
+					continue
+				}
+			}
+			return &Error{
+				Code:    CodeUnsupported,
+				Field:   field,
+				Message: fmt.Sprintf("the settings defer the %q tool, and this binary does not link it", raw),
+			}
 		}
 	}
 	return nil
@@ -3107,35 +3139,18 @@ func validateDeferredTargets(opts BuildOptions, field string, deferred []string,
 // deferredMatchesAny reports whether at least one deferred pattern matches an
 // offered native/elevated/core tool or a loaded selected MCP server.
 func deferredMatchesAny(patterns []string, tools []poo.ToolInfo, mcpSet *manifest.Set, mcpServers []string) bool {
-	for _, raw := range patterns {
-		pat := strings.TrimSpace(raw)
-		if pat == "" {
-			continue
+	matcher := poo.NewDeferredMatcher(patterns)
+	for _, tool := range tools {
+		if matcher.MatchTool(tool.Name) {
+			return true
 		}
-		if strings.Contains(pat, "/") {
-			if !slices.ContainsFunc(tools, func(t poo.ToolInfo) bool { return t.Name == ToolCallMCP }) {
+	}
+	if matcher.HasMCP() && slices.ContainsFunc(tools, func(t poo.ToolInfo) bool { return t.Name == ToolCallMCP }) {
+		for _, server := range mcpServers {
+			if _, ok := mcpSet.Lookup(server); !ok {
 				continue
 			}
-			serverPat, _, _ := strings.Cut(pat, "/")
-			for _, server := range mcpServers {
-				if _, ok := mcpSet.Lookup(server); !ok {
-					continue
-				}
-				if matched, err := path.Match(serverPat, server); err == nil && matched {
-					return true
-				}
-			}
-			continue
-		}
-		deferAll := pat == "*" || strings.EqualFold(pat, "all")
-		for _, tool := range tools {
-			if tool.Name == cli.FindToolName {
-				continue
-			}
-			if deferAll {
-				return true
-			}
-			if matched, err := path.Match(pat, tool.Name); err == nil && matched {
+			if matcher.MatchMCPServer(server) {
 				return true
 			}
 		}

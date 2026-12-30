@@ -493,3 +493,39 @@ func TestDeferredToolsMatchGlobsAndIgnoreMCPPatterns(t *testing.T) {
 		t.Errorf("find_tool must never be deferred even under find_*")
 	}
 }
+
+func TestDeferredMatcherSharedGrammar(t *testing.T) {
+	matcher := core.NewDeferredMatcher([]string{"  ", "avenor_*", "find_tool", "find_*", "avenor/sp*", "browse/*"})
+
+	if !matcher.MatchTool("avenor_spawn") || !matcher.MatchTool("avenor_status") {
+		t.Errorf("flat glob avenor_* did not match expected tools")
+	}
+	if matcher.MatchTool("read") || matcher.MatchTool("avenor/spawn") {
+		t.Errorf("flat matcher should not match unrelated or MCP-qualified names")
+	}
+	if matcher.MatchTool("find_tool") {
+		t.Errorf("find_tool must never match MatchTool")
+	}
+	if !matcher.HasMCP() {
+		t.Fatal("HasMCP = false, want true")
+	}
+	if !matcher.MatchMCP("avenor/spawn") || !matcher.MatchMCP("browse/tabs") {
+		t.Errorf("MatchMCP did not match expected qualified MCP tools")
+	}
+	if matcher.MatchMCP("avenor/status") || matcher.MatchMCP("other/tabs") {
+		t.Errorf("MatchMCP matched non-matching qualified MCP tool")
+	}
+	if !matcher.MatchMCPServer("avenor") || !matcher.MatchMCPServer("browse") || matcher.MatchMCPServer("other") {
+		t.Errorf("MatchMCPServer returned unexpected results")
+	}
+
+	all := core.NewDeferredMatcher([]string{" All "})
+	if !all.MatchTool("read") || all.MatchTool("find_tool") || all.HasMCP() {
+		t.Errorf("All matcher behaved unexpectedly: read=%v find_tool=%v hasMCP=%v",
+			all.MatchTool("read"), all.MatchTool("find_tool"), all.HasMCP())
+	}
+
+	if err := core.ParseDeferredPattern("avenor/bad[glob").ValidateGlob(); err == nil {
+		t.Errorf("ValidateGlob accepted malformed glob in MCP tool segment")
+	}
+}
