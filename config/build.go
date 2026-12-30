@@ -2984,7 +2984,14 @@ func (r *Runtime) addDeferredTools(opts BuildOptions) error {
 	if effectiveRaw == nil {
 		effectiveRaw = r.Settings.Tools.Defer
 	}
-	if err := r.validateDeferredTargets(opts, field, effectiveRaw, disabled); err != nil {
+	if err := validateDeferredTargets(opts, field, effectiveRaw, deferredTargetContext{
+		profile:    r.Profile.Name,
+		tools:      r.Profile.Tools,
+		disabled:   disabled,
+		catalog:    r.loaded,
+		mcpSet:     r.mcpSet,
+		mcpServers: r.MCPServers,
+	}); err != nil {
 		return err
 	}
 	deferred := r.deferredTools(r.Profile.Name)
@@ -3068,14 +3075,23 @@ func validateDeferredSyntax(field string, deferred []string) error {
 	return nil
 }
 
-func (r *Runtime) validateDeferredTargets(opts BuildOptions, field string, deferred, disabled []string) error {
+type deferredTargetContext struct {
+	profile    string
+	tools      []poo.ToolInfo
+	disabled   []string
+	catalog    *cli.Catalog
+	mcpSet     *manifest.Set
+	mcpServers []string
+}
+
+func validateDeferredTargets(opts BuildOptions, field string, deferred []string, ctx deferredTargetContext) error {
 	for _, raw := range deferred {
 		p := poo.ParseDeferredPattern(raw)
 		switch p.Kind {
 		case poo.DeferredPatternEmpty, poo.DeferredPatternAll:
 			continue
 		case poo.DeferredPatternMCP:
-			if slices.Contains(disabled, ToolCallMCP) {
+			if slices.Contains(ctx.disabled, ToolCallMCP) {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
@@ -3092,21 +3108,21 @@ func (r *Runtime) validateDeferredTargets(opts BuildOptions, field string, defer
 			if poo.IsGlobPattern(p.Server) {
 				continue
 			}
-			if !slices.Contains(r.MCPServers, p.Server) {
+			if !slices.Contains(ctx.mcpServers, p.Server) {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
-					Message: fmt.Sprintf("%s defers MCP pattern %q, and profile %q does not select MCP server %q", field, raw, r.Profile.Name, p.Server),
+					Message: fmt.Sprintf("%s defers MCP pattern %q, and profile %q does not select MCP server %q", field, raw, ctx.profile, p.Server),
 				}
 			}
-			if _, ok := r.mcpSet.Lookup(p.Server); !ok {
+			if _, ok := ctx.mcpSet.Lookup(p.Server); !ok {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
 					Message: fmt.Sprintf("%s defers MCP pattern %q, and MCP server %q is not loaded", field, raw, p.Server),
 				}
 			}
-			if !slices.ContainsFunc(r.Profile.Tools, func(t poo.ToolInfo) bool { return t.Name == ToolCallMCP }) {
+			if !slices.ContainsFunc(ctx.tools, func(t poo.ToolInfo) bool { return t.Name == ToolCallMCP }) {
 				return &Error{
 					Code:    CodeInvalid,
 					Field:   field,
@@ -3121,14 +3137,58 @@ func (r *Runtime) validateDeferredTargets(opts BuildOptions, field string, defer
 			if name == cli.FindToolName || linkedTool(opts, name) {
 				continue
 			}
-			if r.loaded != nil {
-				if _, ok := r.loaded.Lookup(name); ok {
+			if ctx.catalog != nil {
+				if _, ok := ctx.catalog.Lookup(name); ok {
 					continue
 				}
 			}
 			return &Error{
 				Code:    CodeUnsupported,
 				Field:   field,
+				Message: fmt.Sprintf("the settings defer the %q tool, and this binary does not link it", raw),
+			}
+		}
+	}
+	return nil
+}
+
+func validateTopLevelDeferredTargets(opts BuildOptions, deferred []string, catalogs []*cli.Catalog) error {
+	for _, raw := range deferred {
+		p := poo.ParseDeferredPattern(raw)
+		switch p.Kind {
+		case poo.DeferredPatternEmpty, poo.DeferredPatternAll:
+			continue
+		case poo.DeferredPatternMCP:
+			if !linksTool(opts, ToolCallMCP) {
+				return &Error{
+					Code:    CodeUnsupported,
+					Field:   "tools.defer",
+					Message: fmt.Sprintf("tools.defer defers MCP pattern %q, and this binary does not link %q", raw, ToolCallMCP),
+				}
+			}
+		case poo.DeferredPatternFlat:
+			if poo.IsGlobPattern(p.Text) {
+				continue
+			}
+			name := canonicalToolName(p.Text)
+			if name == cli.FindToolName || linkedTool(opts, name) {
+				continue
+			}
+			found := false
+			for _, cat := range catalogs {
+				if cat != nil {
+					if _, ok := cat.Lookup(name); ok {
+						found = true
+						break
+					}
+				}
+			}
+			if found {
+				continue
+			}
+			return &Error{
+				Code:    CodeUnsupported,
+				Field:   "tools.defer",
 				Message: fmt.Sprintf("the settings defer the %q tool, and this binary does not link it", raw),
 			}
 		}
@@ -3270,14 +3330,14 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			feedsCommands:    commandSetKey(variant.feedsCommands),
 			registryCommands: commandSetKey(variant.registryCommands),
 		}
-		pair, err := pairFor(key, variant.feedsPaths, variant.feedsCommands, variant.registryPaths, variant.registryCommands)
-		if err != nil {
+		pair, pairErr := pairFor(key, variant.feedsPaths, variant.feedsCommands, variant.registryPaths, variant.registryCommands)
+		if pairErr != nil {
 			// A variant whose manifests fail the load is offered with
 			// whatever loaded: the build does not fail for manifests
 			// sessions under other profiles never run. The session's
 			// own pair is in the cache already, so the failure is
 			// always a variant's.
-			r.warn(fmt.Sprintf("profiles.%s: the manifests its defaults word selects do not load: %v", definition.Name, err))
+			r.warn(fmt.Sprintf("profiles.%s: the manifests its defaults word selects do not load: %v", definition.Name, pairErr))
 		}
 		feeds := len(r.coreFeedsFor(definition.Name)) > 0 || slices.ContainsFunc(pair.feeds.Specs(), func(spec feed.Spec) bool { return spec.TargetsModel() })
 
@@ -3350,6 +3410,22 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			}
 		}
 		resolved.Tools = r.applyCoreTools(resolved, feeds, offersScriptEngine(resolved.Tools))
+		if pairErr == nil && definition.Name != r.Profile.Name && variant.DeferredTools != nil {
+			field := variant.deferredToolsField
+			if field == "" {
+				field = "profiles." + definition.Name + ".tools.defer"
+			}
+			if err := validateDeferredTargets(opts, field, variant.DeferredTools, deferredTargetContext{
+				profile:    definition.Name,
+				tools:      resolved.Tools,
+				disabled:   disabled,
+				catalog:    pair.registry,
+				mcpSet:     pair.mcp,
+				mcpServers: variant.mcpServers,
+			}); err != nil {
+				return nil, err
+			}
+		}
 		if deferredMatchesAny(r.deferredTools(definition.Name), resolved.Tools, pair.mcp, variant.mcpServers) &&
 			linksTool(opts, cli.FindToolName) && !slices.Contains(disabled, cli.FindToolName) {
 			if !slices.ContainsFunc(resolved.Tools, func(tool poo.ToolInfo) bool { return tool.Name == cli.FindToolName }) {
@@ -3357,6 +3433,15 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			}
 		}
 		out = append(out, resolved)
+	}
+	if len(r.Settings.Tools.Defer) > 0 && r.resolvedProfiles[r.Profile.Name].DeferredTools != nil {
+		catalogs := make([]*cli.Catalog, 0, len(sets))
+		for _, pair := range sets {
+			catalogs = append(catalogs, pair.registry)
+		}
+		if err := validateTopLevelDeferredTargets(opts, r.Settings.Tools.Defer, catalogs); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

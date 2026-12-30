@@ -925,9 +925,12 @@ type Options struct {
 	// DisableScripts omits the core scripts tool even when bash or codemode
 	// is offered.
 	DisableScripts bool
-	// DeferredTools names tools whose wire schemas and prompt sections are
-	// deferred to on-demand lookup via find_tool. "*" or "all" defers every
-	// offered tool except find_tool.
+	// DeferredTools names tool patterns whose wire schemas and prompt sections
+	// are deferred to on-demand lookup via find_tool. "*" or "all"
+	// (case-insensitive) defers every offered tool except find_tool, and flat
+	// path.Match globs (for example "avenor_*") match offered tool names.
+	// Qualified "<server>/<tool>" MCP patterns are ignored by the core session
+	// (they shape call_mcp's prompt catalog instead).
 	DeferredTools []string
 	// Feeds are the long-lived sources the session runs.
 	//

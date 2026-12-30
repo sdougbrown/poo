@@ -552,4 +552,134 @@ profiles:
 			t.Errorf("DeferredTools = %v, want empty", rt.Options.DeferredTools)
 		}
 	})
+
+	t.Run("top-level MCP defer succeeds when active profile selects server", func(t *testing.T) {
+		yaml := theModelSettings + theMCPPaths(manifestPath) + `
+profile: picky
+tools:
+  defer: ["fixture/*"]
+profiles:
+  picky:
+    base: code
+    mcp_servers: [fixture]
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		rt, err := config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "code",
+			Tools:          theTools(),
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+			MCPLauncher:    theStubMCPLauncher(),
+		})
+		if err != nil {
+			t.Fatalf("build: %v", err)
+		}
+		if !slices.Contains(rt.Options.ToolOrder, cliregistry.FindToolName) {
+			t.Errorf("ToolOrder missing find_tool: %v", rt.Options.ToolOrder)
+		}
+	})
+}
+
+func TestToolsDeferValidatesNonActiveProfilesAndReplacedTopLevelTargets(t *testing.T) {
+	manifestPath := mcpManifest(t, map[string]any{"fixture": stdioServer()}, nil)
+	dir := registry(t, "avenor_spawn")
+
+	t.Run("unlinked flat tool in non-active profile fails build", func(t *testing.T) {
+		yaml := theModelSettings + `
+profiles:
+  other:
+    base: code
+    tools:
+      defer: [nonexistent_tool]
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		_, err = config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "code",
+			Tools:          theTools(),
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+		})
+		var cerr *config.Error
+		if !errors.As(err, &cerr) || cerr.Code != config.CodeUnsupported || cerr.Field != "profiles.other.tools.defer" {
+			t.Fatalf("got %v, want unsupported profiles.other.tools.defer", err)
+		}
+	})
+
+	t.Run("unlinked flat tool in replaced top-level defer fails build", func(t *testing.T) {
+		yaml := theModelSettings + `
+tools:
+  defer: [nonexistent_tool]
+profiles:
+  bare:
+    base: code
+    tools:
+      defer: []
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		_, err = config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "bare",
+			Tools:          theTools(),
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+		})
+		var cerr *config.Error
+		if !errors.As(err, &cerr) || cerr.Code != config.CodeUnsupported || cerr.Field != "tools.defer" {
+			t.Fatalf("got %v, want unsupported tools.defer", err)
+		}
+	})
+
+	t.Run("typo in non-active profile concrete MCP server fails build", func(t *testing.T) {
+		yaml := theModelSettings + theMCPPaths(manifestPath) + `
+profiles:
+  other:
+    base: code
+    mcp_servers: [fixture]
+    tools:
+      defer: ["fixure/*"]
+`
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		_, err = config.Build(config.BuildOptions{
+			Settings:       settings,
+			WorkingDir:     t.TempDir(),
+			DefaultProfile: "code",
+			Tools:          theTools(),
+			Profiles:       theProfiles(),
+			Executors:      theExecutors(),
+			MCPLauncher:    theStubMCPLauncher(),
+		})
+		var cerr *config.Error
+		if !errors.As(err, &cerr) || cerr.Code != config.CodeInvalid || cerr.Field != "profiles.other.tools.defer" {
+			t.Fatalf("got %v, want invalid profiles.other.tools.defer", err)
+		}
+	})
+
+	t.Run("elevated CLI tool in non-active profile validates against its own registry", func(t *testing.T) {
+		yaml := theModelSettings + "cli_registry:\n  defaults: false\nprofiles:\n  other:\n    base: code\n    cli_registry_paths: [" + dir + "]\n    tools:\n      defer: [avenor_spawn]\n"
+		settings, err := config.Parse([]byte(yaml), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		rt := build(t, settings, config.Overrides{Profile: "code"})
+		if slices.Contains(rt.Options.ToolOrder, cliregistry.FindToolName) {
+			t.Errorf("active profile code should not attach find_tool from non-active other: %v", rt.Options.ToolOrder)
+		}
+	})
 }
