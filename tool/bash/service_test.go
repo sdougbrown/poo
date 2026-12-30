@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,9 @@ func TestServiceCrashReportsLog(t *testing.T) {
 func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 	dir := t.TempDir()
 	var leaderPID int
+	childPIDFile := filepath.Join(dir, "child.pid")
 	t.Cleanup(func() {
+		killEscaped(t, childPIDFile)
 		killEscaped(t, filepath.Join(dir, "pid"))
 		if leaderPID > 0 {
 			if p, err := os.FindProcess(leaderPID); err == nil {
@@ -150,7 +153,7 @@ func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 	})
 	cmd := `nohup sh -c 'echo $(cat /proc/$$/winpid 2>/dev/null || echo $$) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; exec sleep 30' &`
 	if runtime.GOOS == "windows" {
-		cmd = `nohup sh -c 'echo $(cat /proc/$$/winpid) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; sleep 30 & echo $(cat /proc/$!/winpid) >pid; wait' &`
+		cmd = `nohup sh -c 'echo $(cat /proc/$$/winpid) >pid; echo ready; while ! test -e resume; do sleep .01; done; echo after; echo close >&2; bash -c "echo \$(cat /proc/\$\$/winpid) >child.pid; while (( SECONDS < 30 )); do sleep .05; done" & wait' &`
 	}
 	s, sink, opts := serviceSession(t, dir, bash.New(), cmd, true)
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\n")
@@ -181,12 +184,16 @@ func TestJobsDetachSurvivesCloseAndRestore(t *testing.T) {
 	}
 	waitForLog(t, filepath.Join(dir, "nohup.out"), "ready\nafter\nclose\n")
 	if runtime.GOOS == "windows" {
-		// Wait until the script updates pid to the sleeping child's winpid.
 		deadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(deadline) {
-			if next := servicePID(t, dir); next != pid && processAlive(next) {
+		for {
+			raw, err := os.ReadFile(childPIDFile)
+			next, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err == nil && parseErr == nil && strings.HasSuffix(string(raw), "\n") && next > 0 && next != pid && processAlive(next) {
 				pid = next
 				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no live child PID in %s: read %q (%v)", childPIDFile, raw, err)
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
