@@ -524,3 +524,78 @@ func TestTheToolDeclaresTheMoveCapability(t *testing.T) {
 		t.Error("CanBackgroundRunningCall is false, want true")
 	}
 }
+
+func TestDeferredMCPPatternsRenderCompactToolLists(t *testing.T) {
+	avenor := &fakeServer{
+		name: "avenor",
+		tools: []mcp.Tool{
+			tool("spawn", "Spawn an agent run", false),
+			tool("status", "Check a run status", true),
+			tool("peers", "List active peers", true),
+		},
+	}
+	browse := &fakeServer{
+		name: "browse",
+		tools: []mcp.Tool{
+			tool("tabs", "List browser tabs", true),
+		},
+	}
+
+	t.Run("mixed inline and deferred server", func(t *testing.T) {
+		section := newTool(avenor, browse).
+			WithSearch(true).
+			WithDeferred([]string{"avenor/*"}).
+			PromptSection(prompt.Env{})
+		if !strings.Contains(section, "browse/tabs (args: text*) (read-only): List browser tabs") {
+			t.Errorf("non-deferred server missing inline entry:\n%s", section)
+		}
+		if strings.Contains(section, "Spawn an agent run") {
+			t.Errorf("deferred server description leaked into inline catalog:\n%s", section)
+		}
+		if !strings.Contains(section, "Deferred MCP (Model Context Protocol) tools:") || !strings.Contains(section, "avenor: peers, spawn, status") {
+			t.Errorf("missing compact deferred tool list:\n%s", section)
+		}
+	})
+
+	t.Run("all MCP tools deferred omits inline preamble", func(t *testing.T) {
+		section := newTool(avenor).
+			WithSearch(true).
+			WithDeferred([]string{"*/*"}).
+			PromptSection(prompt.Env{})
+		if strings.Contains(section, "These are the tools the servers of this session offer") {
+			t.Errorf("inline preamble rendered when all MCP tools are deferred:\n%s", section)
+		}
+		if !strings.Contains(section, "avenor: peers, spawn, status") {
+			t.Errorf("missing deferred server tool list:\n%s", section)
+		}
+	})
+
+	t.Run("subset of one server deferred keeps rest inline", func(t *testing.T) {
+		section := newTool(avenor).
+			WithSearch(true).
+			WithDeferred([]string{"avenor/sp*"}).
+			PromptSection(prompt.Env{})
+		if !strings.Contains(section, "avenor/peers") || !strings.Contains(section, "avenor/status") {
+			t.Errorf("non-matching tools missing from inline listing:\n%s", section)
+		}
+		if strings.Contains(section, "Spawn an agent run") {
+			t.Errorf("deferred tool description leaked:\n%s", section)
+		}
+		if !strings.Contains(section, "\navenor: spawn") {
+			t.Errorf("missing deferred subset line:\n%s", section)
+		}
+	})
+
+	t.Run("without find_tool deferred patterns keep full inline listing", func(t *testing.T) {
+		section := newTool(avenor).
+			WithSearch(false).
+			WithDeferred([]string{"avenor/*"}).
+			PromptSection(prompt.Env{})
+		if !strings.Contains(section, "avenor/spawn") || !strings.Contains(section, "Spawn an agent run") {
+			t.Errorf("without search, deferred MCP tools must still list inline:\n%s", section)
+		}
+		if strings.Contains(section, "Deferred MCP (Model Context Protocol) tools:") {
+			t.Errorf("deferred section rendered without search:\n%s", section)
+		}
+	})
+}

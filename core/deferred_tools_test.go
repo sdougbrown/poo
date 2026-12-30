@@ -454,3 +454,42 @@ func TestDeferredToolsCoerceArgsRenamedByNormalizer(t *testing.T) {
 		t.Errorf("aliased deferred arg failed coercion after NormalizeArgs: %+v", results)
 	}
 }
+
+func TestDeferredToolsMatchGlobsAndIgnoreMCPPatterns(t *testing.T) {
+	find := &probeFindTool{}
+	tr := scripted([]fakeResponse{{text: "ok"}})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.SystemPrompt = ""
+	opts.Tools = map[string]core.Tool{
+		"avenor_spawn":  guidedTool{name: "avenor_spawn", section: "SPAWN_GUIDE"},
+		"avenor_status": guidedTool{name: "avenor_status", section: "STATUS_GUIDE"},
+		"other_tool":    guidedTool{name: "other_tool", section: "OTHER_GUIDE"},
+		"find_tool":     find,
+	}
+	opts.ToolOrder = []string{"avenor_spawn", "avenor_status", "other_tool", "find_tool"}
+	opts.DeferredTools = []string{"avenor_*", "find_*", "avenor/*"}
+
+	s := newTestSession(t, opts)
+	runSession(t, s, "glob deferral")
+
+	req := tr.Requests()[0]
+	specs := make(map[string]core.ToolSpec, len(req.Tools))
+	for _, sp := range req.Tools {
+		specs[sp.Name] = sp
+	}
+	for _, name := range []string{"avenor_spawn", "avenor_status"} {
+		if !strings.Contains(specs[name].Description, "Schema deferred") {
+			t.Errorf("%q was not deferred by glob avenor_*", name)
+		}
+		if strings.Contains(string(specs[name].Schema), `"target"`) {
+			t.Errorf("%q leaked full schema: %s", name, specs[name].Schema)
+		}
+	}
+	if strings.Contains(specs["other_tool"].Description, "Schema deferred") {
+		t.Errorf("other_tool should not match avenor_*")
+	}
+	if strings.Contains(specs["find_tool"].Description, "Schema deferred") {
+		t.Errorf("find_tool must never be deferred even under find_*")
+	}
+}
