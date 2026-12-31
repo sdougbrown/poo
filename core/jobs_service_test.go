@@ -196,9 +196,9 @@ func (*blockingBashProcess) Detach(func(string) error) (string, error) {
 func (*blockingBashProcess) DetachedReceipt() string { return "" }
 
 // TestMixedToolDetachRefusesUnsupportedTargetService covers a session whose
-// jobs schema advertises detach because one tool supports it: a running bash
-// service whose executor denies detach gets the executor-capability refusal
-// on the model-facing path, while a capable tool's service detaches.
+// jobs schema advertises detach because one tool supports it. A running bash
+// service whose executor denies detach gets the executor-capability refusal on
+// the model-facing path, while a capable tool's service detaches.
 func TestMixedToolDetachRefusesUnsupportedTargetService(t *testing.T) {
 	const want = "detach isn't supported by this workspace's executor"
 	bashTool := bash.New(bash.WithExecutor(noDetachBashExecutor{}))
