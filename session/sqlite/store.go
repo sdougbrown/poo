@@ -793,12 +793,15 @@ func (s *Store) lifecycleWriteTx(ctx context.Context, owner *LeaseAuthority, id 
 	}
 	owner.fenceMu.Lock()
 	defer owner.fenceMu.Unlock()
+	if owner.isLost() {
+		return 0, session.ErrLeaseLost
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	if err := owner.checkInTx(tx, s.now()); err != nil {
+	if err := owner.checkInTx(tx); err != nil {
 		return 0, err
 	}
 	var exists int

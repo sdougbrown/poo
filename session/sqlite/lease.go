@@ -198,12 +198,12 @@ func (a *LeaseAuthority) LeaseLost() <-chan struct{} {
 
 // checkInTx validates this authority's lease row inside the write transaction
 // that appends a lifecycle record. The row must still carry this authority's
-// token. It must not have expired at now.
+// token. It must not have expired at the authority's own clock.
 //
 // A missing, changed or expired row fences the authority and returns
 // ErrLeaseLost. The check runs inside the transaction's write lock, so a
 // takeover that commits before the write is seen.
-func (a *LeaseAuthority) checkInTx(tx *sql.Tx, now time.Time) error {
+func (a *LeaseAuthority) checkInTx(tx *sql.Tx) error {
 	var token, expiresAt string
 	err := tx.QueryRow(`SELECT token, expires_at FROM leases WHERE session_id = ?`, a.sessionID).Scan(&token, &expiresAt)
 	if err != nil {
@@ -218,7 +218,7 @@ func (a *LeaseAuthority) checkInTx(tx *sql.Tx, now time.Time) error {
 		a.markLost()
 		return session.ErrLeaseLost
 	}
-	if token != a.token || !now.Before(exp) {
+	if token != a.token || !a.now().Before(exp) {
 		a.markLost()
 		return session.ErrLeaseLost
 	}
