@@ -501,7 +501,9 @@ func parseFiniteNumber(s string) (float64, bool) {
 // Prepare validates the arguments.
 func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	// Sandboxed executors may use the working directory as a writable mount.
-	if env.Workspace != nil {
+	// A remote workspace runs on the host under its own containment, so the
+	// client executor does not need to be local.
+	if env.Workspace != nil && !env.Remote {
 		if _, local := t.executor().(*Local); !local {
 			return nil, core.InvalidArgsf("bash: workspace selection requires the local executor")
 		}
