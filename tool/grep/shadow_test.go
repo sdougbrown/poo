@@ -27,6 +27,22 @@ func shadowRoot(t *testing.T, p core.Prepared) string {
 	return key.Root
 }
 
+// shadowEvidenceRoot returns the search root in the call's evidence arguments.
+func shadowEvidenceRoot(t *testing.T, p core.Prepared) string {
+	t.Helper()
+	evidencer, ok := p.(core.EvidenceArgumenter)
+	if !ok {
+		t.Fatal("prepared call has no evidence arguments")
+	}
+	var args struct {
+		Root string `json:"root"`
+	}
+	if err := json.Unmarshal(evidencer.EvidenceArguments(), &args); err != nil {
+		t.Fatalf("evidence arguments: %v", err)
+	}
+	return args.Root
+}
+
 func shadowGrep(t *testing.T, path string, env core.PrepareEnv) (core.Prepared, error) {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"pattern": "needle", "path": path})
@@ -58,6 +74,9 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		if got := shadowRoot(t, prep); got != tc.want {
 			t.Errorf("Prepare(%q) root = %q, want %q", tc.arg, got, tc.want)
 		}
+		if got := shadowEvidenceRoot(t, prep); got != tc.want {
+			t.Errorf("Prepare(%q) evidence root = %q, want %q", tc.arg, got, tc.want)
+		}
 		if !strings.Contains(prep.Summary(), tc.want) {
 			t.Errorf("Prepare(%q) summary = %q, want the root spelling %q", tc.arg, prep.Summary(), tc.want)
 		}
@@ -86,10 +105,36 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		if got := shadowRoot(t, prep); got != tc.want {
 			t.Errorf("shadow Prepare(%q) root = %q, want lexical %q", tc.arg, got, tc.want)
 		}
+		if got := shadowEvidenceRoot(t, prep); got != tc.want {
+			t.Errorf("shadow Prepare(%q) evidence root = %q, want lexical %q", tc.arg, got, tc.want)
+		}
+		if !strings.Contains(prep.Summary(), tc.want) {
+			t.Errorf("shadow Prepare(%q) summary = %q, want the lexical root %q", tc.arg, prep.Summary(), tc.want)
+		}
 	}
 
 	restricted := core.PrepareEnv{WorkingDir: hostRoot, Remote: true, RestrictGrep: true}
 	if _, err := shadowGrep(t, "../outside.txt", restricted); err == nil || !strings.Contains(err.Error(), "outside the working directory: ../outside.txt") {
 		t.Errorf("restrict error = %v, want the given spelling", err)
+	}
+
+	// A protected search root is refused lexically, whether the call names
+	// it explicitly or takes the default working directory.
+	for _, tc := range []struct {
+		name, path string
+		env        core.PrepareEnv
+		want       string
+	}{
+		{"explicit relative", "secret", core.PrepareEnv{WorkingDir: hostRoot, Remote: true, ProtectedPaths: []string{filepath.Join(hostRoot, "secret", "**")}}, "protected by configuration: secret"},
+		{"explicit absolute", filepath.Join(hostRoot, "secret"), core.PrepareEnv{WorkingDir: hostRoot, Remote: true, ProtectedPaths: []string{filepath.Join(hostRoot, "secret", "**")}}, "protected by configuration: secret"},
+		{"default root", "", core.PrepareEnv{WorkingDir: hostRoot, Remote: true, ProtectedPaths: []string{hostRoot}}, "protected by configuration: ."},
+	} {
+		if _, err := shadowGrep(t, tc.path, tc.env); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s protected root error = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+	malformed := core.PrepareEnv{WorkingDir: hostRoot, Remote: true, ProtectedPaths: []string{filepath.Join(hostRoot, "[a-")}}
+	if _, err := shadowGrep(t, "src", malformed); err == nil || !strings.Contains(err.Error(), "malformed") {
+		t.Errorf("malformed protected glob error = %v, want the compile error", err)
 	}
 }

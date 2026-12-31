@@ -2,6 +2,7 @@ package fileio
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -33,4 +34,18 @@ func SizeSummary(content string) string {
 		byteWord = "byte"
 	}
 	return fmt.Sprintf("%d %s, %d %s", lines, lineWord, bytes, byteWord)
+}
+
+// LexicalDisplayPath renders path relative to base without touching the
+// filesystem. It is the shadow form of a display path for a remote
+// workspace root.
+func LexicalDisplayPath(path, base string) string {
+	if base == "" {
+		return filepath.ToSlash(path)
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return filepath.ToSlash(path)
+	}
+	return filepath.ToSlash(rel)
 }

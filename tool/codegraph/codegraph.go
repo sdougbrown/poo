@@ -202,10 +202,10 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 			return prepared{}, core.InvalidArgsf("%s: %v", Name, err)
 		}
 		if protected {
-			return prepared{}, core.InvalidArgsf("%s: path is protected by configuration: %s", Name, lexicalDisplayPath(abs, env.WorkingDir))
+			return prepared{}, core.InvalidArgsf("%s: path is protected by configuration: %s", Name, fileio.LexicalDisplayPath(abs, env.WorkingDir))
 		}
 		if env.RestrictRead && !fileio.Reachable(env, abs) {
-			return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, lexicalDisplayPath(abs, env.WorkingDir))
+			return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, fileio.LexicalDisplayPath(abs, env.WorkingDir))
 		}
 		// File-or-directory classification and the real display path
 		// belong to the host's own Prepare.
@@ -1070,19 +1070,6 @@ func protectedSkipNote(count int) string {
 
 func failure(err error) (core.ToolResult, error) {
 	return core.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
-}
-
-// lexicalDisplayPath renders path relative to base without touching the
-// filesystem. It is the shadow form of displayPath for a remote root.
-func lexicalDisplayPath(path, base string) string {
-	if base == "" {
-		return filepath.ToSlash(path)
-	}
-	rel, err := filepath.Rel(base, path)
-	if err != nil {
-		return filepath.ToSlash(path)
-	}
-	return filepath.ToSlash(rel)
 }
 
 // displayPath renders one path relative to the search's display base, the

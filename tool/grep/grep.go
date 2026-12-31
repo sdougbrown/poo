@@ -225,16 +225,23 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		if err != nil {
 			return nil, core.InvalidArgsf("grep: %v", err)
 		}
-		if env.RestrictGrep && !fileio.WorkingDirReachable(env, root) {
+		// The root is checked on its own lexical spelling: no local
+		// symlink resolution or home expansion.
+		abs, protected, err := protect.CheckLexical(env.ProtectedPaths, root)
+		if err != nil {
+			return nil, core.InvalidArgsf("grep: %v", err)
+		}
+		if protected {
+			return nil, core.InvalidArgsf("grep: path is protected by configuration: %s", fileio.LexicalDisplayPath(abs, env.WorkingDir))
+		}
+		if env.RestrictGrep && !fileio.WorkingDirReachable(env, abs) {
 			return nil, core.InvalidArgsf("grep: path is outside the working directory: %s", a.Path)
 		}
-		// The root is kept as the call reaches it: a remote workspace
-		// judges paths lexically against the host root.
 		return &prepared{
 			pattern:      re,
 			source:       a.Pattern,
-			root:         root,
-			spelling:     root,
+			root:         abs,
+			spelling:     abs,
 			glob:         a.Glob,
 			mode:         mode,
 			ignoreCase:   a.IgnoreCase,
