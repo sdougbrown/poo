@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -77,6 +78,16 @@ type WorkspaceClient interface {
 // binding.
 type WorkspaceDialer func(ctx context.Context, target WorkspaceTarget) (WorkspaceClient, error)
 
+// WorkspaceFailure is implemented by a dialer error that can report a
+// model-safe cause separately from its direct diagnostic. The direct
+// diagnostic may name configuration such as the credential environment
+// variable; the cause names neither a host address nor a credential
+// variable name. The core adds the workspace name.
+type WorkspaceFailure interface {
+	error
+	WorkspaceCause() string
+}
+
 // remoteCall carries a resolved remote workspace call: the workspace name,
 // the binding path, the expected effective root, the preset and the cached
 // client.
@@ -142,7 +153,7 @@ func (s *Session) workspaceClientFor(ctx context.Context, target WorkspaceTarget
 			err = fmt.Errorf("dialer returned no client")
 		}
 		if err != nil {
-			err = workspaceNamedError(target.Name, err)
+			err = sanitizeWorkspaceError(target.Name, err)
 		}
 		var late WorkspaceClient
 		s.mu.Lock()
@@ -246,6 +257,29 @@ func workspaceNamedError(name string, err error) error {
 		return err
 	}
 	return fmt.Errorf("remote workspace %q: %w", name, err)
+}
+
+// sanitizeWorkspaceError turns a dialer failure into the model-visible
+// boundary: the workspace name and a cause that carries neither an
+// address nor a credential variable name. A direct dial diagnostic stays
+// on the dialer's error.
+func sanitizeWorkspaceError(name string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return workspaceNamedError(name, context.Canceled)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return workspaceNamedError(name, context.DeadlineExceeded)
+	}
+	var failure WorkspaceFailure
+	if errors.As(err, &failure) {
+		if cause := strings.TrimSpace(failure.WorkspaceCause()); cause != "" {
+			return fmt.Errorf("remote workspace %q: %s", name, cause)
+		}
+	}
+	return fmt.Errorf("remote workspace %q: workspace handshake failed", name)
 }
 
 func modalityStrings(inputs []Modality) []string {

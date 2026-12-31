@@ -60,14 +60,58 @@ type Dialer struct {
 // handshake timeout.
 func NewDialer() *Dialer { return &Dialer{} }
 
+// dialFailure pairs a direct dial diagnostic with the model-safe cause
+// the core may show. The direct diagnostic may name configuration such as
+// the credential variable; the cause names neither an address nor a
+// credential variable name.
+type dialFailure struct {
+	err   error
+	cause string
+}
+
+func (f *dialFailure) Error() string          { return f.err.Error() }
+func (f *dialFailure) Unwrap() error          { return f.err }
+func (f *dialFailure) WorkspaceCause() string { return f.cause }
+
+// withCause attaches the model-safe cause to a dial error.
+func withCause(err error, cause string) error {
+	if err == nil {
+		return nil
+	}
+	return &dialFailure{err: err, cause: cause}
+}
+
+// handshakeCause returns the model-safe cause of a handshake failure.
+func handshakeCause(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled.Error()
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded.Error()
+	case errors.Is(err, ErrAuthentication):
+		return ErrAuthentication.Error()
+	case errors.Is(err, ErrUnreachable):
+		return ErrUnreachable.Error()
+	case errors.Is(err, ErrProtocol):
+		return ErrProtocol.Error()
+	case errors.Is(err, ErrTooLarge):
+		return ErrTooLarge.Error()
+	}
+	var refusal *ResponseError
+	if errors.As(err, &refusal) {
+		return refusal.Message
+	}
+	return "workspace handshake failed"
+}
+
 // Dial reads the target's credential, performs the authenticated handshake
 // and returns a client for the host's effective root.
 func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.WorkspaceClient, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("remote workspace %q: %w", target.Name, err)
+		return nil, withCause(fmt.Errorf("remote workspace %q: %w", target.Name, err), err.Error())
 	}
 	if target.CredentialEnv == "" {
-		return nil, fmt.Errorf("remote workspace %q: credential environment variable name is required", target.Name)
+		return nil, withCause(fmt.Errorf("remote workspace %q: credential environment variable name is required", target.Name), "credential environment variable name is required")
 	}
 	lookup := d.LookupEnv
 	if lookup == nil {
@@ -75,11 +119,11 @@ func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.Wo
 	}
 	credential, ok := lookup(target.CredentialEnv)
 	if !ok || credential == "" {
-		return nil, fmt.Errorf("remote workspace %q: credential environment variable %q is unset", target.Name, target.CredentialEnv)
+		return nil, withCause(fmt.Errorf("remote workspace %q: credential environment variable %q is unset", target.Name, target.CredentialEnv), "credential environment variable is unset")
 	}
 	addr, err := protocol.ParseAddress(target.Address)
 	if err != nil {
-		return nil, fmt.Errorf("remote workspace %q: %w", target.Name, err)
+		return nil, withCause(fmt.Errorf("remote workspace %q: %w", target.Name, err), err.Error())
 	}
 	httpClient := d.httpClient(addr)
 	timeout := d.HandshakeTimeout
@@ -91,7 +135,7 @@ func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.Wo
 	info, err := handshake(handshakeCtx, httpClient, addr, target, credential)
 	if err != nil {
 		httpClient.CloseIdleConnections()
-		return nil, err
+		return nil, withCause(err, handshakeCause(err))
 	}
 	return &Client{
 		name:          target.Name,

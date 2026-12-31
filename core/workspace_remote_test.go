@@ -22,6 +22,7 @@ import (
 	"github.com/sdougbrown/poo/tool/patch"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
+	"github.com/sdougbrown/poo/workspace/remote"
 )
 
 type fakeRemoteClient struct {
@@ -73,6 +74,11 @@ func (c *fakeRemoteClient) closeCount() int {
 	defer c.mu.Unlock()
 	return c.closed
 }
+
+type testWorkspaceFailure struct{ cause string }
+
+func (e testWorkspaceFailure) Error() string          { return "handshake: " + e.cause }
+func (e testWorkspaceFailure) WorkspaceCause() string { return e.cause }
 
 type fakeRemoteDialer struct {
 	mu         sync.Mutex
@@ -346,12 +352,74 @@ func TestRemoteWorkspaceWithoutDialerNamesWorkspace(t *testing.T) {
 	}
 }
 
+func TestMissingCredentialHandshakeSanitizesModelVisibleError(t *testing.T) {
+	const (
+		credEnv = "POO_STAGE1_CREDENTIAL_ENV_SENTINEL"
+		address = "unix:///tmp/poo-stage1-address-sentinel.sock"
+	)
+	lookup := func(name string) (string, bool) {
+		if name == credEnv {
+			return "", false
+		}
+		return "", false
+	}
+	dialer := remote.NewDialer()
+	dialer.LookupEnv = lookup
+
+	// The direct dial diagnostic still names the credential variable, so
+	// an operator can fix the configuration.
+	_, directErr := dialer.Dial(context.Background(), core.WorkspaceTarget{Name: "api", Address: address, CredentialEnv: credEnv})
+	if directErr == nil {
+		t.Fatal("direct Dial with an unset credential succeeded")
+	}
+	if !strings.Contains(directErr.Error(), credEnv) {
+		t.Errorf("direct Dial error = %v, want the credential variable name", directErr)
+	}
+
+	local := t.TempDir()
+	if err := os.WriteFile(filepath.Join(local, "marker"), []byte("local-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tool := &sentinelReadTool{}
+	tr := scripted(callSteps(core.ToolCall{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"workspace": "api", "path": "marker"})}))
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.WorkingDir = local
+	opts.WorkspaceDialer = dialer.Dial
+	opts.Workspaces = &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{
+		"api": {Address: address, CredentialEnv: credEnv},
+	}}
+	opts.Tools = map[string]core.Tool{"read": tool}
+	opts.ToolOrder = []string{"read"}
+	s := newTestSession(t, opts)
+	runSession(t, s, "read")
+
+	got := toolResults(sink, "read")
+	if len(got) != 1 || !got[0].IsError {
+		t.Fatalf("read = %+v, want one workspace-named error", got)
+	}
+	if !strings.Contains(got[0].Text, `remote workspace "api"`) {
+		t.Errorf("model-visible error = %q, want the workspace name", got[0].Text)
+	}
+	for _, leaked := range []string{credEnv, address, "poo-stage1"} {
+		if strings.Contains(got[0].Text, leaked) {
+			t.Errorf("model-visible error %q leaks %q", got[0].Text, leaked)
+		}
+		if strings.Contains(recordsText(sink), leaked) {
+			t.Errorf("session records leak %q", leaked)
+		}
+	}
+	if prepares, calls := tool.counts(); prepares != 0 || calls != 0 {
+		t.Fatalf("local tool ran after the failed handshake: prepares=%d calls=%d", prepares, calls)
+	}
+}
+
 func TestUnknownRemoteWorkspaceNeverFallsBackToLocal(t *testing.T) {
 	local := t.TempDir()
 	if err := os.WriteFile(filepath.Join(local, "marker"), []byte("local-secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d := &fakeRemoteDialer{err: errors.New("connection refused")}
+	d := &fakeRemoteDialer{err: testWorkspaceFailure{cause: "connection refused"}}
 	ws := &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{
 		"api": {Address: "unix:///tmp/a.sock", CredentialEnv: "POO_KEY"},
 	}}
