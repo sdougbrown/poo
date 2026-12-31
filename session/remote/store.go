@@ -524,6 +524,12 @@ func (s *Store) fetchMetadata(ctx context.Context, id string) (session.Metadata,
 	if err := s.call(reqCtx, remotewire.MethodMetadata, remotewire.SessionPath(id, ""), nil, nil, &resp); err != nil {
 		return session.Metadata{}, err
 	}
+	if resp.Metadata.SessionID != id {
+		return session.Metadata{}, &session.Error{
+			Code:    session.CodeStoreError,
+			Message: fmt.Sprintf("the remote store returned metadata for session %q, want %q", resp.Metadata.SessionID, id),
+		}
+	}
 	return resp.Metadata, nil
 }
 
@@ -671,7 +677,22 @@ func (s *Store) Fork(ctx context.Context, id string, atSeq int64, build core.Bui
 	if err := s.call(reqCtx, remotewire.MethodFork, remotewire.SessionPath(id, remotewire.ForkSuffix), nil, req, &resp); err != nil {
 		return session.Metadata{}, err
 	}
+	if err := validateForkIdentity(resp.Metadata, id); err != nil {
+		return session.Metadata{}, err
+	}
 	return resp.Metadata, nil
+}
+
+// validateForkIdentity checks that a fork response names a valid session
+// other than the session it forked from.
+func validateForkIdentity(meta session.Metadata, sourceID string) error {
+	if meta.SessionID == "" || meta.SessionID == sourceID {
+		return &session.Error{Code: session.CodeStoreError, Message: "the remote store returned no new session identity for the fork"}
+	}
+	if err := session.ValidateID(meta.SessionID); err != nil {
+		return &session.Error{Code: session.CodeStoreError, Message: "the remote store returned an invalid session identity for the fork"}
+	}
+	return nil
 }
 
 // Discard deletes a session unless a live lease holds it.

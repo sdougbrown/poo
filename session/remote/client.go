@@ -69,6 +69,34 @@ func envelopeError(e *remotewire.Error) *session.Error {
 	return &session.Error{Code: code, Message: e.Message}
 }
 
+// responseEnvelope is the envelope a response carries. OK is a pointer
+// so the decoder can tell an explicit boolean from an absent or null
+// field.
+type responseEnvelope struct {
+	OK     *bool             `json:"ok"`
+	Error  *remotewire.Error `json:"error"`
+	Result json.RawMessage   `json:"result"`
+}
+
+// hasResult reports whether raw carries a result value rather than being
+// absent or JSON null.
+func hasResult(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
+}
+
+// malformedEnvelope classifies a response document that is not a
+// consistent success or coded refusal. A malformed success-status or
+// server-error response is ambiguous; any other malformed refusal is a
+// store error.
+func malformedEnvelope(status int, format string, args ...any) error {
+	msg := fmt.Sprintf(format, args...)
+	if isSuccessStatus(status) || status >= http.StatusInternalServerError {
+		return &ambiguousError{err: fmt.Errorf("%s", msg)}
+	}
+	return &session.Error{Code: session.CodeStoreError, Message: fmt.Sprintf("the remote store answered %d", status)}
+}
+
 // endpoint returns the URL of one service path. The path is already
 // percent-escaped (remotewire.SessionPath escapes the id); the base
 // URL's own path prefix is kept.
@@ -88,12 +116,14 @@ func (s *Store) endpoint(escapedPath string, query url.Values) *url.URL {
 
 // do performs one request and decodes the envelope.
 //
-// A decodable failure envelope is authoritative: it returns the mapped
-// *session.Error and is never retried. A transport failure is ambiguous.
-// A response that does not decode is ambiguous too, as is a success
-// envelope whose result does not decode. A success-status envelope
-// without a valid success or coded refusal, and an untyped 5xx, are
-// ambiguous. Any other refusal is a store error.
+// The envelope must carry an explicit boolean ok and be consistent: a
+// success has no error, and a refusal has a coded error and no result.
+// A consistent coded refusal is authoritative even at status 500: it
+// returns the mapped *session.Error and is never retried. A transport
+// failure is ambiguous. So are a response that does not decode, a
+// malformed success-status or untyped 5xx envelope, a success result
+// that is absent, null or undecodable, and a success envelope at a
+// non-200 status. Any other malformed refusal is a store error.
 func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Values, body []byte, out any) error {
 	if err := ctx.Err(); err != nil {
 		return &ambiguousError{err: fmt.Errorf("the request was canceled before it was sent: %w", err)}
@@ -120,31 +150,37 @@ func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Va
 	if err != nil {
 		return &ambiguousError{err: err}
 	}
-	var env remotewire.Envelope
+	var env responseEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
 		if isSuccessStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError {
 			return &ambiguousError{err: fmt.Errorf("the remote store answered %d without a readable envelope: %w", resp.StatusCode, err)}
 		}
 		return &session.Error{Code: session.CodeStoreError, Message: fmt.Sprintf("the remote store answered %d", resp.StatusCode)}
 	}
-	if !env.OK {
-		if env.Error != nil && env.Error.Code != "" {
-			return envelopeError(env.Error)
-		}
-		if isSuccessStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError {
-			return &ambiguousError{err: fmt.Errorf("the remote store answered %d without a usable envelope", resp.StatusCode)}
-		}
-		return &session.Error{Code: session.CodeStoreError, Message: "the remote store refused the request"}
+	if env.OK == nil {
+		return malformedEnvelope(resp.StatusCode, "the remote store answered %d without an explicit ok", resp.StatusCode)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return &ambiguousError{err: fmt.Errorf("the remote store answered %d with a success envelope", resp.StatusCode)}
-	}
-	if out != nil {
-		if err := json.Unmarshal(env.Result, out); err != nil {
-			return &ambiguousError{err: fmt.Errorf("decoding the remote store's result: %w", err)}
+	if *env.OK {
+		if env.Error != nil {
+			return malformedEnvelope(resp.StatusCode, "the remote store answered %d with both success and error", resp.StatusCode)
 		}
+		if resp.StatusCode != http.StatusOK {
+			return &ambiguousError{err: fmt.Errorf("the remote store answered %d with a success envelope", resp.StatusCode)}
+		}
+		if out != nil {
+			if !hasResult(env.Result) {
+				return &ambiguousError{err: fmt.Errorf("the remote store answered %d without a result", resp.StatusCode)}
+			}
+			if err := json.Unmarshal(env.Result, out); err != nil {
+				return &ambiguousError{err: fmt.Errorf("decoding the remote store's result: %w", err)}
+			}
+		}
+		return nil
 	}
-	return nil
+	if env.Error == nil || env.Error.Code == "" || hasResult(env.Result) {
+		return malformedEnvelope(resp.StatusCode, "the remote store answered %d without a consistent refusal envelope", resp.StatusCode)
+	}
+	return envelopeError(env.Error)
 }
 
 // isSuccessStatus reports whether status is an HTTP success status.

@@ -445,6 +445,147 @@ func TestAMalformedSuccessResponseIsAmbiguous(t *testing.T) {
 	}
 }
 
+func TestAnInconsistentEnvelopeIsAmbiguous(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{
+			name:   "missing ok with a coded error",
+			status: http.StatusBadGateway,
+			body:   `{"error":{"code":"upstream_timeout","message":"the upstream timed out"}}`,
+		},
+		{
+			name:   "null ok with a coded error",
+			status: http.StatusBadGateway,
+			body:   `{"ok":null,"error":{"code":"lease_lost","message":"the upstream timed out"}}`,
+		},
+		{
+			name:   "success envelope carrying an error",
+			status: http.StatusOK,
+			body:   `{"ok":true,"error":{"code":"store_error","message":"the upstream failed"},"result":{"next_seq":3}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" is retried after commit", func(t *testing.T) {
+			env := newTestEnv(t)
+			ctx := context.Background()
+			transport := newFaultTransport()
+			var mu sync.Mutex
+			appends := 0
+			var bodies [][]byte
+			transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+					body := requestBody(t, req)
+					mu.Lock()
+					appends++
+					n := appends
+					bodies = append(bodies, body)
+					mu.Unlock()
+					resp, err := next(req)
+					if err != nil {
+						return nil, err
+					}
+					if n == 1 {
+						resp.Body.Close()
+						return response(req, tc.status, tc.body), nil
+					}
+					return resp, nil
+				}
+				return next(req)
+			})
+			a := env.newStore(t,
+				WithHTTPClient(&http.Client{Transport: transport}),
+				WithRetryPolicy(RetryPolicy{Attempts: 3, Delay: 0}),
+			)
+			createSession(t, a, "s1")
+			if err := a.Append(ctx, note("r1")); err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+			if appends != 2 {
+				t.Fatalf("append attempts = %d, want 2", appends)
+			}
+			if len(bodies) != 2 || string(bodies[0]) != string(bodies[1]) {
+				t.Fatalf("append retry bodies = %q, want the identical batch body", bodies)
+			}
+			if got := recordSeqs(t, serviceRecords(t, env.svc, "s1")); len(got) != 2 || got[1] != 2 {
+				t.Fatalf("stored sequences = %v, want [1 2] stored once", got)
+			}
+			if err := a.Append(ctx, note("r2")); err != nil {
+				t.Fatalf("Append after the retry: %v", err)
+			}
+			if got := recordSeqs(t, serviceRecords(t, env.svc, "s1")); len(got) != 3 || got[2] != 3 {
+				t.Fatalf("stored sequences after the next append = %v, want 1..3", got)
+			}
+		})
+
+		t.Run(tc.name+" fences on exhaustion", func(t *testing.T) {
+			env := newTestEnv(t)
+			ctx := context.Background()
+			transport := newFaultTransport()
+			var mu sync.Mutex
+			var bodies [][]byte
+			transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+					body := requestBody(t, req)
+					mu.Lock()
+					bodies = append(bodies, body)
+					mu.Unlock()
+					resp, err := next(req)
+					if err != nil {
+						return nil, err
+					}
+					resp.Body.Close()
+					return response(req, tc.status, tc.body), nil
+				}
+				return next(req)
+			})
+			a := env.newStore(t,
+				WithHTTPClient(&http.Client{Transport: transport}),
+				WithRetryPolicy(RetryPolicy{Attempts: 3, Delay: 0}),
+			)
+			createSession(t, a, "s1")
+			err := a.Append(ctx, note("r1"))
+			requireCode(t, err, session.CodeStoreError)
+			if attempts := transport.CountSuffix(remotewire.AppendSuffix); attempts != 3 {
+				t.Fatalf("append attempts = %d, want 3", attempts)
+			}
+			if len(bodies) != 3 {
+				t.Fatalf("append retry bodies = %d, want 3", len(bodies))
+			}
+			for i := 1; i < len(bodies); i++ {
+				if string(bodies[i]) != string(bodies[0]) {
+					t.Fatalf("append attempt %d body = %q, want the identical batch body %q", i+1, bodies[i], bodies[0])
+				}
+			}
+			if flushErr := a.Flush(ctx); flushErr == nil || flushErr.Error() != err.Error() {
+				t.Fatalf("Flush after the unresolved commit = %v, want %v", flushErr, err)
+			}
+			if err2 := a.Append(ctx, note("r2")); err2 == nil || err2.Error() != err.Error() {
+				t.Fatalf("Append after the unresolved commit = %v, want %v", err2, err)
+			}
+			if attempts := transport.CountSuffix(remotewire.AppendSuffix); attempts != 3 {
+				t.Fatalf("append attempts after the unresolved commit = %d, want 3", attempts)
+			}
+			b := env.newStore(t)
+			loaded, err := b.Load(ctx, "s1")
+			if err != nil {
+				t.Fatalf("fresh Load: %v", err)
+			}
+			if len(loaded.Records) != 2 || loaded.Records[1].Meta().Seq != 2 {
+				t.Fatalf("fresh Load records = %v, want the header and one copy of the batch", recordNames(loaded.Records))
+			}
+			if err := b.Append(ctx, note("r2")); err != nil {
+				t.Fatalf("Append after the fresh Load: %v", err)
+			}
+			if got := recordSeqs(t, serviceRecords(t, env.svc, "s1")); len(got) != 3 || got[2] != 3 {
+				t.Fatalf("stored sequences after the reconcile = %v, want 1..3", got)
+			}
+		})
+	}
+}
+
 func TestATypedRefusalAfterAnAmbiguousAttemptRequiresReconciliation(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
