@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -258,10 +257,9 @@ func WithReleaseTimeout(d time.Duration) Option {
 // New returns a store client for the remote service at rawURL that
 // authenticates with token.
 //
-// The URL must be http or https with a host, no userinfo, query or
-// fragment, and HTTPS off loopback. A missing token or invalid URL is a
-// store error returned before any request. There is no fallback to a
-// local store.
+// The URL must be http or https with a host, and no userinfo, query or
+// fragment. A missing token or invalid URL is a store error returned
+// before any request. There is no fallback to a local store.
 func New(rawURL, token string, opts ...Option) (*Store, error) {
 	s := &Store{
 		codec:          session.NewCodec(),
@@ -328,19 +326,7 @@ func validateURL(u *url.URL) error {
 	if u.Fragment != "" {
 		return &session.Error{Code: session.CodeStoreError, Message: "the remote store URL must not carry a fragment"}
 	}
-	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
-		return &session.Error{Code: session.CodeStoreError, Message: "the remote store requires https for a non-loopback host"}
-	}
 	return nil
-}
-
-// isLoopbackHost reports whether host names the local machine.
-func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // now returns the store's clock.

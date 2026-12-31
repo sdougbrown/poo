@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,7 +41,6 @@ func TestAMissingTokenOrURLIsAnOpenError(t *testing.T) {
 		{name: "url with userinfo", url: "http://user:pass@127.0.0.1:1", token: "tok"},
 		{name: "url with query", url: "http://127.0.0.1:1?x=1", token: "tok"},
 		{name: "url with fragment", url: "http://127.0.0.1:1#frag", token: "tok"},
-		{name: "non-loopback plaintext", url: "http://example.com", token: "tok"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -57,6 +57,144 @@ func TestAMissingTokenOrURLIsAnOpenError(t *testing.T) {
 				t.Fatalf("New sent %d requests, want 0", n)
 			}
 		})
+	}
+}
+
+func TestConstructingAStorePermitsAnyHostAndScheme(t *testing.T) {
+	for _, rawURL := range []string{
+		"http://store.example:8080",
+		"http://192.0.2.10:8080",
+		"http://[2001:db8::1]:8080",
+		"https://store.example:8443",
+	} {
+		t.Run(rawURL, func(t *testing.T) {
+			transport := &countingTransport{}
+			s, err := New(rawURL, "tok", WithHTTPClient(&http.Client{Transport: transport}))
+			if err != nil {
+				t.Fatalf("New(%q) = %v, want a store", rawURL, err)
+			}
+			defer s.Close()
+			if n := transport.count.Load(); n != 0 {
+				t.Fatalf("New sent %d requests, want 0", n)
+			}
+		})
+	}
+}
+
+// schemeTransport records every request's URL scheme and forwards it.
+type schemeTransport struct {
+	base http.RoundTripper
+	mu   sync.Mutex
+	seen []string
+}
+
+func (t *schemeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	t.seen = append(t.seen, req.URL.Scheme)
+	t.mu.Unlock()
+	return t.base.RoundTrip(req)
+}
+
+func (t *schemeTransport) Schemes() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.seen...)
+}
+
+func TestANonLoopbackPlaintextStoreReachesTheServiceOverHTTP(t *testing.T) {
+	svc := newTestService(t, newTestClock())
+	target := strings.TrimPrefix(svc.url, "http://")
+	transport := newFaultTransport()
+	var mu sync.Mutex
+	var schemes, hosts []string
+	transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+		mu.Lock()
+		schemes = append(schemes, req.URL.Scheme)
+		hosts = append(hosts, req.URL.Hostname())
+		mu.Unlock()
+		clone := req.Clone(req.Context())
+		clone.URL.Host = target
+		return next(clone)
+	})
+	s, err := New("http://store.example:8080", testToken,
+		WithHTTPClient(&http.Client{Transport: transport}),
+		WithRetryPolicy(RetryPolicy{Attempts: 2, Delay: 0}),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	if _, err := s.List(context.Background()); err != nil {
+		t.Fatalf("List over a non-loopback plaintext URL: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(schemes) == 0 {
+		t.Fatal("List sent no request")
+	}
+	for i := range schemes {
+		if schemes[i] != "http" || hosts[i] != "store.example" {
+			t.Fatalf("request %d used %s://%s, want http://store.example", i, schemes[i], hosts[i])
+		}
+	}
+}
+
+func TestAnHTTPSStoreUsesTLSWithTrustedCertificates(t *testing.T) {
+	svc, client := newTestTLSService(t, newTestClock())
+	transport := &schemeTransport{base: client.Transport}
+	s, err := New(svc.url, testToken,
+		WithHTTPClient(&http.Client{Transport: transport}),
+		WithRetryPolicy(RetryPolicy{Attempts: 2, Delay: 0}),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	if _, err := s.List(context.Background()); err != nil {
+		t.Fatalf("List over HTTPS: %v", err)
+	}
+	schemes := transport.Schemes()
+	if len(schemes) == 0 {
+		t.Fatal("List sent no request")
+	}
+	for i, scheme := range schemes {
+		if scheme != "https" {
+			t.Fatalf("request %d used scheme %q, want https", i, scheme)
+		}
+	}
+}
+
+func TestAnHTTPSStoreDoesNotFallBackToPlaintext(t *testing.T) {
+	var hits atomic.Int64
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"ok":true,"result":{"sessions":[]}}`))
+	}))
+	defer plain.Close()
+	httpsURL := strings.Replace(plain.URL, "http://", "https://", 1)
+	transport := &schemeTransport{base: http.DefaultTransport}
+	s, err := New(httpsURL, testToken,
+		WithHTTPClient(&http.Client{Transport: transport}),
+		WithRetryPolicy(RetryPolicy{Attempts: 2, Delay: 0}),
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer s.Close()
+	_, err = s.List(context.Background())
+	requireCode(t, err, session.CodeStoreError)
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("the plaintext endpoint served %d requests, want 0", n)
+	}
+	schemes := transport.Schemes()
+	if len(schemes) == 0 {
+		t.Fatal("List sent no request")
+	}
+	for i, scheme := range schemes {
+		if scheme != "https" {
+			t.Fatalf("request %d used scheme %q, want https", i, scheme)
+		}
 	}
 }
 

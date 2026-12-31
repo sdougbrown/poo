@@ -218,6 +218,28 @@ func newTestService(t *testing.T, clock *testClock) *testService {
 	return &testService{service: svc, server: ts, clock: clock, url: ts.URL, path: path}
 }
 
+// newTestTLSService starts a service over a fresh database on clock
+// behind a TLS listener that trusts its test certificate, returning the
+// matching client.
+func newTestTLSService(t *testing.T, clock *testClock) (*testService, *http.Client) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	svc, err := sqlite.NewService(path, sqlite.WithServiceClock(clock.Now))
+	if err != nil {
+		t.Fatalf("opening the sqlite service: %v", err)
+	}
+	srv, err := remoteserve.New(svc, testToken)
+	if err != nil {
+		t.Fatalf("building the remote service: %v", err)
+	}
+	ts := httptest.NewTLSServer(srv.Handler())
+	t.Cleanup(func() {
+		ts.Close()
+		svc.Close()
+	})
+	return &testService{service: svc, server: ts, clock: clock, url: ts.URL, path: path}, ts.Client()
+}
+
 // testEnv is a shared clock and service.
 type testEnv struct {
 	clock *testClock
