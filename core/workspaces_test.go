@@ -199,6 +199,46 @@ func TestRemoteWorkspaceValidation(t *testing.T) {
 	}
 }
 
+func TestWorkspaceDefaultOnlyDoesNotFallBackToLocal(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("local-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		ws   *core.WorkspaceOptions
+	}{
+		{"omitted enabled", &core.WorkspaceOptions{Default: "missing"}},
+		{"false enabled", &core.WorkspaceOptions{Enabled: false, Default: "missing"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &sentinelReadTool{}
+			tr := scripted(callSteps(core.ToolCall{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"path": "marker"})}))
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			opts.WorkingDir = root
+			opts.Workspaces = tc.ws
+			opts.Tools = map[string]core.Tool{"read": tool}
+			opts.ToolOrder = []string{"read"}
+			s := newTestSession(t, opts)
+			runSession(t, s, "default only")
+			got := toolResults(sink, "read")
+			if len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Text, `read: unknown workspace "missing"`) {
+				t.Fatalf("read = %+v, want the unknown default workspace error", got)
+			}
+			if prepares, calls := tool.counts(); prepares != 0 || calls != 0 {
+				t.Fatalf("local read tool ran for an unavailable default: prepares=%d calls=%d", prepares, calls)
+			}
+			if strings.Contains(recordsText(sink), "local-secret") {
+				t.Error("session records contain local file content")
+			}
+		})
+	}
+	if !(&core.WorkspaceOptions{Default: "missing"}).Active() {
+		t.Error("a nonempty default must activate workspace resolution")
+	}
+}
+
 func TestWorkspaceDefaultResolvesLocalBinding(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("local-default"), 0600); err != nil {

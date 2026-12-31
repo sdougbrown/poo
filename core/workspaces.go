@@ -34,9 +34,11 @@ type WorkspaceOptions struct {
 }
 
 // Active reports whether the session offers workspace selection at all. A
-// remote binding enables it even when Enabled is false.
+// remote binding or a nonempty default enables it even when Enabled is
+// false, so a default-only block resolves instead of falling back to the
+// local directory.
 func (o *WorkspaceOptions) Active() bool {
-	return o != nil && (o.Enabled || len(o.Remotes) > 0)
+	return o != nil && (o.Enabled || len(o.Remotes) > 0 || o.Default != "")
 }
 
 // Workspace describes a local directory, not a permission grant.
