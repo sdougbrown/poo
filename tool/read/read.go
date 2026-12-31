@@ -195,14 +195,20 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	}
 	// The path is resolved once, so the file that is read is the file
 	// the protection check named.
-	given, err := fileio.Resolve(a.Path, env.WorkingDir)
+	given, err := fileio.ResolveFor(env, a.Path)
 	if err != nil {
 		return nil, core.InvalidArgsf("read: %v", err)
 	}
 	// A protected path is refused before the file is opened, so the
 	// model never sees what it holds. The check sees the given spelling
 	// and the resolved target, so a link named by a glob is refused.
-	abs, protected, err := protect.Check(env.ProtectedPaths, given)
+	var abs string
+	var protected bool
+	if env.Remote {
+		abs, protected, err = protect.CheckLexical(env.ProtectedPaths, given)
+	} else {
+		abs, protected, err = protect.Check(env.ProtectedPaths, given)
+	}
 	if env.RestrictRead && !fileio.Reachable(env, abs) {
 		return nil, core.InvalidArgsf("read: path is outside the working directory: %s", a.Path)
 	}

@@ -112,7 +112,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if strings.TrimSpace(a.Path) == "" {
 		return nil, core.InvalidArgsf("write: path must not be empty")
 	}
-	given, err := fileio.Resolve(a.Path, env.WorkingDir)
+	given, err := fileio.ResolveFor(env, a.Path)
 	if err != nil {
 		return nil, core.InvalidArgsf("write: %v", err)
 	}
@@ -120,8 +120,14 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	// model never changes what it holds. The check sees the given
 	// spelling and the resolved target, so a link named by a glob is
 	// refused.
-	abs, protected, err := protect.Check(env.ProtectedPaths, given)
-	if env.RestrictWrite && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
+	var abs string
+	var protected bool
+	if env.Remote {
+		abs, protected, err = protect.CheckLexical(env.ProtectedPaths, given)
+	} else {
+		abs, protected, err = protect.Check(env.ProtectedPaths, given)
+	}
+	if env.RestrictWrite && !fileio.WorkingDirReachable(env, abs) {
 		return nil, core.InvalidArgsf("write: path is outside the working directory: %s", a.Path)
 	}
 	if err != nil {

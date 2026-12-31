@@ -9,9 +9,11 @@
 package fileio
 
 import (
+	"fmt"
 	"path/filepath"
 	"sync"
 
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/safety/protect"
 )
 
@@ -52,4 +54,24 @@ func Resolve(path, workingDir string) (string, error) {
 		return filepath.Clean(expanded), nil
 	}
 	return filepath.Join(workingDir, expanded), nil
+}
+
+// ResolveFor returns the path a call works on in the environment's workspace.
+//
+// A remote workspace joins and cleans lexically against the host's effective
+// root. An absolute path is cleaned and a leading "~" stays literal; nothing
+// reads the local filesystem or follows a local symlink. The working
+// directory must be the nonempty absolute handshake root. A local workspace
+// resolves as Resolve does.
+func ResolveFor(env core.PrepareEnv, path string) (string, error) {
+	if !env.Remote {
+		return Resolve(path, env.WorkingDir)
+	}
+	if !filepath.IsAbs(env.WorkingDir) {
+		return "", fmt.Errorf("remote working directory %q must be an absolute path", env.WorkingDir)
+	}
+	if filepath.IsAbs(path) {
+		return filepath.Clean(path), nil
+	}
+	return filepath.Join(env.WorkingDir, path), nil
 }

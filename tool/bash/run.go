@@ -90,6 +90,9 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	}
 	if !env.DisableBackgroundShorthand {
 		if _, name, _ := backgroundStatement(command); name == "setsid" {
+			if !t.detachSupported() {
+				return result{}, core.InvalidArgsf("%s", core.ErrDetachUnsupported)
+			}
 			detacher, ok := executor.(exec.Detacher)
 			if !ok {
 				return result{

@@ -3168,6 +3168,22 @@ func (t *JobTool) Spec() ToolSpec {
 }`, actions, jobDesc))}
 }
 
+// detachRefusalFor returns the executor-capability refusal for an explicit
+// detach action when the session cannot detach. The schema omits detach, so
+// the check also runs before a schema refusal hides the action.
+func (t *JobTool) detachRefusalFor(raw json.RawMessage) error {
+	if t.canDetach() {
+		return nil
+	}
+	var a struct {
+		Action *string `json:"action"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &a) != nil || a.Action == nil || *a.Action != "detach" {
+		return nil
+	}
+	return InvalidArgsf("%s", ErrDetachUnsupported)
+}
+
 // Prepare decodes the call's arguments.
 func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 	var a struct {
@@ -3183,6 +3199,9 @@ func (t *JobTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 		if len(bytes.TrimSpace(raw[dec.InputOffset():])) != 0 {
 			return nil, InvalidArgsf("jobs: trailing data")
 		}
+	}
+	if a.Action != nil && *a.Action == "detach" && !t.canDetach() {
+		return nil, InvalidArgsf("%s", ErrDetachUnsupported)
 	}
 	action, job, err := jobspec.Validate(a.Action, a.Job, t.canDetach())
 	if err != nil {
@@ -3225,7 +3244,7 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		}
 		return ToolResult{Text: fmt.Sprintf("The job %s was cancelled.", p.job)}, nil
 	case "detach":
-		receipt, err := t.session.detachJob(ctx, p.job)
+		receipt, err := t.session.detachJobTool(ctx, p.job)
 		return ToolResult{Text: receipt}, err
 	}
 	var refusal error

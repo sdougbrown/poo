@@ -35,6 +35,9 @@ func NewLocal() *Local { return &Local{} }
 // Name is the executor's name.
 func (l *Local) Name() string { return "local" }
 
+// Capabilities reports the local executor's detach support.
+func (*Local) Capabilities() exec.Capabilities { return exec.Capabilities{Detach: true} }
+
 // Start runs the command in its own process group.
 //
 // The output of stdout and stderr goes to out as one stream, unless the

@@ -489,6 +489,17 @@ func isOutsideDir(path, dir string) (bool, error) {
 	return !protect.Within(protect.Resolve(dir), protect.Resolve(resolved)), nil
 }
 
+// isOutsideDirLexical reports whether path lies outside dir by lexical
+// comparison against a remote workspace root, with no local home expansion
+// or symlink resolution.
+func isOutsideDirLexical(path, dir string) (bool, error) {
+	resolved, err := fileio.ResolveFor(core.PrepareEnv{WorkingDir: dir, Remote: true}, path)
+	if err != nil {
+		return false, err
+	}
+	return !protect.Within(protect.LexicalAbs(dir), resolved), nil
+}
+
 // workingDirOf is the working directory the policy judges the call
 // against: the call's own directory when it names one, else the
 // build-time one.

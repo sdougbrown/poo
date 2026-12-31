@@ -20,6 +20,19 @@ func TestJobsPrepareRejectsInvalidActions(t *testing.T) {
 	}
 }
 
+// TestJobsPrepareRefusesDetachWithoutExecutorCapability holds an explicit
+// detach request to the executor-capability refusal when detaching is
+// unavailable, instead of generic wording or a silent no-op.
+func TestJobsPrepareRefusesDetachWithoutExecutorCapability(t *testing.T) {
+	const want = "detach isn't supported by this workspace's executor"
+	tool := &core.JobTool{}
+	for _, raw := range []string{`{"action":"detach","job":"j1"}`, `{"action":"detach"}`} {
+		if _, err := tool.Prepare([]byte(raw), core.PrepareEnv{}); err == nil || err.Error() != want {
+			t.Errorf("%s: error = %v, want %q", raw, err, want)
+		}
+	}
+}
+
 func TestJobsPermissions(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

@@ -216,6 +216,39 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			return nil, core.InvalidArgsf("grep: the glob %q is malformed: %v", a.Glob, err)
 		}
 	}
+	if env.Remote {
+		path := a.Path
+		if strings.TrimSpace(path) == "" {
+			path = ""
+		}
+		root, err := fileio.ResolveFor(env, path)
+		if err != nil {
+			return nil, core.InvalidArgsf("grep: %v", err)
+		}
+		// The root is checked on its own lexical spelling: no local
+		// symlink resolution or home expansion.
+		abs, protected, err := protect.CheckLexical(env.ProtectedPaths, root)
+		if err != nil {
+			return nil, core.InvalidArgsf("grep: %v", err)
+		}
+		if protected {
+			return nil, core.InvalidArgsf("grep: path is protected by configuration: %s", fileio.LexicalDisplayPath(abs, env.WorkingDir))
+		}
+		if env.RestrictGrep && !fileio.WorkingDirReachable(env, abs) {
+			return nil, core.InvalidArgsf("grep: path is outside the working directory: %s", a.Path)
+		}
+		return &prepared{
+			pattern:      re,
+			source:       a.Pattern,
+			root:         abs,
+			spelling:     abs,
+			glob:         a.Glob,
+			mode:         mode,
+			ignoreCase:   a.IgnoreCase,
+			afterContext: a.AfterContext,
+			limit:        a.Limit,
+		}, nil
+	}
 	root := a.Path
 	if strings.TrimSpace(root) == "" {
 		root = env.WorkingDir

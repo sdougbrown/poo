@@ -191,6 +191,38 @@ type Detacher interface {
 	LaunchDetached(ctx context.Context, c Command, opts DetachedOptions) (DetachedResult, error)
 }
 
+// Capabilities reports what an Executor supports beyond running a command.
+type Capabilities struct {
+	// Detach reports that the executor permits detaching: a detached
+	// launch, or a service promoted out of the session lifetime when the
+	// executor also implements ServiceStarter.
+	Detach bool
+}
+
+// CapabilityReporter is optionally implemented by an Executor that reports
+// its capabilities explicitly. An Executor without it gets the capabilities
+// CapabilitiesOf derives from its optional interfaces.
+type CapabilityReporter interface {
+	Capabilities() Capabilities
+}
+
+// CapabilitiesOf returns the capabilities an executor reports.
+//
+// An Executor that implements CapabilityReporter answers for itself.
+// Otherwise detach is available when the executor implements Detacher or
+// ServiceStarter, so an executor written before capability reporting keeps
+// its behavior. A CapabilityReporter can deny detach even while
+// implementing those contracts. Service promotion additionally requires
+// ServiceStarter.
+func CapabilitiesOf(e Executor) Capabilities {
+	if r, ok := e.(CapabilityReporter); ok {
+		return r.Capabilities()
+	}
+	_, detacher := e.(Detacher)
+	_, starter := e.(ServiceStarter)
+	return Capabilities{Detach: detacher || starter}
+}
+
 // Masker expands the protected paths to mask.
 //
 // A sandbox asks it about every directory the sandbox mounts, not only the

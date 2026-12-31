@@ -77,10 +77,17 @@ func (ds *jobDetachState) finish(text string, outcome Outcome, interrupted bool,
 // DetachJob releases a service from session teardown. After commit, a
 // recording failure is not a failed promotion: never retry or kill the service.
 func (s *Session) DetachJob(ctx context.Context, jobID string) (string, error) {
-	return s.detachJob(ctx, jobID)
+	return s.detachJob(ctx, jobID, false)
 }
 
-func (s *Session) detachJob(ctx context.Context, jobID string) (string, error) {
+// detachJobTool releases a service on behalf of the model-facing jobs tool.
+// A service whose tool cannot detach reports the executor-capability refusal
+// instead of the Go API's ErrJobNotDetachable.
+func (s *Session) detachJobTool(ctx context.Context, jobID string) (string, error) {
+	return s.detachJob(ctx, jobID, true)
+}
+
+func (s *Session) detachJob(ctx context.Context, jobID string, modelFacing bool) (string, error) {
 	if IsFeedOrigin(Origin(jobID)) {
 		return "", InvalidArgsf("a feed cannot be detached")
 	}
@@ -91,8 +98,13 @@ func (s *Session) detachJob(ctx context.Context, jobID string) (string, error) {
 		return "", ErrUnknownJob
 	}
 	ds := job.detach
+	service, tool := job.service, job.tool
+	canDetach := s.canDetachTools[tool]
 	s.mu.Unlock()
-	if !job.service || ds == nil {
+	if !service || ds == nil {
+		if modelFacing && service && !canDetach {
+			return "", InvalidArgsf("%s", ErrDetachUnsupported)
+		}
 		return "", ErrJobNotDetachable
 	}
 	if err := ctx.Err(); err != nil {
