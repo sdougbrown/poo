@@ -216,6 +216,32 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			return nil, core.InvalidArgsf("grep: the glob %q is malformed: %v", a.Glob, err)
 		}
 	}
+	if env.Remote {
+		path := a.Path
+		if strings.TrimSpace(path) == "" {
+			path = ""
+		}
+		root, err := fileio.ResolveFor(env, path)
+		if err != nil {
+			return nil, core.InvalidArgsf("grep: %v", err)
+		}
+		if env.RestrictGrep && !fileio.WorkingDirReachable(env, root) {
+			return nil, core.InvalidArgsf("grep: path is outside the working directory: %s", a.Path)
+		}
+		// The root is kept as the call reaches it: a remote workspace
+		// judges paths lexically against the host root.
+		return &prepared{
+			pattern:      re,
+			source:       a.Pattern,
+			root:         root,
+			spelling:     root,
+			glob:         a.Glob,
+			mode:         mode,
+			ignoreCase:   a.IgnoreCase,
+			afterContext: a.AfterContext,
+			limit:        a.Limit,
+		}, nil
+	}
 	root := a.Path
 	if strings.TrimSpace(root) == "" {
 		root = env.WorkingDir
