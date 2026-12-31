@@ -2,12 +2,17 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/session/remotewire"
 )
 
 func TestALoadRecoversAPendingLoggedRunBeforeReturning(t *testing.T) {
@@ -194,5 +199,286 @@ func TestALoadFailureReleasesTheLease(t *testing.T) {
 	}
 	if _, _, _, err := env.svc.service.Acquire(ctx, "s1", "owner-b", 0, "", time.Minute); err != nil {
 		t.Fatalf("the failed load left the lease held: %v", err)
+	}
+}
+
+// recoveryAssistantMessage returns an assistant message that carries the
+// model's tool calls.
+func recoveryAssistantMessage(runID string, turn int, calls ...core.ContentBlock) *core.MessageRecord {
+	return &core.MessageRecord{
+		RecordMeta: core.NewRecordMetaFrom("message", core.OriginModel),
+		RunID:      runID,
+		Turn:       turn,
+		Role:       core.RoleAssistant,
+		MessageID:  "m1",
+		Content:    calls,
+	}
+}
+
+// recoveryCallBlock returns a tool call's content block.
+func recoveryCallBlock(callID, tool string) core.ContentBlock {
+	return core.ContentBlock{
+		Kind:       core.ContentToolCall,
+		ToolCallID: callID,
+		Name:       tool,
+		Arguments:  json.RawMessage(`{"text":"one"}`),
+	}
+}
+
+// recoveryToolCall returns a tool call record paired with its message
+// block by the provider's call id.
+func recoveryToolCall(runID string, turn int, handle, tool, callID string) *core.ToolCallRecord {
+	return &core.ToolCallRecord{
+		RecordMeta: core.NewRecordMeta("tool.call"),
+		RunID:      runID,
+		Turn:       turn,
+		Handle:     handle,
+		CallID:     callID,
+		Tool:       tool,
+		Arguments:  json.RawMessage(`{"text":"one"}`),
+	}
+}
+
+// recoveryToolStarted returns the write-ahead start of a call.
+func recoveryToolStarted(runID string, turn int, handle, tool, callID string) *core.ToolStartedRecord {
+	return &core.ToolStartedRecord{
+		RecordMeta: core.NewRecordMeta("tool.started"),
+		RunID:      runID,
+		Turn:       turn,
+		Handle:     handle,
+		CallID:     callID,
+		Tool:       tool,
+	}
+}
+
+// decodedStoredRecords decodes the record lines the service holds.
+func decodedStoredRecords(t *testing.T, lines [][]byte) []core.Record {
+	t.Helper()
+	codec := session.NewCodec()
+	recs := make([]core.Record, 0, len(lines))
+	for _, line := range lines {
+		rec, err := codec.Decode(line)
+		if err != nil {
+			t.Fatalf("decoding a stored record line: %v", err)
+		}
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
+func TestARemoteDurableLoadReplaysOnlyWhatIsSafe(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	a := env.newStore(t)
+	header := createdRecord("s1")
+	header.Mode = string(session.ModeDurable)
+	header.Tools = append(header.Tools,
+		core.ToolInfo{Name: "write", Class: core.ClassSideEffecting, Idempotent: true},
+		core.ToolInfo{Name: "bash", Class: core.ClassSideEffecting},
+	)
+	if _, err := a.Create(ctx, header); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	records := []core.Record{
+		runStarted("r1"),
+		recoveryAssistantMessage("r1", 1,
+			recoveryCallBlock("call-1", "read"),
+			recoveryCallBlock("call-2", "write"),
+			recoveryCallBlock("call-3", "bash"),
+			recoveryCallBlock("call-4", "bash"),
+		),
+		recoveryToolCall("r1", 1, "h1", "read", "call-1"),
+		recoveryToolCall("r1", 1, "h2", "write", "call-2"),
+		recoveryToolCall("r1", 1, "h3", "bash", "call-3"),
+		recoveryToolCall("r1", 1, "h4", "bash", "call-4"),
+		// The read-only and idempotent calls started, the side-effecting
+		// call h3 never did, and the side-effecting call h4 did.
+		recoveryToolStarted("r1", 1, "h1", "read", "call-1"),
+		recoveryToolStarted("r1", 1, "h2", "write", "call-2"),
+		recoveryToolStarted("r1", 1, "h4", "bash", "call-4"),
+	}
+	for _, rec := range records {
+		if err := a.Append(ctx, rec); err != nil {
+			t.Fatalf("Append(%s): %v", rec.Meta().Record, err)
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	b := env.newStore(t)
+	loaded, err := b.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.Continuation == nil {
+		t.Fatal("the durable load returned no continuation")
+	}
+	replayed := make(map[string]session.PlannedCall, len(loaded.Continuation.ReplayCalls))
+	for _, call := range loaded.Continuation.ReplayCalls {
+		replayed[call.CallID] = call
+	}
+	want := map[string]struct {
+		reason string
+		class  core.ToolKind
+	}{
+		"call-1": {session.PlanReasonReadOnly, core.ClassReadOnly},
+		"call-2": {session.PlanReasonIdempotent, core.ClassSideEffecting},
+		"call-3": {session.PlanReasonNotStarted, core.ClassSideEffecting},
+	}
+	if len(replayed) != len(want) {
+		t.Fatalf("the plan replays %+v, want only calls %v", loaded.Continuation.ReplayCalls, want)
+	}
+	for callID, w := range want {
+		call, ok := replayed[callID]
+		if !ok {
+			t.Errorf("the plan does not replay %s, want a %s replay", callID, w.reason)
+			continue
+		}
+		if call.Reason != w.reason || call.Class != w.class {
+			t.Errorf("%s is replayed as (reason %q, class %q), want (%q, %q)", callID, call.Reason, call.Class, w.reason, w.class)
+		}
+	}
+	if _, ok := replayed["call-4"]; ok {
+		t.Error("the started side-effecting call call-4 is replayed, want it interrupted")
+	}
+
+	var interrupted int
+	for _, rec := range loaded.Records {
+		result, ok := rec.(*core.ToolResultRecord)
+		if !ok || result.CallID != "call-4" {
+			continue
+		}
+		interrupted++
+		if result.Outcome != core.OutcomeInterrupted {
+			t.Errorf("call-4's outcome is %q, want %q", result.Outcome, core.OutcomeInterrupted)
+		}
+	}
+	if interrupted != 1 {
+		t.Errorf("the loaded records hold %d interrupted results for call-4, want 1", interrupted)
+	}
+	stored := serviceRecords(t, env.svc, "s1")
+	if len(stored) != len(loaded.Records) {
+		t.Errorf("the service holds %d records, the load returned %d", len(stored), len(loaded.Records))
+	}
+	if err := b.Append(ctx, note("after the plan")); err != nil {
+		t.Fatalf("Append after the durable load: %v", err)
+	}
+}
+
+func TestARecoveryThatFailsPartwayOverTheRemoteStoreIsFinishedByTheNextLoad(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	a := env.newStore(t)
+	createSession(t, a, "s1")
+	// A logged run with one call the model saw: the recovery writes the
+	// call's interrupted result, its answer, and the run's settle.
+	for _, rec := range []core.Record{
+		runStarted("r1"),
+		recoveryAssistantMessage("r1", 1, recoveryCallBlock("call-1", "bash")),
+		recoveryToolCall("r1", 1, "h1", "bash", "call-1"),
+	} {
+		if err := a.Append(ctx, rec); err != nil {
+			t.Fatalf("Append(%s): %v", rec.Meta().Record, err)
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// The second recovery append never reaches the service, so the
+	// first load fails after committing the first recovery record.
+	transport := newFaultTransport()
+	var mu sync.Mutex
+	appends := 0
+	transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+			mu.Lock()
+			appends++
+			n := appends
+			mu.Unlock()
+			if n == 2 {
+				return nil, errTransport
+			}
+		}
+		return next(req)
+	})
+	first := env.newStore(t,
+		WithHTTPClient(&http.Client{Transport: transport}),
+		WithRetryPolicy(RetryPolicy{Attempts: 1, Delay: 0}),
+	)
+	if _, err := first.Load(ctx, "s1"); err == nil {
+		t.Fatal("the first load succeeded, want the partial recovery to fail")
+	} else {
+		requireCode(t, err, session.CodeStoreError)
+	}
+	if got := appends; got != 2 {
+		t.Fatalf("append requests = %d, want 2", got)
+	}
+
+	// The first recovery record was committed before the failure.
+	partial := decodedStoredRecords(t, serviceRecords(t, env.svc, "s1"))
+	results := 0
+	for _, rec := range partial {
+		if result, ok := rec.(*core.ToolResultRecord); ok && result.CallID == "call-1" && result.Outcome == core.OutcomeInterrupted {
+			results++
+		}
+	}
+	if results != 1 {
+		t.Fatalf("the partial recovery committed %d interrupted results, want 1", results)
+	}
+
+	// The failed load released its lease.
+	token, _, _, err := env.svc.service.Acquire(ctx, "s1", "probe", os.Getpid(), "", time.Minute)
+	if err != nil {
+		t.Fatalf("the failed load left the lease held: %v", err)
+	}
+	if err := env.svc.service.Release(ctx, "s1", token); err != nil {
+		t.Fatalf("releasing the probe's lease: %v", err)
+	}
+
+	// The next load finishes the recovery without duplicates.
+	next := env.newStore(t)
+	loaded, err := next.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("the next Load: %v", err)
+	}
+	stored := serviceRecords(t, env.svc, "s1")
+	if len(stored) != len(loaded.Records) {
+		t.Fatalf("the service holds %d records, the load returned %d", len(stored), len(loaded.Records))
+	}
+	seqs := recordSeqs(t, stored)
+	for i, seq := range seqs {
+		if want := int64(i + 1); seq != want {
+			t.Fatalf("stored sequences = %v, want contiguous 1..%d", seqs, len(seqs))
+		}
+	}
+	var interrupted, answered, settled int
+	for _, rec := range loaded.Records {
+		switch r := rec.(type) {
+		case *core.ToolResultRecord:
+			if r.CallID == "call-1" {
+				interrupted++
+				if r.Outcome != core.OutcomeInterrupted {
+					t.Errorf("call-1's outcome is %q, want %q", r.Outcome, core.OutcomeInterrupted)
+				}
+			}
+		case *core.MessageRecord:
+			if r.Role != core.RoleTool {
+				continue
+			}
+			for _, block := range r.Content {
+				if block.Kind == core.ContentToolResult && block.ToolCallID == "call-1" {
+					answered++
+				}
+			}
+		case *core.RunSettledRecord:
+			if r.RunID == "r1" && r.Reason == core.ReasonInterrupted {
+				settled++
+			}
+		}
+	}
+	if interrupted != 1 || answered != 1 || settled != 1 {
+		t.Errorf("the finished recovery holds %d results, %d answers and %d settles, want one of each", interrupted, answered, settled)
 	}
 }
