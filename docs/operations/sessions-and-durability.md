@@ -36,6 +36,7 @@ Logged sessions always use the file-backed JSONL store. Durable sessions select 
 |---|---|---|---|
 | **File (JSONL)** | `file` (default) | `<dir>/<session_id>.jsonl`, `<dir>/<session_id>.lock` (and `<dir>/<session_id>.lease` when leased) | `flock` for `logged`; lease file + short critical-section `flock` for `durable`. |
 | **SQLite** | `sqlite` | `<dir>/sessions.db` (WAL journaling) | Row-based leases in the `leases` table; every write and lease transition runs in an immediate transaction. |
+| **Remote** | `remote` | None on the worker; sessions live in the service's SQLite `sessions.db` | Leases live in the service's `leases` table; the worker heartbeats its own. |
 
 SQLite stores session metadata in `sessions`, append-only records in `records`, and ownership leases in `leases` with indexed queries.
 
@@ -48,6 +49,45 @@ Poo enforces single-writer exclusivity on every open session:
   - While the lease is live, another process attempting to open the session is refused with `ErrSessionLocked`.
   - If the owner dies or stops heartbeating past `expires_at`, a new owner can take over the lease. The takeover logs a warning naming the previous owner and expiry time.
   - Once a lease is lost or taken over, the previous owner is fenced by its token. Subsequent writes fail with `ErrLeaseLost`, and late releases leave the new owner's lease untouched.
+
+## Remote Store Service
+
+A worker can keep a durable session behind a network API instead of a local file or SQLite database. The worker holds a store URL and a bearer token; it never holds database credentials:
+
+```yaml
+session:
+  mode: durable
+  durable:
+    store: remote
+    remote:
+      url: https://sessions.example.internal:8443
+      token_env: POO_STORE_TOKEN
+```
+
+`session.durable.remote.url` is the service URL, and `session.durable.remote.token_env` names the environment variable holding the bearer token. The token itself never appears in settings or on a command line. A missing or unreachable store is a configuration or store error; poo never falls back to a local store.
+
+### Hosting the Service
+
+`poo sessions serve` hosts the service over HTTP(S), backed by a SQLite database in the session directory:
+
+```bash
+export POO_STORE_TOKEN=change-me
+poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
+```
+
+The token environment is `--token-env`, falling back to `session.durable.remote.token_env`. The service refuses to start when the named variable is unset or empty. Both `--tls-cert` and `--tls-key` must be set together. Plaintext HTTP is allowed on a loopback listener only; any other listener requires TLS, and a non-loopback client URL must use `https`. The service reads the token from the environment at startup and never prints it.
+
+### Leases, Fencing and Retries
+
+The lease is client-driven: the worker heartbeats its own lease, and the service never renews one on the worker's behalf. Every append and renewal checks the current lease token and an unexpired lease inside the same immediate write transaction. An expired lease cannot be renewed; only a fresh acquisition replaces it and carries the previous owner's takeover warning. A fenced owner cannot append or release the new owner's lease.
+
+A transient transport error does not lose the lease at once. The worker tolerates errors only inside the confirmed local validity window derived from the last acknowledged grant's effective TTL. `lease_lost` or expiry of that window fences the worker permanently, and a late acknowledgement cannot revive its authority.
+
+The client stamps each record's sequence and timestamp and sends an ordered batch with a stable `batch_id`. When a response is lost, the worker retries the same batch and the service deduplicates it. Records are neither duplicated nor dropped, and sequence numbers stay contiguous. A typed refusal is never retried. When the commit status is unknown after retries, the worker requires a fresh load to reconcile the session.
+
+`poo sessions list`, `poo sessions prune`, `session/fork` and the server's session lookup work against the remote store through the configured backend. Prune skips a session whose lease is live. Fork copies the source records in the service; a failed fork discards the copy and leaves the source untouched.
+
+The service uses one bearer token for all sessions and provides no multi-tenant access control. It does not move a session's workspace between hosts.
 
 ## Forking a Session
 

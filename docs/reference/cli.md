@@ -484,6 +484,29 @@ poo sessions prune --keep 20
 
 ---
 
+### `poo sessions serve`
+
+Host the remote session store over HTTP(S), backed by a SQLite database in the session directory. It listens until interrupted. `poo sessions list` and `poo sessions prune` use the store the settings select.
+
+**Flags:** Accepts [Shared Flags](#shared-flags) and:
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--listen` | string | `127.0.0.1:8080` | TCP address to listen on. |
+| `--token-env` | string | settings (`session.durable.remote.token_env`) | Environment variable holding the bearer token. |
+| `--tls-cert` | string | — | TLS certificate file. Requires `--tls-key`. |
+| `--tls-key` | string | — | TLS key file. Requires `--tls-cert`. |
+
+The token environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. Plaintext HTTP is allowed on a loopback listener only; a non-loopback listener requires TLS. The token is never printed.
+
+```bash
+export POO_STORE_TOKEN=change-me
+poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
+poo sessions serve --listen 0.0.0.0:8443 --tls-cert cert.pem --tls-key key.pem
+```
+
+---
+
 ### `poo docs`
 
 Read the markdown documentation embedded in the binary. The command runs offline without a settings file or chat model. It adds nothing to the default system prompt.
