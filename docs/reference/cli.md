@@ -502,7 +502,7 @@ The token environment variable must hold a non-empty value, or the service exits
 ```bash
 export POO_STORE_TOKEN=change-me
 poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
-poo sessions serve --listen 0.0.0.0:8443 --tls-cert cert.pem --tls-key key.pem
+poo sessions serve --listen 0.0.0.0:8443 --token-env POO_STORE_TOKEN --tls-cert cert.pem --tls-key key.pem
 ```
 
 ---
