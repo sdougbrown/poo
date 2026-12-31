@@ -55,9 +55,20 @@ func Fork(ctx context.Context, dir, id string, atSeq int64, build core.BuildInfo
 	}
 	// The new session is either written whole or not there at all. The
 	// close is a step that writes, so its failure removes the file too.
+	copied := CopyPrefix(recs, cut)
 	write := func() error {
-		for i := 1; i < cut; i++ {
-			if err := store.appendLine(ctx, lines[i], recs[i].Meta().Seq); err != nil {
+		for i, rec := range copied {
+			if rec == recs[i+1] {
+				if err := store.appendLine(ctx, lines[i+1], rec.Meta().Seq); err != nil {
+					return err
+				}
+				continue
+			}
+			line, err := store.codec.Encode(rec)
+			if err != nil {
+				return err
+			}
+			if err := store.appendLine(ctx, line, rec.Meta().Seq); err != nil {
 				return err
 			}
 		}
@@ -82,6 +93,9 @@ func PrepareFork(id string, recs []core.Record, atSeq int64, build core.BuildInf
 	created, ok := recs[0].(*core.SessionCreatedRecord)
 	if !ok {
 		return nil, 0, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session"}
+	}
+	if LifecycleOf(recs) == LifecycleClosed {
+		return nil, 0, ErrSessionClosed
 	}
 	cut, err := forkCut(recs, atSeq)
 	if err != nil {
@@ -196,6 +210,41 @@ func forkCut(recs []core.Record, atSeq int64) (int, error) {
 		return 0, &Error{Code: CodeForkCut, Message: fmt.Sprintf("the cut at %d holds no record after the session's header", atSeq)}
 	}
 	return cut, nil
+}
+
+// CopyPrefix returns the records a fork copies from the source.
+//
+// recs is the source's records with its header first, and cut is the
+// number of records the fork keeps including the header it replaces. The
+// copied records are recs[1:cut], normalized for a new live session: a
+// copied session.hibernated record keeps its sequence number and
+// timestamp but becomes a session.woken record with no wake schedule, and
+// a copied terminal marker becomes the same, so a fork inherits neither a
+// dormant schedule nor a terminal marker.
+func CopyPrefix(recs []core.Record, cut int) []core.Record {
+	out := make([]core.Record, 0, cut-1)
+	for i := 1; i < cut; i++ {
+		out = append(out, normalizeForkRecord(recs[i]))
+	}
+	return out
+}
+
+// normalizeForkRecord returns the record a fork copies in place of rec.
+func normalizeForkRecord(rec core.Record) core.Record {
+	switch r := rec.(type) {
+	case *core.SessionHibernatedRecord:
+		return wokenForkRecord(r.RecordMeta, r.At)
+	case *core.SessionClosedRecord:
+		return wokenForkRecord(r.RecordMeta, r.At)
+	}
+	return rec
+}
+
+// wokenForkRecord replaces a copied lifecycle record with a woken record
+// at the same position.
+func wokenForkRecord(meta core.RecordMeta, at string) *core.SessionWokenRecord {
+	meta.Record = "session.woken"
+	return &core.SessionWokenRecord{RecordMeta: meta, At: at}
 }
 
 // pendingSummary names what a pending set holds, so a refused cut says

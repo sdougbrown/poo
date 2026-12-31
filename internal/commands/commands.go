@@ -288,6 +288,9 @@ type ContinueCandidate struct {
 	WorkingDir  string
 	Activity    time.Time
 	Unavailable bool
+	// Closed marks a tombstoned session: --continue skips it, and it is
+	// not called unavailable.
+	Closed bool
 }
 
 // CanonicalDir resolves a directory path for equality comparisons.
@@ -323,7 +326,7 @@ func PickContinue(candidates []ContinueCandidate, dir string) (string, bool) {
 	}
 	var best ContinueCandidate
 	for _, c := range candidates {
-		if c.Unavailable || c.WorkingDir == "" || CanonicalDir(c.WorkingDir) != target {
+		if c.Unavailable || c.Closed || c.WorkingDir == "" || CanonicalDir(c.WorkingDir) != target {
 			continue
 		}
 		if best.ID == "" || c.Activity.After(best.Activity) {

@@ -328,3 +328,141 @@ func TestAForkOfASessionThatIsNotThere(t *testing.T) {
 		t.Fatalf("the fork returned %v, want no such session", err)
 	}
 }
+
+// TestForkRefusesAClosedSession covers decision C: a fork of a source whose
+// latest lifecycle record is session.closed is refused before any cut with
+// the typed session_closed failure, and no new session is written.
+func TestForkRefusesAClosedSession(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	seqs := appendRecords(t, store, hibernatedRecord(testWakes()...), closedRecord("kill"))
+	closedSeq := seqs[1]
+
+	for _, cut := range []int64{0, 1, closedSeq, -1} {
+		_, err := Fork(ctx, dir, "s1", cut, testBuild)
+		if !errors.Is(err, ErrSessionClosed) {
+			t.Fatalf("the fork at cut %d returned %v, want the closed session", cut, err)
+		}
+		if code, ok := CodeOf(err); !ok || code != CodeSessionClosed {
+			t.Errorf("the fork at cut %d has code %q, want %q", cut, code, CodeSessionClosed)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("reading the sessions directory: %v", err)
+	}
+	sessions := 0
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) == ".jsonl" {
+			sessions++
+		}
+	}
+	if sessions != 1 {
+		t.Errorf("the refused forks left %d session logs, want only the source", sessions)
+	}
+}
+
+// TestForkOfHibernatedSourceDoesNotInheritSchedule covers the fork
+// normalization: a fork of a hibernated source whose cut includes the
+// hibernation record is a live session with no wake schedule and no
+// hibernation marker.
+func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	wakes := testWakes()
+	seqs := appendRecords(t, store, hibernatedRecord(wakes...))
+	hibernateSeq := seqs[0]
+
+	// The default cut ends at the settled run, before the hibernation.
+	byDefault, err := Fork(ctx, dir, "s1", 0, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the default cut: %v", err)
+	}
+	// A named cut at the hibernation record copies it normalized.
+	forked, err := Fork(ctx, dir, "s1", hibernateSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the hibernation record: %v", err)
+	}
+	if forked.Lineage == nil || forked.Lineage.Seq != hibernateSeq {
+		t.Errorf("the lineage is %+v, want the cut %d", forked.Lineage, hibernateSeq)
+	}
+
+	forkStore, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store: %v", err)
+	}
+	t.Cleanup(func() { forkStore.Close() })
+	loaded, err := forkStore.Load(ctx, forked.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	var woken *core.SessionWokenRecord
+	for _, rec := range loaded.Records {
+		if _, ok := rec.(*core.SessionHibernatedRecord); ok {
+			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
+		}
+		if r, ok := rec.(*core.SessionWokenRecord); ok {
+			woken = r
+		}
+	}
+	if woken == nil {
+		t.Fatal("the fork does not hold the normalized session.woken record")
+	}
+	if woken.Meta().Seq != hibernateSeq {
+		t.Errorf("the normalized record is stamped seq %d, want %d", woken.Meta().Seq, hibernateSeq)
+	}
+	if woken.At != "2026-10-20T12:00:00Z" {
+		t.Errorf("the normalized record's at is %q, want the hibernation time", woken.At)
+	}
+
+	listings, err := forkStore.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	found := false
+	for _, listing := range listings {
+		switch listing.ID {
+		case forked.SessionID:
+			found = true
+			if listing.Hibernated {
+				t.Error("the fork is listed hibernated, want live")
+			}
+			if len(listing.Wakes) != 0 {
+				t.Errorf("the fork inherited wakes %+v, want none", listing.Wakes)
+			}
+		case byDefault.SessionID:
+			if listing.Hibernated || len(listing.Wakes) != 0 {
+				t.Errorf("the default-cut fork inherited %+v", listing)
+			}
+		}
+	}
+	if !found {
+		t.Error("the fork is missing from the listing")
+	}
+	// The source is untouched: it stays hibernated with its schedule.
+	source, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing the source: %v", err)
+	}
+	var sourceListing *Listing
+	for i := range source {
+		if source[i].ID == "s1" {
+			sourceListing = &source[i]
+		}
+	}
+	if sourceListing == nil || !sourceListing.Hibernated || !reflect.DeepEqual(sourceListing.Wakes, wakes) {
+		t.Errorf("the source's listing is %+v, want hibernated with %+v", sourceListing, wakes)
+	}
+}
