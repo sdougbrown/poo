@@ -2767,9 +2767,9 @@ func sinkHasMessage(sink *recordingSink, substr string) bool {
 
 // TestHibernateBlocksUnsubscribeInFlight covers the subscription-mutation
 // eligibility rule: while an unsubscribe record is in flight, hibernation is
-// refused. It includes two concurrent cancellers, where only the first
-// writes the record and the second marks the instance cancelled while the
-// first write is still in flight.
+// refused. It includes two concurrent cancellers. Only the first writes the
+// record; the second marks the instance cancelled while the first write is
+// still in flight.
 func TestHibernateBlocksUnsubscribeInFlight(t *testing.T) {
 	t.Run("unsubscribe write in flight", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -2868,9 +2868,9 @@ func TestHibernateBlocksUnsubscribeInFlight(t *testing.T) {
 }
 
 // TestHibernateBlocksAdHocFeedStates covers the ad-hoc eligibility rule:
-// any ad-hoc feed instance blocks hibernation, whether it is running, has
-// ended (with its terminal work not yet noticed), or was stopped by the
-// session's delivery budget.
+// any ad-hoc feed instance blocks hibernation. That includes a running
+// instance, one that has ended with its terminal work not yet noticed, and
+// one stopped by the session's delivery budget.
 func TestHibernateBlocksAdHocFeedStates(t *testing.T) {
 	t.Run("running ad-hoc feed", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -2913,9 +2913,9 @@ func TestHibernateBlocksAdHocFeedStates(t *testing.T) {
 			awaitSignal(t, runner.started, "the ad-hoc command to start")
 			runner.lines <- `event`
 			awaitSignal(t, entered, "the ad-hoc feed's end record")
-			// The instance has ended and its end record is in flight; the
-			// ad-hoc instance blocks hibernation even before the record
-			// lands and its input is noticed.
+			// The instance has ended and its end record is in flight. The
+			// ad-hoc instance blocks hibernation before the record lands
+			// and its input is noticed.
 			state := s.HibernateState()
 			if state.Eligible || !hasBlockerPrefix(state, core.BlockerAdHocFeed) {
 				close(release)
