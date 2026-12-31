@@ -345,4 +345,46 @@ func TestAV1DatabaseMigratesToV2(t *testing.T) {
 			t.Errorf("session_seq after refused legacy inserts = %v, want [1 2 3]", got)
 		}
 	})
+
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"fractional", 2.5},
+		{"nonnumeric text", "bad"},
+	} {
+		t.Run("non-integer session_seq "+tc.name+" insert is refused", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			validV1Session(t, path, "s1")
+			db, err := Open(path)
+			if err != nil {
+				t.Fatalf("opening the migrated database: %v", err)
+			}
+			defer db.Close()
+			payload, _ := json.Marshal(&core.RecordMeta{Record: "run.started", Seq: 4, TS: at.Format(time.RFC3339Nano)})
+			if _, err := db.Exec(`INSERT INTO records (session_id, type, payload, created_at, session_seq) VALUES (?, ?, ?, ?, ?)`,
+				"s1", "run.started", string(payload), at.Format(time.RFC3339Nano), tc.value); err == nil {
+				t.Errorf("an insert with session_seq %v succeeded, want it refused", tc.value)
+			}
+			if got := sessionSeqs(t, db, "s1"); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+				t.Errorf("session_seq after refused insert = %v, want [1 2 3]", got)
+			}
+		})
+		t.Run("non-integer session_seq "+tc.name+" update is refused", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			validV1Session(t, path, "s1")
+			db, err := Open(path)
+			if err != nil {
+				t.Fatalf("opening the migrated database: %v", err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(`UPDATE records SET session_seq = ? WHERE session_id = ? AND session_seq = 1`,
+				tc.value, "s1"); err == nil {
+				t.Errorf("an update setting session_seq to %v succeeded, want it refused", tc.value)
+			}
+			if got := sessionSeqs(t, db, "s1"); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+				t.Errorf("session_seq after refused update = %v, want [1 2 3]", got)
+			}
+		})
+	}
 }

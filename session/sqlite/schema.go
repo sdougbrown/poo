@@ -368,13 +368,13 @@ func applyV2(tx *sql.Tx) error {
 		)`,
 		`CREATE TRIGGER IF NOT EXISTS records_session_seq_insert
 		 BEFORE INSERT ON records
-		 WHEN NEW.session_seq IS NULL OR NEW.session_seq <= 0
+		 WHEN typeof(NEW.session_seq) <> 'integer' OR NEW.session_seq <= 0
 		 BEGIN
 			SELECT RAISE(ABORT, 'records.session_seq must be a positive integer');
 		 END`,
 		`CREATE TRIGGER IF NOT EXISTS records_session_seq_update
 		 BEFORE UPDATE OF session_seq ON records
-		 WHEN NEW.session_seq IS NULL OR NEW.session_seq <= 0
+		 WHEN typeof(NEW.session_seq) <> 'integer' OR NEW.session_seq <= 0
 		 BEGIN
 			SELECT RAISE(ABORT, 'records.session_seq must be a positive integer');
 		 END`,
