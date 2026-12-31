@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -850,6 +851,9 @@ func TestCredentialEchoResultAndMetadataRejected(t *testing.T) {
 			result, err := client.Call(context.Background(), core.WorkspaceRequest{Workspace: "ws", Root: "/root", Tool: "read"})
 			if err == nil {
 				t.Fatalf("Call returned credential-bearing result %+v", result)
+			}
+			if !reflect.DeepEqual(result, core.ToolResult{}) {
+				t.Fatalf("Call returned nonzero result %+v alongside error", result)
 			}
 			if !errors.Is(err, remote.ErrProtocol) || !strings.Contains(err.Error(), "echobox") {
 				t.Fatalf("error = %v, want workspace-named ErrProtocol", err)
