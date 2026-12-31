@@ -28,6 +28,11 @@ type JobRaceHooks struct {
 	// BeforeWaiting is called after the turn-end drain and before the
 	// run enters the waiting state.
 	BeforeWaiting func(wait WaitForResult)
+	// BeforeWaitLeaves is called after a waiting run observes its wake and
+	// before the driver atomically acknowledges it and leaves the waiting
+	// state. A hook that holds here proves the delivered wake still blocks
+	// hibernation until the driver consumes it.
+	BeforeWaitLeaves func()
 	// BeforeNoWakeNotice and AfterNoWakeNotice are called around the
 	// decision to tell a waiting run that nothing can wake it.
 	BeforeNoWakeNotice func()
@@ -135,6 +140,10 @@ func (s *Session) raceHook(name string) {
 	case "waiting":
 		if hooks.BeforeWaiting != nil {
 			hooks.BeforeWaiting(s.waitForJobResult)
+		}
+	case "wait-leaves":
+		if hooks.BeforeWaitLeaves != nil {
+			hooks.BeforeWaitLeaves()
 		}
 	case "finalize":
 		if hooks.BeforeFinalizeCheck != nil {

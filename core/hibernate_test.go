@@ -1139,6 +1139,355 @@ func TestUnloadRefusalLeavesLiveSessionUsable(t *testing.T) {
 	})
 }
 
+func TestUnloadRefusesSendDuringWriteBarrier(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode core.InputMode
+	}{
+		{"steer", core.Steer},
+		{"interrupt", core.Interrupt},
+		{"follow-up", core.FollowUp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sink := newLifecycleSink()
+				tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+				s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+				startWaitingRun(t, s)
+				hookEntered, hookRelease := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				defer s.SetHibernateHooks(&core.HibernateHooks{BeforeHibernateWrite: func() {
+					once.Do(func() { close(hookEntered) })
+					<-hookRelease
+				}})()
+				hib := make(chan error, 1)
+				go func() {
+					_, err := s.Hibernate(context.Background())
+					hib <- err
+				}()
+				<-hookEntered
+				if _, err := s.Send("during unload", tc.mode); !errors.Is(err, core.ErrSessionClosed) {
+					t.Fatalf("Send(%s) during the unload write barrier = %v, want ErrSessionClosed", tc.mode, err)
+				}
+				if got := sink.count("input.queued"); got != 0 {
+					t.Fatalf("input.queued records = %d, want 0", got)
+				}
+				close(hookRelease)
+				if err := awaitSignal(t, hib, "Hibernate"); err != nil {
+					t.Fatalf("Hibernate: %v", err)
+				}
+				if got := sink.count("session.hibernated"); got != 1 {
+					t.Fatalf("session.hibernated records = %d, want 1", got)
+				}
+				if got := sink.count("run.settled"); got != 0 {
+					t.Fatalf("run.settled records = %d, want 0", got)
+				}
+				if got := sink.count("input.queued"); got != 0 {
+					t.Fatalf("input.queued records after the unload = %d, want 0", got)
+				}
+				if _, err := s.Wait(context.Background()); !errors.Is(err, core.ErrSessionUnloaded) {
+					t.Fatalf("Wait = %v, want ErrSessionUnloaded", err)
+				}
+			})
+		})
+	}
+}
+
+func TestSendWinningBeforeUnloadPreventsHibernation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := newLifecycleSink()
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "woke"}})
+		s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+		runID := startWaitingRun(t, s)
+		if _, err := s.Send("wake", core.Steer); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+			t.Fatalf("Hibernate after Send won = %v, want ErrNotHibernatable", err)
+		}
+		if got := sink.count("session.hibernated"); got != 0 {
+			t.Fatalf("session.hibernated records = %d, want 0", got)
+		}
+		res, err := s.WaitRun(context.Background(), runID)
+		if err != nil {
+			t.Fatalf("WaitRun: %v", err)
+		}
+		if res.Reason != core.ReasonEndTurn {
+			t.Fatalf("run settled %s, want end_turn", res.Reason)
+		}
+		if got := sink.count("input.queued"); got != 1 {
+			t.Fatalf("input.queued records = %d, want 1", got)
+		}
+		if got := sink.count("input.delivered"); got != 1 {
+			t.Fatalf("input.delivered records = %d, want 1", got)
+		}
+		delivered := false
+		for _, rec := range sink.allRecords() {
+			msg, ok := rec.(*core.MessageRecord)
+			if !ok {
+				continue
+			}
+			for _, block := range msg.Content {
+				if strings.Contains(block.Text, "wake") {
+					delivered = true
+				}
+			}
+		}
+		if !delivered {
+			t.Fatal("the accepted input never reached the model's view")
+		}
+	})
+}
+
+func TestTimerCancelSerializesWithUnload(t *testing.T) {
+	t.Run("cancel before the reservation leaves no wake", func(t *testing.T) {
+		clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+		sink := newLifecycleSink()
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink),
+			core.WithOpening("logged"), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+		origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"})
+		if err != nil || !started {
+			t.Fatalf("SubscribeFeed = %v, %v", started, err)
+		}
+		clock.awaitWait(t)
+		if state := awaitEligible(t, s); len(state.Wakes) != 1 {
+			t.Fatalf("wakes before cancel = %+v, want one timer wake", state.Wakes)
+		}
+		if err := s.CancelJob(origin); err != nil {
+			t.Fatalf("CancelJob: %v", err)
+		}
+		state := awaitEligible(t, s)
+		if len(state.Wakes) != 0 {
+			t.Fatalf("wakes after cancel = %+v, want none", state.Wakes)
+		}
+		if got := sink.count("feed.unsubscribed"); got != 1 {
+			t.Fatalf("feed.unsubscribed records = %d, want 1", got)
+		}
+		if _, err := s.Hibernate(context.Background()); err != nil {
+			t.Fatalf("Hibernate: %v", err)
+		}
+		recs := sink.lifecycleRecords()
+		if len(recs) != 1 {
+			t.Fatalf("lifecycle records = %d, want 1", len(recs))
+		}
+		hibernated, ok := recs[0].(*core.SessionHibernatedRecord)
+		if !ok || len(hibernated.Wakes) != 0 {
+			t.Fatalf("hibernated wakes = %+v, want none after the cancel", recs[0])
+		}
+	})
+
+	t.Run("cancel after the reservation is refused without unsubscribe", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+			sink := newLifecycleSink()
+			s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink),
+				core.WithOpening("logged"), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+			origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"})
+			if err != nil || !started {
+				t.Fatalf("SubscribeFeed = %v, %v", started, err)
+			}
+			clock.awaitWait(t)
+			state := awaitEligible(t, s)
+			if len(state.Wakes) != 1 {
+				t.Fatalf("wakes before unload = %+v, want one timer wake", state.Wakes)
+			}
+			hookEntered, hookRelease := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			defer s.SetHibernateHooks(&core.HibernateHooks{BeforeHibernateWrite: func() {
+				once.Do(func() { close(hookEntered) })
+				<-hookRelease
+			}})()
+			hib := make(chan error, 1)
+			go func() {
+				_, err := s.Hibernate(context.Background())
+				hib <- err
+			}()
+			<-hookEntered
+			cancelled := make(chan error, 1)
+			go func() { cancelled <- s.CancelJob(origin) }()
+			synctest.Wait()
+			select {
+			case err := <-cancelled:
+				t.Fatalf("CancelJob returned %v while the unload reservation stood", err)
+			default:
+			}
+			close(hookRelease)
+			if err := awaitSignal(t, hib, "Hibernate"); err != nil {
+				t.Fatalf("Hibernate: %v", err)
+			}
+			if err := awaitSignal(t, cancelled, "CancelJob"); !errors.Is(err, core.ErrSessionClosed) {
+				t.Fatalf("CancelJob = %v, want ErrSessionClosed", err)
+			}
+			if got := sink.count("feed.unsubscribed"); got != 0 {
+				t.Fatalf("feed.unsubscribed records = %d, want 0", got)
+			}
+			if got := sink.count("feed.subscribed"); got != 1 {
+				t.Fatalf("feed.subscribed records = %d, want 1", got)
+			}
+			recs := sink.lifecycleRecords()
+			if len(recs) != 1 {
+				t.Fatalf("lifecycle records = %d, want 1", len(recs))
+			}
+			hibernated, ok := recs[0].(*core.SessionHibernatedRecord)
+			if !ok || !slices.Equal(hibernated.Wakes, state.Wakes) {
+				t.Fatalf("hibernated wakes = %+v, want the timer wake %+v", recs[0], state.Wakes)
+			}
+		})
+	})
+}
+
+func TestHibernateStateChangeNotifiesStandaloneWriteBlockerClear(t *testing.T) {
+	sink := newLifecycleSink()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	sink.setBefore(func(rec core.Record) error {
+		if rec.Meta().Record == "session.closed" {
+			once.Do(func() { close(entered) })
+			<-release
+		}
+		return nil
+	})
+	s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink), core.WithOpening("logged"))
+	changed := s.HibernateStateChanged()
+	select {
+	case <-changed:
+	default:
+	}
+	written := make(chan error, 1)
+	go func() { written <- s.RecordClosed(context.Background(), "probe") }()
+	<-entered
+	// The host reacts to the write's blocker notification and samples it.
+	select {
+	case <-changed:
+	default:
+	}
+	if state := s.HibernateState(); !hasBlocker(state, core.BlockerOutstandingWrite) {
+		t.Fatalf("held standalone write blockers = %v, want outstanding_write", state.Blockers)
+	}
+	close(release)
+	if err := awaitSignal(t, written, "RecordClosed"); err != nil {
+		t.Fatalf("RecordClosed: %v", err)
+	}
+	awaitSignal(t, changed, "the standalone write blocker clear notification")
+	if state := s.HibernateState(); !state.Eligible {
+		t.Fatalf("after the standalone write release blockers = %v, want eligible", state.Blockers)
+	}
+}
+
+func TestDeliveredWakeBlocksHibernationUntilDriverLeavesWaiting(t *testing.T) {
+	t.Run("ordinary input", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink := newLifecycleSink()
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "woke"}})
+			s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+			runID := startWaitingRun(t, s)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			t.Cleanup(s.SetJobRaceHooks(&core.JobRaceHooks{BeforeWaitLeaves: func() {
+				once.Do(func() { close(entered) })
+				<-release
+			}}))
+			if _, err := s.Send("wake", core.Steer); err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			<-entered
+			synctest.Wait()
+			if state := s.HibernateState(); !hasBlocker(state, core.BlockerUnsettledDelivery) {
+				t.Fatalf("state between delivery and transition = %+v, want unsettled_delivery", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				t.Fatalf("Hibernate between delivery and transition = %v, want ErrNotHibernatable", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			close(release)
+			if _, err := s.WaitRun(context.Background(), runID); err != nil {
+				t.Fatalf("WaitRun: %v", err)
+			}
+		})
+	})
+
+	t.Run("job delivery", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+			sink := newLifecycleSink()
+			tool := pootest.NewJobTool("job", core.BackgroundAllowed)
+			tool.SetResult("job done")
+			tr := scripted([]fakeResponse{
+				{calls: []core.ToolCall{jobCall("work", true)}},
+				{text: "handled"},
+			})
+			opts := jobOptions(t, tr, tool, sink)
+			s := newTestSession(t, opts, core.WithOpening("logged"),
+				core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+			if _, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"}); err != nil || !started {
+				t.Fatalf("SubscribeFeed = %v, %v", started, err)
+			}
+			clock.awaitWait(t)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			t.Cleanup(s.SetJobRaceHooks(&core.JobRaceHooks{BeforeWaitLeaves: func() {
+				once.Do(func() { close(entered) })
+				<-release
+			}}))
+			runID, err := s.Prompt(context.Background(), "start")
+			if err != nil {
+				t.Fatalf("Prompt: %v", err)
+			}
+			awaitSignal(t, tool.Started(), "the job to start")
+			synctest.Wait()
+			tool.Release()
+			<-entered
+			synctest.Wait()
+			if state := s.HibernateState(); !hasBlocker(state, core.BlockerUnsettledDelivery) {
+				t.Fatalf("state after the job result delivery = %+v, want unsettled_delivery", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				t.Fatalf("Hibernate after the job result delivery = %v, want ErrNotHibernatable", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			close(release)
+			if _, err := s.WaitRun(context.Background(), runID); err != nil {
+				t.Fatalf("WaitRun: %v", err)
+			}
+		})
+	})
+
+	t.Run("timeout notice", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink := newLifecycleSink()
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+			s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+			runID := startWaitingRun(t, s)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			t.Cleanup(s.SetJobRaceHooks(&core.JobRaceHooks{BeforeWaitLeaves: func() {
+				once.Do(func() { close(entered) })
+				<-release
+			}}))
+			time.Sleep(10 * time.Minute)
+			<-entered
+			synctest.Wait()
+			if state := s.HibernateState(); !hasBlocker(state, core.BlockerUnsettledDelivery) {
+				t.Fatalf("state after the timeout notice = %+v, want unsettled_delivery", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				t.Fatalf("Hibernate after the timeout notice = %v, want ErrNotHibernatable", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			close(release)
+			if _, err := s.WaitRun(context.Background(), runID); err != nil {
+				t.Fatalf("WaitRun: %v", err)
+			}
+		})
+	})
+}
+
 // startWaitingRunForStore prompts a session and waits for the run to enter
 // the waiting state without requiring a synctest bubble.
 func startWaitingRunForStore(t *testing.T, s *core.Session) string {

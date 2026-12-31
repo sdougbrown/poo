@@ -631,7 +631,8 @@ type runState struct {
 	waitDuration string
 	// waitTimed reports that the current wait has a deadline.
 	waitTimed bool
-	// waking counts the deliveries that have not yet published their wake.
+	// waking counts the delivered wakes the waiting driver has not yet
+	// consumed by leaving the waiting state.
 	waking int
 	// orphaned signals a wait with no deadline that nothing can end it.
 	orphaned chan struct{}
@@ -2204,6 +2205,12 @@ func (s *Session) beginWriteLocked(record string) (*writeGate, bool) {
 	}
 	gate := &writeGate{record: record}
 	s.gates = append(s.gates, gate)
+	if len(s.gates) == 1 {
+		// The first outstanding write changes the blocker set; the last
+		// release clears it. Signalling both transitions keeps a host that
+		// sampled during the write from missing the clear.
+		s.noteHibernateChangeLocked()
+	}
 	return gate, true
 }
 

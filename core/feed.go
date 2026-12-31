@@ -1576,6 +1576,22 @@ func (s *Session) cancelFeed(instanceID string) error {
 	writeIt := false
 	for {
 		s.mu.Lock()
+		if s.unloading {
+			// A hibernation reservation owns subscription mutation: wait for
+			// its decision rather than writing an unsubscribe the committed
+			// wake snapshot cannot see. A committed unload already froze the
+			// session, so the cancellation is refused.
+			if s.unloadCommitted {
+				s.mu.Unlock()
+				return ErrSessionClosed
+			}
+			decision := s.unloadDecision
+			s.mu.Unlock()
+			if decision != nil {
+				<-decision
+			}
+			continue
+		}
 		f, ok = s.feeds[instanceID]
 		if ok && f.starting != nil {
 			// A subscription for this instance is writing its record. Wait

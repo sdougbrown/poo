@@ -1784,8 +1784,8 @@ func (s *Session) deliverJobResults() {
 		run := s.run
 		run.waking++
 		s.mu.Unlock()
-		defer s.endWaking(run)
 		if !s.drainJobQueue(run) {
+			s.releaseWaking(run)
 			return
 		}
 		// The run leaves the waiting state and goes to the gate.
@@ -2692,6 +2692,7 @@ func (s *Session) waitWhileWaiting(run *runState) {
 		if !woke {
 			continue
 		}
+		s.raceHook("wait-leaves")
 		s.mu.Lock()
 		if run.exitOwner == runExitUnload {
 			if s.unloadCommitted {
@@ -2844,16 +2845,17 @@ func (s *Session) deliverWaitingInput(run *runState, input queuedInput) {
 
 	s.deliverInput(run, input)
 	s.signalWake(run)
-	s.endWaking(run)
 }
 
-// endWaking retires a delivery's claim on waking a waiting run, after its
-// wake is published.
-func (s *Session) endWaking(run *runState) {
+// releaseWaking retires a wake claim whose delivery did not publish a wake.
+func (s *Session) releaseWaking(run *runState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run.waking--
+	if run.waking > 0 {
+		run.waking--
+	}
 	s.noteWakeSourceLostLocked()
+	s.noteHibernateChangeLocked()
 }
 
 // cancelJob stops one job.

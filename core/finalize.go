@@ -982,6 +982,13 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 		return "", ErrNotRunning
 	}
 	run := s.run
+	// The unload reservation owns admission: an input accepted while it
+	// stands would be missing from the committed hibernation snapshot and
+	// could never reach the preserved run.
+	if s.unloading || run.exitOwner == runExitUnload {
+		s.mu.Unlock()
+		return "", ErrSessionClosed
+	}
 	// A run that is settling cannot take a message: the outcome is
 	// already fixed, and a message that arrived now would be dropped.
 	if s.state == StateSettling || run.finalizing || run.sealed {
