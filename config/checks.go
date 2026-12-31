@@ -206,8 +206,8 @@ func (s *Settings) checkValues() error {
 }
 
 // checkDurableRemote checks the remote store's settings: a remote store
-// names its service's URL and the environment variable its token is read
-// from.
+// names its service's URL and the environment variable its credential is
+// read from.
 func (s *Settings) checkDurableRemote() error {
 	durable := s.Session.Durable
 	if durable.Store == nil || *durable.Store != "remote" {
@@ -225,14 +225,14 @@ func (s *Settings) checkDurableRemote() error {
 		return &Error{Code: CodeInvalid, Field: "session.durable.remote.url", Message: "must be an http or https URL with a host"}
 	}
 	env := ""
-	if durable.Remote.TokenEnv != nil {
-		env = *durable.Remote.TokenEnv
+	if durable.Remote.CredentialEnv != nil {
+		env = *durable.Remote.CredentialEnv
 	}
 	if env == "" {
-		return &Error{Code: CodeInvalid, Field: "session.durable.remote.token_env", Message: "a remote store needs the environment variable its token is read from"}
+		return &Error{Code: CodeInvalid, Field: "session.durable.remote.credential_env", Message: "a remote store needs the environment variable its credential is read from"}
 	}
 	if strings.ContainsRune(env, '=') || strings.ContainsRune(env, 0) {
-		return &Error{Code: CodeInvalid, Field: "session.durable.remote.token_env", Message: "must name an environment variable, without '=' or NUL"}
+		return &Error{Code: CodeInvalid, Field: "session.durable.remote.credential_env", Message: "must name an environment variable, without '=' or NUL"}
 	}
 	return nil
 }

@@ -72,17 +72,17 @@ func closedServerRemoteURL(t *testing.T) string {
 }
 
 // registerServerRemoteBackend registers a dir-less test backend under name
-// that opens the remote client at the settings' URL and token environment
-// variable.
+// that opens the remote client at the settings' URL and credential
+// environment variable.
 func registerServerRemoteBackend(t *testing.T, name string) {
 	t.Helper()
 	if err := config.RegisterDirlessStoreBackend(name, func(_ string, settings config.DurableSettings, build core.BuildInfo) (session.Store, error) {
-		token := os.Getenv(settings.RemoteTokenEnv)
+		token := os.Getenv(settings.RemoteCredentialEnv)
 		if token == "" {
 			return nil, &config.Error{
 				Code:    config.CodeInvalid,
-				Field:   "session.durable.remote.token_env",
-				Message: "the environment variable " + settings.RemoteTokenEnv + " is unset or empty",
+				Field:   "session.durable.remote.credential_env",
+				Message: "the environment variable " + settings.RemoteCredentialEnv + " is unset or empty",
 			}
 		}
 		return remote.New(settings.RemoteURL, token,
@@ -95,19 +95,19 @@ func registerServerRemoteBackend(t *testing.T, name string) {
 }
 
 // remoteServerSettings is the served durable settings with the named store
-// backend and the service URL and token environment variable.
-func remoteServerSettings(t *testing.T, storeName, url, tokenEnv string) *config.Settings {
+// backend and the service URL and credential environment variable.
+func remoteServerSettings(t *testing.T, storeName, url, credentialEnv string) *config.Settings {
 	t.Helper()
 	settings := durableServedSettings(t, search.Name, "sqlite")
 	*settings.Session.Durable.Store = storeName
 	u := url
-	e := tokenEnv
+	e := credentialEnv
 	settings.Session.Durable.Remote.URL = &u
-	settings.Session.Durable.Remote.TokenEnv = &e
+	settings.Session.Durable.Remote.CredentialEnv = &e
 	return settings
 }
 
-func writeRemoteProjectSettings(t *testing.T, dir, name, url, tokenEnv, durableExtra string) {
+func writeRemoteProjectSettings(t *testing.T, dir, name, url, credentialEnv, durableExtra string) {
 	t.Helper()
 	extra := ""
 	if durableExtra != "" {
@@ -120,20 +120,20 @@ session:
     store: remote%s
     remote:
       url: %q
-      token_env: %q
+      credential_env: %q
 endpoints:
   local: {endpoint: 'http://localhost:4000/v1'}
 models:
   %[3]s: {endpoint: local, model_id: %[3]s, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
 roles: {chat: %[3]s}
-`, extra, url, tokenEnv, name)
+`, extra, url, credentialEnv, name)
 	projectFile(t, filepath.Join(dir, ".poo", "settings.yaml"), body)
 }
 
-func remoteProject(t *testing.T, name, url, tokenEnv string) string {
+func remoteProject(t *testing.T, name, url, credentialEnv string) string {
 	t.Helper()
 	dir := repo(t, name)
-	writeRemoteProjectSettings(t, dir, name, url, tokenEnv, "")
+	writeRemoteProjectSettings(t, dir, name, url, credentialEnv, "")
 	return dir
 }
 
@@ -176,13 +176,13 @@ roles: {chat: %s}
 }
 
 // writeEphemeralProjectSettings writes a project's settings in the
-// ephemeral mode. A non-empty tokenEnv names the project's own durable remote
-// selector; an empty tokenEnv omits the durable section.
-func writeEphemeralProjectSettings(t *testing.T, dir, name, url, tokenEnv string) {
+// ephemeral mode. A non-empty credentialEnv names the project's own durable
+// remote selector; an empty credentialEnv omits the durable section.
+func writeEphemeralProjectSettings(t *testing.T, dir, name, url, credentialEnv string) {
 	t.Helper()
 	durable := ""
-	if tokenEnv != "" {
-		durable = fmt.Sprintf("\n  durable:\n    store: remote\n    remote:\n      url: %q\n      token_env: %q", url, tokenEnv)
+	if credentialEnv != "" {
+		durable = fmt.Sprintf("\n  durable:\n    store: remote\n    remote:\n      url: %q\n      credential_env: %q", url, credentialEnv)
 	}
 	body := fmt.Sprintf(`version: 1
 session:
@@ -232,7 +232,7 @@ func createRemoteLoggedSession(t *testing.T, url, token, id, workingDir string) 
 	}
 }
 
-func sharedRemoteOptions(t *testing.T, url, tokenEnv string) server.Options {
+func sharedRemoteOptions(t *testing.T, url, credentialEnv string) server.Options {
 	t.Helper()
 	opts := sharedOptions(t)
 	durable := "durable"
@@ -240,9 +240,9 @@ func sharedRemoteOptions(t *testing.T, url, tokenEnv string) server.Options {
 	opts.Settings.Session.Mode = &durable
 	opts.Settings.Session.Durable.Store = &store
 	u := url
-	e := tokenEnv
+	e := credentialEnv
 	opts.Settings.Session.Durable.Remote.URL = &u
-	opts.Settings.Session.Durable.Remote.TokenEnv = &e
+	opts.Settings.Session.Durable.Remote.CredentialEnv = &e
 	return opts
 }
 
@@ -520,7 +520,7 @@ func TestASharedServerRemoteSessionsStayOnTheService(t *testing.T) {
 
 // TestASharedServerRefusesADifferentRemoteIdentity covers the shared
 // server's identity check. A project whose durable remote store names a
-// different URL or token environment variable is refused with a
+// different URL or credential environment variable is refused with a
 // field-named configuration error. No request reaches the rejected
 // endpoint. A project with the same identity and its own recovery
 // settings is served.
@@ -554,14 +554,14 @@ func TestASharedServerRefusesADifferentRemoteIdentity(t *testing.T) {
 		}
 	})
 
-	t.Run("different token environment is refused", func(t *testing.T) {
+	t.Run("different credential environment is refused", func(t *testing.T) {
 		writeRemoteProjectSettings(t, beta, "beta", svcA.url, envB, "")
 		beforeA := svcA.requests.Load()
 		beforeB := svcB.requests.Load()
 		_, _, err := s.Create(ctx, protocol.CreateParams{WorkingDir: beta}, wire.FactoryEnv{})
 		var ce *config.Error
-		if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.durable.remote.token_env" {
-			t.Fatalf("create error = %v, want unsupported at session.durable.remote.token_env", err)
+		if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.durable.remote.credential_env" {
+			t.Fatalf("create error = %v, want unsupported at session.durable.remote.credential_env", err)
 		}
 		if got := svcA.requests.Load() - beforeA; got != 0 {
 			t.Errorf("the server endpoint received %d requests, want 0", got)
@@ -861,12 +861,12 @@ func TestASharedServerIdentityMismatchOmitsRemoteURLSecrets(t *testing.T) {
 	}
 }
 
-// TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes covers
-// the base server token on a shared server. A project runtime in the
-// ephemeral mode omits the remote selector or names another one. The
-// server's own token variable is still scrubbed from the runtime environment
-// and the opening's probe environment.
-func TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes(t *testing.T) {
+// TestASharedServerScrubsItsRemoteCredentialEnvFromEphemeralProjectRuntimes
+// covers the base server's credential environment variable on a shared
+// server. A project runtime in the ephemeral mode omits the remote selector
+// or names another one. The server's own variable is still scrubbed from the
+// runtime environment and the opening's probe environment.
+func TestASharedServerScrubsItsRemoteCredentialEnvFromEphemeralProjectRuntimes(t *testing.T) {
 	registerServerRemoteBackend(t, "remote")
 	const serverEnv = "POO_TEST_SHARED_SERVER_TOKEN"
 	const projectEnv = "POO_TEST_SHARED_PROJECT_TOKEN"
@@ -877,9 +877,9 @@ func TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes(t *testin
 	s := startShared(t, opts)
 	ctx := context.Background()
 	cases := []struct {
-		name     string
-		url      string
-		tokenEnv string
+		name          string
+		url           string
+		credentialEnv string
 	}{
 		{"omitted selector", "", ""},
 		{"different selector", svc.url, projectEnv},
@@ -887,7 +887,7 @@ func TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes(t *testin
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			beta := repo(t, "beta")
-			writeEphemeralProjectSettings(t, beta, "beta", tc.url, tc.tokenEnv)
+			writeEphemeralProjectSettings(t, beta, "beta", tc.url, tc.credentialEnv)
 			sess, info, err := s.Create(ctx, protocol.CreateParams{WorkingDir: beta}, wire.FactoryEnv{})
 			if err != nil {
 				t.Fatalf("creating the ephemeral session: %v", err)
@@ -901,7 +901,7 @@ func TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes(t *testin
 				{"runtime.Env", runtime.Env},
 				{"ProbeEnv", s.ProbeEnvFor(id).Env},
 			} {
-				for _, name := range []string{serverEnv, tc.tokenEnv} {
+				for _, name := range []string{serverEnv, tc.credentialEnv} {
 					if name == "" {
 						continue
 					}

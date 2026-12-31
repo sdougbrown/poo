@@ -410,7 +410,7 @@
     "session.durable.remote.url": {
       "isEmpty": "string"
     },
-    "session.durable.remote.token_env": {
+    "session.durable.remote.credential_env": {
       "isEmpty": "string"
     }
   },

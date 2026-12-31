@@ -23,8 +23,8 @@ func init() {
 
 // openRemoteStore opens the remote session store the settings select.
 //
-// The URL and token environment variable come from the settings. A
-// missing or invalid value is a configuration error. The token is read
+// The URL and credential environment variable come from the settings.
+// A missing or invalid value is a configuration error. The token is read
 // from the environment at open. The backend keeps no directory, so dir
 // is ignored. A missing or unreachable service fails at open or at the
 // first operation, never with a local fallback.
@@ -45,18 +45,18 @@ func openRemoteStore(_ string, settings config.DurableSettings, build core.Build
 			Message: "must be an http or https URL with a host",
 		}
 	}
-	env := settings.RemoteTokenEnv
+	env := settings.RemoteCredentialEnv
 	if env == "" {
 		return nil, &config.Error{
 			Code:    config.CodeInvalid,
-			Field:   "session.durable.remote.token_env",
-			Message: "a remote store needs the environment variable its token is read from",
+			Field:   "session.durable.remote.credential_env",
+			Message: "a remote store needs the environment variable its credential is read from",
 		}
 	}
 	if strings.ContainsRune(env, '=') || strings.ContainsRune(env, 0) {
 		return nil, &config.Error{
 			Code:    config.CodeInvalid,
-			Field:   "session.durable.remote.token_env",
+			Field:   "session.durable.remote.credential_env",
 			Message: "must name an environment variable, without '=' or NUL",
 		}
 	}
@@ -64,7 +64,7 @@ func openRemoteStore(_ string, settings config.DurableSettings, build core.Build
 	if token == "" {
 		return nil, &config.Error{
 			Code:    config.CodeInvalid,
-			Field:   "session.durable.remote.token_env",
+			Field:   "session.durable.remote.credential_env",
 			Message: "the environment variable " + env + " is unset or empty",
 		}
 	}

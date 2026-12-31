@@ -23,11 +23,11 @@ const theRemoteSettings = theModelSettings + `session:
     store: remote
     remote:
       url: https://store.example:8443
-      token_env: POO_TEST_STORE_TOKEN
+      credential_env: POO_TEST_STORE_TOKEN
 `
 
 // TestRemoteStoreSettingsSelectTheBackend covers the remote store's
-// settings. The durable settings resolve the URL and token environment
+// settings. The durable settings resolve the URL and credential environment
 // variable, and missing or invalid values fail with field-named errors.
 // A registered dir-less remote backend is dispatched to by both open
 // paths.
@@ -43,8 +43,8 @@ func TestRemoteStoreSettingsSelectTheBackend(t *testing.T) {
 	if durable.RemoteURL != "https://store.example:8443" {
 		t.Errorf("the remote URL = %q, want the settings' URL", durable.RemoteURL)
 	}
-	if durable.RemoteTokenEnv != "POO_TEST_STORE_TOKEN" {
-		t.Errorf("the remote token environment variable = %q, want POO_TEST_STORE_TOKEN", durable.RemoteTokenEnv)
+	if durable.RemoteCredentialEnv != "POO_TEST_STORE_TOKEN" {
+		t.Errorf("the remote credential environment variable = %q, want POO_TEST_STORE_TOKEN", durable.RemoteCredentialEnv)
 	}
 	if durable.LeaseTTL != 30*time.Second || durable.MaxResumptions != 3 {
 		t.Errorf("the durable defaults = TTL %s, %d resumptions; want 30s and 3", durable.LeaseTTL, durable.MaxResumptions)
@@ -53,8 +53,8 @@ func TestRemoteStoreSettingsSelectTheBackend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoding the plain durable settings: %v", err)
 	}
-	if got := plain.DurableSettings(); got.RemoteURL != "" || got.RemoteTokenEnv != "" {
-		t.Errorf("the durable defaults name remote settings %q and %q, want empty", got.RemoteURL, got.RemoteTokenEnv)
+	if got := plain.DurableSettings(); got.RemoteURL != "" || got.RemoteCredentialEnv != "" {
+		t.Errorf("the durable defaults name remote settings %q and %q, want empty", got.RemoteURL, got.RemoteCredentialEnv)
 	}
 	for _, rawURL := range []string{"http://store.example:8080", "http://192.0.2.10:8080"} {
 		body := strings.Replace(theRemoteSettings, "https://store.example:8443", rawURL, 1)
@@ -73,7 +73,7 @@ func TestRemoteStoreSettingsSelectTheBackend(t *testing.T) {
 	var gotURL, gotEnv string
 	t.Cleanup(config.RegisterDirlessStoreBackendForTest(name, func(_ string, ds config.DurableSettings, _ core.BuildInfo) (session.Store, error) {
 		opened++
-		gotURL, gotEnv = ds.RemoteURL, ds.RemoteTokenEnv
+		gotURL, gotEnv = ds.RemoteURL, ds.RemoteCredentialEnv
 		return fake, nil
 	}))
 	if !config.StoreBackendDirless(name) {
@@ -102,7 +102,7 @@ func TestRemoteStoreSettingsSelectTheBackend(t *testing.T) {
 		t.Error("OpenSessionStore did not dispatch on the registered backend")
 	}
 	if opened != 2 || gotURL != "https://store.example:8443" || gotEnv != "POO_TEST_STORE_TOKEN" {
-		t.Errorf("the opener ran %d times with %q and %q, want 2 with the settings' URL and token env", opened, gotURL, gotEnv)
+		t.Errorf("the opener ran %d times with %q and %q, want 2 with the settings' URL and credential env", opened, gotURL, gotEnv)
 	}
 
 	invalid := []struct {
@@ -112,33 +112,38 @@ func TestRemoteStoreSettingsSelectTheBackend(t *testing.T) {
 	}{
 		{
 			name:  "missing url",
-			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      token_env: POO_TEST_STORE_TOKEN\n",
+			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      credential_env: POO_TEST_STORE_TOKEN\n",
 			field: "session.durable.remote.url",
 		},
 		{
 			name:  "empty url",
-			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: \"\"\n      token_env: POO_TEST_STORE_TOKEN\n",
+			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: \"\"\n      credential_env: POO_TEST_STORE_TOKEN\n",
 			field: "session.durable.remote.url",
 		},
 		{
 			name:  "wrong scheme",
-			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: ftp://store.example:8443\n      token_env: POO_TEST_STORE_TOKEN\n",
+			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: ftp://store.example:8443\n      credential_env: POO_TEST_STORE_TOKEN\n",
 			field: "session.durable.remote.url",
 		},
 		{
 			name:  "missing host",
-			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: https://\n      token_env: POO_TEST_STORE_TOKEN\n",
+			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: https://\n      credential_env: POO_TEST_STORE_TOKEN\n",
 			field: "session.durable.remote.url",
 		},
 		{
-			name:  "missing token env",
-			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n",
-			field: "session.durable.remote.token_env",
+			name:  "old token_env key is not accepted",
+			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n      token_env: POO_TEST_STORE_TOKEN\n",
+			field: "session.durable.remote.credential_env",
 		},
 		{
-			name:  "empty token env",
-			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n      token_env: \"\"\n",
-			field: "session.durable.remote.token_env",
+			name:  "missing credential env",
+			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n",
+			field: "session.durable.remote.credential_env",
+		},
+		{
+			name:  "empty credential env",
+			body:  theModelSettings + "session:\n  mode: durable\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n      credential_env: \"\"\n",
+			field: "session.durable.remote.credential_env",
 		},
 	}
 	for _, tc := range invalid {
@@ -157,16 +162,16 @@ func TestRemoteStoreSettingsSelectTheBackend(t *testing.T) {
 		})
 	}
 	for _, name := range []string{"A=B", "A\x00B"} {
-		t.Run("token env with "+name, func(t *testing.T) {
+		t.Run("credential env with "+name, func(t *testing.T) {
 			bad, err := config.Parse([]byte(theRemoteSettings), config.FormatYAML)
 			if err != nil {
 				t.Fatalf("decoding the settings: %v", err)
 			}
-			bad.Session.Durable.Remote.TokenEnv = &name
+			bad.Session.Durable.Remote.CredentialEnv = &name
 			err = bad.Check()
 			var ce *config.Error
-			if !errors.As(err, &ce) || ce.Code != config.CodeInvalid || ce.Field != "session.durable.remote.token_env" {
-				t.Fatalf("the check error = %v, want invalid at session.durable.remote.token_env", err)
+			if !errors.As(err, &ce) || ce.Code != config.CodeInvalid || ce.Field != "session.durable.remote.credential_env" {
+				t.Fatalf("the check error = %v, want invalid at session.durable.remote.credential_env", err)
 			}
 		})
 	}
@@ -222,12 +227,12 @@ func TestTheStoreNameStillRejectsUnknownBackends(t *testing.T) {
 	}
 }
 
-// TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren covers a project
-// runtime built over a base server runtime. The project runs in the
+// TestABaseRuntimeRemoteCredentialEnvIsScrubbedFromProjectChildren covers a
+// project runtime built over a base server runtime. The project runs in the
 // ephemeral mode and omits the remote selector or names another variable.
-// The base runtime's token selector is still scrubbed from the session
+// The base runtime's credential selector is still scrubbed from the session
 // environment, the probe environment and both scrub rules.
-func TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren(t *testing.T) {
+func TestABaseRuntimeRemoteCredentialEnvIsScrubbedFromProjectChildren(t *testing.T) {
 	const serverEnv = "POO_TEST_SERVER_STORE_TOKEN"
 	const otherEnv = "POO_TEST_OTHER_STORE_TOKEN"
 	t.Setenv(serverEnv, "server-secret-token")
@@ -238,18 +243,18 @@ func TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren(t *testing.T) {
 	}
 	base := build(t, baseSettings, config.Overrides{})
 	cases := []struct {
-		name     string
-		extra    string
-		tokenEnv string
+		name          string
+		extra         string
+		credentialEnv string
 	}{
 		{
 			name:  "omitted selector",
 			extra: "session:\n  mode: ephemeral\n",
 		},
 		{
-			name:     "different selector",
-			extra:    "session:\n  mode: ephemeral\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n      token_env: " + otherEnv + "\n",
-			tokenEnv: otherEnv,
+			name:          "different selector",
+			extra:         "session:\n  mode: ephemeral\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n      credential_env: " + otherEnv + "\n",
+			credentialEnv: otherEnv,
 		},
 	}
 	for _, tc := range cases {
@@ -273,8 +278,8 @@ func TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren(t *testing.T) {
 				if !slices.Contains(tc2.names, serverEnv) {
 					t.Errorf("the %s rule does not name %s: %v", tc2.name, serverEnv, tc2.names)
 				}
-				if tc.tokenEnv != "" && !slices.Contains(tc2.names, tc.tokenEnv) {
-					t.Errorf("the %s rule does not name %s: %v", tc2.name, tc.tokenEnv, tc2.names)
+				if tc.credentialEnv != "" && !slices.Contains(tc2.names, tc.credentialEnv) {
+					t.Errorf("the %s rule does not name %s: %v", tc2.name, tc.credentialEnv, tc2.names)
 				}
 			}
 			for _, tc2 := range []struct {
@@ -284,7 +289,7 @@ func TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren(t *testing.T) {
 				{"Env", runtime.Env},
 				{"ProbeEnv", runtime.ProbeEnv().Env},
 			} {
-				for _, name := range []string{serverEnv, tc.tokenEnv} {
+				for _, name := range []string{serverEnv, tc.credentialEnv} {
 					if name == "" {
 						continue
 					}
@@ -299,10 +304,10 @@ func TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren(t *testing.T) {
 	}
 }
 
-// TestTheRemoteStoreTokenIsScrubbedFromChildEnvironments covers the
-// credential scrub: the remote store's token variable is scrubbed from
-// the session environment, model-invoked tool children and MCP servers.
-func TestTheRemoteStoreTokenIsScrubbedFromChildEnvironments(t *testing.T) {
+// TestTheRemoteStoreCredentialEnvIsScrubbedFromChildEnvironments covers
+// the credential scrub: the remote store's credential variable is scrubbed
+// from the session environment, model-invoked tool children and MCP servers.
+func TestTheRemoteStoreCredentialEnvIsScrubbedFromChildEnvironments(t *testing.T) {
 	const envName = "POO_TEST_STORE_TOKEN"
 	t.Setenv(envName, "secret-store-token")
 	settings, err := config.Parse([]byte(theRemoteSettings), config.FormatYAML)

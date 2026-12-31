@@ -3802,15 +3802,15 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 			scrub.Names = append(scrub.Names, provider.Env)
 		}
 	}
-	// The remote session store's token variable names a credential: a
+	// The remote session store's credential variable names a credential: a
 	// model-invoked child must not read the bearer token through it. A
 	// project runtime built over a shared server scrubs the base runtime's
 	// selector too, whatever the project's own settings name.
-	remoteTokenEnvs := []string{settings.DurableSettings().RemoteTokenEnv}
+	remoteCredentialEnvs := []string{settings.DurableSettings().RemoteCredentialEnv}
 	if base := opts.BaseRuntime; base != nil && base.Settings != nil {
-		remoteTokenEnvs = append(remoteTokenEnvs, base.Settings.DurableSettings().RemoteTokenEnv)
+		remoteCredentialEnvs = append(remoteCredentialEnvs, base.Settings.DurableSettings().RemoteCredentialEnv)
 	}
-	for _, name := range remoteTokenEnvs {
+	for _, name := range remoteCredentialEnvs {
 		if name != "" && !slices.Contains(scrub.Names, name) {
 			scrub.Names = append(scrub.Names, name)
 		}
@@ -5189,9 +5189,9 @@ type DurableSettings struct {
 	Store string
 	// RemoteURL is the remote store service's URL.
 	RemoteURL string
-	// RemoteTokenEnv is the environment variable the remote store's
+	// RemoteCredentialEnv is the environment variable the remote store's
 	// bearer token is read from.
-	RemoteTokenEnv string
+	RemoteCredentialEnv string
 }
 
 // DurableSettings returns the durable mode's settings with the
@@ -5218,8 +5218,8 @@ func (s *Settings) DurableSettings() DurableSettings {
 	if durable.Remote.URL != nil {
 		out.RemoteURL = *durable.Remote.URL
 	}
-	if durable.Remote.TokenEnv != nil {
-		out.RemoteTokenEnv = *durable.Remote.TokenEnv
+	if durable.Remote.CredentialEnv != nil {
+		out.RemoteCredentialEnv = *durable.Remote.CredentialEnv
 	}
 	return out
 }

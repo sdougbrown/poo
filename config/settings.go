@@ -1079,12 +1079,12 @@ type Durable struct {
 // Remote are the remote store's settings.
 //
 // A remote store keeps its sessions in a service reached over HTTP(S).
-// The URL names the service. The token environment variable names the
-// variable the bearer token is read from.
+// The URL names the service. The credential environment variable names
+// the variable the bearer token is read from.
 type Remote struct {
 	// URL is the service's base URL: an http or https URL with a host.
 	URL *string `json:"url,omitempty"`
-	// TokenEnv is the environment variable the bearer token is read
+	// CredentialEnv is the environment variable the bearer token is read
 	// from.
-	TokenEnv *string `json:"token_env,omitempty"`
+	CredentialEnv *string `json:"credential_env,omitempty"`
 }

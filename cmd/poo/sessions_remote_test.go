@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	remoteTestToken    = "remote-test-token"
-	remoteTokenEnvName = "POO_TEST_REMOTE_TOKEN"
+	remoteTestToken         = "remote-test-token"
+	remoteCredentialEnvName = "POO_TEST_REMOTE_TOKEN"
 )
 
 // cliRemoteService is an in-process remote session store service.
@@ -61,8 +61,8 @@ func closedRemoteURL(t *testing.T) string {
 }
 
 // remoteSettingsBody is the settings document that selects the remote
-// store at url with tokenEnv.
-func remoteSettingsBody(url, tokenEnv string) string {
+// store at url with credentialEnv.
+func remoteSettingsBody(url, credentialEnv string) string {
 	return fmt.Sprintf(`version: 1
 endpoints:
   test:
@@ -83,14 +83,14 @@ session:
     store: remote
     remote:
       url: %q
-      token_env: %q
-`, url, tokenEnv)
+      credential_env: %q
+`, url, credentialEnv)
 }
 
-func writeRemoteCLISettings(t *testing.T, dir, url, tokenEnv string) string {
+func writeRemoteCLISettings(t *testing.T, dir, url, credentialEnv string) string {
 	t.Helper()
 	path := filepath.Join(dir, "settings.yaml")
-	if err := os.WriteFile(path, []byte(remoteSettingsBody(url, tokenEnv)), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(remoteSettingsBody(url, credentialEnv)), 0o644); err != nil {
 		t.Fatalf("writing the settings: %v", err)
 	}
 	return path
@@ -157,8 +157,8 @@ func sessionIDs(listings []session.Listing) []string {
 // and loaded through it.
 func TestTheRemoteStoreBackendIsRegistered(t *testing.T) {
 	svc := newCLIRemoteService(t)
-	t.Setenv(remoteTokenEnvName, remoteTestToken)
-	settings, err := config.Parse([]byte(remoteSettingsBody(svc.url, remoteTokenEnvName)), config.FormatYAML)
+	t.Setenv(remoteCredentialEnvName, remoteTestToken)
+	settings, err := config.Parse([]byte(remoteSettingsBody(svc.url, remoteCredentialEnvName)), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestTheRemoteStoreBackendIsRegistered(t *testing.T) {
 // skips the oldest live-leased one. A dry run changes nothing.
 func TestTheSessionsListAndPruneUseTheRemoteStore(t *testing.T) {
 	svc := newCLIRemoteService(t)
-	t.Setenv(remoteTokenEnvName, remoteTestToken)
+	t.Setenv(remoteCredentialEnvName, remoteTestToken)
 	const (
 		newestID = "remote-newest"
 		olderID  = "remote-older"
@@ -211,7 +211,7 @@ func TestTheSessionsListAndPruneUseTheRemoteStore(t *testing.T) {
 	createRemoteServiceSession(t, svc.svc, olderID, base.Add(-time.Hour), false)
 	createRemoteServiceSession(t, svc.svc, newestID, base, false)
 
-	settings := writeRemoteCLISettings(t, t.TempDir(), svc.url, remoteTokenEnvName)
+	settings := writeRemoteCLISettings(t, t.TempDir(), svc.url, remoteCredentialEnvName)
 	hintDir := filepath.Join(t.TempDir(), "sessions")
 	ctx := context.Background()
 
@@ -296,9 +296,9 @@ func TestTheSessionsListAndPruneUseTheRemoteStore(t *testing.T) {
 // usage code and leaves the sessions alone.
 func TestTheRemoteStorePruneWithoutAPolicyFails(t *testing.T) {
 	svc := newCLIRemoteService(t)
-	t.Setenv(remoteTokenEnvName, remoteTestToken)
+	t.Setenv(remoteCredentialEnvName, remoteTestToken)
 	createRemoteServiceSession(t, svc.svc, "remote-kept", time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC), false)
-	settings := writeRemoteCLISettings(t, t.TempDir(), svc.url, remoteTokenEnvName)
+	settings := writeRemoteCLISettings(t, t.TempDir(), svc.url, remoteCredentialEnvName)
 
 	code, stderr, stdout := runCLIWithStdout(t, "sessions", "prune", "--settings", settings)
 	if code != 2 {
@@ -320,8 +320,8 @@ func TestTheRemoteStorePruneWithoutAPolicyFails(t *testing.T) {
 // store: the CLI exits with the operational code, names the store
 // failure and prints no local listing.
 func TestSessionsListFailsWhenTheRemoteStoreIsUnreachable(t *testing.T) {
-	t.Setenv(remoteTokenEnvName, remoteTestToken)
-	settings := writeRemoteCLISettings(t, t.TempDir(), closedRemoteURL(t), remoteTokenEnvName)
+	t.Setenv(remoteCredentialEnvName, remoteTestToken)
+	settings := writeRemoteCLISettings(t, t.TempDir(), closedRemoteURL(t), remoteCredentialEnvName)
 	hintDir := filepath.Join(t.TempDir(), "sessions")
 
 	code, stderr, stdout := runCLIWithStdout(t, "sessions", "list", "--all", "--settings", settings, "--session-dir", hintDir)
@@ -342,13 +342,13 @@ func TestSessionsListFailsWhenTheRemoteStoreIsUnreachable(t *testing.T) {
 	}
 }
 
-// TestSessionsListRefusesARemoteStoreWithAnUnsetTokenEnvironment covers
+// TestSessionsListRefusesARemoteStoreWithAnUnsetCredentialEnvironment covers
 // the missing configuration. The CLI exits with the usage code and names
-// the token environment variable instead of falling back to a local
+// the credential environment variable instead of falling back to a local
 // store.
-func TestSessionsListRefusesARemoteStoreWithAnUnsetTokenEnvironment(t *testing.T) {
-	t.Setenv(remoteTokenEnvName, "")
-	settings := writeRemoteCLISettings(t, t.TempDir(), "http://127.0.0.1:9", remoteTokenEnvName)
+func TestSessionsListRefusesARemoteStoreWithAnUnsetCredentialEnvironment(t *testing.T) {
+	t.Setenv(remoteCredentialEnvName, "")
+	settings := writeRemoteCLISettings(t, t.TempDir(), "http://127.0.0.1:9", remoteCredentialEnvName)
 
 	code, stderr, stdout := runCLIWithStdout(t, "sessions", "list", "--all", "--settings", settings)
 	if code != 2 {
@@ -357,7 +357,7 @@ func TestSessionsListRefusesARemoteStoreWithAnUnsetTokenEnvironment(t *testing.T
 	if stdout != "" {
 		t.Errorf("sessions list printed %q, want nothing", stdout)
 	}
-	if !strings.Contains(stderr, remoteTokenEnvName) || !strings.Contains(stderr, "unset or empty") {
-		t.Errorf("stderr is %q, want it to name %s as unset or empty", stderr, remoteTokenEnvName)
+	if !strings.Contains(stderr, remoteCredentialEnvName) || !strings.Contains(stderr, "unset or empty") {
+		t.Errorf("stderr is %q, want it to name %s as unset or empty", stderr, remoteCredentialEnvName)
 	}
 }

@@ -576,11 +576,11 @@ func (f *Server) checkDurableStore(runtime *config.Runtime, mode string) error {
 			Message: "project remote store URL differs from the server remote store URL",
 		}
 	}
-	if got.RemoteTokenEnv != want.RemoteTokenEnv {
+	if got.RemoteCredentialEnv != want.RemoteCredentialEnv {
 		return &config.Error{
 			Code:    config.CodeUnsupported,
-			Field:   "session.durable.remote.token_env",
-			Message: fmt.Sprintf("project token environment variable %q differs from server %q", got.RemoteTokenEnv, want.RemoteTokenEnv),
+			Field:   "session.durable.remote.credential_env",
+			Message: fmt.Sprintf("project credential environment variable %q differs from server %q", got.RemoteCredentialEnv, want.RemoteCredentialEnv),
 		}
 	}
 	return nil
