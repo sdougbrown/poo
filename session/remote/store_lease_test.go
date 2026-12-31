@@ -252,9 +252,17 @@ func TestTheDeadlineWatcherPausedAcrossATimelyRenewalStaysOpen(t *testing.T) {
 	waitValue(t, tickDone, "the second renewal")
 
 	// The snapshotted window ended at 60ms; the second renewal moved the
-	// current deadline to 70ms.
+	// current deadline to 70ms. The clock stays at 65ms while the test
+	// waits for the resumed watcher to revalidate and arm its next timer.
 	env.clock.Advance(45 * time.Millisecond)
 	close(gate)
+	select {
+	case <-a.LeaseLost():
+		t.Fatal("the watcher fenced the lease against its stale deadline snapshot")
+	case <-armed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the resumed watcher to arm its next timer")
+	}
 	if err := a.Append(ctx, note("after the watcher resumes")); err != nil {
 		t.Fatalf("Append after the resumed watcher error = %v, want nil", err)
 	}
