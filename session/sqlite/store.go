@@ -377,7 +377,7 @@ func (s *Store) Fork(ctx context.Context, id string, atSeq int64, build core.Bui
 		return session.Metadata{}, err
 	}
 	rows.Close()
-	if len(copiedRows) != len(copied) {
+	if len(copiedRows) != cut-1 {
 		return session.Metadata{}, session.ErrSessionNotFound
 	}
 	for i, row := range copiedRows {
@@ -391,6 +391,16 @@ func (s *Store) Fork(ctx context.Context, id string, atSeq int64, build core.Bui
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
 			header.SessionID, typ, payload, row.createdAt); err != nil {
+			return session.Metadata{}, err
+		}
+	}
+	for _, rec := range copied[cut-1:] {
+		b, err := s.codec.Encode(rec)
+		if err != nil {
+			return session.Metadata{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
+			header.SessionID, rec.Meta().Record, string(b), rec.Meta().TS); err != nil {
 			return session.Metadata{}, err
 		}
 	}

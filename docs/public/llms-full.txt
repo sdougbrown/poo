@@ -8696,7 +8696,7 @@ so a consumer that measures a prompt reads both.
 
 The `endpoint` never carries credentials. The log omits userinfo from URLs that include a username and password.
 
-A fork copies the source's lifecycle records normalized. A copied `session.hibernated` or `session.closed` record becomes a schedule-free `session.restored` record with the same sequence number, timestamp and `at`. A copied timer `feed.subscribed` record becomes a `feed.unsubscribed` record with the same sequence number, timestamp and origin, so the source's timer is historical in the child. A copied `session.reopened` record stays a recovery-generation boundary. The source session itself is never changed.
+A fork copies the source's lifecycle records normalized. A copied `session.hibernated` or `session.closed` record becomes a schedule-free `session.restored` record with the same sequence number, timestamp and `at`. A copied timer `feed.subscribed` record becomes a `feed.unsubscribed` record with the same sequence number, timestamp and origin, so the source's timer is historical in the child. A copied `session.reopened` record stays a recovery-generation boundary. The undelivered feed inputs and ended job results of the accepted prefix become `input.dropped` records after the copied records, at the next dense sequence numbers with the cut's timestamp, so the child keeps them as history and neither a load nor a restore queues them; results recorded later in the child recover normally. The source session itself is never changed.
 
 Each entry of `tools` holds:
 
@@ -8934,8 +8934,9 @@ writes the missing record from the message.
 ## `input.dropped`
 
 An input that never reached the model. The reason is the run's final
-settle reason, or `backlog` when the feed's backlog cap dropped the
-input with no run involved.
+settle reason, `backlog` when the feed's backlog cap dropped the input
+with no run involved, or `interrupted` when a fork records a killed
+generation's undelivered result as history.
 
 | Field | Type | Meaning |
 |---|---|---|

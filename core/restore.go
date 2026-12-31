@@ -653,12 +653,15 @@ func PendingJobResults(records []Record) []JobResult {
 // A result is either a job's end or a feed's accepted input: a feed's
 // input has no terminal record of its own, because the input.queued
 // record is its acceptance and the delivered or dropped record is its
-// fate. Only the records after the latest session.reopened are read: an
-// explicit reopen abandons the work of the generation before it, so its
-// undelivered results are history like the rest of that generation.
+// fate. A job's ended result is delivered by its delivered record or
+// message and dropped by an input.dropped record. Only the records after
+// the latest session.reopened are read: an explicit reopen abandons the
+// work of the generation before it, so its undelivered results are
+// history like the rest of that generation.
 func pendingJobResults(records []Record) []jobResult {
 	records = afterLatestReopen(records)
 	delivered := map[string]bool{}
+	dropped := map[string]bool{}
 	fated := map[string]bool{}
 	for _, rec := range records {
 		switch r := rec.(type) {
@@ -671,6 +674,7 @@ func pendingJobResults(records []Record) []jobResult {
 			delivered[r.InputID] = true
 			fated[r.InputID] = true
 		case *InputDroppedRecord:
+			dropped[r.InputID] = true
 			fated[r.InputID] = true
 		}
 	}
@@ -678,7 +682,7 @@ func pendingJobResults(records []Record) []jobResult {
 	for _, rec := range records {
 		switch r := rec.(type) {
 		case *JobEndedRecord:
-			if r.Cause == CauseDetached || delivered[r.InputID] {
+			if r.Cause == CauseDetached || delivered[r.InputID] || dropped[r.InputID] {
 				continue
 			}
 			out = append(out, jobResult{

@@ -11,7 +11,39 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 )
+
+// forkFeedQueued returns an undelivered feed input for a fork test.
+func forkFeedQueued(inputID, text string) *core.InputQueuedRecord {
+	return &core.InputQueuedRecord{
+		RecordMeta: core.NewRecordMetaFrom("input.queued", core.FeedOrigin("inbox")),
+		SessionID:  "s1",
+		InputID:    inputID,
+		Mode:       core.InputModeFeed,
+		Text:       text,
+		QueuedAt:   "2026-10-20T00:00:02Z",
+	}
+}
+
+// forkRestoreOptions returns the restore options matching a testHeader
+// session, with queued results held instead of waking a run.
+func forkRestoreOptions(id string) core.Options {
+	model := testModel()
+	opts := testOptions(id, echoTool{}, pootest.NewTransport())
+	opts.Models = map[string]core.ModelInfo{model.Name: model}
+	opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
+	return opts
+}
+
+// jobResultIDs returns the input IDs of a set of job results.
+func jobResultIDs(results []core.JobResult) []string {
+	out := make([]string, 0, len(results))
+	for _, result := range results {
+		out = append(out, result.InputID)
+	}
+	return out
+}
 
 // testBuild is the binary the fork tests run as.
 var testBuild = core.BuildInfo{Name: "poo-test", Version: "test"}
@@ -387,7 +419,7 @@ func TestForkOfClosedSessionDoesNotInheritTombstone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the fork: %v", err)
 	}
-	var restored []*core.SessionRestoredRecord
+	var restoredEvents []*core.SessionRestoredRecord
 	for i, rec := range loaded.Records {
 		if rec.Meta().Seq != int64(i+1) {
 			t.Errorf("the child record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
@@ -398,20 +430,20 @@ func TestForkOfClosedSessionDoesNotInheritTombstone(t *testing.T) {
 		case *core.SessionClosedRecord:
 			t.Fatalf("the fork inherited a session.closed record: %+v", rec)
 		case *core.SessionRestoredRecord:
-			restored = append(restored, r)
+			restoredEvents = append(restoredEvents, r)
 		}
 		if i > 0 && i < len(sourceRecs) && rec.Meta().TS != sourceRecs[i].Meta().TS {
 			t.Errorf("the child record %d has timestamp %q, want the source's %q", i, rec.Meta().TS, sourceRecs[i].Meta().TS)
 		}
 	}
-	if len(restored) != 2 {
-		t.Fatalf("the fork holds %d restored records, want 2", len(restored))
+	if len(restoredEvents) != 2 {
+		t.Fatalf("the fork holds %d restored records, want 2", len(restoredEvents))
 	}
-	if restored[0].Meta().Seq != hibernateSeq || restored[0].At != "2026-10-20T12:00:00Z" {
-		t.Errorf("the hibernation's normalized record is %+v, want seq %d at the hibernation time", restored[0], hibernateSeq)
+	if restoredEvents[0].Meta().Seq != hibernateSeq || restoredEvents[0].At != "2026-10-20T12:00:00Z" {
+		t.Errorf("the hibernation's normalized record is %+v, want seq %d at the hibernation time", restoredEvents[0], hibernateSeq)
 	}
-	if restored[1].Meta().Seq != closedSeq || restored[1].At != "2026-10-20T12:12:00Z" {
-		t.Errorf("the close's normalized record is %+v, want seq %d at the close time", restored[1], closedSeq)
+	if restoredEvents[1].Meta().Seq != closedSeq || restoredEvents[1].At != "2026-10-20T12:12:00Z" {
+		t.Errorf("the close's normalized record is %+v, want seq %d at the close time", restoredEvents[1], closedSeq)
 	}
 
 	listings, err := forkStore.List(ctx)
@@ -783,5 +815,416 @@ func TestForkOfTimerSubscriptionDropsTheSourceSchedule(t *testing.T) {
 	}
 	if got := LifecycleOf(logRecords(t, filepath.Join(dir, "s1.jsonl"))); got != LifecycleHibernated {
 		t.Errorf("the source's lifecycle is %q after the fork, want hibernated", got)
+	}
+}
+
+// TestForkOfClosedSessionDropsKilledPendingResults covers killing a
+// closed source's undelivered feed input and ended job result: the cut
+// is accepted and the child keeps the records as history with
+// input.dropped dispositions, so neither a fresh load nor a restore
+// queues the killed generation's results. The source stays closed and
+// unchanged, timers and non-timers keep their normalization, and later
+// child-local results recover in order.
+func TestForkOfClosedSessionDropsKilledPendingResults(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, testHeader("s1", echoTool{})); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	wakes := testWakes()
+	sourceTimer := feedSubscribed(core.TimerFeedName, "timer[schedule=5m]", "schedule=5m", "")
+	sourceInbox := feedSubscribed("inbox", "i1", "all", "")
+	seqs := appendRecords(t, store,
+		forkFeedQueued("s1-feed", "undelivered feed"),
+		jobStarted("j1", "h1", "echo", "r1"),
+		jobEnded("j1", "h1", "echo", "r1", "s1-job", "undelivered job result"),
+		sourceTimer, sourceInbox,
+		hibernatedRecord(wakes...), closedRecord("kill"))
+	hibernateSeq, closedSeq := seqs[len(seqs)-2], seqs[len(seqs)-1]
+	sourcePath := filepath.Join(dir, "s1.jsonl")
+	sourceBefore, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatalf("reading the source: %v", err)
+	}
+
+	forked, err := Fork(ctx, dir, "s1", closedSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the closed record: %v", err)
+	}
+	if forked.Lineage == nil || forked.Lineage.SessionID != "s1" || forked.Lineage.Seq != closedSeq {
+		t.Errorf("the lineage is %+v, want s1 at %d", forked.Lineage, closedSeq)
+	}
+	sourceAfter, err := os.ReadFile(sourcePath)
+	if err != nil {
+		t.Fatalf("re-reading the source: %v", err)
+	}
+	if !bytes.Equal(sourceBefore, sourceAfter) {
+		t.Error("the fork changed the source's log")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
+
+	forkStore, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the fork store: %v", err)
+	}
+	loaded, err := forkStore.Load(ctx, forked.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	if got := jobResultIDs(loaded.Jobs); len(got) != 0 {
+		t.Fatalf("the fork load queues killed-generation results %v, want none", got)
+	}
+	sourceRecs := logRecords(t, sourcePath)
+	var keptFeed, keptEnded, timerHistorical, inboxActive bool
+	var restoredEvents []*core.SessionRestoredRecord
+	var drops []*core.InputDroppedRecord
+	for i, rec := range loaded.Records {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the child record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+		if i > 0 && int64(i) < closedSeq && rec.Meta().TS != sourceRecs[i].Meta().TS {
+			t.Errorf("the child record %d has timestamp %q, want the source's %q", i, rec.Meta().TS, sourceRecs[i].Meta().TS)
+		}
+		switch r := rec.(type) {
+		case *core.InputQueuedRecord:
+			if r.InputID == "s1-feed" && r.Text == "undelivered feed" {
+				keptFeed = true
+			}
+		case *core.JobEndedRecord:
+			if r.InputID == "s1-job" && r.Text == "undelivered job result" {
+				keptEnded = true
+			}
+		case *core.SessionHibernatedRecord:
+			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
+		case *core.SessionClosedRecord:
+			t.Fatalf("the fork inherited a session.closed record: %+v", rec)
+		case *core.SessionRestoredRecord:
+			restoredEvents = append(restoredEvents, r)
+		case *core.InputDroppedRecord:
+			drops = append(drops, r)
+		case *core.FeedSubscribedRecord:
+			if r.Feed == core.TimerFeedName {
+				t.Fatalf("the fork kept a recoverable timer subscription: %+v", r)
+			}
+			if r.Feed == "inbox" && r.Instance == "i1" {
+				inboxActive = true
+			}
+		case *core.FeedUnsubscribedRecord:
+			if r.Feed == core.TimerFeedName && r.Instance == sourceTimer.Instance {
+				timerHistorical = true
+			}
+		}
+	}
+	if !keptFeed || !keptEnded {
+		t.Error("the fork dropped the killed generation's historical records")
+	}
+	if len(restoredEvents) != 2 {
+		t.Fatalf("the fork holds %d restored records, want 2", len(restoredEvents))
+	}
+	if restoredEvents[0].Meta().Seq != hibernateSeq || restoredEvents[0].At != "2026-10-20T12:00:00Z" {
+		t.Errorf("the hibernation's normalized record is %+v, want seq %d at the hibernation time", restoredEvents[0], hibernateSeq)
+	}
+	if restoredEvents[1].Meta().Seq != closedSeq || restoredEvents[1].At != "2026-10-20T12:12:00Z" {
+		t.Errorf("the close's normalized record is %+v, want seq %d at the close time", restoredEvents[1], closedSeq)
+	}
+	if !timerHistorical || !inboxActive {
+		t.Errorf("timer historical %v, inbox active %v; want both", timerHistorical, inboxActive)
+	}
+	if len(drops) != 2 {
+		t.Fatalf("the fork holds %d input.dropped records, want 2: %+v", len(drops), drops)
+	}
+	wantDrops := []struct {
+		id   string
+		mode core.InputMode
+	}{
+		{"s1-feed", core.InputModeFeed},
+		{"s1-job", core.InputModeJob},
+	}
+	cutTS := sourceRecs[closedSeq-1].Meta().TS
+	for i, drop := range drops {
+		if drop.InputID != wantDrops[i].id || drop.Mode != wantDrops[i].mode {
+			t.Errorf("the dropped disposition %d is %+v, want %s/%s", i, drop, wantDrops[i].id, wantDrops[i].mode)
+		}
+		if drop.Meta().Seq != closedSeq+1+int64(i) {
+			t.Errorf("the dropped disposition %d has seq %d, want %d", i, drop.Meta().Seq, closedSeq+1+int64(i))
+		}
+		if drop.Reason != core.ReasonInterrupted {
+			t.Errorf("the dropped disposition %d has reason %q, want %q", i, drop.Reason, core.ReasonInterrupted)
+		}
+		if drop.Meta().TS == "" || drop.Meta().TS != drop.DroppedAt {
+			t.Errorf("the dropped disposition %d has ts %q and dropped_at %q, want the same nonempty time", i, drop.Meta().TS, drop.DroppedAt)
+		}
+		if cutTS != "" && drop.Meta().TS != cutTS {
+			t.Errorf("the dropped disposition %d has ts %q, want the cut's %q", i, drop.Meta().TS, cutTS)
+		}
+	}
+	if sub := PendingOf(forked.SessionID, loaded.Records).Subscriptions; len(sub) != 1 ||
+		sub[0].Feed != "inbox" || sub[0].Instance != "i1" {
+		t.Errorf("the fork's recoverable subscriptions are %+v, want only the inbox instance", sub)
+	}
+
+	listings, err := forkStore.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	foundChild := false
+	for _, listing := range listings {
+		switch listing.ID {
+		case forked.SessionID:
+			foundChild = true
+			if listing.State != StateActive || listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the fork is listed as %+v, want active with no wakes", listing)
+			}
+		case "s1":
+			if listing.State != StateClosed || !listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the source is listed as %+v, want closed with no wakes", listing)
+			}
+		}
+	}
+	if !foundChild {
+		t.Error("the fork is missing from the listing")
+	}
+
+	// A fresh store reloads the child with the same history and no
+	// queued killed-generation results.
+	if err := forkStore.Close(); err != nil {
+		t.Fatalf("closing the fork store: %v", err)
+	}
+	reloaded, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the reload: %v", err)
+	}
+	t.Cleanup(func() { reloaded.Close() })
+	again, err := reloaded.Load(ctx, forked.SessionID)
+	if err != nil {
+		t.Fatalf("reloading the fork: %v", err)
+	}
+	if got := jobResultIDs(again.Jobs); len(got) != 0 {
+		t.Fatalf("the fork reload queues killed-generation results %v, want none", got)
+	}
+	if len(again.Records) != len(loaded.Records) {
+		t.Errorf("the fork reload holds %d records, want the %d written by the fork", len(again.Records), len(loaded.Records))
+	}
+	if _, err := reloaded.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+		t.Errorf("the ordinary load of the source returned %v, want the closed session", err)
+	}
+
+	// The actual restore queues neither killed-generation result.
+	restoredSession, restored, err := core.Restore(forkRestoreOptions(forked.SessionID), loaded.Records)
+	if err != nil {
+		t.Fatalf("restoring the fork: %v", err)
+	}
+	if got := jobResultIDs(restored.Jobs); len(got) != 0 {
+		t.Fatalf("the restore queues killed-generation results %v, want none", got)
+	}
+	if err := restoredSession.Close(); err != nil {
+		t.Fatalf("closing the restored fork: %v", err)
+	}
+
+	// A later child-local feed input and job result recover in order.
+	reloadedChild, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the child history: %v", err)
+	}
+	if _, err := reloadedChild.Load(ctx, forked.SessionID); err != nil {
+		t.Fatalf("loading the child for appends: %v", err)
+	}
+	for _, rec := range []core.Record{
+		forkFeedQueued("child-feed", "the child's feed"),
+		jobStarted("j2", "h2", "echo", "r2"),
+		jobEnded("j2", "h2", "echo", "r2", "child-job", "the child's job result"),
+	} {
+		if err := reloadedChild.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s to the child: %v", rec.Meta().Record, err)
+		}
+	}
+	if err := reloadedChild.Close(); err != nil {
+		t.Fatalf("closing the child store: %v", err)
+	}
+	last, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the child reload: %v", err)
+	}
+	t.Cleanup(func() { last.Close() })
+	childLoaded, err := last.Load(ctx, forked.SessionID)
+	if err != nil {
+		t.Fatalf("loading the child: %v", err)
+	}
+	wantIDs := []string{"child-feed", "child-job"}
+	if got := jobResultIDs(childLoaded.Jobs); !reflect.DeepEqual(got, wantIDs) {
+		t.Fatalf("the child load queues %v, want its own %v", got, wantIDs)
+	}
+	childSession, childRestored, err := core.Restore(forkRestoreOptions(forked.SessionID), childLoaded.Records)
+	if err != nil {
+		t.Fatalf("restoring the child: %v", err)
+	}
+	defer childSession.Close()
+	if got := jobResultIDs(childRestored.Jobs); !reflect.DeepEqual(got, wantIDs) {
+		t.Errorf("the child restore queues %v, want its own %v", got, wantIDs)
+	}
+}
+
+// TestForkDefaultCutBeforeKilledResultsHasNoDrops covers the default cut
+// of the same closed source: the cut ends at the settled run before the
+// killed results, so the child holds no dropped dispositions.
+func TestForkDefaultCutBeforeKilledResultsHasNoDrops(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	appendRecords(t, store,
+		forkFeedQueued("s1-feed", "undelivered feed"),
+		jobStarted("j1", "h1", "echo", "r1"),
+		jobEnded("j1", "h1", "echo", "r1", "s1-job", "undelivered job result"),
+		hibernatedRecord(testWakes()...), closedRecord("kill"))
+	forked, err := Fork(ctx, dir, "s1", 0, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the default cut: %v", err)
+	}
+	loaded, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the fork: %v", err)
+	}
+	t.Cleanup(func() { loaded.Close() })
+	child, err := loaded.Load(ctx, forked.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	if len(child.Jobs) != 0 {
+		t.Errorf("the default-cut fork queues %v, want none", jobResultIDs(child.Jobs))
+	}
+	for _, rec := range child.Records {
+		if _, ok := rec.(*core.InputDroppedRecord); ok {
+			t.Errorf("the default-cut fork holds a dropped disposition: %+v", rec)
+		}
+	}
+}
+
+// TestForkOfReopenedSessionDropsOnlyCurrentGenerationResults covers the
+// copied reopen boundary: pre-reopen results are already historical, and
+// post-reopen results become historical only when the cut includes them.
+func TestForkOfReopenedSessionDropsOnlyCurrentGenerationResults(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, testHeader("s1", echoTool{})); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	seqs := appendRecords(t, store,
+		forkFeedQueued("pre-feed", "before the close"),
+		jobStarted("j-pre", "h-pre", "echo", "r1"),
+		jobEnded("j-pre", "h-pre", "echo", "r1", "pre-job", "before the close"),
+		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord(),
+		forkFeedQueued("post-feed", "after the reopen"),
+		jobStarted("j-post", "h-post", "echo", "r1"),
+		jobEnded("j-post", "h-post", "echo", "r1", "post-job", "after the reopen"))
+	reopenedSeq, lastSeq := seqs[5], seqs[len(seqs)-1]
+
+	// A cut at the reopen record copies no current-generation results,
+	// so it appends no dispositions.
+	atReopen, err := Fork(ctx, dir, "s1", reopenedSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the reopen record: %v", err)
+	}
+	// A cut holding the post-reopen work marks only those results
+	// historical; the pre-reopen ones stay historical behind the copy.
+	atEnd, err := Fork(ctx, dir, "s1", lastSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the end: %v", err)
+	}
+	forkStore, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the forks: %v", err)
+	}
+	t.Cleanup(func() { forkStore.Close() })
+
+	first, err := forkStore.Load(ctx, atReopen.SessionID)
+	if err != nil {
+		t.Fatalf("loading the reopen-cut fork: %v", err)
+	}
+	if len(first.Jobs) != 0 {
+		t.Errorf("the reopen-cut fork queues %v, want none", jobResultIDs(first.Jobs))
+	}
+	for _, rec := range first.Records {
+		if _, ok := rec.(*core.InputDroppedRecord); ok {
+			t.Errorf("the reopen-cut fork added a dropped disposition: %+v", rec)
+		}
+	}
+	second, err := forkStore.Load(ctx, atEnd.SessionID)
+	if err != nil {
+		t.Fatalf("loading the end-cut fork: %v", err)
+	}
+	if len(second.Jobs) != 0 {
+		t.Errorf("the end-cut fork queues %v, want none", jobResultIDs(second.Jobs))
+	}
+	var reopened int
+	var drops []*core.InputDroppedRecord
+	for _, rec := range second.Records {
+		switch r := rec.(type) {
+		case *core.SessionReopenedRecord:
+			reopened++
+		case *core.InputDroppedRecord:
+			drops = append(drops, r)
+		}
+	}
+	if reopened != 1 {
+		t.Errorf("the end-cut fork holds %d reopen records, want the copied boundary", reopened)
+	}
+	if len(drops) != 2 || drops[0].InputID != "post-feed" || drops[1].InputID != "post-job" {
+		t.Errorf("the end-cut fork's dispositions are %+v, want only the post-reopen results", drops)
+	}
+}
+
+// TestLoadOfHibernatedSessionStillQueuesPendingResults covers the
+// genuine restore path: hibernation without a fork keeps undelivered
+// feed and job results pending for the load and restore.
+func TestLoadOfHibernatedSessionStillQueuesPendingResults(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, testHeader("s1", echoTool{})); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	appendRecords(t, store,
+		forkFeedQueued("s1-feed", "undelivered feed"),
+		jobStarted("j1", "h1", "echo", "r1"),
+		jobEnded("j1", "h1", "echo", "r1", "s1-job", "undelivered job result"),
+		hibernatedRecord(testWakes()...))
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
+	reader, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a reader: %v", err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	loaded, err := reader.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the hibernated session: %v", err)
+	}
+	wantIDs := []string{"s1-feed", "s1-job"}
+	if got := jobResultIDs(loaded.Jobs); !reflect.DeepEqual(got, wantIDs) {
+		t.Fatalf("the hibernated load queues %v, want %v", got, wantIDs)
+	}
+	sess, restored, err := core.Restore(forkRestoreOptions("s1"), loaded.Records)
+	if err != nil {
+		t.Fatalf("restoring the hibernated session: %v", err)
+	}
+	defer sess.Close()
+	if got := jobResultIDs(restored.Jobs); !reflect.DeepEqual(got, wantIDs) {
+		t.Errorf("the hibernated restore queues %v, want %v", got, wantIDs)
 	}
 }

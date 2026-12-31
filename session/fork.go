@@ -58,7 +58,7 @@ func Fork(ctx context.Context, dir, id string, atSeq int64, build core.BuildInfo
 	copied := CopyPrefix(recs, cut)
 	write := func() error {
 		for i, rec := range copied {
-			if rec == recs[i+1] {
+			if i < cut-1 && rec == recs[i+1] {
 				if err := store.appendLine(ctx, lines[i+1], rec.Meta().Seq); err != nil {
 					return err
 				}
@@ -223,10 +223,78 @@ func forkCut(recs []core.Record, atSeq int64) (int, error) {
 // the child while the child's own later subscriptions are. A copied
 // session.reopened record stays a recovery generation boundary, so
 // historical killed work never reappears as pending in the child.
+//
+// The undelivered results of the accepted prefix are recorded as
+// historical input.dropped records after the copied records, one per
+// affected input, with the next dense sequence numbers and the cut's
+// timestamp. The prefix is read before normalization, so the child's
+// history keeps the original results without inheriting them as pending
+// work.
 func CopyPrefix(recs []core.Record, cut int) []core.Record {
 	out := make([]core.Record, 0, cut-1)
 	for i := 1; i < cut; i++ {
 		out = append(out, normalizeForkRecord(recs[i]))
+	}
+	return append(out, forkPendingDrops(recs, cut)...)
+}
+
+// forkPendingDrops returns the historical input.dropped records for the
+// undelivered results the accepted prefix holds. The results come from
+// the original source records before normalization, scoped like the
+// restore scanner to the latest copied reopen boundary.
+func forkPendingDrops(recs []core.Record, cut int) []core.Record {
+	results := core.PendingJobResults(recs[:cut])
+	if len(results) == 0 {
+		return nil
+	}
+	type sourceInput struct {
+		sessionID string
+		runID     string
+		mode      core.InputMode
+	}
+	sources := map[string]sourceInput{}
+	for _, rec := range recs[:cut] {
+		switch r := rec.(type) {
+		case *core.InputQueuedRecord:
+			sources[r.InputID] = sourceInput{sessionID: r.SessionID, runID: r.RunID, mode: r.Mode}
+		case *core.JobEndedRecord:
+			if r.InputID != "" {
+				sources[r.InputID] = sourceInput{sessionID: r.SessionID, runID: r.RunID, mode: core.InputModeJob}
+			}
+		}
+	}
+	at := ""
+	for i := cut - 1; i >= 0; i-- {
+		if ts := recs[i].Meta().TS; ts != "" {
+			at = ts
+			break
+		}
+	}
+	seq := recs[cut-1].Meta().Seq
+	out := make([]core.Record, 0, len(results))
+	for _, result := range results {
+		if result.InputID == "" {
+			continue
+		}
+		source := sources[result.InputID]
+		mode := source.mode
+		if mode == "" {
+			if result.Tool == core.FeedToolName {
+				mode = core.InputModeFeed
+			} else {
+				mode = core.InputModeJob
+			}
+		}
+		seq++
+		out = append(out, &core.InputDroppedRecord{
+			RecordMeta: core.RecordMeta{Record: "input.dropped", Seq: seq, TS: at},
+			SessionID:  source.sessionID,
+			RunID:      source.runID,
+			InputID:    result.InputID,
+			Mode:       mode,
+			Reason:     core.ReasonInterrupted,
+			DroppedAt:  at,
+		})
 	}
 	return out
 }
