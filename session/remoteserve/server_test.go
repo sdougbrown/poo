@@ -344,6 +344,14 @@ func (l *closeNotifyListener) Close() error {
 	return l.Listener.Close()
 }
 
+// taggedListener is a non-comparable net.Listener value: embedding a
+// net.Listener in a struct with a slice field makes the struct type
+// non-comparable.
+type taggedListener struct {
+	net.Listener
+	Tags []string
+}
+
 // fakeListener is a non-loopback TCP listener that never accepts.
 type fakeListener struct {
 	addr    net.Addr
@@ -1122,6 +1130,36 @@ func TestTheServicePermitsPlaintextOnAnyListener(t *testing.T) {
 			t.Fatal("Serve did not return after cancellation")
 		}
 	})
+}
+
+func TestServeAcceptsANonComparableListenerValue(t *testing.T) {
+	srv := newTestServer(t, &countingBackend{})
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	ln := taggedListener{Listener: raw, Tags: []string{"tag"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	status, body := doRequest(t, client, http.MethodGet, "http://"+ln.Addr().String()+"/v1/sessions", nil, bearer())
+	env := decodeEnvelope(t, body)
+	if status != http.StatusOK || !env.OK {
+		t.Fatalf("loopback HTTP returned status %d body %s, want a success", status, body)
+	}
+
+	cancel()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after cancellation")
+	}
 }
 
 // gatedAppendBackend commits a batch and then blocks until release.

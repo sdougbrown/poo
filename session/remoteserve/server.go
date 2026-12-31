@@ -183,7 +183,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 		}
 		return err
 	}
-	return s.ServePrepared(ctx, ln, cfg)
+	return s.servePrepared(ctx, cfg)
 }
 
 // ServePrepared serves the handler on ln with a configuration built by
@@ -208,6 +208,13 @@ func (s *Server) ServePrepared(ctx context.Context, ln net.Listener, cfg *ServeC
 		_ = ln.Close()
 		return errors.New("remoteserve: the prepared serving configuration belongs to a different listener")
 	}
+	return s.servePrepared(ctx, cfg)
+}
+
+// servePrepared serves the listener held by a prepared configuration and
+// rechecks its transport policy.
+func (s *Server) servePrepared(ctx context.Context, cfg *ServeConfig) error {
+	ln := cfg.ln
 	tlsConfig := cfg.tlsConfig
 	useTLS := tlsConfig != nil
 
