@@ -79,25 +79,6 @@ func writeEnvelope(w http.ResponseWriter, status int, payload []byte) {
 	_, _ = w.Write(payload)
 }
 
-// errorClass returns a safe label for a backend failure. It names the
-// error's kind and, for a session error, its code, never its message.
-func errorClass(err error) string {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return "canceled"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "deadline_exceeded"
-	}
-	var storeErr *session.Error
-	if errors.As(err, &storeErr) {
-		if storeErr.Code != "" {
-			return "session_error_" + storeErr.Code
-		}
-		return "session_error"
-	}
-	return "backend_error"
-}
-
 // writeBackendError maps a backend failure to the envelope.
 //
 // A session error keeps its code and sanitized message, without its
@@ -118,7 +99,7 @@ func (s *Server) writeBackendError(w http.ResponseWriter, op string, err error, 
 		writeError(w, code, s.sanitize(storeErr.Message, secrets...))
 		return
 	}
-	s.logger.Error("remoteserve: store operation failed", "op", op, "error_class", errorClass(err))
+	s.logger.Error("remoteserve: store operation failed", "op", op, "error_class", "backend_error")
 	writeError(w, session.CodeStoreError, genericFailureMessage)
 }
 

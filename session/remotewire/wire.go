@@ -131,8 +131,8 @@ func ClampLeaseTTL(ttl time.Duration) time.Duration {
 
 // ClampLeaseTTLMS returns the effective TTL a service grants for a
 // requested millisecond TTL. It clamps before converting so an
-// out-of-range value cannot wrap into a shorter duration: a non-positive
-// request is the default lease and a request at or above
+// out-of-range value cannot wrap into a shorter duration. A non-positive
+// request is the default lease. A request at or above
 // MaxServiceLeaseTTL is the maximum.
 func ClampLeaseTTLMS(ms int64) time.Duration {
 	if ms <= 0 {
