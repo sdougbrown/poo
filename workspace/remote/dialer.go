@@ -48,9 +48,10 @@ type Dialer struct {
 	LookupEnv func(string) (string, bool)
 	// HandshakeTimeout bounds the info handshake; zero uses 10s.
 	HandshakeTimeout time.Duration
-	// Client overrides the dedicated HTTP client. Redirects stay disabled
-	// and a nil transport gets the dedicated no-proxy transport.
+	// Client supplies non-transport HTTP client options. Its transport and
+	// redirect policy are always replaced by the dedicated dialect routing.
 	Client *http.Client
+	testTransport http.RoundTripper
 }
 
 // NewDialer returns a Dialer with the default environment lookup and
@@ -78,7 +79,7 @@ func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.Wo
 	if err != nil {
 		return nil, fmt.Errorf("remote workspace %q: %w", target.Name, err)
 	}
-	httpClient, ownedTransport := d.httpClient(addr)
+	httpClient := d.httpClient(addr)
 	timeout := d.HandshakeTimeout
 	if timeout <= 0 {
 		timeout = defaultHandshakeTimeout
@@ -87,9 +88,7 @@ func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.Wo
 	defer cancel()
 	info, err := handshake(handshakeCtx, httpClient, addr, target, credential)
 	if err != nil {
-		if ownedTransport {
-			httpClient.CloseIdleConnections()
-		}
+		httpClient.CloseIdleConnections()
 		return nil, err
 	}
 	return &Client{
@@ -102,17 +101,19 @@ func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.Wo
 	}, nil
 }
 
-func (d *Dialer) httpClient(addr protocol.Address) (*http.Client, bool) {
-	if d.Client != nil {
-		client := *d.Client
-		client.CheckRedirect = noRedirect
-		if client.Transport == nil {
-			client.Transport = d.transport(addr)
-			return &client, true
-		}
-		return &client, false
+func (d *Dialer) httpClient(addr protocol.Address) *http.Client {
+	var transport http.RoundTripper = d.transport(addr)
+	if d.testTransport != nil {
+		transport = d.testTransport
 	}
-	return &http.Client{Transport: d.transport(addr), CheckRedirect: noRedirect}, true
+	client := &http.Client{Transport: transport, CheckRedirect: noRedirect}
+	if d.Client != nil {
+		copied := *d.Client
+		copied.Transport = transport
+		copied.CheckRedirect = noRedirect
+		client = &copied
+	}
+	return client
 }
 
 func noRedirect(*http.Request, []*http.Request) error {

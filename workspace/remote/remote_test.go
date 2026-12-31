@@ -199,10 +199,10 @@ func TestRemoteWorkspaceHandshakeRefusalPath(t *testing.T) {
 	t.Run("missing credential env", func(t *testing.T) {
 		var requests atomic.Int32
 		d := dialerFor(lookupEnv(map[string]string{}))
-		d.Client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		remote.SetTestTransport(d, roundTripFunc(func(*http.Request) (*http.Response, error) {
 			requests.Add(1)
 			return response(200, infoJSON("/r")), nil
-		})}
+		}))
 		target := core.WorkspaceTarget{Name: "nokey", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"}
 		_, err := d.Dial(context.Background(), target)
 		if err == nil || !strings.Contains(err.Error(), "nokey") || !strings.Contains(err.Error(), "WS_TOKEN") {
@@ -215,10 +215,10 @@ func TestRemoteWorkspaceHandshakeRefusalPath(t *testing.T) {
 	t.Run("already cancelled", func(t *testing.T) {
 		var requests atomic.Int32
 		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
-		d.Client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		remote.SetTestTransport(d, roundTripFunc(func(*http.Request) (*http.Response, error) {
 			requests.Add(1)
 			return response(200, infoJSON("/r")), nil
-		})}
+		}))
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		target := core.WorkspaceTarget{Name: "nokey", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"}
@@ -308,6 +308,30 @@ func TestTransportRejectsRedirectProxyOversizeTrailing(t *testing.T) {
 		client, err := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret})).Dial(context.Background(), target)
 		if err != nil {
 			t.Fatalf("Dial with proxy env set: %v", err)
+		}
+		defer client.Close()
+		if proxyHits.Load() != 0 {
+			t.Fatalf("client used the environment proxy %d times", proxyHits.Load())
+		}
+	})
+	t.Run("supplied transport keeps dedicated routing", func(t *testing.T) {
+		var proxyHits atomic.Int32
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			proxyHits.Add(1)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer proxy.Close()
+		t.Setenv("HTTP_PROXY", proxy.URL)
+		t.Setenv("HTTPS_PROXY", proxy.URL)
+		t.Setenv("ALL_PROXY", proxy.URL)
+		t.Setenv("NO_PROXY", "")
+		h := startUnixHost(t, t.TempDir(), "HOST_WS_TOKEN", testSecret)
+		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+		d.Client = &http.Client{Transport: http.DefaultTransport}
+		target := core.WorkspaceTarget{Name: "unixoverride", Address: h.Addr(), CredentialEnv: "WS_TOKEN"}
+		client, err := d.Dial(context.Background(), target)
+		if err != nil {
+			t.Fatalf("Dial with a supplied transport and proxy env: %v", err)
 		}
 		defer client.Close()
 		if proxyHits.Load() != 0 {
@@ -430,7 +454,7 @@ func TestCredentialTravelsOnlyInAuthChannel(t *testing.T) {
 		}
 	})
 	d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
-	d.Client = &http.Client{Transport: transport}
+	remote.SetTestTransport(d, transport)
 	target := core.WorkspaceTarget{Name: "credbox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN", Path: "sub"}
 	client, err := d.Dial(context.Background(), target)
 	if err != nil {
@@ -466,10 +490,10 @@ func TestCredentialTravelsOnlyInAuthChannel(t *testing.T) {
 func TestCredentialEchoRedacted(t *testing.T) {
 	t.Run("handshake error", func(t *testing.T) {
 		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
-		d.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			body, _ := json.Marshal(protocol.ErrorResponse{Message: "echo " + testSecret + " at " + r.URL.String()})
 			return response(400, body), nil
-		})}
+		}))
 		target := core.WorkspaceTarget{Name: "echobox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"}
 		_, err := d.Dial(context.Background(), target)
 		if err == nil || !strings.Contains(err.Error(), "echobox") {
@@ -481,10 +505,10 @@ func TestCredentialEchoRedacted(t *testing.T) {
 	})
 	t.Run("authentication error", func(t *testing.T) {
 		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
-		d.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			body, _ := json.Marshal(protocol.ErrorResponse{Message: "bad token " + testSecret})
 			return response(401, body), nil
-		})}
+		}))
 		target := core.WorkspaceTarget{Name: "echobox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"}
 		_, err := d.Dial(context.Background(), target)
 		if err == nil || !errors.Is(err, remote.ErrAuthentication) || strings.Contains(err.Error(), testSecret) {
@@ -496,7 +520,7 @@ func TestCredentialEchoRedacted(t *testing.T) {
 func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 	var decoded []protocol.CallRequest
 	d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
-	d.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == protocol.RouteInfo {
 			return response(200, infoJSON("/root")), nil
 		}
@@ -513,7 +537,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 			Attachments: []protocol.Attachment{{Modality: "image", MediaType: "image/png", Data: []byte{1, 2, 3}}},
 		}}, protocol.MaxResponseBytes)
 		return response(200, answer), nil
-	})}
+	}))
 	client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "mapbox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
 	if err != nil {
 		t.Fatalf("Dial: %v", err)
@@ -597,13 +621,13 @@ func TestRemoteClientCallErrorBoundaries(t *testing.T) {
 		t.Helper()
 		var calls atomic.Int32
 		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
-		d.Client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == protocol.RouteInfo {
 				return response(200, infoJSON("/root")), nil
 			}
 			calls.Add(1)
 			return callResponse(r)
-		})}
+		}))
 		client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "mapbox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
 		if err != nil {
 			t.Fatalf("Dial: %v", err)
