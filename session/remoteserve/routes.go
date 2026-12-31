@@ -2,6 +2,7 @@ package remoteserve
 
 import (
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -134,6 +135,9 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
+	if !s.limitBody(w, r) {
+		return
+	}
 	listings, err := s.backend.List(r.Context())
 	if err != nil {
 		s.writeBackendError(w, "list", err)
@@ -145,6 +149,9 @@ func (s *Server) handleList(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMetadata(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.sessionID(w, r)
 	if !ok {
+		return
+	}
+	if !s.limitBody(w, r) {
 		return
 	}
 	meta, err := s.backend.Metadata(r.Context(), id)
@@ -160,9 +167,17 @@ func (s *Server) handleRecords(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !s.limitBody(w, r) {
+		return
+	}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, remotewire.CodeInvalidRequest, "the query string is malformed")
+		return
+	}
 	fromSeq := int64(1)
-	if r.URL.Query().Has("from_seq") {
-		n, err := strconv.ParseInt(r.URL.Query().Get("from_seq"), 10, 64)
+	if values.Has("from_seq") {
+		n, err := strconv.ParseInt(values.Get("from_seq"), 10, 64)
 		if err != nil || n < 1 {
 			writeError(w, remotewire.CodeInvalidRequest, "from_seq must be a positive integer")
 			return

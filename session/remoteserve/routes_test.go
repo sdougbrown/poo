@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -377,6 +378,8 @@ func TestTheServiceNeverEchoesTheToken(t *testing.T) {
 	srv := newTestServer(t, backend, WithLogger(slog.New(capture)))
 	handler := srv.Handler()
 	leaseSecret := "lease-secret-token-abc"
+	rawMarker := "raw-backend-detail-marker-9c2f"
+	rawCredential := "db-password-7b41e6"
 
 	t.Run("authentication failures do not log or echo secrets", func(t *testing.T) {
 		other := "other-unconfigured-token-xyz"
@@ -396,7 +399,7 @@ func TestTheServiceNeverEchoesTheToken(t *testing.T) {
 		backend.SetFail(&session.Error{
 			Code:    session.CodeStoreError,
 			Message: "the store failed for " + testBearerToken + " and " + leaseSecret,
-			Err:     errors.New("raw backend detail: " + testBearerToken),
+			Err:     errors.New(rawMarker + " " + rawCredential + " " + testBearerToken),
 		})
 		body := mustJSON(t, remotewire.AppendRequest{
 			Token:    leaseSecret,
@@ -406,7 +409,7 @@ func TestTheServiceNeverEchoesTheToken(t *testing.T) {
 		})
 		rec := sendDirectBody(t, handler, http.MethodPost, "/v1/sessions/s1/append", string(body), false)
 		env := expectEnvelopeError(t, rec, http.StatusInternalServerError, session.CodeStoreError)
-		for _, secret := range []string{testBearerToken, leaseSecret, "raw backend detail"} {
+		for _, secret := range []string{testBearerToken, leaseSecret, rawMarker, rawCredential} {
 			if strings.Contains(rec.Body.String(), secret) {
 				t.Fatalf("the response echoed %q: %s", secret, rec.Body.String())
 			}
@@ -419,9 +422,9 @@ func TestTheServiceNeverEchoesTheToken(t *testing.T) {
 		}
 	})
 
-	t.Run("a raw backend error is sanitized in the log and hidden from the response", func(t *testing.T) {
+	t.Run("a raw backend error is classified in the log and hidden from the response", func(t *testing.T) {
 		before := capture.String()
-		backend.SetFail(errors.New("raw backend detail: " + testBearerToken + " and " + leaseSecret))
+		backend.SetFail(errors.New(rawMarker + ": postgres://poo:" + rawCredential + "@db.invalid/sessions bearer=" + testBearerToken + " lease=" + leaseSecret))
 		body := mustJSON(t, remotewire.AppendRequest{
 			Token:    leaseSecret,
 			BatchID:  "batch-1",
@@ -430,10 +433,7 @@ func TestTheServiceNeverEchoesTheToken(t *testing.T) {
 		})
 		rec := sendDirectBody(t, handler, http.MethodPost, "/v1/sessions/s1/append", string(body), false)
 		expectEnvelopeError(t, rec, http.StatusInternalServerError, session.CodeStoreError)
-		if strings.Contains(rec.Body.String(), "raw backend detail") {
-			t.Fatalf("the response carries the raw backend error: %s", rec.Body.String())
-		}
-		for _, secret := range []string{testBearerToken, leaseSecret} {
+		for _, secret := range []string{testBearerToken, leaseSecret, rawMarker, rawCredential} {
 			if strings.Contains(rec.Body.String(), secret) {
 				t.Fatalf("the response echoed %q: %s", secret, rec.Body.String())
 			}
@@ -442,8 +442,8 @@ func TestTheServiceNeverEchoesTheToken(t *testing.T) {
 			}
 		}
 		added := strings.TrimPrefix(capture.String(), before)
-		if !strings.Contains(added, "[redacted]") {
-			t.Fatalf("the logged backend error was not sanitized: %q", added)
+		if !strings.Contains(added, "op=append") || !strings.Contains(added, "error_class=backend_error") {
+			t.Fatalf("the log does not carry a safe operation and error classification: %q", added)
 		}
 	})
 	backend.SetFail(nil)
@@ -565,5 +565,99 @@ func TestHandlerRefusesMalformedRequestsBeforeTheBackend(t *testing.T) {
 	}
 	if got := backend.Calls(); got != 0 {
 		t.Fatalf("malformed requests made %d backend calls, want 0", got)
+	}
+
+	for _, tc := range []struct {
+		name, rawQuery string
+	}{
+		{"records with a malformed from_seq encoding", "from_seq=%zz"},
+		{"records with a malformed unrelated query pair", "from_seq=2&other=%zz"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/v1/sessions/s1/records", nil)
+			req.URL.RawQuery = tc.rawQuery
+			req.Header.Set(remotewire.AuthorizationHeader, bearer())
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			expectEnvelopeError(t, rec, http.StatusBadRequest, remotewire.CodeInvalidRequest)
+		})
+	}
+	if got := backend.Calls(); got != 0 {
+		t.Fatalf("malformed query requests made %d backend calls, want 0", got)
+	}
+}
+
+func TestGetEndpointsBoundTheRequestBody(t *testing.T) {
+	backend := &countingBackend{}
+	srv := newTestServer(t, backend, WithMaxBodyBytes(128))
+	handler := srv.Handler()
+	oversized := strings.Repeat("a", 200)
+	getPaths := []struct {
+		name, path string
+	}{
+		{"list", remotewire.SessionsPath},
+		{"metadata", "/v1/sessions/s1"},
+		{"records", "/v1/sessions/s1/records"},
+	}
+	for _, tc := range getPaths {
+		t.Run(tc.name+" known-length body", func(t *testing.T) {
+			rec := sendDirectBody(t, handler, http.MethodGet, tc.path, oversized, false)
+			expectEnvelopeError(t, rec, http.StatusRequestEntityTooLarge, remotewire.CodeBodyTooLarge)
+		})
+		t.Run(tc.name+" unknown-length body", func(t *testing.T) {
+			rec := sendDirectBody(t, handler, http.MethodGet, tc.path, oversized, true)
+			expectEnvelopeError(t, rec, http.StatusRequestEntityTooLarge, remotewire.CodeBodyTooLarge)
+		})
+	}
+	if got := backend.Calls(); got != 0 {
+		t.Fatalf("oversized GET requests made %d backend calls, want 0", got)
+	}
+
+	t.Run("chunked GET bodies over the limit are refused", func(t *testing.T) {
+		ts := httptest.NewServer(handler)
+		t.Cleanup(ts.Close)
+		client := &http.Client{Timeout: 5 * time.Second}
+		for _, tc := range getPaths {
+			req, err := http.NewRequest(http.MethodGet, ts.URL+tc.path, io.NopCloser(strings.NewReader(oversized)))
+			if err != nil {
+				t.Fatalf("building the %s request: %v", tc.name, err)
+			}
+			req.ContentLength = -1
+			req.TransferEncoding = []string{"chunked"}
+			req.Header.Set(remotewire.AuthorizationHeader, bearer())
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("%s chunked GET: %v", tc.name, err)
+			}
+			body, readErr := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if readErr != nil {
+				t.Fatalf("reading the %s response: %v", tc.name, readErr)
+			}
+			if resp.StatusCode != http.StatusRequestEntityTooLarge {
+				t.Fatalf("%s chunked GET returned status %d body %s, want 413", tc.name, resp.StatusCode, body)
+			}
+			env := decodeEnvelope(t, body)
+			if env.OK || env.Error == nil || env.Error.Code != remotewire.CodeBodyTooLarge {
+				t.Fatalf("%s chunked GET returned envelope %s, want body_too_large", tc.name, body)
+			}
+		}
+		if got := backend.Calls(); got != 0 {
+			t.Fatalf("oversized chunked GET requests made %d backend calls, want 0", got)
+		}
+	})
+
+	for _, tc := range getPaths {
+		t.Run(tc.name+" accepts a body within the limit", func(t *testing.T) {
+			before := backend.Calls()
+			rec := sendDirectBody(t, handler, http.MethodGet, tc.path, `{"ignored":true}`, false)
+			env := decodeEnvelope(t, rec.Body.Bytes())
+			if rec.Code != http.StatusOK || !env.OK {
+				t.Fatalf("GET with a small body returned status %d body %s, want 200", rec.Code, rec.Body.String())
+			}
+			if got := backend.Calls() - before; got != 1 {
+				t.Fatalf("GET with a small body made %d backend calls, want 1", got)
+			}
+		})
 	}
 }

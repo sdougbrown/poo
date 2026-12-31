@@ -59,13 +59,13 @@ func writeError(w http.ResponseWriter, code, message string) {
 func (s *Server) writeResult(w http.ResponseWriter, result any) {
 	raw, err := json.Marshal(result)
 	if err != nil {
-		s.logger.Error("remoteserve: encoding a result failed", "error", s.sanitize(err.Error()))
+		s.logger.Error("remoteserve: encoding a result failed")
 		writeError(w, session.CodeStoreError, genericFailureMessage)
 		return
 	}
 	payload, err := json.Marshal(remotewire.Envelope{OK: true, Result: raw})
 	if err != nil {
-		s.logger.Error("remoteserve: encoding an envelope failed", "error", s.sanitize(err.Error()))
+		s.logger.Error("remoteserve: encoding an envelope failed")
 		writeError(w, session.CodeStoreError, genericFailureMessage)
 		return
 	}
@@ -79,12 +79,31 @@ func writeEnvelope(w http.ResponseWriter, status int, payload []byte) {
 	_, _ = w.Write(payload)
 }
 
+// errorClass returns a safe label for a backend failure. It names the
+// error's kind and, for a session error, its code, never its message.
+func errorClass(err error) string {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	}
+	var storeErr *session.Error
+	if errors.As(err, &storeErr) {
+		if storeErr.Code != "" {
+			return "session_error_" + storeErr.Code
+		}
+		return "session_error"
+	}
+	return "backend_error"
+}
+
 // writeBackendError maps a backend failure to the envelope.
 //
 // A session error keeps its code and sanitized message, without its
 // wrapped detail. A cancelled request is a store error with a fixed
-// message. Any other failure is logged without secrets and answered
-// with a generic message.
+// message. Any other failure is logged only as the operation and a safe
+// error class, and answered with a generic message.
 func (s *Server) writeBackendError(w http.ResponseWriter, op string, err error, secrets ...string) {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		writeError(w, session.CodeStoreError, "request canceled")
@@ -99,7 +118,7 @@ func (s *Server) writeBackendError(w http.ResponseWriter, op string, err error, 
 		writeError(w, code, s.sanitize(storeErr.Message, secrets...))
 		return
 	}
-	s.logger.Error("remoteserve: store operation failed", "op", op, "error", s.sanitize(err.Error(), secrets...))
+	s.logger.Error("remoteserve: store operation failed", "op", op, "error_class", errorClass(err))
 	writeError(w, session.CodeStoreError, genericFailureMessage)
 }
 
@@ -116,6 +135,16 @@ func (s *Server) sanitize(text string, secrets ...string) string {
 	return text
 }
 
+// writeBodyError maps a request body read failure to its envelope.
+func writeBodyError(w http.ResponseWriter, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeError(w, remotewire.CodeBodyTooLarge, "the request body is too large")
+		return
+	}
+	writeError(w, remotewire.CodeInvalidRequest, "reading the request body failed")
+}
+
 // readBody reads a request body under the configured limit. A body over
 // the limit is refused with body_too_large before any unmarshalling.
 func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
@@ -126,15 +155,26 @@ func (s *Server) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool)
 	limited := http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
 	body, err := io.ReadAll(limited)
 	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			writeError(w, remotewire.CodeBodyTooLarge, "the request body is too large")
-			return nil, false
-		}
-		writeError(w, remotewire.CodeInvalidRequest, "reading the request body failed")
+		writeBodyError(w, err)
 		return nil, false
 	}
 	return body, true
+}
+
+// limitBody enforces the configured request-body limit on an endpoint
+// that does not decode a body. It drains the body under the limit so an
+// unknown-length body is checked too.
+func (s *Server) limitBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.ContentLength > s.maxBodyBytes {
+		writeError(w, remotewire.CodeBodyTooLarge, "the request body is too large")
+		return false
+	}
+	limited := http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
+	if _, err := io.Copy(io.Discard, limited); err != nil {
+		writeBodyError(w, err)
+		return false
+	}
+	return true
 }
 
 // decodeBody reads one JSON request body and refuses an empty or
