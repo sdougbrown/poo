@@ -757,27 +757,36 @@ func (s *Store) List(ctx context.Context) ([]session.Listing, error) {
 //
 // The caller holds the lock.
 func (s *Store) listLocked(ctx context.Context) ([]session.Listing, error) {
-	var out []session.Listing
-	rows, err := s.db.QueryContext(ctx, `SELECT id, metadata_json FROM sessions ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM sessions ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	var ids []string
 	for rows.Next() {
-		var id, metadataJSON string
-		if err := rows.Scan(&id, &metadataJSON); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		var meta session.Metadata
-		if err := json.Unmarshal([]byte(metadataJSON), &meta); err != nil {
-			return nil, err
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var out []session.Listing
+	for _, id := range ids {
+		sum, err := s.summarizeIn(ctx, s.db, id)
+		if errors.Is(err, session.ErrSessionNotFound) {
+			// The session was deleted while the store was listing.
+			continue
 		}
-		recs, size, err := s.recordsFor(ctx, id)
 		if err != nil {
 			return nil, err
 		}
-		sum := session.Projection{}.Summarize(meta, recs)
-		sum.Size = size
 		locked, err := LeaseLocked(s.db, id, s.now())
 		if err != nil {
 			return nil, err
@@ -831,17 +840,20 @@ func (s *Store) Prune(ctx context.Context, policy session.Policy) (*session.Prun
 			continue
 		}
 		if policy.DryRun {
-			hibernated, err := s.lifecycleHibernated(ctx, s.db, sum.ID)
+			fresh, err := s.summarizeIn(ctx, s.db, sum.ID)
 			if err != nil {
+				if errors.Is(err, session.ErrSessionNotFound) {
+					continue
+				}
 				return nil, err
 			}
-			if hibernated {
+			if fresh.Hibernated || !marked(fresh) {
 				continue
 			}
 			result.Deleted = append(result.Deleted, sum)
 			continue
 		}
-		outcome, err := s.pruneSession(ctx, sum.ID, now)
+		outcome, err := s.pruneSession(ctx, sum.ID, now, marked)
 		if err != nil {
 			return nil, err
 		}
@@ -871,10 +883,11 @@ const (
 // pruneSession deletes one marked session inside the write transaction
 // that holds deletion authority.
 //
-// The lease and the latest lifecycle record are read inside the same
-// transaction that deletes: a session another owner holds is busy, and a
-// session that hibernated since the listing is skipped.
-func (s *Store) pruneSession(ctx context.Context, id string, now time.Time) (pruneOutcome, error) {
+// The lease, the current activity, and the latest lifecycle record are
+// read inside the same transaction that deletes. A session another owner
+// holds is busy. A session that hibernated or gained activity since the
+// listing is no longer marked and is skipped.
+func (s *Store) pruneSession(ctx context.Context, id string, now time.Time, marked func(session.Listing) bool) (pruneOutcome, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return pruneSkipped, err
@@ -887,11 +900,14 @@ func (s *Store) pruneSession(ctx context.Context, id string, now time.Time) (pru
 	if locked {
 		return pruneBusy, nil
 	}
-	hibernated, err := s.lifecycleHibernated(ctx, tx, id)
+	fresh, err := s.summarizeIn(ctx, tx, id)
 	if err != nil {
+		if errors.Is(err, session.ErrSessionNotFound) {
+			return pruneSkipped, nil
+		}
 		return pruneSkipped, err
 	}
-	if hibernated {
+	if fresh.Hibernated || !marked(fresh) {
 		return pruneSkipped, nil
 	}
 	if err := deleteRows(ctx, tx, id); err != nil {
@@ -901,28 +917,6 @@ func (s *Store) pruneSession(ctx context.Context, id string, now time.Time) (pru
 		return pruneSkipped, err
 	}
 	return pruneDeleted, nil
-}
-
-// lifecycleHibernated reports whether a session's latest lifecycle record
-// is session.hibernated, read in query's snapshot.
-func (s *Store) lifecycleHibernated(ctx context.Context, query interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, id string) (bool, error) {
-	var payload string
-	err := query.QueryRowContext(ctx, `SELECT payload FROM records
- WHERE session_id = ? AND type IN ('session.hibernated', 'session.woken', 'session.closed')
- ORDER BY seq DESC LIMIT 1`, id).Scan(&payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	rec, err := s.codec.Decode([]byte(payload))
-	if err != nil {
-		return false, err
-	}
-	return session.LifecycleOf([]core.Record{rec}) == session.LifecycleHibernated, nil
 }
 
 // deleteSession deletes a session's rows unless another opener holds its
@@ -986,8 +980,20 @@ func (s *Store) recordsFor(ctx context.Context, id string) ([]core.Record, int64
 	return s.readRecords(ctx, id, nil)
 }
 
+// queryer is the read surface the database and a transaction share.
+type queryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (s *Store) readRecords(ctx context.Context, id string, seqs *[]int64) ([]core.Record, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq,payload FROM records WHERE session_id = ? ORDER BY seq`, id)
+	return s.readRecordsIn(ctx, s.db, id, seqs)
+}
+
+// readRecordsIn returns a session's records, their size, and optionally
+// their sequence numbers, read through query.
+func (s *Store) readRecordsIn(ctx context.Context, query queryer, id string, seqs *[]int64) ([]core.Record, int64, error) {
+	rows, err := query.QueryContext(ctx, `SELECT seq,payload FROM records WHERE session_id = ? ORDER BY seq`, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1011,6 +1017,29 @@ func (s *Store) readRecords(ctx context.Context, id string, seqs *[]int64) ([]co
 		recs = append(recs, rec)
 	}
 	return recs, size, rows.Err()
+}
+
+// summarizeIn computes a session's summary from the rows query sees.
+func (s *Store) summarizeIn(ctx context.Context, query queryer, id string) (session.Listing, error) {
+	var metadataJSON string
+	err := query.QueryRowContext(ctx, `SELECT metadata_json FROM sessions WHERE id = ?`, id).Scan(&metadataJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return session.Listing{}, session.ErrSessionNotFound
+	}
+	if err != nil {
+		return session.Listing{}, err
+	}
+	var meta session.Metadata
+	if err := json.Unmarshal([]byte(metadataJSON), &meta); err != nil {
+		return session.Listing{}, err
+	}
+	recs, size, err := s.readRecordsIn(ctx, query, id, nil)
+	if err != nil {
+		return session.Listing{}, err
+	}
+	sum := session.Projection{}.Summarize(meta, recs)
+	sum.Size = size
+	return sum, nil
 }
 
 // toolClasses returns the tool classes of a session, by name.

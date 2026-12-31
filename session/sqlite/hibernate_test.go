@@ -434,7 +434,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		}
 	})
 
-	t.Run("kill after the listing follows normal retention", func(t *testing.T) {
+	t.Run("an aged kill after the listing follows normal retention", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "test.db")
 		seedAgedSession(t, path, "race-kill", aged, runStarted("r1"), runSettled("r1"))
 		pruneStore, err := New(path, WithClock(func() time.Time { return now }))
@@ -469,6 +469,115 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		}
 		if len(result.Deleted) != 1 || result.Deleted[0].ID != "race-kill" {
 			t.Errorf("the prune deleted %+v, want the closed session under normal retention", result.Deleted)
+		}
+	})
+
+	t.Run("a current-time kill after the listing survives", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedAgedSession(t, path, "race-kill-fresh", aged, runStarted("r1"), runSettled("r1"))
+		pruneStore, err := New(path, WithClock(func() time.Time { return now }))
+		if err != nil {
+			t.Fatalf("opening the prune store: %v", err)
+		}
+		t.Cleanup(func() { pruneStore.Close() })
+		var hookErr error
+		pruneStore.pruneAfterList = func() {
+			other, err := New(path, WithClock(func() time.Time { return now }))
+			if err != nil {
+				hookErr = err
+				return
+			}
+			defer other.Close()
+			if _, err := other.Load(ctx, "race-kill-fresh"); err != nil {
+				hookErr = err
+				return
+			}
+			if err := other.Append(ctx, hibernatedRecord(wakes...)); err != nil {
+				hookErr = err
+				return
+			}
+			hookErr = other.Append(ctx, closedRecord("kill"))
+		}
+		result, err := pruneStore.Prune(ctx, session.Policy{MaxAge: 24 * time.Hour, Now: now})
+		if err != nil {
+			t.Fatalf("pruning: %v", err)
+		}
+		if hookErr != nil {
+			t.Fatalf("killing during the prune: %v", hookErr)
+		}
+		if len(result.Deleted) != 0 {
+			t.Errorf("the prune deleted %+v, want nothing", result.Deleted)
+		}
+		listings, err := pruneStore.List(ctx)
+		if err != nil {
+			t.Fatalf("listing: %v", err)
+		}
+		if len(listings) != 1 || listings[0].ID != "race-kill-fresh" || !listings[0].Closed() || listings[0].Hibernated {
+			t.Errorf("the listing is %+v, want the current-time closed session", listings)
+		}
+	})
+
+	t.Run("dry run rechecks activity and retains a current-time kill", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedAgedSession(t, path, "dry-aged", aged, runStarted("r1"), runSettled("r1"))
+		seedAgedSession(t, path, "dry-fresh", aged, runStarted("r2"), runSettled("r2"))
+		pruneStore, err := New(path, WithClock(func() time.Time { return now }))
+		if err != nil {
+			t.Fatalf("opening the prune store: %v", err)
+		}
+		t.Cleanup(func() { pruneStore.Close() })
+		var hookErr error
+		pruneStore.pruneAfterList = func() {
+			freshStore, err := New(path, WithClock(func() time.Time { return now }))
+			if err != nil {
+				hookErr = err
+				return
+			}
+			defer freshStore.Close()
+			if _, err := freshStore.Load(ctx, "dry-fresh"); err != nil {
+				hookErr = err
+				return
+			}
+			if err := freshStore.Append(ctx, hibernatedRecord(wakes...)); err != nil {
+				hookErr = err
+				return
+			}
+			if err := freshStore.Append(ctx, closedRecord("kill")); err != nil {
+				hookErr = err
+				return
+			}
+			agedStore, err := New(path, WithClock(func() time.Time { return aged.Add(time.Minute) }))
+			if err != nil {
+				hookErr = err
+				return
+			}
+			defer agedStore.Close()
+			if _, err := agedStore.Load(ctx, "dry-aged"); err != nil {
+				hookErr = err
+				return
+			}
+			if err := agedStore.Append(ctx, hibernatedRecord(wakes...)); err != nil {
+				hookErr = err
+				return
+			}
+			hookErr = agedStore.Append(ctx, closedRecord("kill"))
+		}
+		result, err := pruneStore.Prune(ctx, session.Policy{MaxAge: 24 * time.Hour, Now: now, DryRun: true})
+		if err != nil {
+			t.Fatalf("pruning: %v", err)
+		}
+		if hookErr != nil {
+			t.Fatalf("killing during the prune: %v", hookErr)
+		}
+		if len(result.Deleted) != 1 || result.Deleted[0].ID != "dry-aged" {
+			t.Errorf("the dry run marked %+v, want only dry-aged", result.Deleted)
+		}
+		listings, err := pruneStore.List(ctx)
+		if err != nil {
+			t.Fatalf("listing: %v", err)
+		}
+		if len(listings) != 2 {
+			t.Errorf("the dry run deleted sessions: the listing is %+v", listings)
 		}
 	})
 

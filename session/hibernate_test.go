@@ -414,7 +414,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		}
 	})
 
-	t.Run("kill after the listing follows normal retention", func(t *testing.T) {
+	t.Run("an aged kill after the listing follows normal retention", func(t *testing.T) {
 		dir, store := newTestStore(t)
 		path := sessionAt(t, dir, "race-kill", pruneNow.Add(-48*time.Hour))
 		var hookErr error
@@ -447,6 +447,49 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		}
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the closed session is still there: %v", err)
+		}
+	})
+
+	t.Run("a current-time kill after the listing survives", func(t *testing.T) {
+		dir, store := newTestStore(t)
+		path := sessionAt(t, dir, "race-kill-fresh", pruneNow.Add(-48*time.Hour))
+		var hookErr error
+		store.pruneAfterList = func() {
+			other, err := NewStore(dir, WithClock(func() time.Time { return pruneNow }))
+			if err != nil {
+				hookErr = err
+				return
+			}
+			defer other.Close()
+			if _, err := other.Load(ctx, "race-kill-fresh"); err != nil {
+				hookErr = err
+				return
+			}
+			if err := other.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				hookErr = err
+				return
+			}
+			hookErr = other.Append(ctx, closedRecord("kill"))
+		}
+		result, err := store.Prune(ctx, Policy{MaxAge: 24 * time.Hour, Now: pruneNow})
+		if err != nil {
+			t.Fatalf("pruning: %v", err)
+		}
+		if hookErr != nil {
+			t.Fatalf("killing during the prune: %v", hookErr)
+		}
+		if len(result.Deleted) != 0 {
+			t.Errorf("the prune deleted %+v, want nothing", result.Deleted)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the closed session is gone: %v", err)
+		}
+		listings, err := store.List(ctx)
+		if err != nil {
+			t.Fatalf("listing: %v", err)
+		}
+		if len(listings) != 1 || listings[0].ID != "race-kill-fresh" || !listings[0].Closed() || listings[0].Hibernated {
+			t.Errorf("the listing is %+v, want the current-time closed session", listings)
 		}
 	})
 
