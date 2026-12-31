@@ -118,7 +118,8 @@ func (s *Server) Handler() http.Handler {
 // cancelled or serving fails, active requests drain within
 // ShutdownTimeout before their connections are force-closed; Serve
 // joins the serving goroutine before it returns. A serving failure is
-// returned after the cleanup, preserving the original error.
+// returned after the cleanup, preserving the original error even when
+// teardown also fails.
 func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey string) error {
 	if ln == nil {
 		return errors.New("remoteserve: a listener is required")
@@ -176,11 +177,15 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 	case <-ctx.Done():
 		shutdownErr := s.teardown(srv)
 		serveErr := <-errCh
+		servingFailed := serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed)
+		if servingFailed && shutdownErr != nil {
+			return errors.Join(serveErr, shutdownErr)
+		}
+		if servingFailed {
+			return serveErr
+		}
 		if shutdownErr != nil {
 			return shutdownErr
-		}
-		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			return serveErr
 		}
 		return nil
 	}

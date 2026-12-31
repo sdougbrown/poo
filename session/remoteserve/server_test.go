@@ -576,6 +576,117 @@ func TestServeCleansUpWhenTheListenerFails(t *testing.T) {
 	})
 }
 
+// gatedServingError pauses net/http's Accept-error handling after the
+// shutdown check and before returning the error to the serving caller.
+type gatedServingError struct {
+	err     error
+	checked chan struct{}
+	release chan struct{}
+}
+
+func (e *gatedServingError) Error() string { return e.err.Error() }
+
+func (e *gatedServingError) Unwrap() error { return e.err }
+
+func (e *gatedServingError) Timeout() bool { return false }
+
+func (e *gatedServingError) Temporary() bool {
+	close(e.checked)
+	<-e.release
+	return false
+}
+
+// coordinatedFailureListener accepts one connection, fails every later
+// accept with err, and signals when the server closes the listener.
+type coordinatedFailureListener struct {
+	net.Listener
+	accepts   atomic.Int32
+	closed    chan struct{}
+	closeOnce sync.Once
+	err       error
+}
+
+func (l *coordinatedFailureListener) Accept() (net.Conn, error) {
+	if l.accepts.Add(1) == 1 {
+		return l.Listener.Accept()
+	}
+	return nil, l.err
+}
+
+func (l *coordinatedFailureListener) Close() error {
+	l.closeOnce.Do(func() { close(l.closed) })
+	return l.Listener.Close()
+}
+
+func TestServePreservesTheServingErrorOverCancellationTeardownFailure(t *testing.T) {
+	gated := &gatedListBackend{entered: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gated.release) }) }
+	t.Cleanup(release)
+	srv := newTestServer(t, gated)
+	srv.shutdownTimeout = 100 * time.Millisecond
+
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	wantErr := errors.New("injected serving failure")
+	gate := &gatedServingError{err: wantErr, checked: make(chan struct{}), release: make(chan struct{})}
+	ln := &coordinatedFailureListener{Listener: raw, closed: make(chan struct{}), err: gate}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+
+	answered := make(chan struct{}, 1)
+	go func() {
+		defer func() { answered <- struct{}{} }()
+		req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+remotewire.SessionsPath, nil)
+		if err != nil {
+			return
+		}
+		req.Header.Set(remotewire.AuthorizationHeader, bearer())
+		resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+		if err == nil {
+			resp.Body.Close()
+		}
+	}()
+
+	select {
+	case <-gated.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request never reached the backend")
+	}
+	select {
+	case <-gate.checked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the serving loop did not reach the listener failure")
+	}
+
+	cancel()
+	select {
+	case <-ln.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancellation did not start shutdown")
+	}
+	close(gate.release)
+
+	select {
+	case err := <-serveDone:
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("Serve returned %v, want the injected serving failure %v", err, wantErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after the teardown bound")
+	}
+	release()
+	select {
+	case <-answered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gated request did not finish")
+	}
+}
+
 func TestServeDoesNotLogRawHandlerPanics(t *testing.T) {
 	capture := &logCapture{}
 	credential := "panic-credential-7b41e6"
