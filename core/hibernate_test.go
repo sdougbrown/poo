@@ -1893,6 +1893,94 @@ func TestHibernateUnclassifiedLifecycleErrorFailsClosed(t *testing.T) {
 	})
 }
 
+// panickingLifecycleNoncommitmentError is a failed lifecycle append whose
+// noncommitment classification panics after the sink retained the record.
+type panickingLifecycleNoncommitmentError struct {
+	err error
+}
+
+func (e *panickingLifecycleNoncommitmentError) Error() string { return e.err.Error() }
+func (e *panickingLifecycleNoncommitmentError) Unwrap() error { return e.err }
+
+func (e *panickingLifecycleNoncommitmentError) LifecycleWriteNoncommitted() bool {
+	panic("lifecycle classification boom")
+}
+
+func TestHibernateLifecycleClassificationPanicFailsClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		writeErr := errors.New("hibernate sync refused")
+		sink := newLifecycleSink()
+		sink.setAfterWrite(func(rec core.Record) error {
+			if rec.Meta().Record == "session.hibernated" {
+				return &panickingLifecycleNoncommitmentError{err: writeErr}
+			}
+			return nil
+		})
+		var closes atomic.Int32
+		attach := func(context.Context, *core.Attach) (func() error, error) {
+			return func() error { closes.Add(1); return nil }, nil
+		}
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+		s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute),
+			core.WithOpening("logged"), core.WithSessionAttach(attach))
+		runID := startWaitingRun(t, s)
+
+		waitErr := make(chan error, 1)
+		waitRunErr := make(chan error, 1)
+		go func() {
+			_, err := s.Wait(context.Background())
+			waitErr <- err
+		}()
+		go func() {
+			_, err := s.WaitRun(context.Background(), runID)
+			waitRunErr <- err
+		}()
+		synctest.Wait()
+
+		_, err := s.Hibernate(context.Background())
+		if !errors.Is(err, core.ErrUnloadOutcomeUncertain) {
+			t.Fatalf("Hibernate = %v, want ErrUnloadOutcomeUncertain", err)
+		}
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("Hibernate = %v, want the write failure %v", err, writeErr)
+		}
+		if !strings.Contains(err.Error(), "lifecycle classification boom") {
+			t.Fatalf("Hibernate = %v, want the recovered classification panic", err)
+		}
+		if got := sink.count("session.hibernated"); got != 1 {
+			t.Fatalf("session.hibernated records = %d, want 1", got)
+		}
+		if got := sink.count("run.settled"); got != 0 {
+			t.Fatalf("run.settled records = %d, want 0", got)
+		}
+		if _, err := s.Prompt(context.Background(), "again"); !errors.Is(err, core.ErrSessionClosed) {
+			t.Fatalf("Prompt after the classification panic = %v, want ErrSessionClosed", err)
+		}
+		if _, err := s.Send("again", core.Steer); !errors.Is(err, core.ErrSessionClosed) {
+			t.Fatalf("Send after the classification panic = %v, want ErrSessionClosed", err)
+		}
+		if state := s.HibernateState(); !hasBlocker(state, core.BlockerClosed) {
+			t.Fatalf("state after the classification panic = %+v, want the closed blocker", state)
+		}
+		if got := awaitSignal(t, waitErr, "Wait"); !errors.Is(got, core.ErrSessionUnloaded) {
+			t.Fatalf("Wait = %v, want ErrSessionUnloaded", got)
+		}
+		if got := awaitSignal(t, waitRunErr, "WaitRun"); !errors.Is(got, core.ErrSessionUnloaded) {
+			t.Fatalf("WaitRun = %v, want ErrSessionUnloaded", got)
+		}
+		closedErr := s.WaitClosed(context.Background())
+		if !errors.Is(closedErr, writeErr) || !errors.Is(closedErr, core.ErrUnloadOutcomeUncertain) {
+			t.Fatalf("WaitClosed = %v, want the joined write failure and uncertain outcome", closedErr)
+		}
+		if !strings.Contains(closedErr.Error(), "lifecycle classification boom") {
+			t.Fatalf("WaitClosed = %v, want the recovered classification panic", closedErr)
+		}
+		if got := closes.Load(); got != 1 {
+			t.Fatalf("the attach closer ran %d times, want exactly once", got)
+		}
+	})
+}
+
 func TestHibernateLifecycleAppendPanicFailsClosed(t *testing.T) {
 	var panicked atomic.Bool
 	hooks := &session.LifecycleHooks{BeforeLifecycleSync: func() {

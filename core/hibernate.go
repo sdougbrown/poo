@@ -469,11 +469,11 @@ func (s *Session) anyJobCompletingLocked() bool {
 // exact wake list. It cancels a preserved waiting run with the unload cause
 // and joins its driver without writing run.settled. Then it runs the shared
 // close teardown. A refusal before commitment leaves the live session
-// usable. A failure or panic without proof of noncommitment keeps admission
-// frozen, completes the teardown and reports ErrUnloadOutcomeUncertain. An
-// error after commitment completes the teardown, resolves every waiter and
-// reports the joined errors. It returns the exact committed snapshot; wakes
-// are never resampled later.
+// usable. A failure, or a panic while classifying it, without proof of
+// noncommitment keeps admission frozen, completes the teardown and reports
+// ErrUnloadOutcomeUncertain. An error after commitment completes the
+// teardown, resolves every waiter and reports the joined errors. It returns
+// the exact committed snapshot; wakes are never resampled later.
 func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -519,18 +519,27 @@ func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err er
 	s.mu.Unlock()
 
 	committed := false
-	inAppend := false
+	// appendUncertain stays true from entry into the lifecycle append until
+	// the record is either committed or proven not to have reached the log.
+	// A panic while classifying the append failure keeps it true and fails
+	// closed.
+	appendUncertain := false
+	var writeErr error
 	defer func() {
 		if r := recover(); r != nil {
 			panicErr := fmt.Errorf("poo: hibernating the session: %v", r)
 			switch {
 			case committed:
 				err = s.finishUnload([]error{panicErr}, gate)
-			case inAppend:
+			case appendUncertain:
 				// The append was entered without proof of noncommitment, so
 				// the record may have landed. Fail closed like an ambiguous
 				// write rather than reopening a possibly hibernated log.
-				err = s.finishUnload([]error{panicErr, ErrUnloadOutcomeUncertain}, gate)
+				errs := []error{panicErr, ErrUnloadOutcomeUncertain}
+				if writeErr != nil {
+					errs = append([]error{writeErr}, errs...)
+				}
+				err = s.finishUnload(errs, gate)
 			case s.abandonUnload(run, gate):
 				err = panicErr
 			default:
@@ -546,12 +555,12 @@ func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err er
 		Wakes:      append([]WakeDeadline(nil), state.Wakes...),
 	}
 	writeCtx, cancelWrite := s.recordContext(ctx)
-	inAppend = true
-	writeErr := s.writeLifecycle(writeCtx, rec, gate)
-	inAppend = false
+	appendUncertain = true
+	writeErr = s.writeLifecycle(writeCtx, rec, gate)
 	cancelWrite()
 	if writeErr != nil {
 		if lifecycleWriteNoncommitted(writeErr) {
+			appendUncertain = false
 			if s.abandonUnload(run, nil) {
 				return state, writeErr
 			}
@@ -567,6 +576,7 @@ func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err er
 		committed = true
 		return state, s.finishUnload([]error{writeErr, ErrUnloadOutcomeUncertain}, nil)
 	}
+	appendUncertain = false
 	// The append succeeded: it is irreversible before the flush runs.
 	committed = true
 
