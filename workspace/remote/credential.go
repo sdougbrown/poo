@@ -3,6 +3,8 @@ package remote
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 
 	"github.com/sdougbrown/poo/workspace/protocol"
@@ -23,56 +25,46 @@ func infoContainsCredential(info protocol.InfoResponse, credential string) bool 
 	return false
 }
 
-func resultContainsCredential(result protocol.Result, credential string) bool {
+func resultContainsCredential(result protocol.Result, credential string) (bool, error) {
 	if credential == "" {
-		return false
+		return false, nil
 	}
 	if strings.Contains(result.Text, credential) {
-		return true
+		return true, nil
 	}
-	if structuredContainsCredential(result.Structured, credential) {
-		return true
+	structured, err := structuredContainsCredential(result.Structured, credential)
+	if err != nil || structured {
+		return structured, err
 	}
 	for _, attachment := range result.Attachments {
 		if strings.Contains(attachment.Modality, credential) ||
 			strings.Contains(attachment.MediaType, credential) ||
 			bytes.Contains(attachment.Data, []byte(credential)) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
-func structuredContainsCredential(raw json.RawMessage, credential string) bool {
+func structuredContainsCredential(raw json.RawMessage, credential string) (bool, error) {
 	if len(raw) == 0 {
-		return false
+		return false, nil
 	}
 	if bytes.Contains(raw, []byte(credential)) {
-		return true
+		return true, nil
 	}
-	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return false
-	}
-	return jsonValueContainsCredential(value, credential)
-}
-
-func jsonValueContainsCredential(value any, credential string) bool {
-	switch v := value.(type) {
-	case string:
-		return strings.Contains(v, credential)
-	case []any:
-		for _, item := range v {
-			if jsonValueContainsCredential(item, credential) {
-				return true
-			}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return false, nil
 		}
-	case map[string]any:
-		for key, item := range v {
-			if strings.Contains(key, credential) || jsonValueContainsCredential(item, credential) {
-				return true
-			}
+		if err != nil {
+			return false, err
+		}
+		if text, ok := token.(string); ok && strings.Contains(text, credential) {
+			return true, nil
 		}
 	}
-	return false
 }

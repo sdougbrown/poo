@@ -694,12 +694,16 @@ func TestPeerErrorMessagesMappedToBoundedRefusals(t *testing.T) {
 }
 
 func TestCredentialEchoResultAndMetadataRejected(t *testing.T) {
+	escapedSecret := `\u0072` + testSecret[1:]
 	resultCases := []struct {
 		name   string
 		result protocol.Result
 	}{
 		{"text", protocol.Result{Text: "ok " + testSecret, IsError: true}},
 		{"structured", protocol.Result{Text: "ok", Structured: json.RawMessage(`{"token":"` + testSecret + `"}`)}},
+		{"structured escaped value with large number", protocol.Result{Text: "ok", Structured: json.RawMessage(`{"size":1e400,"value":"` + escapedSecret + `"}`)}},
+		{"structured escaped duplicate value", protocol.Result{Text: "ok", Structured: json.RawMessage(`{"value":"` + escapedSecret + `","value":"safe"}`)}},
+		{"structured escaped key with large number", protocol.Result{Text: "ok", Structured: json.RawMessage(`{"` + escapedSecret + `":1e400}`)}},
 		{"attachment modality", protocol.Result{Text: "ok", Attachments: []protocol.Attachment{{Modality: testSecret, MediaType: "image/png", Data: []byte{1}}}}},
 		{"attachment media type", protocol.Result{Text: "ok", Attachments: []protocol.Attachment{{Modality: "image", MediaType: "image/" + testSecret, Data: []byte{1}}}}},
 		{"attachment data", protocol.Result{Text: "ok", Attachments: []protocol.Attachment{{Modality: "image", MediaType: "image/png", Data: []byte("prefix" + testSecret)}}}},
