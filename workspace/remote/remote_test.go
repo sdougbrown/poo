@@ -517,6 +517,114 @@ func TestCredentialEchoRedacted(t *testing.T) {
 	})
 }
 
+func TestPeerErrorMessagesMappedToBoundedRefusals(t *testing.T) {
+	request := core.WorkspaceRequest{Workspace: "ws", Root: "/root", Tool: "read"}
+	newCallClient := func(t *testing.T, status int, body []byte) core.WorkspaceClient {
+		t.Helper()
+		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+		remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == protocol.RouteInfo {
+				return response(200, infoJSON("/root")), nil
+			}
+			return response(status, body), nil
+		}))
+		client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "mapbox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	dump := "request dump Authorization: Bearer " + testSecret + " url http://127.0.0.1:9/v1/call\x07 {\"body\":\"dump\"}"
+
+	t.Run("unknown dump falls back to bounded status", func(t *testing.T) {
+		body, err := json.Marshal(protocol.ErrorResponse{Message: dump})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := newCallClient(t, http.StatusBadRequest, body)
+		_, err = client.Call(context.Background(), request)
+		if err == nil {
+			t.Fatal("Call succeeded")
+		}
+		var responseErr *remote.ResponseError
+		if !errors.As(err, &responseErr) || responseErr.Status != http.StatusBadRequest {
+			t.Fatalf("error = %v, want ResponseError 400", err)
+		}
+		if !strings.Contains(err.Error(), "mapbox") || !strings.Contains(err.Error(), "status 400") {
+			t.Fatalf("error = %q, want workspace and bounded status fallback", err)
+		}
+		for _, leaked := range []string{testSecret, "request dump", "Authorization", "http://", "127.0.0.1", "dump", "\x07"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Fatalf("error %q copies %q", err, leaked)
+			}
+		}
+		if len(err.Error()) > 200 {
+			t.Fatalf("error length = %d, want bounded message", len(err.Error()))
+		}
+	})
+	t.Run("recognized static refusal preserved", func(t *testing.T) {
+		client := newCallClient(t, http.StatusBadRequest, []byte(`{"message":"workspace host: invalid request body"}`))
+		_, err := client.Call(context.Background(), request)
+		var responseErr *remote.ResponseError
+		if !errors.As(err, &responseErr) || responseErr.Status != http.StatusBadRequest {
+			t.Fatalf("error = %v, want ResponseError 400", err)
+		}
+		if responseErr.Message != "workspace host: invalid request body" {
+			t.Fatalf("message = %q", responseErr.Message)
+		}
+	})
+	t.Run("recognized unsupported tool preserves workspace and tool", func(t *testing.T) {
+		client := newCallClient(t, http.StatusNotImplemented, []byte(`{"message":"workspace \"ws\" cannot run tool \"read\" on this host"}`))
+		_, err := client.Call(context.Background(), request)
+		var responseErr *remote.ResponseError
+		if !errors.As(err, &responseErr) || responseErr.Status != http.StatusNotImplemented {
+			t.Fatalf("error = %v, want ResponseError 501", err)
+		}
+		if !strings.Contains(responseErr.Message, `workspace "ws"`) || !strings.Contains(responseErr.Message, `tool "read"`) {
+			t.Fatalf("message = %q, want workspace and tool preserved", responseErr.Message)
+		}
+	})
+	t.Run("malicious recognized names are ignored", func(t *testing.T) {
+		body := []byte(`{"message":"workspace \"ws\" cannot run tool \"http://127.0.0.1:9\u0007\" on this host"}`)
+		client := newCallClient(t, http.StatusNotImplemented, body)
+		_, err := client.Call(context.Background(), request)
+		if err == nil {
+			t.Fatal("Call succeeded")
+		}
+		for _, leaked := range []string{"http://", "127.0.0.1", "\x07"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Fatalf("error %q copies %q", err, leaked)
+			}
+		}
+		if !strings.Contains(err.Error(), `tool "read"`) {
+			t.Fatalf("error = %q, want request tool preserved", err)
+		}
+	})
+	t.Run("handshake dump falls back to bounded status", func(t *testing.T) {
+		body, err := json.Marshal(protocol.ErrorResponse{Message: dump})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+		remote.SetTestTransport(d, roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return response(http.StatusBadRequest, body), nil
+		}))
+		_, err = d.Dial(context.Background(), core.WorkspaceTarget{Name: "infobox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
+		if err == nil {
+			t.Fatal("Dial succeeded")
+		}
+		if !strings.Contains(err.Error(), "infobox") || !strings.Contains(err.Error(), "status 400") {
+			t.Fatalf("error = %q, want workspace and bounded status fallback", err)
+		}
+		for _, leaked := range []string{testSecret, "request dump", "Authorization", "http://", "127.0.0.1", "dump", "\x07"} {
+			if strings.Contains(err.Error(), leaked) {
+				t.Fatalf("error %q copies %q", err, leaked)
+			}
+		}
+	})
+}
+
 func TestCredentialEchoResultAndMetadataRejected(t *testing.T) {
 	resultCases := []struct {
 		name   string

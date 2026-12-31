@@ -92,7 +92,7 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 		return core.ToolResult{}, mapTransportError(c.name, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return core.ToolResult{}, responseError(c.name, c.credential, c.address, c.addr.Target, resp, data)
+		return core.ToolResult{}, responseError(c.name, req.Workspace, req.Tool, resp, data)
 	}
 	var answer protocol.CallResponse
 	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &answer); err != nil {

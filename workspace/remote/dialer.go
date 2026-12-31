@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/workspace/protocol"
@@ -172,7 +174,7 @@ func handshake(ctx context.Context, client *http.Client, addr protocol.Address, 
 		return core.WorkspaceInfo{}, mapTransportError(target.Name, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return core.WorkspaceInfo{}, responseError(target.Name, credential, target.Address, addr.Target, resp, data)
+		return core.WorkspaceInfo{}, responseError(target.Name, "", "", resp, data)
 	}
 	var payload protocol.InfoResponse
 	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &payload); err != nil {
@@ -203,7 +205,7 @@ func readLimited(resp *http.Response, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func responseError(name, credential, rawAddress, targetAddress string, resp *http.Response, data []byte) error {
+func responseError(name, workspace, tool string, resp *http.Response, data []byte) error {
 	status := resp.StatusCode
 	if status == http.StatusUnauthorized {
 		return fmt.Errorf("remote workspace %q: %w", name, ErrAuthentication)
@@ -215,11 +217,75 @@ func responseError(name, credential, rawAddress, targetAddress string, resp *htt
 	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &payload); err != nil {
 		return fmt.Errorf("remote workspace %q: %w", name, ErrProtocol)
 	}
-	message := sanitizeMessage(payload.Message, credential, rawAddress, targetAddress)
-	if message == "" {
-		message = fmt.Sprintf("workspace host returned status %d", status)
-	}
+	message := mapRefusal(payload.Message, workspace, tool, status)
 	return fmt.Errorf("remote workspace %q: %w", name, &ResponseError{Status: status, Message: message})
+}
+
+var boundedHostRefusals = map[string]struct{}{
+	"workspace host: authentication required":                     {},
+	"workspace host: route not found":                             {},
+	"workspace host: method not allowed":                          {},
+	"workspace host: unsupported protocol version":                {},
+	"workspace host: requested path is invalid":                   {},
+	"workspace host: requested path is not an existing directory": {},
+	"workspace host: requested path is outside the host root":     {},
+	"workspace host: workspace name is required":                  {},
+	"workspace host: tool name is required":                       {},
+	"workspace host: call id is required":                         {},
+	"workspace host: request body too large":                      {},
+	"workspace host: invalid request body":                        {},
+	"workspace host: call not found":                              {},
+}
+
+func mapRefusal(message, workspace, tool string, status int) string {
+	if _, ok := boundedHostRefusals[message]; ok {
+		return message
+	}
+	if ws, t, ok := parseToolRefusal(message, "does not link", ""); ok {
+		if validRefusalName(workspace) && validRefusalName(tool) {
+			return fmt.Sprintf("workspace %q does not link tool %q", workspace, tool)
+		}
+		if validRefusalName(ws) && validRefusalName(t) {
+			return fmt.Sprintf("workspace %q does not link tool %q", ws, t)
+		}
+	}
+	if ws, t, ok := parseToolRefusal(message, "cannot run", " on this host"); ok {
+		if validRefusalName(workspace) && validRefusalName(tool) {
+			return fmt.Sprintf("workspace %q cannot run tool %q on this host", workspace, tool)
+		}
+		if validRefusalName(ws) && validRefusalName(t) {
+			return fmt.Sprintf("workspace %q cannot run tool %q on this host", ws, t)
+		}
+	}
+	return fmt.Sprintf("workspace host returned status %d", status)
+}
+
+func parseToolRefusal(message, verb, suffix string) (string, string, bool) {
+	rest, ok := strings.CutPrefix(message, `workspace "`)
+	if !ok {
+		return "", "", false
+	}
+	workspace, rest, ok := strings.Cut(rest, `" `+verb+` tool "`)
+	if !ok {
+		return "", "", false
+	}
+	tool, rest, ok := strings.Cut(rest, `"`)
+	if !ok || rest != suffix {
+		return "", "", false
+	}
+	return workspace, tool, true
+}
+
+func validRefusalName(name string) bool {
+	if name == "" || utf8.RuneCountInString(name) > 128 {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func mapTransportError(name string, err error) error {
@@ -234,13 +300,4 @@ func mapTransportError(name string, err error) error {
 		return fmt.Errorf("remote workspace %q: %w", name, context.DeadlineExceeded)
 	}
 	return fmt.Errorf("remote workspace %q: %w", name, ErrUnreachable)
-}
-
-func sanitizeMessage(message string, secrets ...string) string {
-	for _, secret := range secrets {
-		if secret != "" {
-			message = strings.ReplaceAll(message, secret, "[redacted]")
-		}
-	}
-	return strings.TrimSpace(message)
 }
