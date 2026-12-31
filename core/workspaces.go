@@ -33,10 +33,10 @@ type WorkspaceOptions struct {
 	Default string `json:"default,omitempty"`
 }
 
-// Active reports whether the session offers workspace selection at all. A
-// remote binding or a nonempty default enables it even when Enabled is
-// false, so a default-only block resolves instead of falling back to the
-// local directory.
+// Active reports whether the session offers workspace selection at all.
+// A remote binding or a nonempty default enables it even when Enabled is
+// false. A default-only block therefore resolves instead of falling back
+// to the local directory.
 func (o *WorkspaceOptions) Active() bool {
 	return o != nil && (o.Enabled || len(o.Remotes) > 0 || o.Default != "")
 }

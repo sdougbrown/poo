@@ -91,9 +91,10 @@ type WorkspaceFailure interface {
 	WorkspaceCause() string
 }
 
-// remoteCall carries a resolved remote workspace call: the workspace name,
-// the binding path, the expected effective root, the preset, the sanitized
-// projection and the cached client.
+// remoteCall carries a resolved remote workspace call: the workspace
+// name, the binding path, the expected effective root, the preset and
+// the cached client. Projection is the sanitized view for summaries,
+// evidence and approval.
 type remoteCall struct {
 	Workspace   string
 	BindingPath string

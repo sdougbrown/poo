@@ -61,7 +61,7 @@ func (t *Tool) childEnv(base []string) []string {
 }
 
 // WorkspaceChildEnv builds the final permitted child environment for a
-// remote workspace call: the workspace preset is applied once, then the
+// remote workspace call. It applies the workspace preset once, then the
 // tool's own scrub and editor defaults.
 func (t *Tool) WorkspaceChildEnv(base []string, set map[string]string) []string {
 	if base == nil {

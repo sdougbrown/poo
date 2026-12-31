@@ -8,8 +8,9 @@ import (
 )
 
 // TestCoreAndProtocolAddressParserAgreement covers the private mirror in
-// core: core cannot import workspace/protocol under its stdlib-only rule, so
-// both parsers must accept and reject the same representative addresses.
+// core. Core cannot import workspace/protocol under its stdlib-only
+// rule, so both parsers must accept and reject the same representative
+// addresses.
 func TestCoreAndProtocolAddressParserAgreement(t *testing.T) {
 	addresses := []string{
 		"unix:///tmp/poo.sock",

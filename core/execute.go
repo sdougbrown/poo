@@ -2219,9 +2219,9 @@ func (s *Session) primaryArgOf(name string) string {
 }
 
 // callPrepared runs a prepared call on its local tool or on a remote
-// workspace client. A local call takes the tool's own Call unchanged; a
-// remote call sends one WorkspaceRequest with the effective arguments, the
-// final permitted child environment and the sanitized policy snapshot.
+// workspace client. A local call takes the tool's own Call unchanged.
+// A remote call sends one WorkspaceRequest with the effective arguments,
+// the final permitted child environment and the sanitized policy snapshot.
 func callPrepared(ctx context.Context, tool Tool, name string, args json.RawMessage, prepared Prepared, env ToolEnv, remote *remoteCall) (ToolResult, error) {
 	if remote == nil {
 		return tool.Call(ctx, prepared, env)

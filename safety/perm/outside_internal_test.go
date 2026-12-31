@@ -53,9 +53,9 @@ func TestIsOutsideDirLexical(t *testing.T) {
 	}
 }
 
-// TestAsksOutsideUsesLexicalForRemoteCall covers the remote call boundary:
-// a remote ToolCallInfo judges its paths lexically against the host root and
-// asks with that root as the working directory.
+// TestAsksOutsideUsesLexicalForRemoteCall covers the remote call
+// boundary. A remote ToolCallInfo judges its paths lexically against the
+// host root and asks with that root as the working directory.
 func TestAsksOutsideUsesLexicalForRemoteCall(t *testing.T) {
 	p, err := New(Options{
 		AskOutside: map[string]string{"read": "path"},
