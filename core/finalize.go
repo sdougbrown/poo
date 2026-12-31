@@ -27,10 +27,10 @@ type waitOutcome struct {
 	err    error
 }
 
-// finalizeResult reports what one finalization call did: the settled result
-// when it waited for one, whether a resumable finalization was abandoned, and
-// whether this call acquired or joined a finalization. A call that arrived
-// after commit or lost to a committed unload did not.
+// finalizeResult reports what one finalization call did. It carries the
+// settled result when it waited for one, whether a resumable finalization was
+// abandoned, and whether this call acquired or joined a finalization. A call
+// that arrived after commit or lost to a committed unload did not.
 type finalizeResult struct {
 	result    Result
 	abandoned bool
@@ -50,10 +50,10 @@ func (s *Session) finalize(run *runState, cands ...candidate) Result {
 // runs the finalization.
 //
 // Only the goroutine that drives the run passes resumable: it is the one
-// that can carry on after an abandoned finalization, and the result
-// reports whether the finalization was abandoned and whether this call
-// acquired or joined it. Any other caller has a non-natural candidate,
-// which is never abandoned.
+// that can carry on after an abandoned finalization. The result reports
+// whether the finalization was abandoned and whether this call acquired or
+// joined it. Any other caller has a non-natural candidate, which is never
+// abandoned.
 func (s *Session) finalizeCandidates(run *runState, resumable bool, cands []candidate) finalizeResult {
 	for {
 		s.mu.Lock()
@@ -993,7 +993,7 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 		return "", ErrNotRunning
 	}
 	run := s.run
-	// The unload reservation owns admission: an input accepted while it
+	// The unload reservation owns admission. An input accepted while it
 	// stands would be missing from the committed hibernation snapshot and
 	// could never reach the preserved run.
 	if s.unloading || run.exitOwner == runExitUnload {

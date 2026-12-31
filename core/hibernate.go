@@ -663,7 +663,7 @@ func (s *Session) finishUnload(errs []error, gate *writeGate) (err error) {
 // awaitRunDriver joins a run's driver goroutine.
 //
 // A driver that outlives the hang budget is a diagnosis, never permission to
-// release the store authority early: the wait continues until the driver
+// release the store authority early. The wait continues until the driver
 // actually stops, and the returned error reports the budget it overran.
 func (s *Session) awaitRunDriver(run *runState) error {
 	if run == nil || run.driverDone == nil {
