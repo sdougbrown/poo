@@ -89,9 +89,22 @@ func (e *LifecycleWriteError) Error() string { return e.Err.Error() }
 // Unwrap returns the failure underneath.
 func (e *LifecycleWriteError) Unwrap() error { return e.Err }
 
-// LifecycleWriteAmbiguous reports whether the failed write's record may have
-// reached the log.
-func (e *LifecycleWriteError) LifecycleWriteAmbiguous() bool { return e.Ambiguous }
+// LifecycleWriteNoncommitted reports whether the failed write's record
+// provably did not reach the log.
+func (e *LifecycleWriteError) LifecycleWriteNoncommitted() bool { return !e.Ambiguous }
+
+// lifecycleNoncommitted wraps err as a proven noncommitment unless it already
+// carries a lifecycle classification.
+func lifecycleNoncommitted(err error) error {
+	if err == nil {
+		return nil
+	}
+	var classified *LifecycleWriteError
+	if errors.As(err, &classified) {
+		return err
+	}
+	return &LifecycleWriteError{Err: err}
+}
 
 // Error is a store failure with a code.
 //

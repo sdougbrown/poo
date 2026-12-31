@@ -138,7 +138,7 @@ func TestLifecycleWriteErrorClassification(t *testing.T) {
 		t.Fatalf("the zero-byte append returned %v, want %v", err, errInjected)
 	}
 	var writeErr *LifecycleWriteError
-	if !errors.As(err, &writeErr) || writeErr.Ambiguous {
+	if !errors.As(err, &writeErr) || writeErr.Ambiguous || !writeErr.LifecycleWriteNoncommitted() {
 		t.Fatalf("the zero-byte append error = %#v, want a proven noncommitment", err)
 	}
 	store.open.log.writeFault = 0
@@ -157,7 +157,7 @@ func TestLifecycleWriteErrorClassification(t *testing.T) {
 		t.Fatalf("the sync-failed append returned %v, want %v", err, errInjected)
 	}
 	writeErr = nil
-	if !errors.As(err, &writeErr) || !writeErr.Ambiguous {
+	if !errors.As(err, &writeErr) || !writeErr.Ambiguous || writeErr.LifecycleWriteNoncommitted() {
 		t.Fatalf("the sync-failed append error = %#v, want an ambiguous outcome", err)
 	}
 	store.lifecycleSyncFault = nil
@@ -168,6 +168,75 @@ func TestLifecycleWriteErrorClassification(t *testing.T) {
 	if got := LifecycleOf(recs); got != LifecycleHibernated {
 		t.Fatalf("lifecycle after the sync failure = %s, want the record that landed", got)
 	}
+}
+
+// checkDenseSequences fails unless the records carry consecutive sequences
+// starting at one.
+func checkDenseSequences(t *testing.T, recs []core.Record) {
+	t.Helper()
+	for i, rec := range recs {
+		if got := rec.Meta().Seq; got != int64(i+1) {
+			t.Fatalf("record %d (%s) has sequence %d, want %d", i, rec.Meta().Record, got, i+1)
+		}
+	}
+}
+
+// TestOrdinaryAppendAfterZeroByteLifecycleFailureStaysDense covers the live
+// log's numbering after a proven zero-byte lifecycle failure. The next
+// ordinary append continues densely, and the sequence stays dense after the
+// store is reopened.
+func TestOrdinaryAppendAfterZeroByteLifecycleFailureStaysDense(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if err := store.Append(ctx, namedRecord("before")); err != nil {
+		t.Fatalf("appending before the failure: %v", err)
+	}
+
+	store.open.log.writeFault = store.open.log.writes + 1
+	err = store.AppendLifecycle(ctx, hibernatedRecord())
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("the zero-byte lifecycle append returned %v, want %v", err, errInjected)
+	}
+	var writeErr *LifecycleWriteError
+	if !errors.As(err, &writeErr) || writeErr.Ambiguous || !writeErr.LifecycleWriteNoncommitted() {
+		t.Fatalf("the zero-byte lifecycle error = %#v, want a proven noncommitment", err)
+	}
+
+	store.open.log.writeFault = 0
+	if err := store.Append(ctx, namedRecord("after")); err != nil {
+		t.Fatalf("appending after the zero-byte failure: %v", err)
+	}
+	path := store.path("s1")
+	recs := logRecords(t, path)
+	checkDenseSequences(t, recs)
+	if got := LifecycleOf(recs); got != LifecycleOpen {
+		t.Fatalf("lifecycle after the zero-byte failure = %s, want open", got)
+	}
+
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the store: %v", err)
+	}
+	reopened, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("reopening the store: %v", err)
+	}
+	t.Cleanup(func() { reopened.Close() })
+	loaded, err := reopened.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the session after the failure: %v", err)
+	}
+	checkDenseSequences(t, loaded.Records)
+	if err := reopened.Append(ctx, namedRecord("after-reopen")); err != nil {
+		t.Fatalf("appending after reopening: %v", err)
+	}
+	checkDenseSequences(t, logRecords(t, path))
 }
 
 // TestHibernateRecordsRequireSync covers the lifecycle records' durability:

@@ -917,12 +917,12 @@ func (s *FileStore) Append(ctx context.Context, rec core.Record) error {
 // the authority. A store without an open session refuses the write.
 func (s *FileStore) AppendLifecycle(ctx context.Context, rec core.Record) error {
 	if !IsLifecycleRecord(rec) {
-		return &Error{Code: CodeStoreError, Message: rec.Meta().Record + " is not a lifecycle record"}
+		return &LifecycleWriteError{Err: &Error{Code: CodeStoreError, Message: rec.Meta().Record + " is not a lifecycle record"}}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
-		return &Error{Code: CodeStoreError, Message: "the store has no open session"}
+		return &LifecycleWriteError{Err: &Error{Code: CodeStoreError, Message: "the store has no open session"}}
 	}
 	return s.appendLifecycleLocked(ctx, s.open, rec)
 }
@@ -1068,7 +1068,7 @@ func (s *FileStore) ensureExplicitReopen(ctx context.Context, id string, owner s
 // append.
 func (s *FileStore) appendLifecycleLocked(ctx context.Context, open *openSession, rec core.Record) error {
 	s.lifecycleFenceHook()
-	return s.withLifecycleFence(open.owner, open.id, func() error {
+	err := s.withLifecycleFence(open.owner, open.id, func() error {
 		if err := open.log.poisonedError(); err != nil {
 			return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
 		}
@@ -1094,6 +1094,7 @@ func (s *FileStore) appendLifecycleLocked(ctx context.Context, open *openSession
 		}
 		return s.appendLifecycleRecord(ctx, open.log, rec)
 	})
+	return lifecycleNoncommitted(err)
 }
 
 // LeaseLost is the channel that closes when the open session's lease is
