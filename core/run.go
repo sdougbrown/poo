@@ -153,6 +153,12 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		driverDone: make(chan struct{}),
 	}
 	run.callOwner.run = run
+	driverLaunched := false
+	defer func() {
+		if !driverLaunched {
+			s.markDriverExited(run)
+		}
+	}()
 	s.run = run
 	// Whatever starts a run takes over from a wait to continue the last one.
 	s.endLimitWaitLocked()
@@ -416,6 +422,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 
 	// The run goes on in the background: the caller gets the run's
 	// identifier at once, and Wait tells it how the run ended.
+	driverLaunched = true
 	go s.drive(run)
 
 	return runID, nil
@@ -455,8 +462,10 @@ func (s *Session) driveResumed(run *runState, plan *ContinuationPlan) {
 //
 // It runs after the timer stopped and any panic was finalized, so a
 // hibernate that joins the driver knows its cleanup is complete.
+// The run's settling tail sees the actual driver exit too.
 func (s *Session) finishDriver(run *runState) {
 	s.hibernateHook("driver-done")
+	s.markDriverExited(run)
 	if run.driverDone != nil {
 		close(run.driverDone)
 	}
@@ -1515,13 +1524,14 @@ func (s *Session) writeDeliveryBy(ctx context.Context, run *runState, rec Record
 	if !ok {
 		return errDeliveryAbandoned
 	}
+	defer s.endWrite(gate)
 	writeCtx := ctx
 	if inFlight {
 		writeCtx = context.WithoutCancel(ctx)
 	}
 	wctx, cancel := context.WithTimeout(writeCtx, s.recordBudget())
 	defer cancel()
-	if err := s.appendToSink(wctx, rec, gate); err != nil {
+	if err := s.appendToSink(wctx, rec); err != nil {
 		if errors.Is(err, errWriteFenced) {
 			return errDeliveryAbandoned
 		}

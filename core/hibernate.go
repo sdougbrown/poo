@@ -23,8 +23,9 @@ const (
 	BlockerReserved = "reserved"
 	// BlockerCompacting means an idle manual compaction is in flight.
 	BlockerCompacting = "compacting"
-	// BlockerRunSettling means a run is finalizing or has committed its
-	// outcome.
+	// BlockerRunSettling means a run is finalizing, has committed its
+	// outcome, or its finalization tail is still delivering waiters or
+	// joining its driver.
 	BlockerRunSettling = "run_settling"
 	// BlockerRunActive means a run is in any state other than waiting.
 	BlockerRunActive = "run_active"
@@ -331,6 +332,11 @@ func (s *Session) hibernateStateLocked() HibernationState {
 		if len(run.asks) > 0 {
 			add(BlockerAwaitingPermission)
 		}
+	}
+	// A committed run's tail stays visible after s.run is cleared, so an
+	// old finalization keeps unload out even across a new prompt.
+	if s.settlingTails > 0 {
+		add(BlockerRunSettling)
 	}
 	if s.awaiting != nil {
 		add(BlockerAwaitingPermission)

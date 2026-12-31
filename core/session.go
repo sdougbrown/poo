@@ -164,6 +164,11 @@ type Session struct {
 	// unloadDecision is closed when a pending unload claim commits or
 	// rolls back, so a finalizer or close can wait for the decision.
 	unloadDecision chan struct{}
+	// settlingTails counts the finalized runs whose finalization tail has
+	// not finished: waiter delivery and driver exit are both required.
+	// The count is session-wide, so an old tail stays visible across new
+	// prompts.
+	settlingTails int
 	// hibernateChanged receives a signal when the hibernation blocker set
 	// changes.
 	hibernateChanged chan struct{}
@@ -518,6 +523,14 @@ type runState struct {
 	compactAtTried bool
 	// exitOwner says which protocol owns the run's exit.
 	exitOwner runExitOwner
+	// tailPending reports that the run's finalization committed and its
+	// tail has not finished yet.
+	tailPending bool
+	// waitersDelivered reports that the finalization released its waiters.
+	waitersDelivered bool
+	// driverExited reports that the run's driver goroutine ended, or that
+	// the run returned before starting one.
+	driverExited bool
 	// driverDone is closed when the run's driver goroutine has ended,
 	// after its timer and panic cleanup.
 	driverDone chan struct{}
@@ -1593,6 +1606,12 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 		driverDone: make(chan struct{}),
 	}
 	run.callOwner.run = run
+	driverLaunched := false
+	defer func() {
+		if !driverLaunched {
+			s.markDriverExited(run)
+		}
+	}()
 
 	s.mu.Lock()
 	if s.closed {
@@ -1661,6 +1680,7 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 	run.stopTimer = stopTimer
 	s.mu.Unlock()
 
+	driverLaunched = true
 	go s.driveResumed(run, plan)
 	return runID, nil
 }
@@ -2424,25 +2444,13 @@ var errWriteFenced = errors.New("poo: the close fenced the record writer")
 
 // appendToSink writes one record to the session's store.
 //
-// The write is registered against the close's fence before it calls the
-// sink: a close that has begun refuses it, and a close that has not yet
-// waits for it. A registration the caller took under the session's lock
-// together with the decision that produced the record is handed in; a nil
-// one is taken here. Either way the registration is released when the
-// write ends.
-func (s *Session) appendToSink(ctx context.Context, rec Record, gate *writeGate) error {
+// The caller holds the write registration against the close's fence.
+// A close that has begun refuses a record that is not registered.
+// A close that has not yet waits for the registered write.
+func (s *Session) appendToSink(ctx context.Context, rec Record) error {
 	if s.opts.Sink == nil {
-		s.endWrite(gate)
 		return nil
 	}
-	if gate == nil {
-		var ok bool
-		gate, ok = s.beginWrite(rec.Meta().Record)
-		if !ok {
-			return errWriteFenced
-		}
-	}
-	defer s.endWrite(gate)
 	s.mu.Lock()
 	sunk := s.sunk
 	s.mu.Unlock()
@@ -2454,12 +2462,32 @@ func (s *Session) appendToSink(ctx context.Context, rec Record, gate *writeGate)
 
 // appendRecord appends one record under the context given.
 //
+// The write is registered against the close's fence before the sink is called.
+// A close that has begun refuses it, and a close that has not yet waits for it.
+// A registration the caller took under the session's lock with the decision
+// that produced the record is handed in. A nil one is taken here.
+// The registration stays held through failure classification and
+// broken-state publication, so an unload never sees neither the outstanding
+// write nor the broken blocker.
+//
 // A refused write marks the session broken, unless the run the record
 // belongs to is sealed or the close has fenced the writer: a record the
 // finalization ended at the seal, or the close refused, is abandoned, and
 // its sink's refusal says nothing about the store.
 func (s *Session) appendRecord(ctx context.Context, rec Record, sealedRun *runState, gate *writeGate) error {
-	err := s.appendToSink(ctx, rec, gate)
+	if s.opts.Sink == nil {
+		s.endWrite(gate)
+		return nil
+	}
+	if gate == nil {
+		var ok bool
+		gate, ok = s.beginWrite(rec.Meta().Record)
+		if !ok {
+			return nil
+		}
+	}
+	defer s.endWrite(gate)
+	err := s.appendToSink(ctx, rec)
 	switch {
 	case err == nil:
 		return nil

@@ -298,6 +298,9 @@ func (s *Session) finalizeRun(run *runState, resumable bool) finalizeResult {
 	// held. A session that installed one holds the finalization here.
 	s.settleSeamHook()
 	releaseWaiters(waiters, result)
+	// The waiters have their result now; the tail stays pending until the
+	// actual driver goroutine ends too.
+	s.markWaitersDelivered(run)
 	// A result that was queued while the run was settling is handled
 	// here: the session wakes with it, or holds it.
 	s.actOnQueuedJobResults()
@@ -822,8 +825,55 @@ func (s *Session) commitRunLocked(tx *liveTx, run *runState, result Result) []ch
 	s.settleCodes = append(s.settleCodes, ExitCode(result.Reason))
 	waiters := s.waiters
 	s.waiters = nil
+	s.beginSettlingTailLocked(run)
 	s.noteHibernateChangeLocked()
 	return waiters
+}
+
+// beginSettlingTailLocked registers a committed run's finalization tail.
+// The tail keeps the run_settling blocker until both waiter delivery and
+// actual driver exit finish, even after a new prompt installs the next run.
+//
+// The caller holds the session's lock.
+func (s *Session) beginSettlingTailLocked(run *runState) {
+	if run.tailPending {
+		return
+	}
+	run.tailPending = true
+	s.settlingTails++
+	s.noteHibernateChangeLocked()
+}
+
+// markWaitersDelivered records that the finalization released its waiters
+// and settles the tail when the driver has also exited.
+func (s *Session) markWaitersDelivered(run *runState) {
+	s.mu.Lock()
+	run.waitersDelivered = true
+	s.settleTailProgressLocked(run)
+	s.mu.Unlock()
+}
+
+// markDriverExited records that the run's driver goroutine ended, or that
+// the run returned before starting one. It settles the tail when the
+// waiters have also been delivered.
+func (s *Session) markDriverExited(run *runState) {
+	s.mu.Lock()
+	run.driverExited = true
+	s.settleTailProgressLocked(run)
+	s.mu.Unlock()
+}
+
+// settleTailProgressLocked releases a run's settling tail once both its
+// waiter delivery and its driver exit are done.
+//
+// The caller holds the session's lock.
+func (s *Session) settleTailProgressLocked(run *runState) {
+	if !run.tailPending || !run.waitersDelivered || !run.driverExited {
+		return
+	}
+	run.tailPending = false
+	s.settlingTails--
+	s.noteHibernateChangeLocked()
 }
 
 // releaseWaiters hands a committed result to the waiters that were
