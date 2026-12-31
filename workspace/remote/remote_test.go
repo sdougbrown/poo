@@ -1053,6 +1053,7 @@ func TestRemoteClientEnvRules(t *testing.T) {
 		env  []string
 	}{
 		{"bash rejects credential variable", []string{"WS_TOKEN=" + testSecret}},
+		{"bash rejects credential variable with unrelated value", []string{"WS_TOKEN=unrelated-value"}},
 		{"bash rejects credential value under another name", []string{"OTHER=" + testSecret}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1241,6 +1242,14 @@ func TestRemoteClientCallErrorBoundaries(t *testing.T) {
 		},
 		{
 			name: "missing result text", status: 200, body: `{"result":{}}`,
+			check: func(t *testing.T, err error) {
+				if !errors.Is(err, remote.ErrProtocol) {
+					t.Fatalf("error = %v, want ErrProtocol", err)
+				}
+			},
+		},
+		{
+			name: "null result text", status: 200, body: `{"result":{"text":null}}`,
 			check: func(t *testing.T, err error) {
 				if !errors.Is(err, remote.ErrProtocol) {
 					t.Fatalf("error = %v, want ErrProtocol", err)
