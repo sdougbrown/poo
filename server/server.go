@@ -535,6 +535,25 @@ func (f *Server) refuseDirlessSessionMode(mode string) error {
 	}
 }
 
+// refuseUndiscoverableDirlessProject refuses a shared project whose durable
+// store keeps no directory when this server serves another mode. Lookup and
+// listing search the configured store in the server's own mode, so a session
+// created in such a project cannot be found again.
+func (f *Server) refuseUndiscoverableDirlessProject(runtime *config.Runtime, mode string) error {
+	if f.roots == nil || mode != string(session.ModeDurable) || f.runtime.SessionMode == string(session.ModeDurable) {
+		return nil
+	}
+	store := runtime.Settings.DurableSettings().Store
+	if !config.StoreBackendDirless(store) {
+		return nil
+	}
+	return &config.Error{
+		Code:    config.CodeUnsupported,
+		Field:   "session.mode",
+		Message: fmt.Sprintf("this server is in the %q mode: it cannot discover a session in its %q store", f.runtime.SessionMode, store),
+	}
+}
+
 func (f *Server) checkDurableStore(runtime *config.Runtime, mode string) error {
 	if f.roots == nil || mode != string(session.ModeDurable) {
 		return nil
@@ -554,7 +573,7 @@ func (f *Server) checkDurableStore(runtime *config.Runtime, mode string) error {
 		return &config.Error{
 			Code:    config.CodeUnsupported,
 			Field:   "session.durable.remote.url",
-			Message: fmt.Sprintf("project remote store %q differs from server remote store %q", got.RemoteURL, want.RemoteURL),
+			Message: "project remote store URL differs from the server remote store URL",
 		}
 	}
 	if got.RemoteTokenEnv != want.RemoteTokenEnv {
@@ -826,6 +845,9 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		mode = runtime.SessionMode
 	}
 	if err := f.checkDurableStore(runtime, mode); err != nil {
+		return nil, nil, err
+	}
+	if err := f.refuseUndiscoverableDirlessProject(runtime, mode); err != nil {
 		return nil, nil, err
 	}
 	if mode == string(session.ModeLogged) {

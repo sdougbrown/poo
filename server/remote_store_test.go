@@ -137,6 +137,25 @@ func remoteProject(t *testing.T, name, url, tokenEnv string) string {
 	return dir
 }
 
+// writeDurableFileProjectSettings writes a project's settings in the durable
+// mode over the local file store.
+func writeDurableFileProjectSettings(t *testing.T, dir, name string) {
+	t.Helper()
+	body := fmt.Sprintf(`version: 1
+session:
+  mode: durable
+  dir: %q
+  durable:
+    store: file
+endpoints:
+  local: {endpoint: 'http://localhost:4000/v1'}
+models:
+  %[2]s: {endpoint: local, model_id: %[2]s, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
+roles: {chat: %[2]s}
+`, filepath.Join(dir, "sessions"), name)
+	projectFile(t, filepath.Join(dir, ".poo", "settings.yaml"), body)
+}
+
 // writeLoggedProjectSettings writes a project's settings in the logged mode,
 // either naming the mode explicitly or leaving it to the default.
 func writeLoggedProjectSettings(t *testing.T, dir, name string, explicit bool) {
@@ -589,6 +608,100 @@ func TestASharedServerRefusesADifferentRemoteIdentity(t *testing.T) {
 			t.Errorf("the rejected endpoint received %d requests, want 0", got)
 		}
 	})
+}
+
+// TestASharedNonDurableServerRefusesADurableRemoteProject covers a shared
+// server whose own session mode is logged or ephemeral while its durable
+// settings name the same remote store as the project. The server's lookup
+// and listing search the remote backend only when the server itself is
+// durable, so a created durable remote session is undiscoverable.
+// The create is refused at session.mode before the remote store opens. A
+// durable local project on a logged base stays served.
+func TestASharedNonDurableServerRefusesADurableRemoteProject(t *testing.T) {
+	registerServerRemoteBackend(t, "remote")
+	const envName = "POO_TEST_NONDURABLE_SHARED_TOKEN"
+	t.Setenv(envName, serverRemoteToken)
+	ctx := context.Background()
+	logged := "logged"
+	ephemeral := "ephemeral"
+	for _, tc := range []struct {
+		name string
+		mode *string
+	}{
+		{"explicit logged base", &logged},
+		{"default logged base", nil},
+		{"ephemeral base", &ephemeral},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newServerRemoteService(t)
+			opts := sharedRemoteOptions(t, svc.url, envName)
+			opts.Settings.Session.Mode = tc.mode
+			s := startShared(t, opts)
+			dir := remoteProject(t, "beta", svc.url, envName)
+			before := svc.requests.Load()
+			_, _, err := s.Create(ctx, protocol.CreateParams{WorkingDir: dir}, wire.FactoryEnv{})
+			var ce *config.Error
+			if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.mode" {
+				t.Fatalf("create error = %v, want unsupported at session.mode", err)
+			}
+			if got := svc.requests.Load() - before; got != 0 {
+				t.Errorf("the refused create sent %d requests, want 0", got)
+			}
+		})
+	}
+	t.Run("durable local project on a logged base stays served", func(t *testing.T) {
+		s := startShared(t, sharedOptions(t))
+		dir := repo(t, "beta")
+		writeDurableFileProjectSettings(t, dir, "beta")
+		sess, info, err := s.Create(ctx, protocol.CreateParams{WorkingDir: dir}, wire.FactoryEnv{})
+		if err != nil {
+			t.Fatalf("creating the durable file session: %v", err)
+		}
+		if info.Mode != string(session.ModeDurable) {
+			t.Errorf("mode = %q, want durable", info.Mode)
+		}
+		releaseOpening(t, sess, info)
+	})
+}
+
+// TestASharedServerIdentityMismatchOmitsRemoteURLSecrets covers the shared
+// server's remote identity mismatch error when credentials are embedded in
+// the URLs. Config accepts such URLs, and the remote client rejects them
+// only at open. The field-named refusal omits both raw URLs, and no request
+// reaches either endpoint.
+func TestASharedServerIdentityMismatchOmitsRemoteURLSecrets(t *testing.T) {
+	registerServerRemoteBackend(t, "remote")
+	const envName = "POO_TEST_SHARED_URL_SECRET_TOKEN"
+	const serverSecret = "SENTINEL-SERVER-SECRET"
+	const projectSecret = "SENTINEL-PROJECT-SECRET"
+	const querySecret = "SENTINEL-QUERY-SECRET"
+	t.Setenv(envName, serverRemoteToken)
+	svcA := newServerRemoteService(t)
+	svcB := newServerRemoteService(t)
+	serverURL := strings.Replace(svcA.url, "http://", "http://poo:"+serverSecret+"@", 1)
+	projectURL := strings.Replace(svcB.url, "http://", "http://poo:"+projectSecret+"@", 1) + "?token=" + querySecret
+	opts := sharedRemoteOptions(t, serverURL, envName)
+	s := startShared(t, opts)
+	dir := repo(t, "beta")
+	writeRemoteProjectSettings(t, dir, "beta", projectURL, envName, "")
+	beforeA := svcA.requests.Load()
+	beforeB := svcB.requests.Load()
+	_, _, err := s.Create(context.Background(), protocol.CreateParams{WorkingDir: dir}, wire.FactoryEnv{})
+	var ce *config.Error
+	if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.durable.remote.url" {
+		t.Fatalf("create error = %v, want unsupported at session.durable.remote.url", err)
+	}
+	for _, secret := range []string{serverSecret, projectSecret, querySecret} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("the mismatch error %q discloses %q", err.Error(), secret)
+		}
+	}
+	if got := svcA.requests.Load() - beforeA; got != 0 {
+		t.Errorf("the server endpoint received %d requests, want 0", got)
+	}
+	if got := svcB.requests.Load() - beforeB; got != 0 {
+		t.Errorf("the rejected endpoint received %d requests, want 0", got)
+	}
 }
 
 // TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes covers
