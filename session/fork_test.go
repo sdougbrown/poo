@@ -1109,10 +1109,139 @@ func TestForkDefaultCutBeforeKilledResultsHasNoDrops(t *testing.T) {
 	}
 }
 
-// TestForkOfReopenedSessionDropsOnlyCurrentGenerationResults covers the
-// copied reopen boundary: pre-reopen results are already historical, and
-// post-reopen results become historical only when the cut includes them.
-func TestForkOfReopenedSessionDropsOnlyCurrentGenerationResults(t *testing.T) {
+// assertForkQueuesPendingResults loads a fork, checks its load and
+// restore queue wantIDs in order with no synthetic dropped
+// dispositions, and checks a fresh reload does the same.
+func assertForkQueuesPendingResults(t *testing.T, dir, id string, wantIDs []string, forbidDrops bool) {
+	t.Helper()
+	ctx := context.Background()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the fork: %v", err)
+	}
+	loaded, err := store.Load(ctx, id)
+	if err != nil {
+		store.Close()
+		t.Fatalf("loading the fork: %v", err)
+	}
+	if got := jobResultIDs(loaded.Jobs); !reflect.DeepEqual(got, wantIDs) {
+		store.Close()
+		t.Fatalf("the fork load queues %v, want %v", got, wantIDs)
+	}
+	if forbidDrops {
+		assertNoDroppedResults(t, loaded.Records)
+	}
+	restoredSession, restored, err := core.Restore(forkRestoreOptions(id), loaded.Records)
+	if err != nil {
+		store.Close()
+		t.Fatalf("restoring the fork: %v", err)
+	}
+	restoredIDs := jobResultIDs(restored.Jobs)
+	if err := restoredSession.Close(); err != nil {
+		store.Close()
+		t.Fatalf("closing the restored fork: %v", err)
+	}
+	if !reflect.DeepEqual(restoredIDs, wantIDs) {
+		store.Close()
+		t.Fatalf("the fork restore queues %v, want %v", restoredIDs, wantIDs)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the fork store: %v", err)
+	}
+	reloaded, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the reload: %v", err)
+	}
+	t.Cleanup(func() { reloaded.Close() })
+	again, err := reloaded.Load(ctx, id)
+	if err != nil {
+		t.Fatalf("reloading the fork: %v", err)
+	}
+	if got := jobResultIDs(again.Jobs); !reflect.DeepEqual(got, wantIDs) {
+		t.Fatalf("the fork reload queues %v, want %v", got, wantIDs)
+	}
+	if forbidDrops {
+		assertNoDroppedResults(t, again.Records)
+	}
+	if len(again.Records) != len(loaded.Records) {
+		t.Errorf("the fork reload holds %d records, want the %d written by the fork", len(again.Records), len(loaded.Records))
+	}
+}
+
+// assertNoDroppedResults fails when records hold a synthetic dropped
+// disposition for an undelivered result.
+func assertNoDroppedResults(t *testing.T, recs []core.Record) {
+	t.Helper()
+	for _, rec := range recs {
+		if drop, ok := rec.(*core.InputDroppedRecord); ok {
+			t.Errorf("the fork holds a synthetic dropped disposition: %+v", drop)
+		}
+	}
+}
+
+// TestForkOfOrdinarySessionPreservesPendingResults covers a source with
+// no lifecycle record: its undelivered results are live work, so the
+// fork copies them without synthetic drops and both a fresh load and a
+// restore queue them in order.
+func TestForkOfOrdinarySessionPreservesPendingResults(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, testHeader("s1", echoTool{})); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	seqs := appendRecords(t, store,
+		forkFeedQueued("live-feed", "undelivered feed"),
+		jobStarted("j1", "h1", "echo", "r1"),
+		jobEnded("j1", "h1", "echo", "r1", "live-job", "undelivered job result"))
+	lastSeq := seqs[len(seqs)-1]
+	forked, err := Fork(ctx, dir, "s1", lastSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the pending pair: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
+	assertForkQueuesPendingResults(t, dir, forked.SessionID, []string{"live-feed", "live-job"}, true)
+}
+
+// TestForkExplicitPrefixBeforeClosePreservesPendingResults covers an
+// explicit cut that ends at a pending pair before the source's later
+// close: the accepted prefix has no closure, so its results stay live
+// and the child holds no dropped dispositions.
+func TestForkExplicitPrefixBeforeClosePreservesPendingResults(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, testHeader("s1", echoTool{})); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	seqs := appendRecords(t, store,
+		forkFeedQueued("pending-feed", "before the close"),
+		jobStarted("j1", "h1", "echo", "r1"),
+		jobEnded("j1", "h1", "echo", "r1", "pending-job", "before the close"))
+	cutSeq := seqs[len(seqs)-1]
+	appendRecords(t, store, hibernatedRecord(testWakes()...), closedRecord("kill"))
+	forked, err := Fork(ctx, dir, "s1", cutSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking before the close: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
+	assertForkQueuesPendingResults(t, dir, forked.SessionID, []string{"pending-feed", "pending-job"}, true)
+}
+
+// TestForkOfReopenedSessionPreservesCurrentGenerationResults covers the
+// copied reopen boundary on a live reopened source: the preceding
+// generation stays historical behind it, and the post-reopen results
+// stay live work that a load and a restore queue in order without any
+// synthetic dropped dispositions.
+func TestForkOfReopenedSessionPreservesCurrentGenerationResults(t *testing.T) {
 	ctx := context.Background()
 	dir, store := newTestStore(t)
 	if _, err := store.Create(ctx, testHeader("s1", echoTool{})); err != nil {
@@ -1131,59 +1260,131 @@ func TestForkOfReopenedSessionDropsOnlyCurrentGenerationResults(t *testing.T) {
 		jobEnded("j-post", "h-post", "echo", "r1", "post-job", "after the reopen"))
 	reopenedSeq, lastSeq := seqs[5], seqs[len(seqs)-1]
 
-	// A cut at the reopen record copies no current-generation results,
-	// so it appends no dispositions.
+	// A cut at the reopen record holds no current-generation results.
 	atReopen, err := Fork(ctx, dir, "s1", reopenedSeq, testBuild)
 	if err != nil {
 		t.Fatalf("forking at the reopen record: %v", err)
 	}
-	// A cut holding the post-reopen work marks only those results
-	// historical; the pre-reopen ones stay historical behind the copy.
+	// A cut holding the post-reopen work keeps the preceding generation
+	// historical and the current generation's results live.
 	atEnd, err := Fork(ctx, dir, "s1", lastSeq, testBuild)
 	if err != nil {
 		t.Fatalf("forking at the end: %v", err)
 	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
 	forkStore, err := NewStore(dir)
 	if err != nil {
-		t.Fatalf("opening a store for the forks: %v", err)
+		t.Fatalf("opening a store for the reopen-cut fork: %v", err)
 	}
-	t.Cleanup(func() { forkStore.Close() })
-
 	first, err := forkStore.Load(ctx, atReopen.SessionID)
 	if err != nil {
+		forkStore.Close()
 		t.Fatalf("loading the reopen-cut fork: %v", err)
 	}
 	if len(first.Jobs) != 0 {
 		t.Errorf("the reopen-cut fork queues %v, want none", jobResultIDs(first.Jobs))
 	}
-	for _, rec := range first.Records {
-		if _, ok := rec.(*core.InputDroppedRecord); ok {
-			t.Errorf("the reopen-cut fork added a dropped disposition: %+v", rec)
-		}
+	assertNoDroppedResults(t, first.Records)
+	if err := forkStore.Close(); err != nil {
+		t.Fatalf("closing the reopen-cut store: %v", err)
 	}
-	second, err := forkStore.Load(ctx, atEnd.SessionID)
+	endStore, err := NewStore(dir)
 	if err != nil {
+		t.Fatalf("opening a store for the end-cut fork: %v", err)
+	}
+	second, err := endStore.Load(ctx, atEnd.SessionID)
+	if err != nil {
+		endStore.Close()
 		t.Fatalf("loading the end-cut fork: %v", err)
 	}
-	if len(second.Jobs) != 0 {
-		t.Errorf("the end-cut fork queues %v, want none", jobResultIDs(second.Jobs))
+	wantIDs := []string{"post-feed", "post-job"}
+	if got := jobResultIDs(second.Jobs); !reflect.DeepEqual(got, wantIDs) {
+		t.Errorf("the end-cut fork queues %v, want %v", got, wantIDs)
 	}
+	assertNoDroppedResults(t, second.Records)
 	var reopened int
-	var drops []*core.InputDroppedRecord
 	for _, rec := range second.Records {
-		switch r := rec.(type) {
-		case *core.SessionReopenedRecord:
+		if _, ok := rec.(*core.SessionReopenedRecord); ok {
 			reopened++
-		case *core.InputDroppedRecord:
-			drops = append(drops, r)
 		}
 	}
 	if reopened != 1 {
 		t.Errorf("the end-cut fork holds %d reopen records, want the copied boundary", reopened)
 	}
-	if len(drops) != 2 || drops[0].InputID != "post-feed" || drops[1].InputID != "post-job" {
-		t.Errorf("the end-cut fork's dispositions are %+v, want only the post-reopen results", drops)
+	if err := endStore.Close(); err != nil {
+		t.Fatalf("closing the end-cut store: %v", err)
 	}
+	assertForkQueuesPendingResults(t, dir, atEnd.SessionID, wantIDs, true)
+}
+
+// TestForkOfReclosedSessionDropsOnlyLatestKilledResults covers a source
+// closed again after an explicit reopen: the cut's lifecycle is closed,
+// so only the latest generation's killed results get dropped
+// dispositions, the preceding generation stays historical, and later
+// child-local results recover in order.
+func TestForkOfReclosedSessionDropsOnlyLatestKilledResults(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, testHeader("s1", echoTool{})); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	seqs := appendRecords(t, store,
+		forkFeedQueued("pre-feed", "before the first close"),
+		jobStarted("j-pre", "h-pre", "echo", "r1"),
+		jobEnded("j-pre", "h-pre", "echo", "r1", "pre-job", "before the first close"),
+		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord(),
+		forkFeedQueued("post-feed", "after the reopen"),
+		jobStarted("j-post", "h-post", "echo", "r1"),
+		jobEnded("j-post", "h-post", "echo", "r1", "post-job", "after the reopen"),
+		closedRecord("reclose"))
+	closedSeq := seqs[len(seqs)-1]
+	forked, err := Fork(ctx, dir, "s1", closedSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the reclose: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
+	forkStore, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the fork: %v", err)
+	}
+	loaded, err := forkStore.Load(ctx, forked.SessionID)
+	if err != nil {
+		forkStore.Close()
+		t.Fatalf("loading the fork: %v", err)
+	}
+	if len(loaded.Jobs) != 0 {
+		t.Errorf("the reclosed fork queues %v, want none", jobResultIDs(loaded.Jobs))
+	}
+	var drops []*core.InputDroppedRecord
+	for _, rec := range loaded.Records {
+		if drop, ok := rec.(*core.InputDroppedRecord); ok {
+			drops = append(drops, drop)
+		}
+	}
+	if len(drops) != 2 || drops[0].InputID != "post-feed" || drops[1].InputID != "post-job" {
+		t.Errorf("the reclosed fork's dispositions are %+v, want only the post-reopen results", drops)
+	}
+	for _, rec := range []core.Record{
+		forkFeedQueued("child-feed", "the child's feed"),
+		jobStarted("j2", "h2", "echo", "r1"),
+		jobEnded("j2", "h2", "echo", "r1", "child-job", "the child's job result"),
+	} {
+		if err := forkStore.Append(ctx, rec); err != nil {
+			forkStore.Close()
+			t.Fatalf("appending %s to the child: %v", rec.Meta().Record, err)
+		}
+	}
+	if err := forkStore.Close(); err != nil {
+		t.Fatalf("closing the fork store: %v", err)
+	}
+	assertForkQueuesPendingResults(t, dir, forked.SessionID, []string{"child-feed", "child-job"}, false)
 }
 
 // TestLoadOfHibernatedSessionStillQueuesPendingResults covers the

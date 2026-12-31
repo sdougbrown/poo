@@ -224,12 +224,15 @@ func forkCut(recs []core.Record, atSeq int64) (int, error) {
 // session.reopened record stays a recovery generation boundary, so
 // historical killed work never reappears as pending in the child.
 //
-// The undelivered results of the accepted prefix are recorded as
-// historical input.dropped records after the copied records, one per
-// affected input, with the next dense sequence numbers and the cut's
-// timestamp. The prefix is read before normalization, so the child's
-// history keeps the original results without inheriting them as pending
-// work.
+// When the original accepted prefix's latest lifecycle record is
+// session.closed, its undelivered results are recorded as historical
+// input.dropped records after the copied records, one per affected
+// input, with the next dense sequence numbers and the cut's timestamp.
+// The prefix is read before normalization, so the child's history keeps
+// the killed generation's original results without inheriting them as
+// pending work. A prefix whose latest lifecycle record is not
+// session.closed keeps its undelivered results live: they stay pending
+// for a load and a restore.
 func CopyPrefix(recs []core.Record, cut int) []core.Record {
 	out := make([]core.Record, 0, cut-1)
 	for i := 1; i < cut; i++ {
@@ -239,10 +242,15 @@ func CopyPrefix(recs []core.Record, cut int) []core.Record {
 }
 
 // forkPendingDrops returns the historical input.dropped records for the
-// undelivered results the accepted prefix holds. The results come from
-// the original source records before normalization, scoped like the
-// restore scanner to the latest copied reopen boundary.
+// undelivered results a closed accepted prefix holds. The results come
+// from the original source records before normalization, scoped like
+// the restore scanner to the latest copied reopen boundary. A prefix
+// whose latest lifecycle record is not session.closed holds live work,
+// so it has no dropped dispositions.
 func forkPendingDrops(recs []core.Record, cut int) []core.Record {
+	if LifecycleOf(recs[:cut]) != LifecycleClosed {
+		return nil
+	}
 	results := core.PendingJobResults(recs[:cut])
 	if len(results) == 0 {
 		return nil
