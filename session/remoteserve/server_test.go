@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -365,6 +366,49 @@ func (l *fakeListener) Close() error {
 }
 
 func (l *fakeListener) Addr() net.Addr { return l.addr }
+
+func TestTheWireLeaseClampMatchesTheSQLiteService(t *testing.T) {
+	if sqlite.MaxServiceLeaseTTL != remotewire.MaxServiceLeaseTTL {
+		t.Fatalf("sqlite.MaxServiceLeaseTTL = %s, want remotewire.MaxServiceLeaseTTL = %s", sqlite.MaxServiceLeaseTTL, remotewire.MaxServiceLeaseTTL)
+	}
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	service, err := sqlite.NewService(path, sqlite.WithServiceClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("opening the SQLite service: %v", err)
+	}
+	t.Cleanup(func() { service.Close() })
+
+	for i, tc := range []struct {
+		name string
+		ttl  time.Duration
+	}{
+		{"negative", -time.Second},
+		{"zero", 0},
+		{"one millisecond", time.Millisecond},
+		{"below default", session.DefaultLeaseTTL - time.Millisecond},
+		{"default", session.DefaultLeaseTTL},
+		{"at maximum", sqlite.MaxServiceLeaseTTL},
+		{"above maximum", sqlite.MaxServiceLeaseTTL + time.Second},
+		{"duration maximum", time.Duration(math.MaxInt64)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := fmt.Sprintf("ttl-%d", i)
+			token, expiresAt, _, err := service.Create(context.Background(), headerLine(t, id), "owner", 1, "host", tc.ttl)
+			if err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			if token == "" {
+				t.Fatal("the create returned no lease token")
+			}
+			got := expiresAt.Sub(now)
+			want := remotewire.ClampLeaseTTL(tc.ttl)
+			if got != want {
+				t.Fatalf("the SQLite service granted %s for a requested %s, want the wire clamp %s", got, tc.ttl, want)
+			}
+		})
+	}
+}
 
 func TestNewRefusesAnUnusableConfiguration(t *testing.T) {
 	var typedNil *sqlite.Service

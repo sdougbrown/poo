@@ -12,6 +12,8 @@ package remotewire
 
 import (
 	"encoding/json"
+	"errors"
+	"math"
 	"net/url"
 	"time"
 
@@ -90,6 +92,30 @@ const (
 // response reports is the one the service granted.
 const MaxServiceLeaseTTL = 5 * time.Minute
 
+// maxDurationMilliseconds is the largest whole-millisecond count whose
+// conversion to a time.Duration fits in its int64 nanoseconds.
+const maxDurationMilliseconds = math.MaxInt64 / int64(time.Millisecond)
+
+// maxServiceLeaseTTLMilliseconds is MaxServiceLeaseTTL in whole
+// milliseconds.
+const maxServiceLeaseTTLMilliseconds = int64(MaxServiceLeaseTTL / time.Millisecond)
+
+// errMillisecondsOutOfRange is returned when a millisecond count does
+// not fit in a time.Duration.
+var errMillisecondsOutOfRange = errors.New("remotewire: the millisecond value does not fit in a time.Duration")
+
+// durationFromMilliseconds converts whole milliseconds to a duration.
+// A value outside the representable range saturates instead of wrapping.
+func durationFromMilliseconds(ms int64) time.Duration {
+	if ms > maxDurationMilliseconds {
+		return time.Duration(math.MaxInt64)
+	}
+	if ms < -maxDurationMilliseconds {
+		return time.Duration(math.MinInt64)
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
 // ClampLeaseTTL returns the effective TTL a service grants for a
 // request. A non-positive request is the default lease, and a request
 // above MaxServiceLeaseTTL is the maximum.
@@ -101,6 +127,21 @@ func ClampLeaseTTL(ttl time.Duration) time.Duration {
 		return MaxServiceLeaseTTL
 	}
 	return ttl
+}
+
+// ClampLeaseTTLMS returns the effective TTL a service grants for a
+// requested millisecond TTL. It clamps before converting so an
+// out-of-range value cannot wrap into a shorter duration: a non-positive
+// request is the default lease and a request at or above
+// MaxServiceLeaseTTL is the maximum.
+func ClampLeaseTTLMS(ms int64) time.Duration {
+	if ms <= 0 {
+		return session.DefaultLeaseTTL
+	}
+	if ms >= maxServiceLeaseTTLMilliseconds {
+		return MaxServiceLeaseTTL
+	}
+	return time.Duration(ms) * time.Millisecond
 }
 
 // EscapeID escapes a session id for one path segment.
@@ -138,9 +179,10 @@ type LeaseFields struct {
 	TTLMS   int64  `json:"ttl_ms"`
 }
 
-// TTL returns the requested lease duration.
+// TTL returns the effective lease duration the request asks for,
+// clamped in milliseconds before conversion.
 func (f LeaseFields) TTL() time.Duration {
-	return time.Duration(f.TTLMS) * time.Millisecond
+	return ClampLeaseTTLMS(f.TTLMS)
 }
 
 // SetTTL sets the requested lease duration.
@@ -158,7 +200,7 @@ type LeaseGrant struct {
 
 // TTL returns the effective lease duration the grant reports.
 func (g LeaseGrant) TTL() time.Duration {
-	return time.Duration(g.TTLMS) * time.Millisecond
+	return durationFromMilliseconds(g.TTLMS)
 }
 
 // SetTTL sets the effective lease duration the grant reports.
@@ -183,9 +225,10 @@ type RenewRequest struct {
 	TTLMS int64  `json:"ttl_ms"`
 }
 
-// TTL returns the requested lease duration.
+// TTL returns the effective lease duration the request asks for,
+// clamped in milliseconds before conversion.
 func (r RenewRequest) TTL() time.Duration {
-	return time.Duration(r.TTLMS) * time.Millisecond
+	return ClampLeaseTTLMS(r.TTLMS)
 }
 
 // SetTTL sets the requested lease duration.
@@ -201,7 +244,7 @@ type RenewResponse struct {
 
 // TTL returns the effective lease duration the renewal reports.
 func (r RenewResponse) TTL() time.Duration {
-	return time.Duration(r.TTLMS) * time.Millisecond
+	return durationFromMilliseconds(r.TTLMS)
 }
 
 // SetTTL sets the effective lease duration the renewal reports.
@@ -253,13 +296,18 @@ type PruneRequest struct {
 	DryRun   bool  `json:"dry_run"`
 }
 
-// Policy converts the request to a session retention policy.
-func (r PruneRequest) Policy() session.Policy {
+// Policy converts the request to a session retention policy. A
+// max_age_ms that does not fit in a time.Duration is refused rather than
+// wrapped into a shorter retention.
+func (r PruneRequest) Policy() (session.Policy, error) {
+	if r.MaxAgeMS > maxDurationMilliseconds || r.MaxAgeMS < -maxDurationMilliseconds {
+		return session.Policy{}, errMillisecondsOutOfRange
+	}
 	return session.Policy{
 		MaxAge: time.Duration(r.MaxAgeMS) * time.Millisecond,
 		Keep:   r.Keep,
 		DryRun: r.DryRun,
-	}
+	}, nil
 }
 
 // PruneRequestFromPolicy builds the wire request for a retention policy.

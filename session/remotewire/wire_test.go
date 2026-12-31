@@ -3,6 +3,7 @@ package remotewire_test
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -174,7 +175,10 @@ func TestTheWireRoundTripsEveryDocument(t *testing.T) {
 	pruneReq := remotewire.PruneRequestFromPolicy(policy)
 	var gotPruneReq remotewire.PruneRequest
 	roundTrip(t, pruneReq, &gotPruneReq)
-	gotPolicy := gotPruneReq.Policy()
+	gotPolicy, err := gotPruneReq.Policy()
+	if err != nil {
+		t.Fatalf("converting the prune request policy: %v", err)
+	}
 	if gotPolicy.MaxAge != policy.MaxAge || gotPolicy.Keep != policy.Keep || gotPolicy.DryRun != policy.DryRun || !gotPolicy.Now.IsZero() {
 		t.Fatalf("prune policy = %+v, want %+v", gotPolicy, policy)
 	}
@@ -227,6 +231,69 @@ func TestSessionPathsEscapeIDs(t *testing.T) {
 	}
 	if got := remotewire.ClampLeaseTTL(time.Hour); got != remotewire.MaxServiceLeaseTTL {
 		t.Fatalf("1h TTL clamps to %s, want the maximum", got)
+	}
+}
+
+// TestLeaseTTLClampsMillisecondsBeforeConversion checks that a lease
+// request is clamped in milliseconds before the multiplication, so an
+// out-of-range value cannot wrap into a shorter duration.
+func TestLeaseTTLClampsMillisecondsBeforeConversion(t *testing.T) {
+	for _, ms := range []int64{18446744073710, math.MaxInt64} {
+		if got := (remotewire.LeaseFields{TTLMS: ms}).TTL(); got != remotewire.MaxServiceLeaseTTL {
+			t.Fatalf("LeaseFields TTL for %d ms = %s, want the maximum %s", ms, got, remotewire.MaxServiceLeaseTTL)
+		}
+		if got := (remotewire.RenewRequest{TTLMS: ms}).TTL(); got != remotewire.MaxServiceLeaseTTL {
+			t.Fatalf("RenewRequest TTL for %d ms = %s, want the maximum %s", ms, got, remotewire.MaxServiceLeaseTTL)
+		}
+	}
+	for _, tc := range []struct {
+		ms   int64
+		want time.Duration
+	}{
+		{0, session.DefaultLeaseTTL},
+		{-1, session.DefaultLeaseTTL},
+		{1, time.Millisecond},
+		{300_000, remotewire.MaxServiceLeaseTTL},
+		{300_001, remotewire.MaxServiceLeaseTTL},
+	} {
+		if got := (remotewire.LeaseFields{TTLMS: tc.ms}).TTL(); got != tc.want {
+			t.Fatalf("LeaseFields TTL for %d ms = %s, want %s", tc.ms, got, tc.want)
+		}
+		if got := (remotewire.RenewRequest{TTLMS: tc.ms}).TTL(); got != tc.want {
+			t.Fatalf("RenewRequest TTL for %d ms = %s, want %s", tc.ms, got, tc.want)
+		}
+	}
+	if got := (remotewire.LeaseGrant{TTLMS: math.MaxInt64}).TTL(); got != time.Duration(math.MaxInt64) {
+		t.Fatalf("LeaseGrant TTL for an overflowing ms value = %s, want the duration maximum", got)
+	}
+	if got := (remotewire.RenewResponse{TTLMS: math.MaxInt64}).TTL(); got != time.Duration(math.MaxInt64) {
+		t.Fatalf("RenewResponse TTL for an overflowing ms value = %s, want the duration maximum", got)
+	}
+}
+
+// TestPrunePolicyRefusesAnUnrepresentableMaxAge checks that a retention
+// age whose millisecond conversion overflows is refused instead of
+// wrapping into a shorter retention.
+func TestPrunePolicyRefusesAnUnrepresentableMaxAge(t *testing.T) {
+	maxMS := int64(math.MaxInt64 / int64(time.Millisecond))
+	for _, ms := range []int64{18446744073710, math.MaxInt64, -maxMS - 1, math.MinInt64} {
+		if _, err := (remotewire.PruneRequest{MaxAgeMS: ms}).Policy(); err == nil {
+			t.Fatalf("Policy accepted max_age_ms %d, want a refusal", ms)
+		}
+	}
+	policy, err := (remotewire.PruneRequest{MaxAgeMS: maxMS, Keep: 2}).Policy()
+	if err != nil {
+		t.Fatalf("Policy refused the maximum representable max_age_ms %d: %v", maxMS, err)
+	}
+	if policy.MaxAge != time.Duration(maxMS)*time.Millisecond || policy.Keep != 2 {
+		t.Fatalf("boundary policy = %+v", policy)
+	}
+	policy, err = (remotewire.PruneRequest{MaxAgeMS: -maxMS}).Policy()
+	if err != nil {
+		t.Fatalf("Policy refused the minimum representable max_age_ms %d: %v", -maxMS, err)
+	}
+	if policy.MaxAge != -(time.Duration(maxMS) * time.Millisecond) {
+		t.Fatalf("minimum boundary MaxAge = %s", policy.MaxAge)
 	}
 }
 

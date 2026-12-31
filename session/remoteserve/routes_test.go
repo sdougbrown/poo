@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -505,6 +506,32 @@ func TestHandlerErrorsMapToStatuses(t *testing.T) {
 		}
 	})
 	backend.SetFail(nil)
+}
+
+func TestPruneRejectsAnUnrepresentableRetentionPolicy(t *testing.T) {
+	backend := &countingBackend{}
+	srv := newTestServer(t, backend)
+	handler := srv.Handler()
+
+	for _, ms := range []int64{18446744073710, math.MaxInt64, math.MinInt64} {
+		body := mustJSON(t, remotewire.PruneRequest{MaxAgeMS: ms, Keep: 1})
+		rec := sendDirectBody(t, handler, http.MethodPost, remotewire.PrunePath, string(body), false)
+		expectEnvelopeError(t, rec, http.StatusBadRequest, remotewire.CodeInvalidRequest)
+	}
+	if got := backend.Calls(); got != 0 {
+		t.Fatalf("rejected prune requests made %d backend calls, want 0", got)
+	}
+
+	maxMS := int64(math.MaxInt64 / int64(time.Millisecond))
+	body := mustJSON(t, remotewire.PruneRequest{MaxAgeMS: maxMS, Keep: 1, DryRun: true})
+	rec := sendDirectBody(t, handler, http.MethodPost, remotewire.PrunePath, string(body), false)
+	env := decodeEnvelope(t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || !env.OK {
+		t.Fatalf("the boundary retention returned status %d body %s, want 200", rec.Code, rec.Body.String())
+	}
+	if got := backend.Calls(); got != 1 {
+		t.Fatalf("the accepted prune request made %d backend calls, want 1", got)
+	}
 }
 
 func TestHandlerRefusesMalformedRequestsBeforeTheBackend(t *testing.T) {

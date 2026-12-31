@@ -287,7 +287,12 @@ func (s *Server) handlePrune(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeBody(w, r, &req) {
 		return
 	}
-	result, err := s.backend.Prune(r.Context(), req.Policy())
+	policy, err := req.Policy()
+	if err != nil {
+		writeError(w, remotewire.CodeInvalidRequest, "max_age_ms is out of range")
+		return
+	}
+	result, err := s.backend.Prune(r.Context(), policy)
 	if err != nil {
 		s.writeBackendError(w, "prune", err)
 		return
