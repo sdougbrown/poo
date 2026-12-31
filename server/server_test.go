@@ -1188,8 +1188,8 @@ func durableServedSettings(t *testing.T, profile, store string) *config.Settings
 func TestAServedDurableSqliteSessionLoads(t *testing.T) {
 	const storeName = "server_test_sqlite"
 	// The server tests are the binary that registers the durable store,
-	// as poo does: the settings accept only "file" or "sqlite", and the
-	// open dispatches on the resolved name.
+	// as poo does: the settings accept only "file", "sqlite" or
+	// "remote", and the open dispatches on the resolved name.
 	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build core.BuildInfo) (session.Store, error) {
 		lease := sqlite.LeaseOptions{TTL: settings.LeaseTTL}
 		durable := session.DurableOptions{MaxResumptions: settings.MaxResumptions}
