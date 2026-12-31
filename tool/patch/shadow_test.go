@@ -20,6 +20,29 @@ func shadowTargets(t *testing.T, p core.Prepared) []string {
 	return lister.Targets()
 }
 
+// shadowPaths returns the patch's paths in the model's own spelling.
+func shadowPaths(t *testing.T, p core.Prepared) []string {
+	t.Helper()
+	lister, ok := p.(core.PathLister)
+	if !ok {
+		t.Fatal("prepared call has no paths")
+	}
+	return lister.Paths()
+}
+
+// shadowPatchText returns the patch document from the arguments a
+// decision model sees, or from the canonical key.
+func shadowPatchText(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var args struct {
+		Patch string `json:"patch"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		t.Fatalf("patch arguments: %v", err)
+	}
+	return args.Patch
+}
+
 func shadowRaw(t *testing.T, doc string) json.RawMessage {
 	t.Helper()
 	data, err := json.Marshal(map[string]any{"patch": doc})
@@ -58,12 +81,41 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 			t.Errorf("targets[%d] = %q, want %q", i, targets[i], want[i])
 		}
 	}
-	prep, err = New().Prepare(shadowRaw(t, shadowUpdate("~/note.txt")), env)
+	paths := shadowPaths(t, prep)
+	wantPaths := []string{"a.txt", "b.txt", "sub/moved.txt"}
+	if strings.Join(paths, ",") != strings.Join(wantPaths, ",") {
+		t.Errorf("paths = %v, want the model's spelling %v", paths, wantPaths)
+	}
+	if got := prep.Summary(); got != "update a.txt; update b.txt" || strings.Contains(got, hostRoot) {
+		t.Errorf("summary = %q, want the model's spelling without the host root", got)
+	}
+	keyer, ok := prep.(core.CanonicalKeyer)
+	if !ok {
+		t.Fatal("prepared call has no canonical key")
+	}
+	if got := shadowPatchText(t, keyer.CanonicalKey()); got != doc {
+		t.Errorf("canonical patch = %q, want the patch document", got)
+	}
+	evidencer, ok := prep.(core.EvidenceArgumenter)
+	if !ok {
+		t.Fatal("prepared call has no evidence arguments")
+	}
+	if got := shadowPatchText(t, evidencer.EvidenceArguments()); got != doc {
+		t.Errorf("evidence patch = %q, want the patch document", got)
+	}
+	tildeDoc := shadowUpdate("~/note.txt")
+	prep, err = New().Prepare(shadowRaw(t, tildeDoc), env)
 	if err != nil {
 		t.Fatalf("Prepare with ~: %v", err)
 	}
 	if got := shadowTargets(t, prep); len(got) != 1 || got[0] != filepath.Join(hostRoot, "~", "note.txt") {
 		t.Errorf("~ targets = %v, want the literal tilde under the host root", got)
+	}
+	if got := shadowPaths(t, prep); len(got) != 1 || got[0] != "~/note.txt" {
+		t.Errorf("~ paths = %v, want the literal model spelling", got)
+	}
+	if got := prep.Summary(); got != "update ~/note.txt" || strings.Contains(got, hostRoot) {
+		t.Errorf("~ summary = %q, want the literal model spelling", got)
 	}
 
 	clientRoot := t.TempDir()
@@ -88,6 +140,12 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		}
 		if got := shadowTargets(t, prep); len(got) != 1 || got[0] != tc.want {
 			t.Errorf("shadow Prepare(%q) targets = %v, want [%q]", tc.arg, got, tc.want)
+		}
+		if got := shadowPaths(t, prep); len(got) != 1 || got[0] != tc.arg {
+			t.Errorf("shadow Prepare(%q) paths = %v, want the model spelling [%q]", tc.arg, got, tc.arg)
+		}
+		if got := prep.Summary(); got != "update "+tc.arg || strings.Contains(got, clientRoot) {
+			t.Errorf("shadow Prepare(%q) summary = %q, want the model spelling", tc.arg, got)
 		}
 	}
 

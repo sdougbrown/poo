@@ -27,6 +27,22 @@ func shadowPath(t *testing.T, p core.Prepared) string {
 	return key.Path
 }
 
+// shadowEvidencePath returns the path in the call's evidence arguments.
+func shadowEvidencePath(t *testing.T, p core.Prepared) string {
+	t.Helper()
+	evidencer, ok := p.(core.EvidenceArgumenter)
+	if !ok {
+		t.Fatal("prepared call has no evidence arguments")
+	}
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(evidencer.EvidenceArguments(), &args); err != nil {
+		t.Fatalf("evidence arguments: %v", err)
+	}
+	return args.Path
+}
+
 // TestShadowPrepareUsesNoLocalFS covers the remote shadow path: paths join
 // the host root lexically, with no local filesystem access, home expansion
 // or symlink resolution.
@@ -37,9 +53,9 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 
 	hostRoot := filepath.Join(t.TempDir(), "missing", "host-root")
 	env := core.PrepareEnv{WorkingDir: hostRoot, Remote: true}
-	for _, tc := range []struct{ arg, want string }{
-		{`{"path":"src/main.go"}`, filepath.Join(hostRoot, "src", "main.go")},
-		{`{"path":"~/note.txt"}`, filepath.Join(hostRoot, "~", "note.txt")},
+	for _, tc := range []struct{ arg, given, want string }{
+		{`{"path":"src/main.go"}`, "src/main.go", filepath.Join(hostRoot, "src", "main.go")},
+		{`{"path":"~/note.txt"}`, "~/note.txt", filepath.Join(hostRoot, "~", "note.txt")},
 	} {
 		prep, err := read.New().Prepare(json.RawMessage(tc.arg), env)
 		if err != nil {
@@ -47,6 +63,12 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		}
 		if got := shadowPath(t, prep); got != tc.want {
 			t.Errorf("Prepare(%s) path = %q, want %q", tc.arg, got, tc.want)
+		}
+		if got := shadowEvidencePath(t, prep); got != tc.given {
+			t.Errorf("Prepare(%s) evidence path = %q, want the given spelling %q", tc.arg, got, tc.given)
+		}
+		if got := prep.Summary(); !strings.Contains(got, tc.given) || strings.Contains(got, hostRoot) {
+			t.Errorf("Prepare(%s) summary = %q, want the given spelling without the host root", tc.arg, got)
 		}
 	}
 
@@ -62,9 +84,9 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	shadow := core.PrepareEnv{WorkingDir: clientRoot, Remote: true, ProtectedPaths: []string{secret}, RestrictRead: true}
-	for _, tc := range []struct{ arg, want string }{
-		{`{"path":"link.txt"}`, filepath.Join(clientRoot, "link.txt")},
-		{`{"path":"escape/file.txt"}`, filepath.Join(clientRoot, "escape", "file.txt")},
+	for _, tc := range []struct{ arg, given, want string }{
+		{`{"path":"link.txt"}`, "link.txt", filepath.Join(clientRoot, "link.txt")},
+		{`{"path":"escape/file.txt"}`, "escape/file.txt", filepath.Join(clientRoot, "escape", "file.txt")},
 	} {
 		prep, err := read.New().Prepare(json.RawMessage(tc.arg), shadow)
 		if err != nil {
@@ -72,6 +94,12 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		}
 		if got := shadowPath(t, prep); got != tc.want {
 			t.Errorf("shadow Prepare(%s) path = %q, want lexical %q", tc.arg, got, tc.want)
+		}
+		if got := shadowEvidencePath(t, prep); got != tc.given {
+			t.Errorf("shadow Prepare(%s) evidence path = %q, want the given spelling %q", tc.arg, got, tc.given)
+		}
+		if got := prep.Summary(); !strings.Contains(got, tc.given) || strings.Contains(got, clientRoot) {
+			t.Errorf("shadow Prepare(%s) summary = %q, want the given spelling without the host root", tc.arg, got)
 		}
 	}
 

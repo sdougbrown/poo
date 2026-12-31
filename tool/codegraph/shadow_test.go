@@ -27,6 +27,22 @@ func shadowPath(t *testing.T, p core.Prepared) string {
 	return key.Path
 }
 
+// shadowEvidencePath returns the path in the call's evidence arguments.
+func shadowEvidencePath(t *testing.T, p core.Prepared) string {
+	t.Helper()
+	evidencer, ok := p.(core.EvidenceArgumenter)
+	if !ok {
+		t.Fatal("prepared call has no evidence arguments")
+	}
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(evidencer.EvidenceArguments(), &args); err != nil {
+		t.Fatalf("evidence arguments: %v", err)
+	}
+	return args.Path
+}
+
 func shadowGraph(t *testing.T, path string, env core.PrepareEnv) (core.Prepared, error) {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"verb": "defs", "symbol": "Foo", "path": path})
@@ -58,6 +74,16 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		if got := shadowPath(t, prep); got != tc.want {
 			t.Errorf("Prepare(%q) path = %q, want %q", tc.arg, got, tc.want)
 		}
+		if got := shadowEvidencePath(t, prep); got != tc.arg {
+			t.Errorf("Prepare(%q) evidence path = %q, want the given spelling", tc.arg, got)
+		}
+		where := tc.arg
+		if where == "" {
+			where = "."
+		}
+		if got := prep.Summary(); !strings.Contains(got, where) || strings.Contains(got, hostRoot) {
+			t.Errorf("Prepare(%q) summary = %q, want the given spelling without the host root", tc.arg, got)
+		}
 	}
 
 	clientRoot := t.TempDir()
@@ -82,6 +108,12 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		}
 		if got := shadowPath(t, prep); got != tc.want {
 			t.Errorf("shadow Prepare(%q) path = %q, want lexical %q", tc.arg, got, tc.want)
+		}
+		if got := shadowEvidencePath(t, prep); got != tc.arg {
+			t.Errorf("shadow Prepare(%q) evidence path = %q, want the given spelling", tc.arg, got)
+		}
+		if got := prep.Summary(); !strings.Contains(got, tc.arg) || strings.Contains(got, clientRoot) {
+			t.Errorf("shadow Prepare(%q) summary = %q, want the given spelling without the host root", tc.arg, got)
 		}
 	}
 

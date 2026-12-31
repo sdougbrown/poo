@@ -30,6 +30,22 @@ func mustJSONString(s string) string {
 	return string(data)
 }
 
+// shadowEvidencePath returns the path in the call's evidence arguments.
+func shadowEvidencePath(t *testing.T, p core.Prepared) string {
+	t.Helper()
+	evidencer, ok := p.(core.EvidenceArgumenter)
+	if !ok {
+		t.Fatal("prepared call has no evidence arguments")
+	}
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(evidencer.EvidenceArguments(), &args); err != nil {
+		t.Fatalf("evidence arguments: %v", err)
+	}
+	return args.Path
+}
+
 // TestShadowPrepareUsesNoLocalFS covers the remote shadow path: paths join
 // the host root lexically, with no local filesystem access, home expansion
 // or symlink resolution.
@@ -50,6 +66,12 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		}
 		if got := shadowTargets(t, prep); len(got) != 1 || got[0] != tc.want {
 			t.Errorf("Prepare(%q) targets = %v, want [%q]", tc.arg, got, tc.want)
+		}
+		if got := shadowEvidencePath(t, prep); got != tc.arg {
+			t.Errorf("Prepare(%q) evidence path = %q, want the given spelling", tc.arg, got)
+		}
+		if got := prep.Summary(); !strings.Contains(got, tc.arg) || strings.Contains(got, hostRoot) {
+			t.Errorf("Prepare(%q) summary = %q, want the given spelling without the host root", tc.arg, got)
 		}
 	}
 
@@ -75,6 +97,12 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 		}
 		if got := shadowTargets(t, prep); len(got) != 1 || got[0] != tc.want {
 			t.Errorf("shadow Prepare(%q) targets = %v, want [%q]", tc.arg, got, tc.want)
+		}
+		if got := shadowEvidencePath(t, prep); got != tc.arg {
+			t.Errorf("shadow Prepare(%q) evidence path = %q, want the given spelling", tc.arg, got)
+		}
+		if got := prep.Summary(); !strings.Contains(got, tc.arg) || strings.Contains(got, clientRoot) {
+			t.Errorf("shadow Prepare(%q) summary = %q, want the given spelling without the host root", tc.arg, got)
 		}
 	}
 
