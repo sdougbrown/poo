@@ -942,25 +942,25 @@ func TestTheServiceServesTLSWhenConfigured(t *testing.T) {
 	})
 }
 
-func TestTheServiceRefusesNonLoopbackPlaintext(t *testing.T) {
+func TestTheServicePermitsPlaintextOnAnyListener(t *testing.T) {
 	srv := newTestServer(t, &countingBackend{})
 
-	t.Run("non-loopback plaintext is refused", func(t *testing.T) {
+	t.Run("non-loopback plaintext reaches the listener", func(t *testing.T) {
 		ln := newFakeListener(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8443})
 		err := srv.Serve(context.Background(), ln, "", "")
 		if err == nil {
-			t.Fatal("Serve returned nil for a non-loopback plaintext listener")
+			t.Fatal("Serve returned nil, want the listener failure")
 		}
-		if !strings.Contains(err.Error(), "loopback") {
-			t.Fatalf("Serve error = %q, want a loopback policy failure", err)
+		if strings.Contains(err.Error(), "loopback") {
+			t.Fatalf("Serve error = %q, want the listener failure, not a transport policy failure", err)
+		}
+		if got := ln.accepts.Load(); got == 0 {
+			t.Fatal("Serve did not reach Accept on the non-loopback plaintext listener")
 		}
 		select {
 		case <-ln.closed:
 		default:
-			t.Fatal("Serve did not close the refused listener")
-		}
-		if got := ln.accepts.Load(); got != 0 {
-			t.Fatalf("the refused listener accepted %d connections, want 0", got)
+			t.Fatal("Serve did not close the failed listener")
 		}
 	})
 

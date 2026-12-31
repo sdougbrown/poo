@@ -111,15 +111,16 @@ func (s *Server) Handler() http.Handler {
 // Serve serves the handler on ln until ctx is cancelled or serving
 // fails.
 //
-// HTTP is permitted on a loopback listener only; any other listener
-// requires both tlsCert and tlsKey. A partial certificate pair or
-// unreadable TLS material fails before any connection is served, and
-// the listener is closed on every startup failure. When ctx is
-// cancelled or serving fails, active requests drain within
-// ShutdownTimeout before their connections are force-closed; Serve
-// joins the serving goroutine before it returns. A serving failure is
-// returned after the cleanup, preserving the original error even when
-// teardown also fails.
+// Without a certificate and key, Serve serves plaintext HTTP on any
+// listener. With both tlsCert and tlsKey set, it serves HTTPS only,
+// using the loaded certificate and TLS 1.2 or later. A partial
+// certificate pair or unreadable TLS material fails before any
+// connection is served, and the listener is closed on every startup
+// failure. When ctx is cancelled or serving fails, active requests
+// drain within ShutdownTimeout before their connections are
+// force-closed; Serve joins the serving goroutine before it returns. A
+// serving failure is returned after the cleanup, preserving the
+// original error even when teardown also fails.
 func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey string) error {
 	if ln == nil {
 		return errors.New("remoteserve: a listener is required")
@@ -129,10 +130,6 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 		return errors.New("remoteserve: a TLS certificate and key must be set together")
 	}
 	useTLS := tlsCert != "" && tlsKey != ""
-	if !useTLS && !isLoopbackListener(ln) {
-		_ = ln.Close()
-		return fmt.Errorf("remoteserve: plaintext HTTP is allowed on loopback only; configure TLS for %s", ln.Addr())
-	}
 	var tlsConfig *tls.Config
 	if useTLS {
 		cert, err := tls.LoadX509KeyPair(tlsCert, tlsKey)
@@ -220,22 +217,4 @@ func (s *Server) teardown(srv *http.Server) error {
 		_ = srv.Close()
 	}
 	return shutdownErr
-}
-
-// isLoopbackListener reports whether the listener's address is a
-// loopback TCP address.
-func isLoopbackListener(ln net.Listener) bool {
-	addr := ln.Addr()
-	if addr == nil {
-		return false
-	}
-	host, _, err := net.SplitHostPort(addr.String())
-	if err != nil {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
