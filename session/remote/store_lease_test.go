@@ -152,6 +152,65 @@ func TestTheRemoteLeaseHeartbeatRenewsBeforeExpiry(t *testing.T) {
 	}
 }
 
+// TestACheckHeldPausedAcrossATimelyRenewalDoesNotFenceTheLease pauses an
+// append's lease check after its deadline snapshot, renews the lease in
+// time, advances past the original deadline but not the renewed one, and
+// resumes the check. The lease must stay held and the append must commit.
+func TestACheckHeldPausedAcrossATimelyRenewalDoesNotFenceTheLease(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	armed := env.clock.TimerArmed()
+	a := env.newStore(t, WithLeaseOptions(leaseOptions("owner-a", 50*time.Millisecond, 10*time.Millisecond, env.clock)))
+	if _, err := a.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	lease := openLease(t, a)
+	tickDone := make(chan struct{}, 4)
+	setTickHooks(lease, nil, func() { tickDone <- struct{}{} })
+	waitValue(t, armed, "the initial deadline timer")
+
+	env.clock.Advance(10 * time.Millisecond)
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var once sync.Once
+	setCheckHook(lease, func() {
+		once.Do(func() { close(entered) })
+		<-gate
+	})
+	appendErr := make(chan error, 1)
+	go func() { appendErr <- a.Append(ctx, note("across the renewal")) }()
+	waitClosed(t, entered, "the paused lease check")
+
+	env.clock.Tick()
+	waitValue(t, tickDone, "the timely renewal")
+	waitValue(t, armed, "the renewed deadline timer")
+
+	// The original window ended at 50ms; the renewal moved it to 60ms.
+	env.clock.Advance(45 * time.Millisecond)
+	close(gate)
+	if err := waitValue(t, appendErr, "the resumed append"); err != nil {
+		t.Fatalf("Append after the timely renewal error = %v, want nil", err)
+	}
+	select {
+	case <-a.LeaseLost():
+		t.Fatal("the timely renewal was fenced by the stale deadline snapshot")
+	default:
+	}
+	if got := len(serviceRecords(t, env.svc, "s1")); got != 2 {
+		t.Fatalf("the service holds %d records, want the header and the append", got)
+	}
+	if err := a.Append(ctx, note("after the resume")); err != nil {
+		t.Fatalf("Append after the resumed check: %v", err)
+	}
+
+	env.clock.Advance(10 * time.Millisecond)
+	waitClosed(t, a.LeaseLost(), "the renewed lease's expiry")
+	requireLeaseLost(t, a.Append(ctx, note("late")))
+	if got := len(serviceRecords(t, env.svc, "s1")); got != 3 {
+		t.Fatalf("the fenced worker wrote %d records", got-3)
+	}
+}
+
 func TestAReleaseWaitsForTheHeartbeatToStop(t *testing.T) {
 	t.Run("a release waits for an in-flight renewal", func(t *testing.T) {
 		env := newTestEnv(t)

@@ -114,6 +114,10 @@ type remoteLease struct {
 	// they let a test hold a tick in flight and know when it settled.
 	tickHook  func()
 	afterTick func()
+	// checkHook is called by CheckHeld after it snapshots the deadline
+	// and before it reads the lease clock. It is a test hook: unset in
+	// production, it lets a test hold an expiry check across a renewal.
+	checkHook func()
 }
 
 // newRemoteLease builds a lease from a create or acquire grant and starts
@@ -176,6 +180,10 @@ func (l *remoteLease) Warning() string {
 // CheckHeld reports whether the authority is still held. Once the
 // authority is lost, or its confirmed validity window has ended, a write
 // fails with ErrLeaseLost.
+//
+// When the sampled deadline has expired, CheckHeld revalidates the loss
+// against the current deadline under the lease mutex before fencing, so
+// a renewal published after the snapshot is never mistaken for expiry.
 func (l *remoteLease) CheckHeld() error {
 	if l == nil {
 		return nil
@@ -185,12 +193,34 @@ func (l *remoteLease) CheckHeld() error {
 	}
 	l.mu.Lock()
 	deadline := l.deadline
+	hook := l.checkHook
 	l.mu.Unlock()
-	if !l.now().Before(deadline) {
-		l.markLost()
+	if hook != nil {
+		hook()
+	}
+	if l.now().Before(deadline) {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.expireLocked() {
 		return session.ErrLeaseLost
 	}
 	return nil
+}
+
+// expireLocked marks the authority lost when the lease clock has reached
+// the current deadline. The caller holds l.mu, so the loss decision
+// cannot interleave with renewal publication.
+func (l *remoteLease) expireLocked() bool {
+	if l.isLost() {
+		return true
+	}
+	if l.now().Before(l.deadline) {
+		return false
+	}
+	l.markLost()
+	return true
 }
 
 // LeaseLost is the channel that closes when the authority is lost.
@@ -320,14 +350,18 @@ func (l *remoteLease) heartbeatTick() {
 		return
 	}
 	l.mu.Lock()
-	oldDeadline := l.deadline
-	ttl := l.ttl
-	l.mu.Unlock()
-	if !l.now().Before(oldDeadline) {
-		l.markLost()
+	if l.isLost() {
+		l.mu.Unlock()
 		return
 	}
+	ttl := l.ttl
 	start := l.now()
+	if !start.Before(l.deadline) {
+		l.markLost()
+		l.mu.Unlock()
+		return
+	}
+	l.mu.Unlock()
 	ctx, cancel := context.WithTimeout(l.ctx, l.store.requestTimeout)
 	defer cancel()
 	resp, err := l.store.renewLease(ctx, l.id, l.token, ttl)
@@ -339,24 +373,27 @@ func (l *remoteLease) heartbeatTick() {
 		if l.isStopped() {
 			return
 		}
-		if !l.now().Before(oldDeadline) {
-			l.markLost()
-		}
+		l.mu.Lock()
+		l.expireLocked()
+		l.mu.Unlock()
 		return
 	}
+	l.mu.Lock()
 	if l.isLost() {
+		l.mu.Unlock()
 		return
 	}
-	if !l.now().Before(oldDeadline) {
+	if !l.now().Before(l.deadline) {
 		l.markLost()
+		l.mu.Unlock()
 		return
 	}
 	effective := resp.TTL()
 	if !validEffectiveTTL(effective) {
 		// A malformed renewal never extends the confirmed window.
+		l.mu.Unlock()
 		return
 	}
-	l.mu.Lock()
 	l.ttl = effective
 	l.deadline = start.Add(effective)
 	oldInterval := l.interval

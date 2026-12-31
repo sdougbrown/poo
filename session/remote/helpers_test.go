@@ -33,6 +33,7 @@ type testClock struct {
 	tickers         []*manualTicker
 	timers          []*manualTimer
 	tickerDurations []time.Duration
+	timerArmed      chan struct{}
 }
 
 // newTestClock returns a clock starting at a fixed time.
@@ -96,7 +97,14 @@ func (c *testClock) ArmTimer(_ func() time.Time, deadline time.Time) leaseTimer 
 	now := c.t
 	if now.Before(deadline) {
 		c.timers = append(c.timers, timer)
+		armed := c.timerArmed
 		c.mu.Unlock()
+		if armed != nil {
+			select {
+			case armed <- struct{}{}:
+			default:
+			}
+		}
 		return timer
 	}
 	c.mu.Unlock()
@@ -108,6 +116,17 @@ func (c *testClock) ArmTimer(_ func() time.Time, deadline time.Time) leaseTimer 
 	default:
 	}
 	return timer
+}
+
+// TimerArmed returns a channel notified whenever ArmTimer registers a
+// timer for a deadline the clock has not reached.
+func (c *testClock) TimerArmed() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.timerArmed == nil {
+		c.timerArmed = make(chan struct{}, 16)
+	}
+	return c.timerArmed
 }
 
 // manualTicker is a ticker a test ticks.
@@ -509,6 +528,13 @@ func setTickHooks(lease *remoteLease, before, after func()) {
 	lease.mu.Lock()
 	lease.tickHook = before
 	lease.afterTick = after
+	lease.mu.Unlock()
+}
+
+// setCheckHook installs the lease's CheckHeld test hook.
+func setCheckHook(lease *remoteLease, hook func()) {
+	lease.mu.Lock()
+	lease.checkHook = hook
 	lease.mu.Unlock()
 }
 
