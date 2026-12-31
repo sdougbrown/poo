@@ -3803,9 +3803,17 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		}
 	}
 	// The remote session store's token variable names a credential: a
-	// model-invoked child must not read the bearer token through it.
-	if name := settings.DurableSettings().RemoteTokenEnv; name != "" && !slices.Contains(scrub.Names, name) {
-		scrub.Names = append(scrub.Names, name)
+	// model-invoked child must not read the bearer token through it. A
+	// project runtime built over a shared server scrubs the base runtime's
+	// selector too, whatever the project's own settings name.
+	remoteTokenEnvs := []string{settings.DurableSettings().RemoteTokenEnv}
+	if base := opts.BaseRuntime; base != nil && base.Settings != nil {
+		remoteTokenEnvs = append(remoteTokenEnvs, base.Settings.DurableSettings().RemoteTokenEnv)
+	}
+	for _, name := range remoteTokenEnvs {
+		if name != "" && !slices.Contains(scrub.Names, name) {
+			scrub.Names = append(scrub.Names, name)
+		}
 	}
 	r.Env = exec.ScrubEnv(os.Environ(), scrub)
 	// A launcher's credentials are different: poo's own subsystems need them,

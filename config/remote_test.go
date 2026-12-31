@@ -212,6 +212,83 @@ func TestTheStoreNameStillRejectsUnknownBackends(t *testing.T) {
 	}
 }
 
+// TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren covers a project
+// runtime built over a base server runtime. The project runs in the
+// ephemeral mode and omits the remote selector or names another variable.
+// The base runtime's token selector is still scrubbed from the session
+// environment, the probe environment and both scrub rules.
+func TestABaseRuntimeRemoteTokenIsScrubbedFromProjectChildren(t *testing.T) {
+	const serverEnv = "POO_TEST_SERVER_STORE_TOKEN"
+	const otherEnv = "POO_TEST_OTHER_STORE_TOKEN"
+	t.Setenv(serverEnv, "server-secret-token")
+	t.Setenv(otherEnv, "other-secret-token")
+	baseSettings, err := config.Parse([]byte(strings.Replace(theRemoteSettings, "POO_TEST_STORE_TOKEN", serverEnv, 1)), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the base settings: %v", err)
+	}
+	base := build(t, baseSettings, config.Overrides{})
+	cases := []struct {
+		name     string
+		extra    string
+		tokenEnv string
+	}{
+		{
+			name:  "omitted selector",
+			extra: "session:\n  mode: ephemeral\n",
+		},
+		{
+			name:     "different selector",
+			extra:    "session:\n  mode: ephemeral\n  durable:\n    store: remote\n    remote:\n      url: https://store.example:8443\n      token_env: " + otherEnv + "\n",
+			tokenEnv: otherEnv,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			projectSettings, err := config.Parse([]byte(theModelSettings+tc.extra), config.FormatYAML)
+			if err != nil {
+				t.Fatalf("decoding the project settings: %v", err)
+			}
+			runtime := buildWith(t, config.BuildOptions{
+				Settings:    projectSettings,
+				WorkingDir:  t.TempDir(),
+				BaseRuntime: base,
+			})
+			for _, tc2 := range []struct {
+				name  string
+				names []string
+			}{
+				{"EnvScrub", runtime.EnvScrub().Names},
+				{"ToolEnvScrub", runtime.ToolEnvScrub().Names},
+			} {
+				if !slices.Contains(tc2.names, serverEnv) {
+					t.Errorf("the %s rule does not name %s: %v", tc2.name, serverEnv, tc2.names)
+				}
+				if tc.tokenEnv != "" && !slices.Contains(tc2.names, tc.tokenEnv) {
+					t.Errorf("the %s rule does not name %s: %v", tc2.name, tc.tokenEnv, tc2.names)
+				}
+			}
+			for _, tc2 := range []struct {
+				name string
+				env  []string
+			}{
+				{"Env", runtime.Env},
+				{"ProbeEnv", runtime.ProbeEnv().Env},
+			} {
+				for _, name := range []string{serverEnv, tc.tokenEnv} {
+					if name == "" {
+						continue
+					}
+					for _, entry := range tc2.env {
+						if strings.HasPrefix(entry, name+"=") {
+							t.Errorf("%s still carries %s", tc2.name, name)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestTheRemoteStoreTokenIsScrubbedFromChildEnvironments covers the
 // credential scrub: the remote store's token variable is scrubbed from
 // the session environment, model-invoked tool children and MCP servers.
