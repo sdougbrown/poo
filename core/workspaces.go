@@ -514,13 +514,37 @@ func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 	return data
 }
 
+// workspaceArgObject decodes a call's arguments as an object.
+//
+// Omitted arguments are the empty object, as the schema check treats
+// them. A shape that is not a JSON object is an error the caller may
+// refuse.
+func workspaceArgObject(tool string, raw json.RawMessage) (map[string]json.RawMessage, error) {
+	if len(raw) == 0 {
+		return map[string]json.RawMessage{}, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, InvalidArgsf("%s: the arguments: %v", tool, err)
+	}
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	return fields, nil
+}
+
 func (s *Session) workspaceArgs(ctx context.Context, tool string, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, *remoteCall, error) {
 	target, enabled := workspaceTargets[tool]
 	if !enabled || !s.workspaceEnabled() {
 		return raw, nil, nil
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
+	fields, err := workspaceArgObject(tool, raw)
+	if err != nil {
+		// A default applies even when the arguments do not decode, so
+		// never fall back to local execution.
+		if s.workspaceDefault() != "" {
+			return nil, nil, err
+		}
 		return raw, nil, nil
 	}
 	name := ""

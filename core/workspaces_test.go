@@ -1,11 +1,13 @@
 package core_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -204,27 +206,36 @@ func TestWorkspaceDefaultOnlyDoesNotFallBackToLocal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "marker"), []byte("local-secret"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	unreachable := &fakeRemoteDialer{err: testWorkspaceFailure{cause: "connection refused"}}
 	for _, tc := range []struct {
-		name string
-		ws   *core.WorkspaceOptions
+		name    string
+		ws      *core.WorkspaceOptions
+		dialer  core.WorkspaceDialer
+		call    core.ToolCall
+		wantErr string
 	}{
-		{"omitted enabled", &core.WorkspaceOptions{Default: "missing"}},
-		{"false enabled", &core.WorkspaceOptions{Enabled: false, Default: "missing"}},
+		{"omitted enabled", &core.WorkspaceOptions{Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"path": "marker"})}, `read: unknown workspace "missing"`},
+		{"false enabled", &core.WorkspaceOptions{Enabled: false, Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"path": "marker"})}, `read: unknown workspace "missing"`},
+		{"omitted arguments", &core.WorkspaceOptions{Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read"}, `read: unknown workspace "missing"`},
+		{"omitted arguments false enabled", &core.WorkspaceOptions{Enabled: false, Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read"}, `read: unknown workspace "missing"`},
+		{"omitted arguments unavailable remote default", &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{"api": {Address: "unix:///tmp/a.sock", CredentialEnv: "POO_KEY"}}, Default: "api"}, unreachable.Dial, core.ToolCall{CallID: "1", Name: "read"}, `remote workspace "api": connection refused`},
+		{"undecodable arguments", &core.WorkspaceOptions{Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read", Arguments: json.RawMessage(`[]`)}, `read: the arguments:`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := &sentinelReadTool{}
-			tr := scripted(callSteps(core.ToolCall{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"path": "marker"})}))
+			tr := scripted(callSteps(tc.call))
 			sink := &recordingSink{}
 			opts := testOptions(t, tr, &echoTool{}, sink)
 			opts.WorkingDir = root
 			opts.Workspaces = tc.ws
+			opts.WorkspaceDialer = tc.dialer
 			opts.Tools = map[string]core.Tool{"read": tool}
 			opts.ToolOrder = []string{"read"}
 			s := newTestSession(t, opts)
 			runSession(t, s, "default only")
 			got := toolResults(sink, "read")
-			if len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Text, `read: unknown workspace "missing"`) {
-				t.Fatalf("read = %+v, want the unknown default workspace error", got)
+			if len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Text, tc.wantErr) {
+				t.Fatalf("read = %+v, want error %q", got, tc.wantErr)
 			}
 			if prepares, calls := tool.counts(); prepares != 0 || calls != 0 {
 				t.Fatalf("local read tool ran for an unavailable default: prepares=%d calls=%d", prepares, calls)
@@ -237,6 +248,141 @@ func TestWorkspaceDefaultOnlyDoesNotFallBackToLocal(t *testing.T) {
 	if !(&core.WorkspaceOptions{Default: "missing"}).Active() {
 		t.Error("a nonempty default must activate workspace resolution")
 	}
+
+	t.Run("no default keeps local behavior", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			args json.RawMessage
+		}{
+			{"omitted arguments", nil},
+			{"non-object arguments", json.RawMessage(`[]`)},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tool := &sentinelReadTool{}
+				tr := scripted(callSteps(core.ToolCall{CallID: "1", Name: "read", Arguments: tc.args}))
+				sink := &recordingSink{}
+				opts := testOptions(t, tr, &echoTool{}, sink)
+				opts.WorkingDir = root
+				opts.Workspaces = &core.WorkspaceOptions{Enabled: true}
+				opts.Tools = map[string]core.Tool{"read": tool}
+				opts.ToolOrder = []string{"read"}
+				runSession(t, newTestSession(t, opts), "local")
+				got := toolResults(sink, "read")
+				if len(got) != 1 || got[0].IsError || !strings.Contains(got[0].Text, "LOCAL-TOOL-RAN") {
+					t.Fatalf("read = %+v, want the local sentinel result", got)
+				}
+				if prepares, calls := tool.counts(); prepares != 1 || calls != 1 {
+					t.Fatalf("local read tool did not run: prepares=%d calls=%d", prepares, calls)
+				}
+			})
+		}
+	})
+
+	t.Run("probe inherits the remote workspace for omitted arguments", func(t *testing.T) {
+		d := &fakeRemoteDialer{}
+		ws := &core.WorkspaceOptions{
+			Remotes: map[string]core.RemoteWorkspace{"api": {Address: "unix:///tmp/a.sock", CredentialEnv: "POO_KEY"}},
+			Default: "api",
+		}
+		readTool := &sentinelReadTool{}
+		grepTool := &sentinelGrepTool{}
+		hook := &nilArgumentProbeHook{}
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{
+			{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"workspace": "api", "path": "marker"})},
+		}}, {text: "done"}})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkspaceDialer = d.Dial
+		opts.Workspaces = ws
+		opts.BeforeTool = []core.BeforeToolHook{hook}
+		opts.Tools = map[string]core.Tool{"grep": grepTool, "read": readTool}
+		opts.ToolOrder = []string{"grep", "read"}
+		runSession(t, newTestSession(t, opts), "probe")
+		hook.mu.Lock()
+		errs := append([]error(nil), hook.errs...)
+		obs := append([]core.HookToolObservation(nil), hook.obs...)
+		hook.mu.Unlock()
+		if len(errs) == 0 {
+			t.Fatal("hook probe did not run")
+		}
+		for _, err := range errs {
+			if err != nil {
+				t.Errorf("hook probe: %v", err)
+			}
+		}
+		if len(obs) != 1 || obs[0].Text != "remote:grep" {
+			t.Fatalf("probe observation = %+v, want the remote grep result", obs)
+		}
+		if _, calls := grepTool.counts(); calls != 0 {
+			t.Fatalf("local grep tool ran for an inherited workspace probe: calls=%d", calls)
+		}
+		client := d.client("api")
+		if client == nil {
+			t.Fatal("remote workspace was not dialed")
+		}
+		var probe *core.WorkspaceRequest
+		reqs := client.requests()
+		for i := range reqs {
+			if reqs[i].Tool == "grep" {
+				probe = &reqs[i]
+			}
+		}
+		if probe == nil || probe.Workspace != "api" || hasWorkspaceArg(t, probe.Arguments) {
+			t.Fatalf("inherited probe request = %+v, want a remote grep call with workspace stripped", probe)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(probe.Arguments, &fields); err != nil || fields["path"] != "." {
+			t.Errorf("inherited probe arguments = %s, want the default workspace root path", probe.Arguments)
+		}
+	})
+}
+
+type sentinelGrepTool struct {
+	mu       sync.Mutex
+	prepares int
+	calls    int
+}
+
+func (*sentinelGrepTool) Spec() core.ToolSpec {
+	return core.ToolSpec{Name: "grep", Class: core.ClassReadOnly}
+}
+func (t *sentinelGrepTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
+	t.mu.Lock()
+	t.prepares++
+	t.mu.Unlock()
+	return sentinelPrepared{}, nil
+}
+func (t *sentinelGrepTool) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
+	t.mu.Lock()
+	t.calls++
+	t.mu.Unlock()
+	return core.ToolResult{Text: "LOCAL-TOOL-RAN"}, nil
+}
+func (t *sentinelGrepTool) counts() (int, int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.prepares, t.calls
+}
+
+type nilArgumentProbeHook struct {
+	mu   sync.Mutex
+	errs []error
+	obs  []core.HookToolObservation
+}
+
+func (h *nilArgumentProbeHook) BeforeTool(hctx core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {
+	if info.Spec.Name != "read" {
+		return core.Allow(), nil
+	}
+	obs, err := hctx.ReadOnlyTools.CallReadOnly(hctx, "grep", nil)
+	h.mu.Lock()
+	h.errs = append(h.errs, err)
+	h.obs = append(h.obs, obs)
+	h.mu.Unlock()
+	if err != nil {
+		return core.ToolDecision{}, err
+	}
+	return core.Allow(), nil
 }
 
 func TestWorkspaceDefaultResolvesLocalBinding(t *testing.T) {

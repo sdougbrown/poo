@@ -136,7 +136,10 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 	if normalizer, ok := tool.(ArgNormalizer); ok && len(args) > 0 {
 		args = normalizer.NormalizeArgs(args)
 	}
-	args = inheritProbeWorkspace(name, args, c.workspace)
+	args, err = inheritProbeWorkspace(name, args, c.workspace)
+	if err != nil {
+		return HookToolObservation{}, err
+	}
 	if err := s.argSchemas.validate(name, args); err != nil {
 		return HookToolObservation{}, err
 	}
@@ -173,26 +176,26 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 
 // inheritProbeWorkspace gives a probe that omits workspace the remote
 // workspace of the invocation the hook judges.
-func inheritProbeWorkspace(tool string, args json.RawMessage, workspace string) json.RawMessage {
+func inheritProbeWorkspace(tool string, args json.RawMessage, workspace string) (json.RawMessage, error) {
 	if workspace == "" {
-		return args
+		return args, nil
 	}
 	if _, ok := workspaceTargets[tool]; !ok {
-		return args
+		return args, nil
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(args, &fields) != nil || fields == nil {
-		return args
+	fields, err := workspaceArgObject(tool, args)
+	if err != nil {
+		return nil, err
 	}
 	if _, present := fields["workspace"]; present {
-		return args
+		return args, nil
 	}
 	fields["workspace"], _ = json.Marshal(workspace)
 	out, err := json.Marshal(fields)
 	if err != nil {
-		return args
+		return nil, InvalidArgsf("%s: the arguments: %v", tool, err)
 	}
-	return out
+	return out, nil
 }
 
 // probeContext binds a probe to its caller's context and to the
