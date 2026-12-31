@@ -147,7 +147,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 
 	errorLog := log.New(io.Discard, "", 0)
 	if s.logger != nil {
-		errorLog = slog.NewLogLogger(s.logger.Handler(), slog.LevelError)
+		errorLog = log.New(httpErrorWriter{logger: s.logger}, "", 0)
 	}
 	srv := &http.Server{
 		Handler:                      s.handler,
@@ -184,6 +184,25 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 		}
 		return nil
 	}
+}
+
+// httpErrorWriter translates net/http's own diagnostics into fixed safe
+// classifications. net/http logs recovered handler panic values,
+// request details and handshake reasons verbatim, so none of that text
+// enters the service logger.
+type httpErrorWriter struct {
+	logger *slog.Logger
+}
+
+func (w httpErrorWriter) Write(p []byte) (int, error) {
+	if w.logger != nil {
+		if strings.HasPrefix(string(p), "http: panic serving ") {
+			w.logger.Error("remoteserve: handler panicked")
+		} else {
+			w.logger.Error("remoteserve: http server error")
+		}
+	}
+	return len(p), nil
 }
 
 // teardown drains active requests within the shutdown timeout and

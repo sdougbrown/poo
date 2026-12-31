@@ -426,6 +426,16 @@ func (b *gatedListBackend) List(ctx context.Context) ([]session.Listing, error) 
 	return nil, nil
 }
 
+// panickingBackend panics with value from List.
+type panickingBackend struct {
+	Backend
+	value any
+}
+
+func (b *panickingBackend) List(ctx context.Context) ([]session.Listing, error) {
+	panic(b.value)
+}
+
 // failingAcceptListener accepts one connection, waits for ready, then
 // fails every later accept with err.
 type failingAcceptListener struct {
@@ -564,6 +574,53 @@ func TestServeCleansUpWhenTheListenerFails(t *testing.T) {
 			t.Fatal("the accepted connection was not closed by the force-close teardown")
 		}
 	})
+}
+
+func TestServeDoesNotLogRawHandlerPanics(t *testing.T) {
+	capture := &logCapture{}
+	credential := "panic-credential-7b41e6"
+	rawDetail := "panic-raw-storage-detail-9c2f"
+	backend := &panickingBackend{value: errors.New(credential + ": " + rawDetail)}
+	srv := newTestServer(t, backend, WithLogger(slog.New(capture)))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+
+	req, err := http.NewRequest(http.MethodGet, "http://"+ln.Addr().String()+remotewire.SessionsPath, nil)
+	if err != nil {
+		t.Fatalf("building the request: %v", err)
+	}
+	req.Header.Set(remotewire.AuthorizationHeader, bearer())
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err == nil {
+		resp.Body.Close()
+		t.Fatal("the panicking handler returned a response")
+	}
+
+	logged := capture.String()
+	for _, secret := range []string{credential, rawDetail} {
+		if strings.Contains(logged, secret) {
+			t.Fatalf("the service log carries raw panic text %q: %s", secret, logged)
+		}
+	}
+	if !strings.Contains(logged, "remoteserve: handler panicked") {
+		t.Fatalf("the panic was not classified in the service log: %q", logged)
+	}
+
+	cancel()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after cancellation")
+	}
 }
 
 func TestGeneralOptionsIsRefusedWithoutTheBearerToken(t *testing.T) {
