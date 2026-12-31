@@ -827,7 +827,7 @@ func (s *Store) Prune(ctx context.Context, policy session.Policy) (*session.Prun
 
 	result := &session.PruneResult{}
 	for _, sum := range byActivity {
-		if sum.Hibernated || !marked(sum) {
+		if sum.State == session.StateHibernated || !marked(sum) {
 			continue
 		}
 		// A live-leased session is never pruned: the lease holds it.
@@ -847,7 +847,7 @@ func (s *Store) Prune(ctx context.Context, policy session.Policy) (*session.Prun
 				}
 				return nil, err
 			}
-			if fresh.Hibernated || !marked(fresh) {
+			if fresh.State == session.StateHibernated || !marked(fresh) {
 				continue
 			}
 			result.Deleted = append(result.Deleted, sum)
@@ -907,7 +907,7 @@ func (s *Store) pruneSession(ctx context.Context, id string, now time.Time, mark
 		}
 		return pruneSkipped, err
 	}
-	if fresh.Hibernated || !marked(fresh) {
+	if fresh.State == session.StateHibernated || !marked(fresh) {
 		return pruneSkipped, nil
 	}
 	if err := deleteRows(ctx, tx, id); err != nil {

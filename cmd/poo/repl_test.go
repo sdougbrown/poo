@@ -109,6 +109,7 @@ func TestTheContinuePickerTakesTheNewestUnlockedSessionOfTheDirectory(t *testing
 			WorkingDir:   workingDir,
 			LastActivity: at.Add(time.Duration(minute) * time.Minute),
 			Locked:       locked,
+			State:        session.StateActive,
 		}
 	}
 	closedListing := func(id, workingDir string, minute int, locked bool) session.Listing {
@@ -119,6 +120,9 @@ func TestTheContinuePickerTakesTheNewestUnlockedSessionOfTheDirectory(t *testing
 			Source:     "kill",
 		}
 		got := session.Projection{}.Summarize(session.Metadata{SessionID: id, WorkingDir: workingDir}, []core.Record{rec})
+		if got.State != session.StateClosed {
+			t.Fatalf("the closed listing %q has state %q, want %q", id, got.State, session.StateClosed)
+		}
 		got.Locked = locked
 		return got
 	}

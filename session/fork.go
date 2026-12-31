@@ -94,9 +94,6 @@ func PrepareFork(id string, recs []core.Record, atSeq int64, build core.BuildInf
 	if !ok {
 		return nil, 0, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session"}
 	}
-	if LifecycleOf(recs) == LifecycleClosed {
-		return nil, 0, ErrSessionClosed
-	}
 	cut, err := forkCut(recs, atSeq)
 	if err != nil {
 		return nil, 0, err
@@ -217,10 +214,12 @@ func forkCut(recs []core.Record, atSeq int64) (int, error) {
 // recs is the source's records with its header first, and cut is the
 // number of records the fork keeps including the header it replaces. The
 // copied records are recs[1:cut], normalized for a new live session: a
-// copied session.hibernated record keeps its sequence number and
-// timestamp but becomes a session.woken record with no wake schedule, and
-// a copied terminal marker becomes the same, so a fork inherits neither a
-// dormant schedule nor a terminal marker.
+// copied session.hibernated or session.closed record keeps its sequence
+// number, timestamp and at but becomes a schedule-free session.restored
+// record, so a fork inherits neither a dormant wake schedule nor a
+// terminal marker. A copied session.reopened record stays a recovery
+// generation boundary, so historical killed work never reappears as
+// pending in the child.
 func CopyPrefix(recs []core.Record, cut int) []core.Record {
 	out := make([]core.Record, 0, cut-1)
 	for i := 1; i < cut; i++ {
@@ -233,18 +232,18 @@ func CopyPrefix(recs []core.Record, cut int) []core.Record {
 func normalizeForkRecord(rec core.Record) core.Record {
 	switch r := rec.(type) {
 	case *core.SessionHibernatedRecord:
-		return wokenForkRecord(r.RecordMeta, r.At)
+		return restoredForkRecord(r.RecordMeta, r.At)
 	case *core.SessionClosedRecord:
-		return wokenForkRecord(r.RecordMeta, r.At)
+		return restoredForkRecord(r.RecordMeta, r.At)
 	}
 	return rec
 }
 
-// wokenForkRecord replaces a copied lifecycle record with a woken record
-// at the same position.
-func wokenForkRecord(meta core.RecordMeta, at string) *core.SessionWokenRecord {
-	meta.Record = "session.woken"
-	return &core.SessionWokenRecord{RecordMeta: meta, At: at}
+// restoredForkRecord replaces a copied lifecycle record with a
+// schedule-free restored record at the same position.
+func restoredForkRecord(meta core.RecordMeta, at string) *core.SessionRestoredRecord {
+	meta.Record = "session.restored"
+	return &core.SessionRestoredRecord{RecordMeta: meta, At: at}
 }
 
 // pendingSummary names what a pending set holds, so a refused cut says

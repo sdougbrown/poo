@@ -878,16 +878,16 @@ type SessionHibernatedRecord struct {
 	Wakes []WakeDeadline `json:"wakes,omitempty"`
 }
 
-// SessionWokenRecord records that a hibernated session was restored and
+// SessionRestoredRecord records that a hibernated session was restored and
 // activated again.
-type SessionWokenRecord struct {
+type SessionRestoredRecord struct {
 	RecordMeta
-	// At is the RFC 3339 (nano) UTC time the session woke.
+	// At is the RFC 3339 (nano) UTC time the session was restored.
 	At string `json:"at"`
 }
 
-// SessionClosedRecord records that a session was closed for good: the
-// tombstone every load refuses.
+// SessionClosedRecord records that a session was closed to automated and
+// ordinary revival until an explicit reopen: an ordinary load refuses it.
 type SessionClosedRecord struct {
 	RecordMeta
 	// At is the RFC 3339 (nano) UTC time the session closed.
@@ -895,6 +895,15 @@ type SessionClosedRecord struct {
 	// Source says what closed it: "kill" for an operator kill. Absent when
 	// the closer names none.
 	Source string `json:"source,omitempty"`
+}
+
+// SessionReopenedRecord records that a closed session was explicitly
+// reopened. The record starts a new recovery generation: killed work from
+// before it is history, not work to resume.
+type SessionReopenedRecord struct {
+	RecordMeta
+	// At is the RFC 3339 (nano) UTC time the session reopened.
+	At string `json:"at"`
 }
 
 // ModelsChangedRecord records that the session switched models.

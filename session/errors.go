@@ -11,8 +11,8 @@ const (
 	// CodeCodecMismatch means the log was written in a format the
 	// codec does not know.
 	CodeCodecMismatch = "codec_mismatch"
-	// CodeSessionClosed means the session's log is closed for good: a
-	// session.closed tombstone refuses every load.
+	// CodeSessionClosed means the session's log is closed: an ordinary
+	// load is refused until the session is explicitly reopened.
 	CodeSessionClosed = "session_closed"
 	// CodeSessionLocked means another process holds the session's lock.
 	CodeSessionLocked = "session_locked"
@@ -45,7 +45,8 @@ const (
 //
 // They are values, so a caller can test for one with errors.Is.
 var (
-	// ErrSessionClosed means the session's log is closed for good.
+	// ErrSessionClosed means the session's log is closed to ordinary
+	// load until an explicit reopen.
 	ErrSessionClosed = &Error{Code: CodeSessionClosed, Message: "the session is closed"}
 	// ErrSessionLocked means another process holds the session's lock.
 	ErrSessionLocked = &Error{Code: CodeSessionLocked, Message: "another process holds the session's lock"}

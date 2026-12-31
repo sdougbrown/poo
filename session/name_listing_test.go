@@ -56,7 +56,8 @@ func TestAListingCarriesTheLatestSessionName(t *testing.T) {
 
 // TestHibernatedSessionListingProjectsStateAndWakes covers the lifecycle
 // projection: the file scan and the record-based projection report the
-// latest lifecycle state, the exact wakes, and whether the log is closed.
+// latest lifecycle state, the exact wakes, and the public state an
+// ordinary, restored, closed or reopened log shows.
 func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 	ctx := context.Background()
 	dir, store := newTestStore(t)
@@ -70,8 +71,8 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 	if len(listings) != 1 {
 		t.Fatalf("the store lists %d sessions, want 1", len(listings))
 	}
-	if got := listings[0]; got.Hibernated || got.Closed() || len(got.Wakes) != 0 {
-		t.Errorf("the open session is projected as %+v", got)
+	if got := listings[0]; got.State != StateActive || got.Closed() || len(got.Wakes) != 0 {
+		t.Errorf("the ordinary session is projected as %+v, want active with no wakes", got)
 	}
 
 	wakes := testWakes()
@@ -83,8 +84,8 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 		t.Fatalf("listing: %v", err)
 	}
 	got := listings[0]
-	if !got.Hibernated || got.Closed() {
-		t.Errorf("the hibernated session is projected as %+v", got)
+	if got.State != StateHibernated || got.Closed() {
+		t.Errorf("the hibernated session is projected as %+v, want hibernated", got)
 	}
 	if !reflect.DeepEqual(got.Wakes, wakes) {
 		t.Errorf("the wakes are %+v, want %+v", got.Wakes, wakes)
@@ -95,20 +96,31 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 		t.Fatalf("reading the header: %v", err)
 	}
 	projected := Projection{}.Summarize(meta, logRecords(t, filepath.Join(dir, "s1.jsonl")))
-	if !projected.Hibernated || projected.Closed() || !reflect.DeepEqual(projected.Wakes, wakes) {
+	if projected.State != StateHibernated || projected.Closed() || !reflect.DeepEqual(projected.Wakes, wakes) {
 		t.Errorf("the record-based projection is %+v, want hibernated with %+v", projected, wakes)
 	}
+	// An intervening ordinary record does not change the classification.
+	if err := store.Append(ctx, namedRecord("named while hibernated")); err != nil {
+		t.Fatalf("appending the name: %v", err)
+	}
+	listings, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if got := listings[0]; got.State != StateHibernated || !reflect.DeepEqual(got.Wakes, wakes) {
+		t.Errorf("the hibernated session after a named record is %+v, want hibernated with %+v", got, wakes)
+	}
 
-	if err := store.Append(ctx, wokenRecord()); err != nil {
-		t.Fatalf("appending the wake: %v", err)
+	if err := store.Append(ctx, restoredRecord()); err != nil {
+		t.Fatalf("appending the restore: %v", err)
 	}
 	listings, err = store.List(ctx)
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
 	got = listings[0]
-	if got.Hibernated || got.Closed() || len(got.Wakes) != 0 {
-		t.Errorf("the woken session is projected as %+v", got)
+	if got.State != StateActive || got.Closed() || len(got.Wakes) != 0 {
+		t.Errorf("the restored session is projected as %+v, want active with no wakes", got)
 	}
 
 	if err := store.Append(ctx, hibernatedRecord(wakes...)); err != nil {
@@ -122,16 +134,40 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 		t.Fatalf("listing: %v", err)
 	}
 	got = listings[0]
-	if got.Hibernated || !got.Closed() || len(got.Wakes) != 0 {
-		t.Errorf("the closed session is projected as %+v", got)
+	if got.State != StateClosed || !got.Closed() || len(got.Wakes) != 0 {
+		t.Errorf("the closed session is projected as %+v, want closed with no wakes", got)
+	}
+
+	if err := store.Append(ctx, reopenedRecord()); err != nil {
+		t.Fatalf("appending the reopen: %v", err)
+	}
+	listings, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	got = listings[0]
+	if got.State != StateActive || got.Closed() || len(got.Wakes) != 0 {
+		t.Errorf("the reopened session is projected as %+v, want active with no wakes", got)
+	}
+
+	// A hibernation after a reopen projects hibernated again with its wakes.
+	if err := store.Append(ctx, hibernatedRecord(wakes...)); err != nil {
+		t.Fatalf("appending the third hibernation: %v", err)
+	}
+	listings, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	got = listings[0]
+	if got.State != StateHibernated || !reflect.DeepEqual(got.Wakes, wakes) {
+		t.Errorf("the re-hibernated session is projected as %+v, want hibernated with %+v", got, wakes)
 	}
 }
 
-// TestListingRoundTripsClosedClassificationThroughJSON covers a listing
-// carried over the wire. encoding/json keeps the closed classification,
-// the hibernated state, and the wakes, with the exported field names
-// unchanged.
-func TestListingRoundTripsClosedClassificationThroughJSON(t *testing.T) {
+// TestListingRoundTripsLifecycleStateThroughJSON covers a listing carried
+// over the wire. encoding/json keeps the public state, the wakes and the
+// exported field names, and Closed() answers from the decoded state.
+func TestListingRoundTripsLifecycleStateThroughJSON(t *testing.T) {
 	ctx := context.Background()
 	dir, store := newTestStore(t)
 	wakes := testWakes()
@@ -146,21 +182,18 @@ func TestListingRoundTripsClosedClassificationThroughJSON(t *testing.T) {
 	if len(listings) != 3 {
 		t.Fatalf("the store lists %d sessions, want 3", len(listings))
 	}
-	want := map[string]struct {
-		closed     bool
-		hibernated bool
-	}{
-		"inactive":   {},
-		"hibernated": {hibernated: true},
-		"closed":     {closed: true},
+	want := map[string]string{
+		"inactive":   StateActive,
+		"hibernated": StateHibernated,
+		"closed":     StateClosed,
 	}
 	for _, listing := range listings {
 		expect, ok := want[listing.ID]
 		if !ok {
 			t.Fatalf("unexpected listing %q", listing.ID)
 		}
-		if listing.Closed() != expect.closed || listing.Hibernated != expect.hibernated {
-			t.Fatalf("the store listing %q is %+v, want closed=%t hibernated=%t", listing.ID, listing, expect.closed, expect.hibernated)
+		if listing.State != expect {
+			t.Fatalf("the store listing %q has state %q, want %q", listing.ID, listing.State, expect)
 		}
 		raw, err := json.Marshal(listing)
 		if err != nil {
@@ -170,24 +203,37 @@ func TestListingRoundTripsClosedClassificationThroughJSON(t *testing.T) {
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			t.Fatalf("decoding the listing %q fields: %v", listing.ID, err)
 		}
-		for _, name := range []string{"ID", "WorkingDir", "LastActivity", "Hibernated", "Wakes"} {
+		for _, name := range []string{"ID", "WorkingDir", "LastActivity", "state", "Wakes"} {
 			if _, ok := fields[name]; !ok {
 				t.Errorf("the listing %q has no %q field: %s", listing.ID, name, raw)
 			}
 		}
-		if _, ok := fields["closed"]; ok != expect.closed {
-			t.Errorf("the listing %q closed discriminator is present=%t, want %t: %s", listing.ID, ok, expect.closed, raw)
+		var state string
+		if err := json.Unmarshal(fields["state"], &state); err != nil {
+			t.Fatalf("decoding the listing %q state: %v", listing.ID, err)
+		}
+		if state != expect {
+			t.Errorf("the listing %q serialized state is %q, want %q: %s", listing.ID, state, expect, raw)
+		}
+		if _, ok := fields["closed"]; ok {
+			t.Errorf("the listing %q carries a closed discriminator: %s", listing.ID, raw)
+		}
+		if _, ok := fields["Hibernated"]; ok {
+			t.Errorf("the listing %q carries a Hibernated field: %s", listing.ID, raw)
 		}
 
 		var got Listing
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Fatalf("decoding the listing %q: %v", listing.ID, err)
 		}
-		if got.Closed() != expect.closed {
-			t.Errorf("the round-tripped listing %q has Closed()=%t, want %t", listing.ID, got.Closed(), expect.closed)
+		if got.State != expect {
+			t.Errorf("the round-tripped listing %q has state %q, want %q", listing.ID, got.State, expect)
 		}
-		if got.Hibernated != expect.hibernated {
-			t.Errorf("the round-tripped listing %q has Hibernated=%t, want %t", listing.ID, got.Hibernated, expect.hibernated)
+		if got.Closed() != (expect == StateClosed) {
+			t.Errorf("the round-tripped listing %q has Closed()=%t, want %t", listing.ID, got.Closed(), expect == StateClosed)
+		}
+		if got.Locked != listing.Locked {
+			t.Errorf("the round-tripped listing %q has Locked=%t, want %t", listing.ID, got.Locked, listing.Locked)
 		}
 		if !reflect.DeepEqual(got.Wakes, listing.Wakes) {
 			t.Errorf("the round-tripped listing %q has wakes %+v, want %+v", listing.ID, got.Wakes, listing.Wakes)

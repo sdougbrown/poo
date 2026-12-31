@@ -740,8 +740,9 @@ func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) erro
 
 // Lifecycle is the latest lifecycle state a session log records.
 //
-// The lifecycle records are session.hibernated, session.woken and
-// session.closed. The latest one wins; a log with none is open.
+// The lifecycle records are session.hibernated, session.restored,
+// session.closed and session.reopened. The latest one wins; a log with
+// none is open.
 type Lifecycle string
 
 const (
@@ -751,12 +752,16 @@ const (
 	// LifecycleHibernated is a session whose latest lifecycle record is
 	// session.hibernated: dormant with its wake schedule.
 	LifecycleHibernated Lifecycle = "hibernated"
-	// LifecycleWoken is a session whose latest lifecycle record is
-	// session.woken: restored and active again.
-	LifecycleWoken Lifecycle = "woken"
+	// LifecycleRestored is a session whose latest lifecycle record is
+	// session.restored: restored from hibernation and active again.
+	LifecycleRestored Lifecycle = "restored"
 	// LifecycleClosed is a session whose latest lifecycle record is
-	// session.closed: a tombstone that refuses every load.
+	// session.closed: an ordinary load refuses it until an explicit
+	// reopen.
 	LifecycleClosed Lifecycle = "closed"
+	// LifecycleReopened is a session whose latest lifecycle record is
+	// session.reopened: explicitly reopened and active again.
+	LifecycleReopened Lifecycle = "reopened"
 )
 
 // LifecycleOf returns the latest lifecycle state of a session's records.
@@ -768,10 +773,12 @@ func LifecycleOf(recs []core.Record) Lifecycle {
 		switch rec.(type) {
 		case *core.SessionHibernatedRecord:
 			lifecycle = LifecycleHibernated
-		case *core.SessionWokenRecord:
-			lifecycle = LifecycleWoken
+		case *core.SessionRestoredRecord:
+			lifecycle = LifecycleRestored
 		case *core.SessionClosedRecord:
 			lifecycle = LifecycleClosed
+		case *core.SessionReopenedRecord:
+			lifecycle = LifecycleReopened
 		}
 	}
 	return lifecycle
@@ -784,7 +791,7 @@ func LifecycleOf(recs []core.Record) Lifecycle {
 // side-effecting tool's result are the records a crash must not lose: the
 // run's outcome, where a resumed run picked up, and the effect that may
 // have happened. A session's lifecycle records are synced too: a
-// hibernation, a wake and a close tombstone must survive a crash.
+// hibernation, a restore, a close and a reopen must survive a crash.
 //
 // The session header supplies the class for results written without one.
 func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
@@ -797,7 +804,7 @@ func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
 		// record says where the run picked up, and a waiting record
 		// persists a timed yield's wake deadline before the run waits.
 		return true
-	case *core.SessionHibernatedRecord, *core.SessionWokenRecord, *core.SessionClosedRecord:
+	case *core.SessionHibernatedRecord, *core.SessionRestoredRecord, *core.SessionClosedRecord, *core.SessionReopenedRecord:
 		return true
 	case *core.JobEndedRecord:
 		return r.Cause == core.CauseDetached
@@ -949,9 +956,8 @@ func (s *FileStore) summarize(id string) (Listing, error) {
 	sum.LastRunID = scan.lastRunID
 	sum.LastSettledAt = scan.lastSettledAt
 	sum.LastActivity = scan.lastActivity
-	sum.Hibernated = scan.lifecycle == LifecycleHibernated
+	sum.State = stateOf(scan.lifecycle)
 	sum.Wakes = scan.wakes
-	sum.lifecycle = scan.lifecycle
 	locked, err := Locked(LockPath(s.dir, id))
 	if err != nil {
 		return Listing{}, err
@@ -1002,7 +1008,7 @@ func (s *FileStore) Prune(ctx context.Context, policy Policy) (*PruneResult, err
 	result := &PruneResult{}
 	deleted := false
 	for _, sum := range byActivity {
-		if sum.Hibernated || !marked(sum) {
+		if sum.State == StateHibernated || !marked(sum) {
 			continue
 		}
 		lock, err := Acquire(LockPath(s.dir, sum.ID))
@@ -1040,7 +1046,7 @@ func (s *FileStore) Prune(ctx context.Context, policy Policy) (*PruneResult, err
 		// The prune holds the lock, so the session is not locked by
 		// another process.
 		fresh.Locked = false
-		if fresh.Hibernated || !marked(fresh) {
+		if fresh.State == StateHibernated || !marked(fresh) {
 			lock.Release()
 			continue
 		}

@@ -120,57 +120,46 @@ type Listing struct {
 	Locked bool
 	// LastActivity is when the session's last record was written.
 	LastActivity time.Time
-	// Hibernated reports that the session's latest lifecycle record is
-	// session.hibernated: the session is dormant with its wake schedule.
-	Hibernated bool
+	// State is the session's public lifecycle state: active, hibernated
+	// or closed. An ordinary stored log without a lifecycle record is
+	// active.
+	State string `json:"state"`
 	// Wakes are the absolute wake deadlines the latest session.hibernated
-	// record carries. It is empty unless Hibernated.
+	// record carries. It is empty unless State is StateHibernated.
 	Wakes []core.WakeDeadline
-	// lifecycle is the session's latest lifecycle state. A closed log is
-	// distinguished from an ordinary inactive one through it.
-	lifecycle Lifecycle
+}
+
+// The public lifecycle states a listing reports.
+const (
+	// StateActive is a session that is neither hibernated nor closed.
+	// It need be neither live nor open: an ordinary stored log is active.
+	StateActive = "active"
+	// StateHibernated is a session whose latest lifecycle record is
+	// session.hibernated: dormant with its wake schedule.
+	StateHibernated = "hibernated"
+	// StateClosed is a session whose latest lifecycle record is
+	// session.closed: waiting for an explicit reopen.
+	StateClosed = "closed"
+)
+
+// stateOf maps a lifecycle classification to the public listing state.
+//
+// Open, restored and reopened all report active: the public state
+// collapses every non-dormant, non-closed generation.
+func stateOf(lifecycle Lifecycle) string {
+	switch lifecycle {
+	case LifecycleHibernated:
+		return StateHibernated
+	case LifecycleClosed:
+		return StateClosed
+	default:
+		return StateActive
+	}
 }
 
 // Closed reports whether the session's latest lifecycle record is
-// session.closed: a tombstone that refuses every load.
-func (l Listing) Closed() bool { return l.lifecycle == LifecycleClosed }
-
-// listingAlias is Listing without its methods, so listingJSON embeds the
-// exported fields without recursing into MarshalJSON.
-type listingAlias Listing
-
-// listingJSON carries a listing's exported fields and the closed
-// discriminator. The exported fields keep their names; a non-closed
-// listing carries no discriminator.
-type listingJSON struct {
-	listingAlias
-	Closed bool `json:"closed,omitempty"`
-}
-
-// MarshalJSON encodes the listing with its closed classification, so a
-// store that carries a listing over JSON keeps Closed() across the trip.
-func (l Listing) MarshalJSON() ([]byte, error) {
-	return json.Marshal(listingJSON{listingAlias: listingAlias(l), Closed: l.Closed()})
-}
-
-// UnmarshalJSON decodes a listing and restores its closed
-// classification, so Closed() answers the same after a round trip.
-func (l *Listing) UnmarshalJSON(data []byte) error {
-	var wire listingJSON
-	if err := json.Unmarshal(data, &wire); err != nil {
-		return err
-	}
-	*l = Listing(wire.listingAlias)
-	switch {
-	case wire.Closed:
-		l.lifecycle = LifecycleClosed
-	case l.Hibernated:
-		l.lifecycle = LifecycleHibernated
-	default:
-		l.lifecycle = LifecycleOpen
-	}
-	return nil
-}
+// session.closed: an ordinary load refuses it until an explicit reopen.
+func (l Listing) Closed() bool { return l.State == StateClosed }
 
 // Projection computes the summaries of sessions.
 //
@@ -213,9 +202,8 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 		LastRunID:     scan.lastRunID,
 		LastSettledAt: scan.lastSettledAt,
 		LastActivity:  scan.lastActivity,
-		Hibernated:    scan.lifecycle == LifecycleHibernated,
+		State:         stateOf(scan.lifecycle),
 		Wakes:         scan.wakes,
-		lifecycle:     scan.lifecycle,
 	}
 	return sum
 }
@@ -311,11 +299,14 @@ func (s *scanned) add(line summaryLine) {
 	case "session.hibernated":
 		s.lifecycle = LifecycleHibernated
 		s.wakes = line.Wakes
-	case "session.woken":
-		s.lifecycle = LifecycleWoken
+	case "session.restored":
+		s.lifecycle = LifecycleRestored
 		s.wakes = nil
 	case "session.closed":
 		s.lifecycle = LifecycleClosed
+		s.wakes = nil
+	case "session.reopened":
+		s.lifecycle = LifecycleReopened
 		s.wakes = nil
 	}
 	if ts := parseTime(line.TS); ts.After(s.lastActivity) {

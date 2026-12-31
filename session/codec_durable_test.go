@@ -82,14 +82,18 @@ func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
 				{Kind: core.WakeKindTimer, Instance: "watch", At: "2026-10-20T12:05:00Z", Schedule: "@every 5m"},
 			},
 		},
-		&core.SessionWokenRecord{
-			RecordMeta: core.NewRecordMeta("session.woken"),
+		&core.SessionRestoredRecord{
+			RecordMeta: core.NewRecordMeta("session.restored"),
 			At:         "2026-10-20T12:11:00Z",
 		},
 		&core.SessionClosedRecord{
 			RecordMeta: core.NewRecordMeta("session.closed"),
 			At:         "2026-10-20T12:12:00Z",
 			Source:     "kill",
+		},
+		&core.SessionReopenedRecord{
+			RecordMeta: core.NewRecordMeta("session.reopened"),
+			At:         "2026-10-20T12:13:00.000000001Z",
 		},
 	}
 	for _, want := range records {
@@ -125,9 +129,16 @@ func TestCodecOmitsEmptyLifecycleFields(t *testing.T) {
 			absent: []string{`"wakes"`},
 		},
 		{
-			name: "woken",
-			rec: &core.SessionWokenRecord{
-				RecordMeta: core.NewRecordMeta("session.woken"),
+			name: "restored",
+			rec: &core.SessionRestoredRecord{
+				RecordMeta: core.NewRecordMeta("session.restored"),
+				At:         "2026-10-20T12:00:00Z",
+			},
+		},
+		{
+			name: "reopened",
+			rec: &core.SessionReopenedRecord{
+				RecordMeta: core.NewRecordMeta("session.reopened"),
 				At:         "2026-10-20T12:00:00Z",
 			},
 		},

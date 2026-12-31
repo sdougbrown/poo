@@ -30,11 +30,19 @@ func hibernatedRecord(wakes ...core.WakeDeadline) *core.SessionHibernatedRecord 
 	}
 }
 
-// wokenRecord returns a session.woken record.
-func wokenRecord() *core.SessionWokenRecord {
-	return &core.SessionWokenRecord{
-		RecordMeta: core.NewRecordMeta("session.woken"),
+// restoredRecord returns a session.restored record.
+func restoredRecord() *core.SessionRestoredRecord {
+	return &core.SessionRestoredRecord{
+		RecordMeta: core.NewRecordMeta("session.restored"),
 		At:         "2026-10-20T12:11:00Z",
+	}
+}
+
+// reopenedRecord returns a session.reopened record.
+func reopenedRecord() *core.SessionReopenedRecord {
+	return &core.SessionReopenedRecord{
+		RecordMeta: core.NewRecordMeta("session.reopened"),
+		At:         "2026-10-20T12:13:00Z",
 	}
 }
 
@@ -108,13 +116,14 @@ func (l *failingToolLookup) lookup(string) (core.ToolInfo, bool) {
 }
 
 // TestHibernateRecordsRequireSync covers the lifecycle records' durability:
-// every one is synced, so a hibernation, a wake and a tombstone survive a
-// crash.
+// every one is synced, so a hibernation, a restore, a close and a reopen
+// survive a crash.
 func TestHibernateRecordsRequireSync(t *testing.T) {
 	recs := []core.Record{
 		hibernatedRecord(testWakes()...),
-		wokenRecord(),
+		restoredRecord(),
 		closedRecord("kill"),
+		reopenedRecord(),
 	}
 	for _, rec := range recs {
 		if !NeedsSync(rec, nil) {
@@ -192,7 +201,7 @@ func TestClosedLogWithTornTailIsByteForByteUnchanged(t *testing.T) {
 			hibernatedRecord(),
 			closedRecord("kill"),
 		)
-		appendBytes(t, path, []byte(`{"record":"session.woken","seq":99`))
+		appendBytes(t, path, []byte(`{"record":"session.restored","seq":99`))
 		before, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("reading the closed log: %v", err)
@@ -240,7 +249,7 @@ func TestClosedLogWithTornTailIsByteForByteUnchanged(t *testing.T) {
 			hibernatedRecord(),
 			closedRecord("kill"),
 		)
-		appendBytes(t, path, []byte(`{"record":"session.woken","seq":99`))
+		appendBytes(t, path, []byte(`{"record":"session.restored","seq":99`))
 		before, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("reading the closed log: %v", err)
@@ -369,7 +378,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || listings[0].ID != "hibernated" || !listings[0].Hibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
+		if len(listings) != 1 || listings[0].ID != "hibernated" || listings[0].State != StateHibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
 			t.Errorf("the listing is %+v, want the hibernated session with %+v", listings, wakes)
 		}
 	})
@@ -409,7 +418,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || !listings[0].Hibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
+		if len(listings) != 1 || listings[0].State != StateHibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
 			t.Errorf("the listing is %+v, want hibernated with %+v", listings, wakes)
 		}
 	})
@@ -488,7 +497,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || listings[0].ID != "race-kill-fresh" || !listings[0].Closed() || listings[0].Hibernated {
+		if len(listings) != 1 || listings[0].ID != "race-kill-fresh" || !listings[0].Closed() || listings[0].State != StateClosed {
 			t.Errorf("the listing is %+v, want the current-time closed session", listings)
 		}
 	})
@@ -527,8 +536,183 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || !listings[0].Closed() || listings[0].Hibernated {
+		if len(listings) != 1 || !listings[0].Closed() || listings[0].State != StateClosed {
 			t.Errorf("the listing is %+v, want one closed session", listings)
 		}
 	})
+}
+
+// TestReopenedSessionDoesNotRecoverKilledWaitingRun covers the recovery
+// generation boundary: the killed waiting run before a session.reopened
+// record is history, so the reopened log has no pending work, loads with
+// no recovery append and plans no continuation.
+func TestReopenedSessionDoesNotRecoverKilledWaitingRun(t *testing.T) {
+	ctx := context.Background()
+	modes := []struct {
+		name   string
+		header func(string) *core.SessionCreatedRecord
+	}{
+		{"logged", createdRecord},
+		{"durable", func(id string) *core.SessionCreatedRecord { return durableHeader(id) }},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeSession(t, dir, "s1", mode.header("s1"),
+				runStarted("r1"),
+				runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
+				hibernatedRecord(testWakes()...),
+				closedRecord("kill"),
+				reopenedRecord(),
+			)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the reopened log: %v", err)
+			}
+			if pending := PendingOf("s1", logRecords(t, path)); !pending.IsEmpty() {
+				t.Errorf("the reopened log has pending work %+v, want none", pending)
+			}
+			store, err := NewStore(dir, WithClock(planClock), WithDurableOptions(planOptions()))
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			loaded, err := store.Load(ctx, "s1")
+			if err != nil {
+				t.Fatalf("loading the reopened session: %v", err)
+			}
+			if loaded.Continuation != nil {
+				t.Errorf("the reopened session planned a continuation %+v, want none", loaded.Continuation)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the reopened log: %v", err)
+			}
+			if !bytes.Equal(before, after) {
+				t.Error("the reopened load appended recovery records for the killed run")
+			}
+		})
+	}
+}
+
+// TestReopenedSessionDoesNotRearmKilledSubscriptions covers the boundary
+// for subscriptions: a feed instance subscribed before the close is
+// history after session.reopened, so the reopened session keeps no
+// subscription to rearm.
+func TestReopenedSessionDoesNotRearmKilledSubscriptions(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := writeSession(t, dir, "s1", createdRecord("s1"),
+		&core.FeedSubscribedRecord{
+			RecordMeta: core.NewRecordMeta("feed.subscribed"),
+			Feed:       "inbox",
+			Instance:   "i1",
+			Scope:      "all",
+		},
+		runStarted("r1"),
+		runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+		reopenedRecord(),
+	)
+	if pending := PendingOf("s1", logRecords(t, path)); len(pending.Subscriptions) != 0 || !pending.IsEmpty() {
+		t.Fatalf("the reopened log has pending work %+v, want none", pending)
+	}
+	store, err := NewStore(dir, WithClock(planClock), WithDurableOptions(planOptions()))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	pending, err := store.Pending(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the pending work: %v", err)
+	}
+	if len(pending.Subscriptions) != 0 || !pending.IsEmpty() {
+		t.Errorf("the reopened session rearmed subscriptions %+v, want none", pending.Subscriptions)
+	}
+	if _, err := store.Load(ctx, "s1"); err != nil {
+		t.Fatalf("loading the reopened session: %v", err)
+	}
+	pending, err = store.Pending(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the pending work after load: %v", err)
+	}
+	if len(pending.Subscriptions) != 0 || !pending.IsEmpty() {
+		t.Errorf("the loaded reopened session holds subscriptions %+v, want none", pending.Subscriptions)
+	}
+}
+
+// TestReopenedSessionRecoversOnlySubsequentWork covers a reopened log
+// with new work: only the work started after session.reopened is pending
+// and recovered, the killed run stays untouched, and a post-reopen
+// message-only call gets a fresh handle instead of reusing a pre-reopen
+// one.
+func TestReopenedSessionRecoversOnlySubsequentWork(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := writeSession(t, dir, "s1", createdRecord("s1"),
+		runStarted("r1"),
+		toolCall("r1", 1, "r1", "bash"),
+		runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+		reopenedRecord(),
+		runStarted("r2"),
+		&core.MessageRecord{
+			RecordMeta: core.NewRecordMeta("message"),
+			RunID:      "r2",
+			Turn:       1,
+			Role:       core.RoleAssistant,
+			MessageID:  "m-r2",
+			Content: []core.ContentBlock{{
+				Kind:       core.ContentToolCall,
+				ToolCallID: "call_after",
+				Name:       "bash",
+				Arguments:  json.RawMessage(`{}`),
+			}},
+		},
+	)
+	pending := PendingOf("s1", logRecords(t, path))
+	if len(pending.Runs) != 1 || pending.Runs[0].RunID != "r2" {
+		t.Fatalf("the reopened log's pending runs are %+v, want only r2", pending.Runs)
+	}
+	if len(pending.Jobs) != 0 || len(pending.Feeds) != 0 || len(pending.Inputs) != 0 || len(pending.Delivered) != 0 || len(pending.Subscriptions) != 0 {
+		t.Errorf("the reopened log has pending work beyond r2: %+v", pending)
+	}
+	if len(pending.Runs[0].Calls) != 1 || pending.Runs[0].Calls[0].RunID != "r2" {
+		t.Fatalf("the pending calls are %+v, want only r2's call", pending.Runs[0].Calls)
+	}
+	if handle := pending.Runs[0].Calls[0].Handle; handle != "r2" {
+		t.Errorf("the post-reopen call got handle %q, want a fresh handle after r1", handle)
+	}
+
+	store, err := NewStore(dir, WithClock(planClock), WithDurableOptions(planOptions()))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Load(ctx, "s1"); err != nil {
+		t.Fatalf("loading the reopened session: %v", err)
+	}
+	settled := map[string]int{}
+	var recoveredResults int
+	for _, rec := range logRecords(t, path) {
+		switch r := rec.(type) {
+		case *core.RunSettledRecord:
+			settled[r.RunID]++
+		case *core.ToolResultRecord:
+			if r.RunID == "r1" {
+				recoveredResults++
+			}
+		}
+	}
+	if settled["r1"] != 0 {
+		t.Errorf("the killed run r1 was settled %d time(s), want 0", settled["r1"])
+	}
+	if settled["r2"] != 1 {
+		t.Errorf("the post-reopen run r2 was settled %d time(s), want 1", settled["r2"])
+	}
+	if recoveredResults != 0 {
+		t.Errorf("the killed run's call got %d recovered result(s), want 0", recoveredResults)
+	}
 }

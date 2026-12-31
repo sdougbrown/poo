@@ -80,8 +80,9 @@ A record that someone produced also carries an `origin`:
 | `session.models_changed` | Once per model switch, between the runs. |
 | `session.named` | Once per name set or cleared. The latest record wins. |
 | `session.hibernated` | Once per hibernation, when an idle hosted session unloads with its absolute wake deadlines. The latest lifecycle record wins. |
-| `session.woken` | Once per restore, when a hibernated session activates again. The latest lifecycle record wins. |
-| `session.closed` | Once per closed session, when a kill writes the tombstone every load refuses. The latest lifecycle record wins. |
+| `session.restored` | Once per restore, when a hibernated session is restored and activates again. The latest lifecycle record wins. |
+| `session.closed` | Once per close, when a kill closes a hibernated session to automated and ordinary revival. The latest lifecycle record wins. |
+| `session.reopened` | Once per explicit reopen of a closed session. The latest lifecycle record wins. |
 | `model.output_limit` | Once per learned output cap, when an endpoint rejects a request's `max_tokens`. |
 | `decision` | Once per decision call, failures included. |
 | `permission.asked` | Once per permission ask, when the run starts waiting for an answer. |
@@ -143,6 +144,8 @@ so a consumer that measures a prompt reads both.
 | `max_output` | integer | The model's output-token limit. Absent when unknown. |
 
 The `endpoint` never carries credentials. The log omits userinfo from URLs that include a username and password.
+
+A fork copies the source's lifecycle records normalized. A copied `session.hibernated` or `session.closed` record becomes a schedule-free `session.restored` record with the same sequence number, timestamp and `at`. A copied `session.reopened` record stays a recovery-generation boundary. The source session itself is never changed.
 
 Each entry of `tools` holds:
 
@@ -591,22 +594,30 @@ Each `wakes` entry holds:
 | `at` | string | RFC 3339 with nanosecond precision, UTC: the exact instant the wake is due. |
 | `schedule` | string | The timer instance's schedule. **Absent** for a `"wait"` deadline. |
 
-## `session.woken`
+## `session.restored`
 
-A hibernated session was restored and activated again. The record follows `session.hibernated` and makes the session live again.
+A hibernated session was restored and activated again. The record follows `session.hibernated` and makes the session active with no wake schedule.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `at` | string | RFC 3339, UTC: when the session woke. |
+| `at` | string | RFC 3339, UTC: when the session was restored. |
 
 ## `session.closed`
 
-Tombstones a session. A kill ends a hibernated session for good. Every load of a log whose latest lifecycle record is `session.closed` is refused with `session_closed` before recovery or auto-resume. A fork of a closed session is refused too.
+Closes a session to automated and ordinary revival until an explicit reopen. A kill ends a hibernated session: it cancels the wake schedule and closes the log. An ordinary load of a log whose latest lifecycle record is `session.closed` is refused with `session_closed` before recovery or auto-resume. A fork of a closed session is allowed: the copied lifecycle records normalize to `session.restored`, and the source stays closed.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `at` | string | RFC 3339, UTC: when the session closed. |
 | `source` | string | What closed it: `"kill"` for an operator kill. **Absent** when the closer names none. |
+
+## `session.reopened`
+
+Explicitly reopens a closed session. An authorized reopen writes the record under the store's authority and makes the session active again. The record starts a new recovery generation: killed work from before it is history, not work to resume. Reopening an already active session loads it without another record.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session reopened. |
 
 ## Workspace records
 
@@ -976,7 +987,7 @@ object. It keys off `record` and must tolerate unknown fields. Newer logs can ad
 
 A log written by an earlier core is still readable. Fields added after the first version are optional. Older logs omit `message_id`, `input_id`, `delivery_note` and `trigger`. Treat absent values as unknown.
 
-Older binaries reject a record name they do not know. The hibernation records `session.hibernated`, `session.woken` and `session.closed` are written only when a session hibernates or a hibernated session is killed. Hibernation is opt-in and off by default.
+Older binaries reject a record name they do not know. The lifecycle records `session.hibernated`, `session.restored`, `session.closed` and `session.reopened` are written when a session hibernates, restores, closes or reopens. Hibernation is opt-in and off by default; an explicit reopen needs no hibernation setting.
 
 The order of the records is the order of the events. A `tool.call` is
 always followed by its `tool.result`, and a `run.started` is always

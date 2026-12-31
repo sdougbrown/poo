@@ -29,11 +29,19 @@ func hibernatedRecord(wakes ...core.WakeDeadline) *core.SessionHibernatedRecord 
 	}
 }
 
-// wokenRecord returns a session.woken record.
-func wokenRecord() *core.SessionWokenRecord {
-	return &core.SessionWokenRecord{
-		RecordMeta: core.NewRecordMeta("session.woken"),
+// restoredRecord returns a session.restored record.
+func restoredRecord() *core.SessionRestoredRecord {
+	return &core.SessionRestoredRecord{
+		RecordMeta: core.NewRecordMeta("session.restored"),
 		At:         "2026-10-20T12:11:00Z",
+	}
+}
+
+// reopenedRecord returns a session.reopened record.
+func reopenedRecord() *core.SessionReopenedRecord {
+	return &core.SessionReopenedRecord{
+		RecordMeta: core.NewRecordMeta("session.reopened"),
+		At:         "2026-10-20T12:13:00Z",
 	}
 }
 
@@ -175,7 +183,8 @@ func TestRecoveryRefusesClosedBeforeAutoResume(t *testing.T) {
 
 // TestHibernatedSessionListingProjectsStateAndWakes covers the SQLite
 // store's projection: the listing holds the latest lifecycle state, the
-// exact wakes, and whether the log is closed.
+// exact wakes, and the public state an ordinary, restored, closed or
+// reopened log shows.
 func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 	ctx := context.Background()
 	_, store := newTestStore(t)
@@ -186,8 +195,8 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
-	if len(listings) != 1 || listings[0].Hibernated || listings[0].Closed() || len(listings[0].Wakes) != 0 {
-		t.Fatalf("the open session is projected as %+v, want open with no wakes", listings)
+	if len(listings) != 1 || listings[0].State != session.StateActive || listings[0].Closed() || len(listings[0].Wakes) != 0 {
+		t.Fatalf("the ordinary session is projected as %+v, want active with no wakes", listings)
 	}
 
 	wakes := testWakes()
@@ -199,20 +208,34 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 		t.Fatalf("listing: %v", err)
 	}
 	got := listings[0]
-	if !got.Hibernated || got.Closed() || !reflect.DeepEqual(got.Wakes, wakes) {
+	if got.State != session.StateHibernated || got.Closed() || !reflect.DeepEqual(got.Wakes, wakes) {
 		t.Errorf("the hibernated session is projected as %+v, want hibernated with %+v", got, wakes)
 	}
+	if err := store.Append(ctx, &core.SessionNamedRecord{
+		RecordMeta: core.NewRecordMeta("session.named"),
+		Name:       "named while hibernated",
+		NamedAt:    "2026-10-20T12:00:01Z",
+	}); err != nil {
+		t.Fatalf("appending the name: %v", err)
+	}
+	listings, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if got := listings[0]; got.State != session.StateHibernated || !reflect.DeepEqual(got.Wakes, wakes) {
+		t.Errorf("the hibernated session after a named record is %+v, want hibernated with %+v", got, wakes)
+	}
 
-	if err := store.Append(ctx, wokenRecord()); err != nil {
-		t.Fatalf("appending the wake: %v", err)
+	if err := store.Append(ctx, restoredRecord()); err != nil {
+		t.Fatalf("appending the restore: %v", err)
 	}
 	listings, err = store.List(ctx)
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
 	got = listings[0]
-	if got.Hibernated || got.Closed() || len(got.Wakes) != 0 {
-		t.Errorf("the woken session is projected as %+v, want live with no wakes", got)
+	if got.State != session.StateActive || got.Closed() || len(got.Wakes) != 0 {
+		t.Errorf("the restored session is projected as %+v, want active with no wakes", got)
 	}
 
 	if err := store.Append(ctx, hibernatedRecord(wakes...)); err != nil {
@@ -226,44 +249,277 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 		t.Fatalf("listing: %v", err)
 	}
 	got = listings[0]
-	if got.Hibernated || !got.Closed() || len(got.Wakes) != 0 {
+	if got.State != session.StateClosed || !got.Closed() || len(got.Wakes) != 0 {
 		t.Errorf("the closed session is projected as %+v, want closed, not hibernated", got)
+	}
+
+	if err := store.Append(ctx, reopenedRecord()); err != nil {
+		t.Fatalf("appending the reopen: %v", err)
+	}
+	listings, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	got = listings[0]
+	if got.State != session.StateActive || got.Closed() || len(got.Wakes) != 0 {
+		t.Errorf("the reopened session is projected as %+v, want active with no wakes", got)
+	}
+
+	if err := store.Append(ctx, hibernatedRecord(wakes...)); err != nil {
+		t.Fatalf("appending the third hibernation: %v", err)
+	}
+	listings, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	got = listings[0]
+	if got.State != session.StateHibernated || !reflect.DeepEqual(got.Wakes, wakes) {
+		t.Errorf("the re-hibernated session is projected as %+v, want hibernated with %+v", got, wakes)
 	}
 }
 
-// TestForkRefusesAClosedSession covers decision C on SQLite: a fork of a
-// closed source is refused before any cut with the typed session_closed
-// failure, and no new session is created.
-func TestForkRefusesAClosedSession(t *testing.T) {
+// TestForkOfClosedSessionDoesNotInheritTombstone covers forking a closed
+// source on SQLite: the normal cut validation applies, the copied
+// lifecycle records normalize to schedule-free restored records, the child
+// is active and loadable, and the source stays closed.
+func TestForkOfClosedSessionDoesNotInheritTombstone(t *testing.T) {
 	ctx := context.Background()
-	_, store := newTestStore(t)
+	path, store := newTestStore(t)
 	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
-	appendRun(t, store, "r1")
+	settledSeq := appendRun(t, store, "r1")
 	if err := store.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
 		t.Fatalf("appending the hibernation: %v", err)
 	}
 	if err := store.Append(ctx, closedRecord("kill")); err != nil {
 		t.Fatalf("appending the close: %v", err)
 	}
+	sourceRecs, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the source records: %v", err)
+	}
+	hibernateSeq := sourceRecs[len(sourceRecs)-2].Meta().Seq
+	closedSeq := sourceRecs[len(sourceRecs)-1].Meta().Seq
+
+	byDefault, err := store.Fork(ctx, "s1", 0, core.BuildInfo{})
+	if err != nil {
+		t.Fatalf("forking at the default cut: %v", err)
+	}
+	if byDefault.Lineage == nil || byDefault.Lineage.Seq != settledSeq {
+		t.Errorf("the default fork's lineage is %+v, want the cut %d", byDefault.Lineage, settledSeq)
+	}
+	atHibernate, err := store.Fork(ctx, "s1", hibernateSeq, core.BuildInfo{})
+	if err != nil {
+		t.Fatalf("forking at the hibernation record: %v", err)
+	}
+	if atHibernate.Lineage == nil || atHibernate.Lineage.Seq != hibernateSeq {
+		t.Errorf("the hibernation-cut fork's lineage is %+v, want the cut %d", atHibernate.Lineage, hibernateSeq)
+	}
+	fork, err := store.Fork(ctx, "s1", closedSeq, core.BuildInfo{Name: "fork-test"})
+	if err != nil {
+		t.Fatalf("forking at the closed record: %v", err)
+	}
+	if fork.Lineage == nil || fork.Lineage.Seq != closedSeq {
+		t.Errorf("the lineage is %+v, want the cut %d", fork.Lineage, closedSeq)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
+	branch := newTestStoreAt(t, path)
+	loaded, err := branch.Load(ctx, fork.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	var restored []*core.SessionRestoredRecord
+	for i, rec := range loaded.Records {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the child record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+		switch r := rec.(type) {
+		case *core.SessionHibernatedRecord:
+			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
+		case *core.SessionClosedRecord:
+			t.Fatalf("the fork inherited a session.closed record: %+v", rec)
+		case *core.SessionRestoredRecord:
+			restored = append(restored, r)
+		}
+		if i > 0 && i < len(sourceRecs) && rec.Meta().TS != sourceRecs[i].Meta().TS {
+			t.Errorf("the child record %d has timestamp %q, want the source's %q", i, rec.Meta().TS, sourceRecs[i].Meta().TS)
+		}
+	}
+	if len(restored) != 2 {
+		t.Fatalf("the fork holds %d restored records, want 2", len(restored))
+	}
+	if restored[0].Meta().Seq != hibernateSeq || restored[0].At != "2026-10-20T12:00:00Z" {
+		t.Errorf("the hibernation's normalized record is %+v, want seq %d at the hibernation time", restored[0], hibernateSeq)
+	}
+	if restored[1].Meta().Seq != closedSeq || restored[1].At != "2026-10-20T12:12:00Z" {
+		t.Errorf("the close's normalized record is %+v, want seq %d at the close time", restored[1], closedSeq)
+	}
+
+	listings, err := branch.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	for _, listing := range listings {
+		switch listing.ID {
+		case fork.SessionID:
+			if listing.State != session.StateActive || listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the fork is listed as %+v, want active with no wakes", listing)
+			}
+		case "s1":
+			if listing.State != session.StateClosed || !listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the source is listed as %+v, want closed with no wakes", listing)
+			}
+		}
+	}
+	if _, err := branch.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionClosed) {
+		t.Errorf("the ordinary load of the source returned %v, want the closed session", err)
+	}
+}
+
+// TestForkOfClosedSessionStillValidatesCut covers the ordinary cut rules
+// on a closed SQLite source: a cut holding unsettled killed work and a log
+// with no settled run still fail with fork_cut.
+func TestForkOfClosedSessionStillValidatesCut(t *testing.T) {
+	ctx := context.Background()
+	_, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		runStarted("r1"),
+		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
 	recs, _, err := store.recordsFor(ctx, "s1")
 	if err != nil {
 		t.Fatalf("reading the records: %v", err)
 	}
 	closedSeq := recs[len(recs)-1].Meta().Seq
-
-	for _, cut := range []int64{0, 1, closedSeq, -1} {
+	for _, cut := range []int64{0, closedSeq, -1} {
 		_, err := store.Fork(ctx, "s1", cut, core.BuildInfo{})
-		if !errors.Is(err, session.ErrSessionClosed) {
-			t.Fatalf("the fork at cut %d returned %v, want the closed session", cut, err)
-		}
-		if code, ok := session.CodeOf(err); !ok || code != session.CodeSessionClosed {
-			t.Errorf("the fork at cut %d has code %q, want %q", cut, code, session.CodeSessionClosed)
+		if code, ok := session.CodeOf(err); !ok || code != session.CodeForkCut {
+			t.Fatalf("the fork at cut %d returned %v, want the %q code", cut, err, session.CodeForkCut)
 		}
 	}
-	if list, err := store.List(ctx); err != nil || len(list) != 1 {
-		t.Errorf("the sessions after the refused forks are %+v, %v, want only the source", list, err)
+
+	if _, err := store.Create(ctx, createdRecord("s2")); err != nil {
+		t.Fatalf("creating the second session: %v", err)
+	}
+	appendRun(t, store, "r2")
+	for _, rec := range []core.Record{
+		runStarted("r3"),
+		waitingRecord("r3", 1, "2026-10-20T12:10:00Z"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	recs, _, err = store.recordsFor(ctx, "s2")
+	if err != nil {
+		t.Fatalf("reading the second session's records: %v", err)
+	}
+	closedSeq = recs[len(recs)-1].Meta().Seq
+	if _, err := store.Fork(ctx, "s2", 0, core.BuildInfo{}); err != nil {
+		t.Fatalf("the default cut of a closed source with a settled run returned %v, want success", err)
+	}
+	if _, err := store.Fork(ctx, "s2", closedSeq, core.BuildInfo{}); err == nil {
+		t.Fatal("the explicit cut holding killed work succeeded, want fork_cut")
+	} else if code, ok := session.CodeOf(err); !ok || code != session.CodeForkCut {
+		t.Fatalf("the explicit cut holding killed work returned %v, want the %q code", err, session.CodeForkCut)
+	}
+}
+
+// TestForkOfReopenedSessionDoesNotReviveKilledWork covers the fork of a
+// reopened closed SQLite source: the cut at the reopen record is valid,
+// the copied reopen stays a recovery boundary, and the child neither
+// recovers the killed work nor changes the source.
+func TestForkOfReopenedSessionDoesNotReviveKilledWork(t *testing.T) {
+	ctx := context.Background()
+	path, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		runStarted("r1"),
+		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+		reopenedRecord(),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	recs, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records: %v", err)
+	}
+	closedSeq := recs[len(recs)-2].Meta().Seq
+	reopenedSeq := recs[len(recs)-1].Meta().Seq
+
+	if _, err := store.Fork(ctx, "s1", closedSeq, core.BuildInfo{}); err == nil {
+		t.Fatal("the cut at the close held the killed run as pending, want fork_cut")
+	} else if code, ok := session.CodeOf(err); !ok || code != session.CodeForkCut {
+		t.Fatalf("the cut at the close returned %v, want the %q code", err, session.CodeForkCut)
+	}
+
+	fork, err := store.Fork(ctx, "s1", reopenedSeq, core.BuildInfo{Name: "fork-test"})
+	if err != nil {
+		t.Fatalf("forking at the reopen record: %v", err)
+	}
+	branch := newTestStoreAt(t, path)
+	loaded, err := branch.Load(ctx, fork.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	var reopened int
+	for _, rec := range loaded.Records {
+		if _, ok := rec.(*core.SessionClosedRecord); ok {
+			t.Fatalf("the fork inherited a session.closed record: %+v", rec)
+		}
+		if _, ok := rec.(*core.SessionHibernatedRecord); ok {
+			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
+		}
+		if _, ok := rec.(*core.SessionReopenedRecord); ok {
+			reopened++
+		}
+	}
+	if reopened != 1 {
+		t.Errorf("the fork holds %d reopen records, want the copied boundary", reopened)
+	}
+	if pending := session.PendingOf(fork.SessionID, loaded.Records); !pending.IsEmpty() {
+		t.Errorf("the fork revives killed work as pending: %+v", pending)
+	}
+	for _, rec := range loaded.Records {
+		if r, ok := rec.(*core.RunSettledRecord); ok && r.RunID == "r1" {
+			t.Errorf("the fork recovered the killed run: %+v", r)
+		}
+	}
+	listings, err := branch.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	for _, listing := range listings {
+		switch listing.ID {
+		case fork.SessionID:
+			if listing.State != session.StateActive || listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the fork is listed as %+v, want active with no wakes", listing)
+			}
+		case "s1":
+			if listing.State != session.StateActive || listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the reopened source is listed as %+v, want active with no wakes", listing)
+			}
+		}
 	}
 }
 
@@ -299,20 +555,20 @@ func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the fork: %v", err)
 	}
-	var woken *core.SessionWokenRecord
+	var restored *core.SessionRestoredRecord
 	for _, rec := range loaded.Records {
 		if _, ok := rec.(*core.SessionHibernatedRecord); ok {
 			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
 		}
-		if r, ok := rec.(*core.SessionWokenRecord); ok {
-			woken = r
+		if r, ok := rec.(*core.SessionRestoredRecord); ok {
+			restored = r
 		}
 	}
-	if woken == nil {
-		t.Fatal("the fork does not hold the normalized session.woken record")
+	if restored == nil {
+		t.Fatal("the fork does not hold the normalized session.restored record")
 	}
-	if woken.Meta().Seq != hibernateSeq || woken.At != "2026-10-20T12:00:00Z" {
-		t.Errorf("the normalized record is %+v, want seq %d at the hibernation time", woken, hibernateSeq)
+	if restored.Meta().Seq != hibernateSeq || restored.At != "2026-10-20T12:00:00Z" {
+		t.Errorf("the normalized record is %+v, want seq %d at the hibernation time", restored, hibernateSeq)
 	}
 
 	listings, err := branch.List(ctx)
@@ -324,11 +580,11 @@ func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
 		switch listing.ID {
 		case fork.SessionID:
 			found = true
-			if listing.Hibernated || len(listing.Wakes) != 0 {
-				t.Errorf("the fork is projected as %+v, want live with no wakes", listing)
+			if listing.State != session.StateActive || len(listing.Wakes) != 0 {
+				t.Errorf("the fork is projected as %+v, want active with no wakes", listing)
 			}
 		case "s1":
-			if !listing.Hibernated || !reflect.DeepEqual(listing.Wakes, wakes) {
+			if listing.State != session.StateHibernated || !reflect.DeepEqual(listing.Wakes, wakes) {
 				t.Errorf("the source is projected as %+v, want hibernated with %+v", listing, wakes)
 			}
 		}
@@ -388,7 +644,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || listings[0].ID != "hibernated" || !listings[0].Hibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
+		if len(listings) != 1 || listings[0].ID != "hibernated" || listings[0].State != session.StateHibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
 			t.Errorf("the listing is %+v, want the hibernated session with %+v", listings, wakes)
 		}
 	})
@@ -429,7 +685,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || !listings[0].Hibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
+		if len(listings) != 1 || listings[0].State != session.StateHibernated || !reflect.DeepEqual(listings[0].Wakes, wakes) {
 			t.Errorf("the listing is %+v, want hibernated with %+v", listings, wakes)
 		}
 	})
@@ -512,7 +768,7 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || listings[0].ID != "race-kill-fresh" || !listings[0].Closed() || listings[0].Hibernated {
+		if len(listings) != 1 || listings[0].ID != "race-kill-fresh" || !listings[0].Closed() || listings[0].State != session.StateClosed {
 			t.Errorf("the listing is %+v, want the current-time closed session", listings)
 		}
 	})
@@ -617,8 +873,177 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(listings) != 1 || !listings[0].Closed() || listings[0].Hibernated {
+		if len(listings) != 1 || !listings[0].Closed() || listings[0].State != session.StateClosed {
 			t.Errorf("the listing is %+v, want one closed session", listings)
 		}
 	})
+}
+
+// TestReopenedSessionDoesNotRecoverKilledWaitingRun covers the recovery
+// generation boundary on SQLite: the killed waiting run before a
+// session.reopened record is history, so the reopened log has no pending
+// work, loads with no recovery append and plans no continuation.
+func TestReopenedSessionDoesNotRecoverKilledWaitingRun(t *testing.T) {
+	ctx := context.Background()
+	for _, mode := range []string{string(session.ModeLogged), string(session.ModeDurable)} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			store, err := New(path)
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			header := createdRecord("s1")
+			header.Mode = mode
+			if _, err := store.Create(ctx, header); err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			for _, rec := range []core.Record{
+				runStarted("r1"),
+				waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
+				hibernatedRecord(testWakes()...),
+				closedRecord("kill"),
+				reopenedRecord(),
+			} {
+				if err := store.Append(ctx, rec); err != nil {
+					t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+				}
+			}
+			recs, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records: %v", err)
+			}
+			if pending := session.PendingOf("s1", recs); !pending.IsEmpty() {
+				t.Errorf("the reopened log has pending work %+v, want none", pending)
+			}
+			before := len(recs)
+			loaded, err := store.Load(ctx, "s1")
+			if err != nil {
+				t.Fatalf("loading the reopened session: %v", err)
+			}
+			if loaded.Continuation != nil {
+				t.Errorf("the reopened session planned a continuation %+v, want none", loaded.Continuation)
+			}
+			after, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records after load: %v", err)
+			}
+			if len(after) != before {
+				t.Errorf("the reopened load changed the record count from %d to %d", before, len(after))
+			}
+		})
+	}
+}
+
+// TestReopenedSessionDoesNotRearmKilledSubscriptions covers the boundary
+// for subscriptions on SQLite: a feed instance subscribed before the
+// close is history after session.reopened.
+func TestReopenedSessionDoesNotRearmKilledSubscriptions(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	store, err := New(path)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		&core.FeedSubscribedRecord{
+			RecordMeta: core.NewRecordMeta("feed.subscribed"),
+			Feed:       "inbox",
+			Instance:   "i1",
+			Scope:      "all",
+		},
+		runStarted("r1"),
+		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+		reopenedRecord(),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	pending, err := store.Pending(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the pending work: %v", err)
+	}
+	if len(pending.Subscriptions) != 0 || !pending.IsEmpty() {
+		t.Errorf("the reopened session rearmed subscriptions %+v, want none", pending.Subscriptions)
+	}
+	if _, err := store.Load(ctx, "s1"); err != nil {
+		t.Fatalf("loading the reopened session: %v", err)
+	}
+	pending, err = store.Pending(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the pending work after load: %v", err)
+	}
+	if len(pending.Subscriptions) != 0 || !pending.IsEmpty() {
+		t.Errorf("the loaded reopened session holds subscriptions %+v, want none", pending.Subscriptions)
+	}
+}
+
+// TestReopenedSessionRecoversOnlySubsequentWork covers a reopened SQLite
+// log with new work: only work started after session.reopened is pending
+// and recovered, and the killed run stays untouched.
+func TestReopenedSessionRecoversOnlySubsequentWork(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	store, err := New(path)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		runStarted("r1"),
+		toolCall("r1", 1, "r1", "bash"),
+		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+		reopenedRecord(),
+		runStarted("r2"),
+		toolCall("r2", 1, "r2", "bash"),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	recs, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records: %v", err)
+	}
+	pending := session.PendingOf("s1", recs)
+	if len(pending.Runs) != 1 || pending.Runs[0].RunID != "r2" {
+		t.Fatalf("the reopened log's pending runs are %+v, want only r2", pending.Runs)
+	}
+	loaded, err := store.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the reopened session: %v", err)
+	}
+	settled := map[string]int{}
+	var recoveredResults int
+	for _, rec := range loaded.Records {
+		switch r := rec.(type) {
+		case *core.RunSettledRecord:
+			settled[r.RunID]++
+		case *core.ToolResultRecord:
+			if r.RunID == "r1" {
+				recoveredResults++
+			}
+		}
+	}
+	if settled["r1"] != 0 {
+		t.Errorf("the killed run r1 was settled %d time(s), want 0", settled["r1"])
+	}
+	if settled["r2"] != 1 {
+		t.Errorf("the post-reopen run r2 was settled %d time(s), want 1", settled["r2"])
+	}
+	if recoveredResults != 0 {
+		t.Errorf("the killed run's call got %d recovered result(s), want 0", recoveredResults)
+	}
 }

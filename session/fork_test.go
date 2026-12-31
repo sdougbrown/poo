@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 )
@@ -329,30 +330,177 @@ func TestAForkOfASessionThatIsNotThere(t *testing.T) {
 	}
 }
 
-// TestForkRefusesAClosedSession covers decision C: a fork of a source whose
-// latest lifecycle record is session.closed is refused before any cut with
-// the typed session_closed failure, and no new session is written.
-func TestForkRefusesAClosedSession(t *testing.T) {
+// TestForkOfClosedSessionDoesNotInheritTombstone covers forking a closed
+// source: the normal cut validation applies, the copied lifecycle records
+// normalize to schedule-free restored records at the source's sequence
+// numbers and timestamps, the child is active and loadable, and the
+// source stays closed.
+func TestForkOfClosedSessionDoesNotInheritTombstone(t *testing.T) {
 	ctx := context.Background()
 	dir, store := newTestStore(t)
 	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
+	var settledSeq int64
 	for _, rec := range oneRun("r1", "the question") {
-		appendRecords(t, store, rec)
+		seqs := appendRecords(t, store, rec)
+		if _, ok := rec.(*core.RunSettledRecord); ok {
+			settledSeq = seqs[0]
+		}
 	}
-	seqs := appendRecords(t, store, hibernatedRecord(testWakes()...), closedRecord("kill"))
-	closedSeq := seqs[1]
+	wakes := testWakes()
+	seqs := appendRecords(t, store, hibernatedRecord(wakes...), closedRecord("kill"))
+	hibernateSeq, closedSeq := seqs[0], seqs[1]
+
+	// The default cut ends at the settled run, before the hibernation.
+	byDefault, err := Fork(ctx, dir, "s1", 0, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the default cut: %v", err)
+	}
+	if byDefault.Lineage == nil || byDefault.Lineage.Seq != settledSeq {
+		t.Errorf("the default fork's lineage is %+v, want the cut %d", byDefault.Lineage, settledSeq)
+	}
+	// A named cut at the hibernation record copies it normalized.
+	atHibernate, err := Fork(ctx, dir, "s1", hibernateSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the hibernation record: %v", err)
+	}
+	if atHibernate.Lineage == nil || atHibernate.Lineage.Seq != hibernateSeq {
+		t.Errorf("the hibernation-cut fork's lineage is %+v, want the cut %d", atHibernate.Lineage, hibernateSeq)
+	}
+	// A named cut at the closed record copies both lifecycle records.
+	forked, err := Fork(ctx, dir, "s1", closedSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the closed record: %v", err)
+	}
+	if forked.Lineage == nil || forked.Lineage.Seq != closedSeq {
+		t.Errorf("the lineage is %+v, want the cut %d", forked.Lineage, closedSeq)
+	}
+
+	sourceRecs := logRecords(t, filepath.Join(dir, "s1.jsonl"))
+	forkStore, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store: %v", err)
+	}
+	t.Cleanup(func() { forkStore.Close() })
+	loaded, err := forkStore.Load(ctx, forked.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	var restored []*core.SessionRestoredRecord
+	for i, rec := range loaded.Records {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the child record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+		switch r := rec.(type) {
+		case *core.SessionHibernatedRecord:
+			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
+		case *core.SessionClosedRecord:
+			t.Fatalf("the fork inherited a session.closed record: %+v", rec)
+		case *core.SessionRestoredRecord:
+			restored = append(restored, r)
+		}
+		if i > 0 && i < len(sourceRecs) && rec.Meta().TS != sourceRecs[i].Meta().TS {
+			t.Errorf("the child record %d has timestamp %q, want the source's %q", i, rec.Meta().TS, sourceRecs[i].Meta().TS)
+		}
+	}
+	if len(restored) != 2 {
+		t.Fatalf("the fork holds %d restored records, want 2", len(restored))
+	}
+	if restored[0].Meta().Seq != hibernateSeq || restored[0].At != "2026-10-20T12:00:00Z" {
+		t.Errorf("the hibernation's normalized record is %+v, want seq %d at the hibernation time", restored[0], hibernateSeq)
+	}
+	if restored[1].Meta().Seq != closedSeq || restored[1].At != "2026-10-20T12:12:00Z" {
+		t.Errorf("the close's normalized record is %+v, want seq %d at the close time", restored[1], closedSeq)
+	}
+
+	listings, err := forkStore.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	found := false
+	for _, listing := range listings {
+		switch listing.ID {
+		case forked.SessionID:
+			found = true
+			if listing.State != StateActive || listing.Closed() {
+				t.Errorf("the fork is listed as %+v, want active", listing)
+			}
+			if len(listing.Wakes) != 0 {
+				t.Errorf("the fork inherited wakes %+v, want none", listing.Wakes)
+			}
+		case "s1":
+			if listing.State != StateClosed || !listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the source is listed as %+v, want closed with no wakes", listing)
+			}
+		}
+	}
+	if !found {
+		t.Error("the fork is missing from the listing")
+	}
+	// The source is untouched and an ordinary load still refuses it.
+	if got := len(logRecords(t, filepath.Join(dir, "s1.jsonl"))); got != len(sourceRecs) {
+		t.Errorf("the source has %d records after the forks, want %d", got, len(sourceRecs))
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the source store: %v", err)
+	}
+	if _, err := forkStore.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+		t.Errorf("the ordinary load of the source returned %v, want the closed session", err)
+	}
+}
+
+// TestForkOfClosedSessionStillValidatesCut covers the ordinary cut rules
+// on a closed source: a cut holding unsettled killed work and a log with
+// no settled run still fail with fork_cut, and no new session is written.
+func TestForkOfClosedSessionStillValidatesCut(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	seqs := appendRecords(t, store, runStarted("r1"),
+		runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
+		hibernatedRecord(testWakes()...), closedRecord("kill"))
+	closedSeq := seqs[len(seqs)-1]
 
 	for _, cut := range []int64{0, 1, closedSeq, -1} {
 		_, err := Fork(ctx, dir, "s1", cut, testBuild)
-		if !errors.Is(err, ErrSessionClosed) {
-			t.Fatalf("the fork at cut %d returned %v, want the closed session", cut, err)
-		}
-		if code, ok := CodeOf(err); !ok || code != CodeSessionClosed {
-			t.Errorf("the fork at cut %d has code %q, want %q", cut, code, CodeSessionClosed)
+		if code, ok := CodeOf(err); !ok || code != CodeForkCut {
+			t.Fatalf("the fork at cut %d returned %v, want the %q code", cut, err, CodeForkCut)
 		}
 	}
+
+	// A settled run before a later killed run: the default cut is valid
+	// but an explicit cut holding the killed run is refused.
+	if _, err := store.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("the source load returned %v, want the closed session", err)
+	}
+	other := t.TempDir()
+	second, err := NewStore(other)
+	if err != nil {
+		t.Fatalf("opening a second store: %v", err)
+	}
+	t.Cleanup(func() { second.Close() })
+	if _, err := second.Create(ctx, createdRecord("s2")); err != nil {
+		t.Fatalf("creating the second session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, second, rec)
+	}
+	seqs = appendRecords(t, second, runStarted("r2"),
+		runWaiting("r2", 1, planNow.Add(10*time.Minute), "10m0s"),
+		hibernatedRecord(testWakes()...), closedRecord("kill"))
+	closedSeq = seqs[len(seqs)-1]
+	if _, err := Fork(ctx, other, "s2", 0, testBuild); err != nil {
+		t.Fatalf("the default cut of a closed source with a settled run returned %v, want success", err)
+	}
+	if _, err := Fork(ctx, other, "s2", closedSeq, testBuild); err == nil {
+		t.Fatal("the explicit cut holding killed work succeeded, want fork_cut")
+	} else if code, ok := CodeOf(err); !ok || code != CodeForkCut {
+		t.Fatalf("the explicit cut holding killed work returned %v, want the %q code", err, CodeForkCut)
+	}
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("reading the sessions directory: %v", err)
@@ -365,6 +513,85 @@ func TestForkRefusesAClosedSession(t *testing.T) {
 	}
 	if sessions != 1 {
 		t.Errorf("the refused forks left %d session logs, want only the source", sessions)
+	}
+}
+
+// TestForkOfReopenedSessionDoesNotReviveKilledWork covers the fork of a
+// reopened closed source: the explicit cut at the reopen record is valid,
+// the copied history keeps the reopen as a recovery boundary, and the
+// child neither inherits the killed work as pending nor reopens the
+// source.
+func TestForkOfReopenedSessionDoesNotReviveKilledWork(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	seqs := appendRecords(t, store, runStarted("r1"),
+		runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
+		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord())
+	closedSeq, reopenedSeq := seqs[len(seqs)-2], seqs[len(seqs)-1]
+
+	// A cut ending at the close still sees the killed run as pending.
+	if _, err := Fork(ctx, dir, "s1", closedSeq, testBuild); err != nil {
+		if code, ok := CodeOf(err); !ok || code != CodeForkCut {
+			t.Fatalf("the cut at the close returned %v, want the %q code", err, CodeForkCut)
+		}
+	} else {
+		t.Fatal("the cut at the close succeeded, want fork_cut for the killed run")
+	}
+
+	forked, err := Fork(ctx, dir, "s1", reopenedSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking at the reopen record: %v", err)
+	}
+	forkStore, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store: %v", err)
+	}
+	t.Cleanup(func() { forkStore.Close() })
+	loaded, err := forkStore.Load(ctx, forked.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	var reopened int
+	for _, rec := range loaded.Records {
+		if _, ok := rec.(*core.SessionClosedRecord); ok {
+			t.Fatalf("the fork inherited a session.closed record: %+v", rec)
+		}
+		if _, ok := rec.(*core.SessionHibernatedRecord); ok {
+			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
+		}
+		if _, ok := rec.(*core.SessionReopenedRecord); ok {
+			reopened++
+		}
+	}
+	if reopened != 1 {
+		t.Errorf("the fork holds %d reopen records, want the copied boundary", reopened)
+	}
+	if pending := PendingOf(forked.SessionID, loaded.Records); !pending.IsEmpty() {
+		t.Errorf("the fork revives killed work as pending: %+v", pending)
+	}
+	for _, rec := range logRecords(t, filepath.Join(dir, forked.SessionID+".jsonl")) {
+		if r, ok := rec.(*core.RunSettledRecord); ok && r.RunID == "r1" {
+			t.Errorf("the fork recovered the killed run: %+v", r)
+		}
+	}
+	listings, err := forkStore.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	for _, listing := range listings {
+		switch listing.ID {
+		case forked.SessionID:
+			if listing.State != StateActive || listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the fork is listed as %+v, want active with no wakes", listing)
+			}
+		case "s1":
+			if listing.State != StateActive || listing.Closed() || len(listing.Wakes) != 0 {
+				t.Errorf("the reopened source is listed as %+v, want active with no wakes", listing)
+			}
+		}
 	}
 }
 
@@ -408,23 +635,23 @@ func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the fork: %v", err)
 	}
-	var woken *core.SessionWokenRecord
+	var restored *core.SessionRestoredRecord
 	for _, rec := range loaded.Records {
 		if _, ok := rec.(*core.SessionHibernatedRecord); ok {
 			t.Fatalf("the fork inherited a session.hibernated record: %+v", rec)
 		}
-		if r, ok := rec.(*core.SessionWokenRecord); ok {
-			woken = r
+		if r, ok := rec.(*core.SessionRestoredRecord); ok {
+			restored = r
 		}
 	}
-	if woken == nil {
-		t.Fatal("the fork does not hold the normalized session.woken record")
+	if restored == nil {
+		t.Fatal("the fork does not hold the normalized session.restored record")
 	}
-	if woken.Meta().Seq != hibernateSeq {
-		t.Errorf("the normalized record is stamped seq %d, want %d", woken.Meta().Seq, hibernateSeq)
+	if restored.Meta().Seq != hibernateSeq {
+		t.Errorf("the normalized record is stamped seq %d, want %d", restored.Meta().Seq, hibernateSeq)
 	}
-	if woken.At != "2026-10-20T12:00:00Z" {
-		t.Errorf("the normalized record's at is %q, want the hibernation time", woken.At)
+	if restored.At != "2026-10-20T12:00:00Z" {
+		t.Errorf("the normalized record's at is %q, want the hibernation time", restored.At)
 	}
 
 	listings, err := forkStore.List(ctx)
@@ -436,14 +663,14 @@ func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
 		switch listing.ID {
 		case forked.SessionID:
 			found = true
-			if listing.Hibernated {
-				t.Error("the fork is listed hibernated, want live")
+			if listing.State != StateActive || listing.Closed() {
+				t.Error("the fork is listed hibernated or closed, want active")
 			}
 			if len(listing.Wakes) != 0 {
 				t.Errorf("the fork inherited wakes %+v, want none", listing.Wakes)
 			}
 		case byDefault.SessionID:
-			if listing.Hibernated || len(listing.Wakes) != 0 {
+			if listing.State != StateActive || len(listing.Wakes) != 0 {
 				t.Errorf("the default-cut fork inherited %+v", listing)
 			}
 		}
@@ -462,7 +689,7 @@ func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
 			sourceListing = &source[i]
 		}
 	}
-	if sourceListing == nil || !sourceListing.Hibernated || !reflect.DeepEqual(sourceListing.Wakes, wakes) {
+	if sourceListing == nil || sourceListing.State != StateHibernated || !reflect.DeepEqual(sourceListing.Wakes, wakes) {
 		t.Errorf("the source's listing is %+v, want hibernated with %+v", sourceListing, wakes)
 	}
 }
