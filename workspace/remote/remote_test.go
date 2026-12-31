@@ -803,6 +803,91 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 	}
 }
 
+func TestRemoteClientEnvRules(t *testing.T) {
+	dial := func(t *testing.T, call func(*http.Request) (*http.Response, error)) core.WorkspaceClient {
+		t.Helper()
+		d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+		remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == protocol.RouteInfo {
+				return response(200, infoJSON("/root")), nil
+			}
+			return call(r)
+		}))
+		client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "envbox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+
+	t.Run("file tool drops client env", func(t *testing.T) {
+		var calls atomic.Int32
+		var decoded protocol.CallRequest
+		var raw []byte
+		client := dial(t, func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				return nil, err
+			}
+			raw = body
+			if err := protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &decoded); err != nil {
+				t.Errorf("decode call: %v", err)
+			}
+			answer, _ := protocol.Encode(protocol.CallResponse{Result: protocol.Result{Text: "ok"}}, protocol.MaxResponseBytes)
+			return response(200, answer), nil
+		})
+		_, err := client.Call(context.Background(), core.WorkspaceRequest{
+			Workspace: "ws",
+			Root:      "/root",
+			Tool:      "read",
+			Env:       []string{"WS_TOKEN=" + testSecret, "A=B"},
+		})
+		if err != nil {
+			t.Fatalf("Call: %v", err)
+		}
+		if calls.Load() != 1 {
+			t.Fatalf("calls = %d, want one attempt", calls.Load())
+		}
+		if decoded.Env == nil || len(decoded.Env) != 0 {
+			t.Fatalf("file tool env = %#v, want non-nil empty", decoded.Env)
+		}
+		if bytes.Contains(raw, []byte(testSecret)) || bytes.Contains(raw, []byte("WS_TOKEN")) || bytes.Contains(raw, []byte("A=B")) {
+			t.Fatalf("file tool request body carries client env: %s", raw)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		env  []string
+	}{
+		{"bash rejects credential variable", []string{"WS_TOKEN=" + testSecret}},
+		{"bash rejects credential value under another name", []string{"OTHER=" + testSecret}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			client := dial(t, func(*http.Request) (*http.Response, error) {
+				calls.Add(1)
+				answer, _ := protocol.Encode(protocol.CallResponse{Result: protocol.Result{Text: "ok"}}, protocol.MaxResponseBytes)
+				return response(200, answer), nil
+			})
+			_, err := client.Call(context.Background(), core.WorkspaceRequest{Workspace: "ws", Root: "/root", Tool: "bash", Env: tc.env})
+			if err == nil {
+				t.Fatal("Call succeeded with credential in bash env")
+			}
+			if !strings.Contains(err.Error(), "envbox") {
+				t.Fatalf("error = %q, want workspace name", err)
+			}
+			if strings.Contains(err.Error(), testSecret) {
+				t.Fatalf("error %q leaks the credential", err)
+			}
+			if calls.Load() != 0 {
+				t.Fatalf("sent %d calls with credential in bash env", calls.Load())
+			}
+		})
+	}
+}
+
 func TestRemoteClientAcceptsEmptyResultText(t *testing.T) {
 	var calls atomic.Int32
 	d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))

@@ -94,12 +94,13 @@ func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.Wo
 		return nil, err
 	}
 	return &Client{
-		name:       target.Name,
-		address:    target.Address,
-		addr:       addr,
-		credential: credential,
-		info:       info,
-		httpClient: httpClient,
+		name:          target.Name,
+		address:       target.Address,
+		addr:          addr,
+		credential:    credential,
+		credentialEnv: target.CredentialEnv,
+		info:          info,
+		httpClient:    httpClient,
 	}, nil
 }
 

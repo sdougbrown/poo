@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/workspace/protocol"
@@ -15,13 +16,16 @@ import (
 
 // Client is an authenticated connection to one remote workspace host.
 type Client struct {
-	name       string
-	address    string
-	addr       protocol.Address
-	credential string
-	info       core.WorkspaceInfo
-	httpClient *http.Client
+	name          string
+	address       string
+	addr          protocol.Address
+	credential    string
+	credentialEnv string
+	info          core.WorkspaceInfo
+	httpClient    *http.Client
 }
+
+const bashToolName = "bash"
 
 // Info returns the handshake's effective root and linked tools.
 func (c *Client) Info() core.WorkspaceInfo {
@@ -39,8 +43,10 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	if err != nil {
 		return core.ToolResult{}, fmt.Errorf("remote workspace %q: %w", c.name, ErrProtocol)
 	}
-	env := make([]string, len(req.Env))
-	copy(env, req.Env)
+	env, err := c.callEnv(req)
+	if err != nil {
+		return core.ToolResult{}, err
+	}
 	inputs := make([]string, len(req.Inputs))
 	copy(inputs, req.Inputs)
 	payload := protocol.CallRequest{
@@ -116,6 +122,21 @@ func newCallID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b[:]), nil
+}
+
+func (c *Client) callEnv(req core.WorkspaceRequest) ([]string, error) {
+	if req.Tool != bashToolName {
+		return []string{}, nil
+	}
+	env := make([]string, len(req.Env))
+	copy(env, req.Env)
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if name == c.credentialEnv || (c.credential != "" && strings.Contains(entry, c.credential)) {
+			return nil, fmt.Errorf("remote workspace %q: bash environment must not carry the workspace credential", c.name)
+		}
+	}
+	return env, nil
 }
 
 func policyFrom(env core.PrepareEnv) protocol.Policy {
