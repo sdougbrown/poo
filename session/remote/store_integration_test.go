@@ -729,12 +729,15 @@ func TestAWithheldAckBlocksTheSideEffect(t *testing.T) {
 		defer db.Close()
 		transport := newFaultTransport()
 		committed := make(chan struct{}, 1)
-		release := make(chan struct{})
+		releaseGate := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseGate) }) }
+		defer release()
 		transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 			if req.URL.EscapedPath() == "/v1/sessions/s1/append" && requestHasRecord(t, req, "tool.started") {
 				resp, err := next(req)
 				committed <- struct{}{}
-				<-release
+				<-releaseGate
 				return resp, err
 			}
 			return next(req)
@@ -763,6 +766,10 @@ func TestAWithheldAckBlocksTheSideEffect(t *testing.T) {
 		if err != nil {
 			t.Fatalf("core.New: %v", err)
 		}
+		t.Cleanup(func() {
+			release()
+			_ = sess.Close()
+		})
 		done := make(chan error, 1)
 		go func() {
 			if _, err := sess.Prompt(ctx, "start"); err != nil {
@@ -786,7 +793,7 @@ func TestAWithheldAckBlocksTheSideEffect(t *testing.T) {
 			t.Fatal("the tool ran while its acknowledgement was withheld")
 		default:
 		}
-		close(release)
+		release()
 		if err := waitValue(t, done, "the run after the acknowledgement"); err != nil {
 			t.Fatalf("the run failed: %v", err)
 		}
