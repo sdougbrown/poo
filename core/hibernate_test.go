@@ -2343,3 +2343,321 @@ func TestHibernateStateChangeNotifiesBlockerClear(t *testing.T) {
 		})
 	})
 }
+
+// TestHibernateKeepsFinalizationTailVisible covers the ordinary
+// finalization tail: after the run's end is committed, unload stays blocked
+// until both preregistered waiters are delivered and the actual driver has
+// exited, even when a new prompt installs the next run. Waiting callers get
+// the genuine settled result, not the unloaded error.
+func TestHibernateKeepsFinalizationTailVisible(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := newLifecycleSink()
+		tr := newStallingTransport()
+		var attachCloses atomic.Int32
+		attach := func(context.Context, *core.Attach) (func() error, error) {
+			return func() error { attachCloses.Add(1); return nil }, nil
+		}
+		s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+			core.WithOpening("logged"), core.WithSessionAttach(attach))
+
+		seamEntered, seamRelease := make(chan struct{}), make(chan struct{})
+		var seamReleaseOnce sync.Once
+		releaseSeam := func() { seamReleaseOnce.Do(func() { close(seamRelease) }) }
+		defer releaseSeam()
+		var seamCalls atomic.Int32
+		defer core.SetSettleSeam(s, func() {
+			if seamCalls.Add(1) == 1 {
+				close(seamEntered)
+				<-seamRelease
+			}
+		})()
+
+		driverEntered, driverRelease := make(chan struct{}), make(chan struct{})
+		var driverCalls atomic.Int32
+		var driverReleaseOnce sync.Once
+		releaseDriver := func() { driverReleaseOnce.Do(func() { close(driverRelease) }) }
+		defer releaseDriver()
+		defer s.SetHibernateHooks(&core.HibernateHooks{BeforeDriverDone: func() {
+			if driverCalls.Add(1) == 1 {
+				close(driverEntered)
+				<-driverRelease
+			}
+		}})()
+
+		runID, err := s.Prompt(context.Background(), "do the thing")
+		if err != nil {
+			t.Fatalf("Prompt: %v", err)
+		}
+		awaitSignal(t, tr.streaming, "the first stream")
+
+		type waitResult struct {
+			result core.Result
+			err    error
+		}
+		waitOut := make(chan waitResult, 1)
+		go func() {
+			result, err := s.Wait(context.Background())
+			waitOut <- waitResult{result: result, err: err}
+		}()
+		runOut := make(chan waitResult, 1)
+		go func() {
+			result, err := s.WaitRun(context.Background(), runID)
+			runOut <- waitResult{result: result, err: err}
+		}()
+		synctest.Wait()
+
+		cancelled := make(chan struct{})
+		go func() {
+			defer close(cancelled)
+			s.Cancel("probe")
+		}()
+		awaitSignal(t, seamEntered, "the committed finalization seam")
+		awaitSignal(t, driverEntered, "the first driver's exit barrier")
+
+		state := s.HibernateState()
+		if state.Eligible || !hasBlocker(state, core.BlockerRunSettling) {
+			t.Fatalf("HibernateState at the seam = %+v, want run_settling", state)
+		}
+		if got, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("Hibernate at the seam = %v, want ErrNotHibernatable", err)
+		} else if !hasBlocker(got, core.BlockerRunSettling) {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("Hibernate blockers at the seam = %v, want run_settling", got.Blockers)
+		}
+		if got := sink.count("session.hibernated"); got != 0 {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("session.hibernated records at the seam = %d, want 0", got)
+		}
+		if got := attachCloses.Load(); got != 0 {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("the attach closer ran %d times at the seam, want 0", got)
+		}
+		select {
+		case out := <-waitOut:
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("Wait returned %+v at the seam, want the genuine settled result later", out)
+		case <-runOut:
+			releaseSeam()
+			releaseDriver()
+			t.Fatal("WaitRun returned at the seam, want the genuine settled result later")
+		default:
+		}
+
+		// A prompt on run.settled is accepted while the old tail is still
+		// in flight.
+		nextID, err := s.Prompt(context.Background(), "the next one")
+		if err != nil {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("Prompt while the old tail was in flight = %v, want accepted", err)
+		}
+		if nextID == "" || nextID == runID {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("next run id = %q, want a new run id distinct from %q", nextID, runID)
+		}
+		if _, err := s.WaitRun(context.Background(), nextID); err != nil {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("WaitRun for the next run: %v", err)
+		}
+		if got := s.HibernateState(); got.Eligible || !hasBlocker(got, core.BlockerRunSettling) {
+			releaseSeam()
+			releaseDriver()
+			t.Fatalf("HibernateState with the old driver held = %+v, want run_settling", got)
+		}
+
+		releaseSeam()
+		first := awaitSignal(t, waitOut, "Wait for the cancelled run")
+		if first.err != nil {
+			t.Fatalf("Wait after the seam = %v, want the genuine settled result", first.err)
+		}
+		if first.result.Reason != core.ReasonCancelled {
+			t.Fatalf("Wait reason = %q, want cancelled", first.result.Reason)
+		}
+		runFirst := awaitSignal(t, runOut, "WaitRun for the cancelled run")
+		if runFirst.err != nil {
+			t.Fatalf("WaitRun after the seam = %v, want the genuine settled result", runFirst.err)
+		}
+		if runFirst.result.Reason != core.ReasonCancelled {
+			t.Fatalf("WaitRun reason = %q, want cancelled", runFirst.result.Reason)
+		}
+		awaitSignal(t, cancelled, "the cancel call")
+
+		// Waiters are delivered and the next run has settled, but the actual
+		// driver has not exited yet: unload must still refuse.
+		state = s.HibernateState()
+		if state.Eligible || !hasBlocker(state, core.BlockerRunSettling) {
+			t.Fatalf("HibernateState with only the old driver tail left = %+v, want run_settling", state)
+		}
+		if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+			releaseDriver()
+			t.Fatalf("Hibernate with only the old driver tail left = %v, want ErrNotHibernatable", err)
+		}
+		if got := sink.count("session.hibernated"); got != 0 {
+			releaseDriver()
+			t.Fatalf("session.hibernated records before the driver exited = %d, want 0", got)
+		}
+
+		releaseDriver()
+		state = awaitEligible(t, s)
+		if !state.Eligible || state.Blockers != nil {
+			t.Fatalf("HibernateState after the driver exited = %+v, want eligible", state)
+		}
+		if _, err := s.Hibernate(context.Background()); err != nil {
+			t.Fatalf("Hibernate after the tail finished: %v", err)
+		}
+		if got := sink.count("session.hibernated"); got != 1 {
+			t.Fatalf("session.hibernated records = %d, want 1", got)
+		}
+		if got := attachCloses.Load(); got != 1 {
+			t.Fatalf("the attach closer ran %d times, want exactly once", got)
+		}
+		if err := s.WaitClosed(context.Background()); err != nil {
+			t.Fatalf("WaitClosed: %v", err)
+		}
+	})
+}
+
+// leaseLifecycleSink is a lifecycle sink whose ownership is a lease: the
+// watcher channel reports loss, and a lifecycle write after the loss is
+// refused as the lease-fenced store refuses it.
+type leaseLifecycleSink struct {
+	*lifecycleSink
+	lost chan struct{}
+}
+
+// LeaseLost returns the lease's loss channel.
+func (s *leaseLifecycleSink) LeaseLost() <-chan struct{} { return s.lost }
+
+// AppendLifecycle appends a lifecycle record unless the lease was lost.
+func (s *leaseLifecycleSink) AppendLifecycle(ctx context.Context, rec core.Record) error {
+	select {
+	case <-s.lost:
+		return &session.LifecycleWriteError{Err: session.ErrLeaseLost}
+	default:
+	}
+	return s.lifecycleSink.AppendLifecycle(ctx, rec)
+}
+
+// TestUnloadArbitratesWithLeaseLoss covers the unload-versus-lease-loss
+// barrier: lease loss before the unload claim refuses hibernation, and lease
+// loss while an unload claim stands fences the lifecycle write and forces
+// teardown without committing session.hibernated or settling the run.
+func TestUnloadArbitratesWithLeaseLoss(t *testing.T) {
+	t.Run("lease loss before the unload refuses hibernation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink := &leaseLifecycleSink{lifecycleSink: newLifecycleSink(), lost: make(chan struct{})}
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+			s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+			startWaitingRun(t, s)
+			close(sink.lost)
+			synctest.Wait()
+			if !s.Broken() {
+				t.Fatal("the lease loss did not break the session")
+			}
+			state := s.HibernateState()
+			if state.Eligible || !hasBlocker(state, core.BlockerBroken) {
+				t.Fatalf("HibernateState after the lease loss = %+v, want the broken blocker", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrSessionBroken) {
+				t.Fatalf("Hibernate after the lease loss = %v, want ErrSessionBroken", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+		})
+	})
+
+	t.Run("lease loss while the unload claim stands forces teardown", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink := &leaseLifecycleSink{lifecycleSink: newLifecycleSink(), lost: make(chan struct{})}
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+			s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+			runID := startWaitingRun(t, s)
+
+			type waitResult struct {
+				result core.Result
+				err    error
+			}
+			waitOut := make(chan waitResult, 1)
+			go func() {
+				result, err := s.Wait(context.Background())
+				waitOut <- waitResult{result: result, err: err}
+			}()
+			runOut := make(chan waitResult, 1)
+			go func() {
+				result, err := s.WaitRun(context.Background(), runID)
+				runOut <- waitResult{result: result, err: err}
+			}()
+			synctest.Wait()
+
+			entered, release := make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			releaseHook := func() { releaseOnce.Do(func() { close(release) }) }
+			defer releaseHook()
+			defer s.SetHibernateHooks(&core.HibernateHooks{BeforeHibernateWrite: func() {
+				close(entered)
+				<-release
+			}})()
+
+			hib := make(chan error, 1)
+			go func() {
+				_, err := s.Hibernate(context.Background())
+				hib <- err
+			}()
+			awaitSignal(t, entered, "the unload claim before its write")
+
+			close(sink.lost)
+			synctest.Wait()
+			if !s.Broken() {
+				releaseHook()
+				t.Fatal("the lease loss did not break the session during the unload claim")
+			}
+			if got := sink.count("run.settled"); got != 0 {
+				releaseHook()
+				t.Fatalf("run.settled records while the claim stands = %d, want 0", got)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				releaseHook()
+				t.Fatalf("session.hibernated records while the claim stands = %d, want 0", got)
+			}
+			select {
+			case err := <-hib:
+				releaseHook()
+				t.Fatalf("Hibernate returned %v before the claim's write ran", err)
+			default:
+			}
+
+			releaseHook()
+			err := awaitSignal(t, hib, "Hibernate after the lease loss")
+			if !errors.Is(err, session.ErrLeaseLost) {
+				t.Fatalf("Hibernate after the lease loss = %v, want the lease-lost store error", err)
+			}
+			if errors.Is(err, core.ErrUnloadOutcomeUncertain) {
+				t.Fatalf("Hibernate after the lease loss = %v, want a proven noncommitment", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			if got := sink.count("run.settled"); got != 0 {
+				t.Fatalf("run.settled records = %d, want 0", got)
+			}
+			if out := awaitSignal(t, waitOut, "Wait after the lease loss"); !errors.Is(out.err, core.ErrSessionUnloaded) {
+				t.Fatalf("Wait after the lease loss = %v, want ErrSessionUnloaded", out.err)
+			}
+			if out := awaitSignal(t, runOut, "WaitRun after the lease loss"); !errors.Is(out.err, core.ErrSessionUnloaded) {
+				t.Fatalf("WaitRun after the lease loss = %v, want ErrSessionUnloaded", out.err)
+			}
+			if closedErr := s.WaitClosed(context.Background()); !errors.Is(closedErr, session.ErrLeaseLost) {
+				t.Fatalf("WaitClosed after the lease loss = %v, want the lease-lost store error", closedErr)
+			}
+		})
+	})
+}
