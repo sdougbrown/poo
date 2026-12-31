@@ -635,7 +635,7 @@ func (s *Store) List(ctx context.Context) ([]session.Listing, error) {
 	reqCtx, cancel := s.requestContext(ctx, nil)
 	defer cancel()
 	var resp remotewire.ListResponse
-	if err := s.call(reqCtx, remotewire.MethodList, remotewire.SessionsPath, nil, nil, &resp); err != nil {
+	if err := s.call(reqCtx, remotewire.MethodList, remotewire.SessionsPath, nil, nil, &resp, "sessions"); err != nil {
 		return nil, err
 	}
 	return resp.Sessions, nil
@@ -654,7 +654,7 @@ func (s *Store) Prune(ctx context.Context, policy session.Policy) (*session.Prun
 	reqCtx, cancel := s.requestContext(ctx, nil)
 	defer cancel()
 	var resp remotewire.PruneResponse
-	if err := s.call(reqCtx, remotewire.MethodPrune, remotewire.PrunePath, nil, req, &resp); err != nil {
+	if err := s.call(reqCtx, remotewire.MethodPrune, remotewire.PrunePath, nil, req, &resp, "deleted", "skipped", "removed"); err != nil {
 		return nil, err
 	}
 	return &session.PruneResult{
@@ -1084,7 +1084,7 @@ func (s *Store) readLines(ctx context.Context, id string, fromSeq int64) ([][]by
 	reqCtx, cancel := s.requestContext(ctx, nil)
 	defer cancel()
 	var resp remotewire.RecordsResponse
-	if err := s.call(reqCtx, remotewire.MethodRecords, remotewire.SessionPath(id, remotewire.RecordsSuffix), pathQuery(fromSeq), nil, &resp); err != nil {
+	if err := s.call(reqCtx, remotewire.MethodRecords, remotewire.SessionPath(id, remotewire.RecordsSuffix), pathQuery(fromSeq), nil, &resp, "records"); err != nil {
 		return nil, err
 	}
 	return resp.Records, nil

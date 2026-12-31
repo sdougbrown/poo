@@ -85,6 +85,25 @@ func hasResult(raw json.RawMessage) bool {
 	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
+// requireResultKeys checks that a result object carries every named
+// key. A missing key is a malformed result; an explicit null or an
+// empty collection is a legitimate empty result.
+func requireResultKeys(raw json.RawMessage, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("the remote store's result is not an object: %w", err)
+	}
+	for _, key := range keys {
+		if _, ok := fields[key]; !ok {
+			return fmt.Errorf("the remote store's result carries no %q field", key)
+		}
+	}
+	return nil
+}
+
 // malformedEnvelope classifies a response document that is not a
 // consistent success or coded refusal. A malformed success-status or
 // server-error response is ambiguous; any other malformed refusal is a
@@ -119,12 +138,18 @@ func (s *Store) endpoint(escapedPath string, query url.Values) *url.URL {
 // The envelope must carry an explicit boolean ok and be consistent: a
 // success has no error, and a refusal has a coded error and no result.
 // A consistent coded refusal is authoritative even at status 500: it
-// returns the mapped *session.Error and is never retried. A transport
-// failure is ambiguous. So are a response that does not decode, a
-// malformed success-status or untyped 5xx envelope, a success result
-// that is absent, null or undecodable, and a success envelope at a
-// non-200 status. Any other malformed refusal is a store error.
-func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Values, body []byte, out any) error {
+// returns the mapped *session.Error and is never retried.
+//
+// A transport failure is ambiguous, as are a response that does not
+// decode and a malformed success-status or untyped 5xx envelope. So is
+// a success result that is absent, null, undecodable or missing a
+// required key, and a success envelope at a non-200 status. Any other
+// malformed refusal is a store error.
+//
+// requiredKeys names the result fields the caller requires. Only the
+// key's presence is enforced: an explicit null or an empty collection
+// is a legitimate empty result.
+func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Values, body []byte, out any, requiredKeys ...string) error {
 	if err := ctx.Err(); err != nil {
 		return &ambiguousError{err: fmt.Errorf("the request was canceled before it was sent: %w", err)}
 	}
@@ -171,6 +196,9 @@ func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Va
 			if !hasResult(env.Result) {
 				return &ambiguousError{err: fmt.Errorf("the remote store answered %d without a result", resp.StatusCode)}
 			}
+			if err := requireResultKeys(env.Result, requiredKeys); err != nil {
+				return &ambiguousError{err: err}
+			}
 			if err := json.Unmarshal(env.Result, out); err != nil {
 				return &ambiguousError{err: fmt.Errorf("decoding the remote store's result: %w", err)}
 			}
@@ -191,7 +219,7 @@ func isSuccessStatus(status int) bool {
 // call performs one request whose failure is a store error. An
 // ambiguous failure is not retried: the operation carries no
 // caller-supplied key.
-func (s *Store) call(ctx context.Context, method, escapedPath string, query url.Values, req, out any) error {
+func (s *Store) call(ctx context.Context, method, escapedPath string, query url.Values, req, out any, requiredKeys ...string) error {
 	var body []byte
 	if req != nil {
 		encoded, err := json.Marshal(req)
@@ -200,7 +228,7 @@ func (s *Store) call(ctx context.Context, method, escapedPath string, query url.
 		}
 		body = encoded
 	}
-	if err := s.do(ctx, method, escapedPath, query, body, out); err != nil {
+	if err := s.do(ctx, method, escapedPath, query, body, out, requiredKeys...); err != nil {
 		if amb, ok := err.(*ambiguousError); ok {
 			return &session.Error{Code: session.CodeStoreError, Message: "the remote store request failed", Err: amb.err}
 		}
