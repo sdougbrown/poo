@@ -1336,6 +1336,109 @@ func TestTimerCancelSerializesWithUnload(t *testing.T) {
 	})
 }
 
+func TestCancelRunArbitratesWithUnload(t *testing.T) {
+	t.Run("successful unload reports no cancellation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink := newLifecycleSink()
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+			s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+			runID := startWaitingRun(t, s)
+			hookEntered, hookRelease := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			defer s.SetHibernateHooks(&core.HibernateHooks{BeforeHibernateWrite: func() {
+				once.Do(func() { close(hookEntered) })
+				<-hookRelease
+			}})()
+			hib := make(chan error, 1)
+			go func() {
+				_, err := s.Hibernate(context.Background())
+				hib <- err
+			}()
+			<-hookEntered
+			cancelled := make(chan bool, 1)
+			go func() { cancelled <- s.CancelRun(runID, "probe") }()
+			synctest.Wait()
+			select {
+			case got := <-cancelled:
+				t.Fatalf("CancelRun returned %v while the unload claim stood", got)
+			default:
+			}
+			close(hookRelease)
+			if err := awaitSignal(t, hib, "Hibernate"); err != nil {
+				t.Fatalf("Hibernate: %v", err)
+			}
+			if got := awaitSignal(t, cancelled, "CancelRun"); got {
+				t.Fatal("CancelRun reported cancellation after losing to the unload")
+			}
+			if got := sink.count("session.hibernated"); got != 1 {
+				t.Fatalf("session.hibernated records = %d, want 1", got)
+			}
+			if got := sink.count("run.settled"); got != 0 {
+				t.Fatalf("run.settled records = %d, want 0", got)
+			}
+			if _, err := s.WaitRun(context.Background(), runID); !errors.Is(err, core.ErrSessionUnloaded) {
+				t.Fatalf("WaitRun = %v, want ErrSessionUnloaded", err)
+			}
+		})
+	})
+
+	t.Run("failed unload preserves cancellation", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			appendErr := errors.New("hibernate append refused")
+			sink := newLifecycleSink()
+			sink.setBefore(func(rec core.Record) error {
+				if rec.Meta().Record == "session.hibernated" {
+					return appendErr
+				}
+				return nil
+			})
+			tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+			s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+			runID := startWaitingRun(t, s)
+			hookEntered, hookRelease := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			defer s.SetHibernateHooks(&core.HibernateHooks{BeforeHibernateWrite: func() {
+				once.Do(func() { close(hookEntered) })
+				<-hookRelease
+			}})()
+			hib := make(chan error, 1)
+			go func() {
+				_, err := s.Hibernate(context.Background())
+				hib <- err
+			}()
+			<-hookEntered
+			cancelled := make(chan bool, 1)
+			go func() { cancelled <- s.CancelRun(runID, "probe") }()
+			synctest.Wait()
+			select {
+			case got := <-cancelled:
+				t.Fatalf("CancelRun returned %v while the unload claim stood", got)
+			default:
+			}
+			close(hookRelease)
+			if err := awaitSignal(t, hib, "Hibernate"); !errors.Is(err, appendErr) {
+				t.Fatalf("Hibernate = %v, want %v", err, appendErr)
+			}
+			if got := awaitSignal(t, cancelled, "CancelRun"); !got {
+				t.Fatal("CancelRun did not report cancellation after the unload rolled back")
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			if got := sink.count("run.settled"); got != 1 {
+				t.Fatalf("run.settled records = %d, want 1", got)
+			}
+			res, err := s.WaitRun(context.Background(), runID)
+			if err != nil {
+				t.Fatalf("WaitRun: %v", err)
+			}
+			if res.Reason != core.ReasonCancelled {
+				t.Fatalf("result reason = %s, want cancelled", res.Reason)
+			}
+		})
+	})
+}
+
 func TestHibernateStateChangeNotifiesStandaloneWriteBlockerClear(t *testing.T) {
 	sink := newLifecycleSink()
 	entered, release := make(chan struct{}), make(chan struct{})

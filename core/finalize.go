@@ -27,30 +27,40 @@ type waitOutcome struct {
 	err    error
 }
 
+// finalizeResult reports what one finalization call did: the settled result
+// when it waited for one, whether a resumable finalization was abandoned, and
+// whether this call acquired or joined a finalization. A call that arrived
+// after commit or lost to a committed unload did not.
+type finalizeResult struct {
+	result    Result
+	abandoned bool
+	claimed   bool
+}
+
 // finalize settles a run.
 //
 // The first call starts the finalization. Later calls only add
 // candidates, until the commit point at step 6. The outcome therefore
 // never depends on which goroutine arrived first.
 func (s *Session) finalize(run *runState, cands ...candidate) Result {
-	res, _ := s.finalizeCandidates(run, false, cands)
-	return res
+	return s.finalizeCandidates(run, false, cands).result
 }
 
 // finalizeCandidates adds the candidates and, when it is the first call,
 // runs the finalization.
 //
 // Only the goroutine that drives the run passes resumable: it is the one
-// that can carry on after an abandoned finalization, and the second
-// result reports that the finalization was abandoned. Any other caller
-// has a non-natural candidate, which is never abandoned.
-func (s *Session) finalizeCandidates(run *runState, resumable bool, cands []candidate) (Result, bool) {
+// that can carry on after an abandoned finalization, and the result
+// reports whether the finalization was abandoned and whether this call
+// acquired or joined it. Any other caller has a non-natural candidate,
+// which is never abandoned.
+func (s *Session) finalizeCandidates(run *runState, resumable bool, cands []candidate) finalizeResult {
 	for {
 		s.mu.Lock()
 		if run.exitOwner == runExitUnload {
 			if s.unloadCommitted {
 				s.mu.Unlock()
-				return Result{}, false
+				return finalizeResult{}
 			}
 			decision := s.unloadDecision
 			s.mu.Unlock()
@@ -75,14 +85,14 @@ func (s *Session) finalizeCandidates(run *runState, resumable bool, cands []cand
 			for _, c := range cands {
 				s.logLateCandidate(runID, c)
 			}
-			return result, false
+			return finalizeResult{result: result}
 		}
 		if run.finalizing {
 			// The finalization is under way. The candidates are added, and
 			// the finalization picks them up at the commit point.
 			run.candidates = append(run.candidates, cands...)
 			s.mu.Unlock()
-			return Result{}, false
+			return finalizeResult{claimed: true}
 		}
 		run.exitOwner = runExitFinalize
 		run.finalizing = true
@@ -104,7 +114,7 @@ func (s *Session) finalizeCandidates(run *runState, resumable bool, cands []cand
 // The steps are the plan's: the input check, the cancellation of the
 // run's context, the wait for in-flight work, the synthetic results,
 // the commit point, the outcome records, and the settled event.
-func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
+func (s *Session) finalizeRun(run *runState, resumable bool) finalizeResult {
 	// A committed run has no wall-clock budget left to spend.
 	defer func() {
 		s.mu.Lock()
@@ -125,7 +135,7 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	if resumable {
 		s.awaitInputAcceptances(run)
 		if s.abandonFinalize(run) {
-			return Result{}, true
+			return finalizeResult{abandoned: true, claimed: true}
 		}
 	}
 
@@ -291,7 +301,7 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// A result that was queued while the run was settling is handled
 	// here: the session wakes with it, or holds it.
 	s.actOnQueuedJobResults()
-	return result, false
+	return finalizeResult{result: result, claimed: true}
 }
 
 // actOnQueuedJobResults wakes or holds the results that are queued and
@@ -863,16 +873,17 @@ func (s *Session) CancelRun(runID, source string) bool {
 	if run == nil {
 		return calledOff
 	}
-	s.cancelRun(run, cancelSource(source))
-	return true
+	return s.cancelRun(run, cancelSource(source))
 }
 
-// cancelRun settles the run as cancelled.
-func (s *Session) cancelRun(run *runState, source string) {
-	s.finalize(run, newCandidate(ReasonCancelled, SettleDetail{
+// cancelRun settles the run as cancelled and reports whether this call
+// acquired or joined the finalization. A committed unload owns the run's
+// exit, so the cancel did not end it.
+func (s *Session) cancelRun(run *runState, source string) bool {
+	return s.finalizeCandidates(run, false, []candidate{newCandidate(ReasonCancelled, SettleDetail{
 		Source: source,
 		Text:   "the run was cancelled",
-	}))
+	})}).claimed
 }
 
 // cancelSource names what asked for a cancel, and names the client when

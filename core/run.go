@@ -480,8 +480,8 @@ func (s *Session) recoverRun(run *runState) {
 // the run back when a queued input reopens it.
 func (s *Session) driveFrom(run *runState, cands []candidate) {
 	for {
-		_, abandoned := s.finalizeCandidates(run, true, s.settleCandidates(run, cands))
-		if !abandoned {
+		result := s.finalizeCandidates(run, true, s.settleCandidates(run, cands))
+		if !result.abandoned {
 			return
 		}
 		// A queued input reopened the run, and the loop carries on in
