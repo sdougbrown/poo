@@ -542,7 +542,7 @@ func (s *Session) workspaceArgs(ctx context.Context, tool string, raw json.RawMe
 		}
 		root := client.Info().Root
 		if root == "" || !filepath.IsAbs(root) {
-			return nil, nil, fmt.Errorf("remote workspace %q: host returned an invalid workspace root", name)
+			return nil, nil, workspaceNamedError(name, errInvalidWorkspaceRoot)
 		}
 		delete(fields, "workspace")
 		if fields == nil {

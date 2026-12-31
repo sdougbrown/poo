@@ -234,6 +234,92 @@ func TestConcurrentFirstUse(t *testing.T) {
 	})
 }
 
+func TestRemoteWorkspaceCacheValidatesRootAndClosesFailedClients(t *testing.T) {
+	binding := func() *WorkspaceOptions {
+		return &WorkspaceOptions{
+			Remotes: map[string]RemoteWorkspace{"ws": {Address: "unix:///tmp/a.sock", CredentialEnv: "KEY"}},
+			Default: "ws",
+		}
+	}
+	target := WorkspaceTarget{Name: "ws", Address: "unix:///tmp/a.sock", CredentialEnv: "KEY"}
+
+	t.Run("invalid root is not published", func(t *testing.T) {
+		for _, badRoot := range []string{"", "relative/root"} {
+			t.Run("root "+badRoot, func(t *testing.T) {
+				invalid := &cacheClient{info: WorkspaceInfo{Root: badRoot}, closeCh: make(chan struct{})}
+				valid := &cacheClient{info: WorkspaceInfo{Root: "/srv/ws"}, closeCh: make(chan struct{})}
+				var mu sync.Mutex
+				attempts := 0
+				d := &cacheDialer{dialFn: func(context.Context, WorkspaceTarget) (WorkspaceClient, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					attempts++
+					if attempts == 1 {
+						return invalid, nil
+					}
+					return valid, nil
+				}}
+				s := newCacheSession(d.Dial, binding())
+				if _, err := s.workspaceClientFor(context.Background(), target); err == nil || !strings.Contains(err.Error(), `remote workspace "ws"`) || !strings.Contains(err.Error(), "invalid workspace root") {
+					t.Fatalf("first client error = %v, want a workspace-named invalid root error", err)
+				}
+				waitClosed(t, invalid.closeCh, "invalid-root client close")
+				s.mu.Lock()
+				cached := len(s.workspaceClients)
+				s.mu.Unlock()
+				if cached != 0 {
+					t.Fatalf("invalid-root client stayed cached: %d entries", cached)
+				}
+				got, err := s.workspaceClientFor(context.Background(), target)
+				if err != nil || got != valid {
+					t.Fatalf("second client = %v, %v; want the valid client", got, err)
+				}
+				if dials, _ := d.stats(); dials != 2 {
+					t.Fatalf("dialer called %d times, want a fresh dial after the invalid root", dials)
+				}
+				_ = s.closeWorkspaceClients()
+				waitClosed(t, valid.closeCh, "valid client close")
+			})
+		}
+	})
+
+	t.Run("client returned with an error is closed", func(t *testing.T) {
+		failed := &cacheClient{info: WorkspaceInfo{Root: "/srv/ws"}, closeCh: make(chan struct{})}
+		valid := &cacheClient{info: WorkspaceInfo{Root: "/srv/ws"}, closeCh: make(chan struct{})}
+		var mu sync.Mutex
+		attempts := 0
+		d := &cacheDialer{dialFn: func(context.Context, WorkspaceTarget) (WorkspaceClient, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			attempts++
+			if attempts == 1 {
+				return failed, errors.New("handshake broke")
+			}
+			return valid, nil
+		}}
+		s := newCacheSession(d.Dial, binding())
+		if _, err := s.workspaceClientFor(context.Background(), target); err == nil || !strings.Contains(err.Error(), `remote workspace "ws"`) {
+			t.Fatalf("first client error = %v, want a workspace-named failure", err)
+		}
+		waitClosed(t, failed.closeCh, "client returned with an error close")
+		s.mu.Lock()
+		cached := len(s.workspaceClients)
+		s.mu.Unlock()
+		if cached != 0 {
+			t.Fatalf("failed client stayed cached: %d entries", cached)
+		}
+		got, err := s.workspaceClientFor(context.Background(), target)
+		if err != nil || got != valid {
+			t.Fatalf("second client = %v, %v; want the valid client", got, err)
+		}
+		if dials, _ := d.stats(); dials != 2 {
+			t.Fatalf("dialer called %d times, want a fresh dial after the failure", dials)
+		}
+		_ = s.closeWorkspaceClients()
+		waitClosed(t, valid.closeCh, "valid client close")
+	})
+}
+
 func TestRemoteWorkspaceCacheCancelAndRecovery(t *testing.T) {
 	binding := func() *WorkspaceOptions {
 		return &WorkspaceOptions{

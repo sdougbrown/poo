@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 )
+
+var errInvalidWorkspaceRoot = errors.New("host returned an invalid workspace root")
 
 // WorkspaceTarget describes a remote workspace binding to its dialer.
 type WorkspaceTarget struct {
@@ -149,13 +152,21 @@ func (s *Session) workspaceClientFor(ctx context.Context, target WorkspaceTarget
 	s.mu.Unlock()
 	go func() {
 		client, err := dialer(dialCtx, target)
-		if err == nil && client == nil {
-			err = fmt.Errorf("dialer returned no client")
-		}
-		if err != nil {
-			err = sanitizeWorkspaceError(target.Name, err)
-		}
 		var late WorkspaceClient
+		switch {
+		case err != nil:
+			err = sanitizeWorkspaceError(target.Name, err)
+			if client != nil {
+				late = client
+			}
+		case client == nil:
+			err = workspaceNamedError(target.Name, errors.New("dialer returned no client"))
+		default:
+			if root := client.Info().Root; root == "" || !filepath.IsAbs(root) {
+				err = workspaceNamedError(target.Name, errInvalidWorkspaceRoot)
+				late = client
+			}
+		}
 		s.mu.Lock()
 		closed := s.workspacesClosed || s.closed
 		switch {
