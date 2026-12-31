@@ -228,6 +228,7 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/session/remoteserve (does not exist yet)",
 		m + "/session/remotewire (does not exist yet)",
 		m + "/session/sqlite (does not exist yet)",
+		m + "/session/storetest (does not exist yet)",
 		m + "/tool/callmcp (does not exist yet)",
 		m + "/tool/cliregistry (does not exist yet)",
 		m + "/tool/fetch (does not exist yet)",
