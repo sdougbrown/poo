@@ -432,7 +432,7 @@ func (f *Server) openingModel(o openingState, name string) (core.ModelInfo, bool
 // take effect on the next session open without restarting the shared server;
 // base HTTP transport and identical base catalogs are still reused via
 // opts.BaseRuntime.
-func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (openingState, error) {
+func (f *Server) projectRuntime(dir, profileName, model, requestedMode string, restoring bool) (openingState, error) {
 	opts := f.build
 	opts.WorkingDir = dir
 	opts.BaseRuntime = f.runtime
@@ -441,6 +441,15 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 	_, opts.Settings, err = config.DiscoverAndLoad(f.explicitSettings, dir, false)
 	if err != nil {
 		return openingState{}, err
+	}
+	if f.runtime.SessionMode == string(session.ModeDurable) &&
+		config.StoreBackendDirless(f.runtime.Settings.DurableSettings().Store) &&
+		config.SessionMode(opts.Settings, opts.Overrides) == string(session.ModeLogged) {
+		if requestedMode == string(session.ModeEphemeral) {
+			opts.Overrides.SessionMode = string(session.ModeEphemeral)
+		} else {
+			return openingState{}, f.refuseDirlessSessionMode(string(session.ModeLogged))
+		}
 	}
 	if opts.Overrides.SessionDir == "" && opts.Settings.Session.Dir != nil {
 		root, err := config.SessionDirectory(opts.Settings, opts.Overrides)
@@ -505,6 +514,25 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 		return openingState{}, err
 	}
 	return openingState{runtime: r, qualified: qualified}, nil
+}
+
+// refuseDirlessSessionMode refuses a session mode the server's durable
+// directory-less store cannot hold. Such a store serves only durable
+// sessions, so a logged session would be unreachable after creation or
+// reopening.
+func (f *Server) refuseDirlessSessionMode(mode string) error {
+	if f.runtime.SessionMode != string(session.ModeDurable) {
+		return nil
+	}
+	store := f.runtime.Settings.DurableSettings().Store
+	if !config.StoreBackendDirless(store) {
+		return nil
+	}
+	return &config.Error{
+		Code:    config.CodeUnsupported,
+		Field:   "session.mode",
+		Message: fmt.Sprintf("this server's store %q keeps no directory: it serves no %q session", store, mode),
+	}
 }
 
 func (f *Server) checkDurableStore(runtime *config.Runtime, mode string) error {
@@ -764,7 +792,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if f.roots != nil {
 		workDir, err = filepath.Abs(workDir)
 		if err == nil {
-			opening, err = f.projectRuntime(workDir, params.Profile, model, false)
+			opening, err = f.projectRuntime(workDir, params.Profile, model, params.Mode, false)
 		}
 	} else {
 		var r *config.Runtime
@@ -799,6 +827,11 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	}
 	if err := f.checkDurableStore(runtime, mode); err != nil {
 		return nil, nil, err
+	}
+	if mode == string(session.ModeLogged) {
+		if err := f.refuseDirlessSessionMode(mode); err != nil {
+			return nil, nil, err
+		}
 	}
 	// The modes this process can serve are the ones the handshake
 	// announced. In multi-repo mode each project runtime owns its own
@@ -1197,6 +1230,12 @@ func (f *Server) sessionStore(ctx context.Context, id, explicit string) (session
 	if found == nil {
 		return nil, session.Metadata{}, "", session.ErrSessionNotFound
 	}
+	if meta.Mode != session.ModeDurable {
+		if err := f.refuseDirlessSessionMode(string(meta.Mode)); err != nil {
+			_ = found.Close()
+			return nil, session.Metadata{}, "", err
+		}
+	}
 	return found, meta, dir, nil
 }
 
@@ -1232,7 +1271,7 @@ func (f *Server) runtimeForLoad(meta session.Metadata) (openingState, error) {
 		if err != nil {
 			return openingState{}, err
 		}
-		return f.projectRuntime(dir, meta.Profile, model, true)
+		return f.projectRuntime(dir, meta.Profile, model, string(meta.Mode), true)
 	}
 	if model != "" && !f.servesModel(model) {
 		model = ""

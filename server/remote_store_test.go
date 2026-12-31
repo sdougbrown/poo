@@ -33,6 +33,7 @@ type serverRemoteService struct {
 	srv      *httptest.Server
 	url      string
 	requests atomic.Int64
+	forks    atomic.Int64
 }
 
 func newServerRemoteService(t *testing.T) *serverRemoteService {
@@ -48,6 +49,9 @@ func newServerRemoteService(t *testing.T) *serverRemoteService {
 	r := &serverRemoteService{svc: svc}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.requests.Add(1)
+		if strings.HasSuffix(req.URL.Path, "/fork") {
+			r.forks.Add(1)
+		}
 		handler.Handler().ServeHTTP(w, req)
 	}))
 	r.srv = ts
@@ -131,6 +135,82 @@ func remoteProject(t *testing.T, name, url, tokenEnv string) string {
 	dir := repo(t, name)
 	writeRemoteProjectSettings(t, dir, name, url, tokenEnv, "")
 	return dir
+}
+
+// writeLoggedProjectSettings writes a project's settings in the logged mode,
+// either naming the mode explicitly or leaving it to the default.
+func writeLoggedProjectSettings(t *testing.T, dir, name string, explicit bool) {
+	t.Helper()
+	session := fmt.Sprintf("{dir: %q}", filepath.Join(dir, "sessions"))
+	if explicit {
+		session = fmt.Sprintf("{mode: logged, dir: %q}", filepath.Join(dir, "sessions"))
+	}
+	body := fmt.Sprintf(`version: 1
+session: %s
+endpoints:
+  local: {endpoint: 'http://localhost:4000/v1'}
+models:
+  %s: {endpoint: local, model_id: %s, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
+roles: {chat: %s}
+`, session, name, name, name)
+	projectFile(t, filepath.Join(dir, ".poo", "settings.yaml"), body)
+}
+
+// writeEphemeralProjectSettings writes a project's settings in the
+// ephemeral mode. A non-empty tokenEnv names the project's own durable remote
+// selector; an empty tokenEnv omits the durable section.
+func writeEphemeralProjectSettings(t *testing.T, dir, name, url, tokenEnv string) {
+	t.Helper()
+	durable := ""
+	if tokenEnv != "" {
+		durable = fmt.Sprintf("\n  durable:\n    store: remote\n    remote:\n      url: %q\n      token_env: %q", url, tokenEnv)
+	}
+	body := fmt.Sprintf(`version: 1
+session:
+  mode: ephemeral%s
+endpoints:
+  local: {endpoint: 'http://localhost:4000/v1'}
+models:
+  %s: {endpoint: local, model_id: %s, api: chat_completions, tools_mode: native, ops: [chat], inputs: [text], context_limit: 32768}
+roles: {chat: %s}
+`, durable, name, name, name)
+	projectFile(t, filepath.Join(dir, ".poo", "settings.yaml"), body)
+}
+
+// createRemoteLoggedSession creates a logged session through the service so
+// the remote store holds non-durable metadata.
+func createRemoteLoggedSession(t *testing.T, url, token, id, workingDir string) {
+	t.Helper()
+	store, err := remote.New(url, token,
+		remote.WithBuild(core.BuildInfo{Name: "poo-test", Version: "0.0.1"}),
+		remote.WithRetryPolicy(remote.RetryPolicy{Attempts: 1}))
+	if err != nil {
+		t.Fatalf("opening the remote client: %v", err)
+	}
+	defer store.Close()
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:       core.FormatVersion,
+			SessionID:    id,
+			Mode:         "logged",
+			WorkingDir:   workingDir,
+			Profile:      search.Name,
+			Model:        core.SessionModel{ModelID: "chat-model"},
+			ContextLimit: 32768,
+		},
+	}
+	if _, err := store.Create(context.Background(), created); err != nil {
+		t.Fatalf("creating the logged session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started"), RunID: "r1", ModelID: "chat-model", ToolsMode: "native"},
+		&core.RunSettledRecord{RecordMeta: core.NewRecordMeta("run.settled"), RunID: "r1", Reason: core.ReasonFinished, Turns: 1},
+	} {
+		if err := store.Append(context.Background(), rec); err != nil {
+			t.Fatalf("appending the logged turn: %v", err)
+		}
+	}
 }
 
 func sharedRemoteOptions(t *testing.T, url, tokenEnv string) server.Options {
@@ -509,6 +589,184 @@ func TestASharedServerRefusesADifferentRemoteIdentity(t *testing.T) {
 			t.Errorf("the rejected endpoint received %d requests, want 0", got)
 		}
 	})
+}
+
+// TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes covers
+// the base server token on a shared server. A project runtime in the
+// ephemeral mode omits the remote selector or names another one. The
+// server's own token variable is still scrubbed from the runtime environment
+// and the opening's probe environment.
+func TestASharedServerScrubsItsRemoteTokenFromEphemeralProjectRuntimes(t *testing.T) {
+	registerServerRemoteBackend(t, "remote")
+	const serverEnv = "POO_TEST_SHARED_SERVER_TOKEN"
+	const projectEnv = "POO_TEST_SHARED_PROJECT_TOKEN"
+	t.Setenv(serverEnv, serverRemoteToken)
+	t.Setenv(projectEnv, "project-token")
+	svc := newServerRemoteService(t)
+	opts := sharedRemoteOptions(t, svc.url, serverEnv)
+	s := startShared(t, opts)
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		url      string
+		tokenEnv string
+	}{
+		{"omitted selector", "", ""},
+		{"different selector", svc.url, projectEnv},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			beta := repo(t, "beta")
+			writeEphemeralProjectSettings(t, beta, "beta", tc.url, tc.tokenEnv)
+			sess, info, err := s.Create(ctx, protocol.CreateParams{WorkingDir: beta}, wire.FactoryEnv{})
+			if err != nil {
+				t.Fatalf("creating the ephemeral session: %v", err)
+			}
+			id := sess.ID()
+			runtime := s.OpeningRuntimeForTest(id)
+			for _, envCase := range []struct {
+				name string
+				env  []string
+			}{
+				{"runtime.Env", runtime.Env},
+				{"ProbeEnv", s.ProbeEnvFor(id).Env},
+			} {
+				for _, name := range []string{serverEnv, tc.tokenEnv} {
+					if name == "" {
+						continue
+					}
+					for _, entry := range envCase.env {
+						if strings.HasPrefix(entry, name+"=") {
+							t.Errorf("%s carries %s", envCase.name, name)
+						}
+					}
+				}
+			}
+			releaseOpening(t, sess, info)
+		})
+	}
+}
+
+// TestASharedRemoteServerRefusesLoggedProjects covers a shared server whose
+// durable store keeps no directory. A project that names the logged mode, or
+// leaves the default logged mode in place, is refused. The error is a
+// field-named unsupported-mode error before any local store is opened. An
+// ephemeral project stays served.
+func TestASharedRemoteServerRefusesLoggedProjects(t *testing.T) {
+	registerServerRemoteBackend(t, "remote")
+	const envName = "POO_TEST_SHARED_LOGGED_TOKEN"
+	t.Setenv(envName, serverRemoteToken)
+	svc := newServerRemoteService(t)
+	opts := sharedRemoteOptions(t, svc.url, envName)
+	s := startShared(t, opts)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name     string
+		explicit bool
+	}{
+		{"explicit logged", true},
+		{"default logged", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := repo(t, "beta")
+			writeLoggedProjectSettings(t, dir, "beta", tc.explicit)
+			localRoot := filepath.Join(dir, "sessions")
+			before := svc.requests.Load()
+			for _, mode := range []string{"", "logged"} {
+				_, _, err := s.Create(ctx, protocol.CreateParams{WorkingDir: dir, Mode: mode}, wire.FactoryEnv{})
+				var ce *config.Error
+				if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.mode" {
+					t.Fatalf("create with mode %q error = %v, want unsupported at session.mode", mode, err)
+				}
+			}
+			if got := svc.requests.Load() - before; got != 0 {
+				t.Errorf("the refused create sent %d requests, want 0", got)
+			}
+			if _, err := os.Stat(localRoot); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the refused create opened the local session directory %s: %v", localRoot, err)
+			}
+		})
+	}
+	t.Run("ephemeral project stays served", func(t *testing.T) {
+		dir := repo(t, "beta")
+		writeEphemeralProjectSettings(t, dir, "beta", svc.url, envName)
+		sess, info, err := s.Create(ctx, protocol.CreateParams{WorkingDir: dir}, wire.FactoryEnv{})
+		if err != nil {
+			t.Fatalf("creating the ephemeral session: %v", err)
+		}
+		if info.Mode != string(session.ModeEphemeral) {
+			t.Errorf("mode = %q, want ephemeral", info.Mode)
+		}
+		releaseOpening(t, sess, info)
+	})
+	t.Run("explicit ephemeral request on a logged project stays served", func(t *testing.T) {
+		dir := repo(t, "beta")
+		writeLoggedProjectSettings(t, dir, "beta", true)
+		localRoot := filepath.Join(dir, "sessions")
+		sess, info, err := s.Create(ctx, protocol.CreateParams{WorkingDir: dir, Mode: "ephemeral"}, wire.FactoryEnv{})
+		if err != nil {
+			t.Fatalf("creating the ephemeral session: %v", err)
+		}
+		if info.Mode != string(session.ModeEphemeral) {
+			t.Errorf("mode = %q, want ephemeral", info.Mode)
+		}
+		releaseOpening(t, sess, info)
+		if _, err := os.Stat(localRoot); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the ephemeral session opened the local session directory %s: %v", localRoot, err)
+		}
+	})
+}
+
+// TestASharedRemoteServerRefusesLoggedRemoteMetadata covers remote metadata
+// that names the logged mode. Load refuses it before reopening a store, and
+// Fork refuses it before copying. The project settings name the logged mode,
+// and no local session directory is touched.
+func TestASharedRemoteServerRefusesLoggedRemoteMetadata(t *testing.T) {
+	registerServerRemoteBackend(t, "remote")
+	const envName = "POO_TEST_SHARED_LOGGED_META_TOKEN"
+	t.Setenv(envName, serverRemoteToken)
+	svc := newServerRemoteService(t)
+	opts := sharedRemoteOptions(t, svc.url, envName)
+	s := startShared(t, opts)
+	ctx := context.Background()
+	const id = "remote-logged"
+	beta := repo(t, "beta")
+	createRemoteLoggedSession(t, svc.url, serverRemoteToken, id, beta)
+	localRoot := filepath.Join(beta, "sessions")
+
+	_, _, err := s.Load(ctx, protocol.LoadParams{SessionID: id}, wire.FactoryEnv{})
+	var ce *config.Error
+	if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.mode" {
+		t.Fatalf("load error = %v, want unsupported at session.mode", err)
+	}
+	if _, err := os.Stat(localRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused load opened the local session directory %s: %v", localRoot, err)
+	}
+
+	before, err := svc.svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeIDs := listingIDs(before)
+	forksBefore := svc.forks.Load()
+	_, _, err = s.Fork(ctx, protocol.ForkParams{SessionID: id}, wire.FactoryEnv{})
+	ce = nil
+	if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.mode" {
+		t.Fatalf("fork error = %v, want unsupported at session.mode", err)
+	}
+	if got := svc.forks.Load() - forksBefore; got != 0 {
+		t.Errorf("the refused fork sent %d fork requests, want 0", got)
+	}
+	after, err := svc.svc.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := listingIDs(after); !slices.Equal(got, beforeIDs) {
+		t.Errorf("sessions after refused fork = %v, want unchanged %v", got, beforeIDs)
+	}
+	if _, err := os.Stat(localRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused fork opened the local session directory %s: %v", localRoot, err)
+	}
 }
 
 // TestAServerRefusesAnUnlinkedRemoteBackend covers a binary that links no
