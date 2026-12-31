@@ -420,6 +420,12 @@ func runProbes(ctx context.Context, compiled *Compiled, hctx core.HookContext, p
 		if probe.Tool != nil {
 			result, err = runToolProbe(ctx, hctx.ReadOnlyTools, probe)
 		} else {
+			if hctx.Remote {
+				return nil, &ProbeError{
+					Name:   probe.Name,
+					Reason: fmt.Sprintf("cannot run a local command for remote workspace %q", remoteWorkspaceName(hctx)),
+				}
+			}
 			result, err = runCommandProbe(ctx, probeEnv.Executor, probeEnv.Env, hctx.WorkingDir, probe)
 		}
 		if err != nil {
@@ -464,6 +470,15 @@ func runCommandProbe(ctx context.Context, executor exec.Executor, env []string, 
 		Output:    out.String(),
 		Truncated: out.overflowed(),
 	}, nil
+}
+
+// remoteWorkspaceName returns the sanitized remote workspace name a hook
+// context carries, or the empty string when none was attached.
+func remoteWorkspaceName(hctx core.HookContext) string {
+	if hctx.Workspace == nil {
+		return ""
+	}
+	return hctx.Workspace.Name
 }
 
 // runToolProbe runs one read-only tool probe and returns what it saw.

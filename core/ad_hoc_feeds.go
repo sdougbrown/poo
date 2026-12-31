@@ -124,11 +124,12 @@ type adHocFeed struct {
 func (s *Session) adHocSpec(sub feedSubscription) FeedSpec {
 	runner := s.opts.AdHoc.Runner
 	return FeedSpec{
-		Name:        AdHocFeedName,
-		Description: "An agent-supplied command subscribed to this session.",
-		Optional:    true,
-		Restart:     false,
-		OnIdle:      OnIdleWake,
+		Name:               AdHocFeedName,
+		Description:        "An agent-supplied command subscribed to this session.",
+		Optional:           true,
+		Restart:            false,
+		OnIdle:             OnIdleWake,
+		WorkspaceDependent: true,
 		Run: func(ctx context.Context, io FeedIO) error {
 			if runner == nil {
 				return errors.New("this binary runs no ad-hoc feed command")
@@ -171,6 +172,9 @@ func (s *Session) checkAdHocSubscription(ctx context.Context, sub feedSubscripti
 	if s.opts.AdHoc.Runner == nil {
 		return fmt.Errorf("this binary runs no ad-hoc feed command")
 	}
+	if err := s.refuseWorkspaceRelativeFeed("an ad-hoc command feed"); err != nil {
+		return err
+	}
 	arguments, _ := json.Marshal(struct {
 		Command string   `json:"command"`
 		Args    []string `json:"args,omitempty"`
@@ -185,7 +189,7 @@ func (s *Session) checkAdHocSubscription(ctx context.Context, sub feedSubscripti
 	}
 	info := s.toolCallInfo(0, "", call.Name, plan.prepared, plan)
 	if policy := s.opts.Policy; policy != nil {
-		hctx := s.hookContextForCall(ctx, "", "", 0, false, info.workspaceName())
+		hctx := s.hookContextForCall(ctx, "", "", 0, false, info)
 		decision, err := policy.BeforeTool(hctx, info)
 		if err != nil {
 			return err
@@ -202,9 +206,8 @@ func (s *Session) checkAdHocSubscription(ctx context.Context, sub feedSubscripti
 	// ad-hoc subscription runs the same chain: a hook may refuse the
 	// command or answer it, and a refusal wins over everything.
 	for _, h := range s.opts.BeforeTool {
-		hookInfo := info
-		hookInfo.Arguments = cloneArguments(info.Arguments)
-		decision, err := h.BeforeTool(s.hookContextForCall(ctx, "", "", 0, false, info.workspaceName()), hookInfo)
+		hookInfo := cloneToolCallInfo(info)
+		decision, err := h.BeforeTool(s.hookContextForCall(ctx, "", "", 0, false, info), hookInfo)
 		if err != nil {
 			return fmt.Errorf("the %s hook: %w", hookName(h), err)
 		}

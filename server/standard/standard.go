@@ -8,24 +8,26 @@ import (
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
+	"github.com/sdougbrown/poo/workspace/remote"
 )
 
 // Options assembles the standard composition for server.New. The caller loads
 // settings and chooses how to serve the resulting server.
 func Options(settings *config.Settings, overrides config.Overrides, workingDir string, build core.BuildInfo) server.Options {
 	return server.Options{
-		Settings:       settings,
-		Overrides:      overrides,
-		WorkingDir:     workingDir,
-		DefaultProfile: defaultProfile,
-		UserPromptFile: defaultUserPromptFile(),
-		Tools:          linkedTools(),
-		LSPLauncher:    linkedLSPLauncher(),
-		MCPLauncher:    linkedMCPLauncher(build.Version),
-		Executors:      executorRegistry(),
-		Profiles:       linkedProfiles(),
-		Build:          build,
-		SessionTools:   addFinishTool,
+		Settings:        settings,
+		Overrides:       overrides,
+		WorkingDir:      workingDir,
+		DefaultProfile:  defaultProfile,
+		UserPromptFile:  defaultUserPromptFile(),
+		Tools:           linkedTools(),
+		LSPLauncher:     linkedLSPLauncher(),
+		MCPLauncher:     linkedMCPLauncher(build.Version),
+		WorkspaceDialer: remote.NewDialer().Dial,
+		Executors:       executorRegistry(),
+		Profiles:        linkedProfiles(),
+		Build:           build,
+		SessionTools:    addFinishTool,
 	}
 }
 

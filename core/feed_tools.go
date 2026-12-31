@@ -353,6 +353,10 @@ func (t *FeedsTool) subscribe(ctx context.Context, sub feedSubscription) (ToolRe
 		if err := t.session.checkAdHocSubscription(ctx, sub); err != nil {
 			return ToolResult{Text: fmt.Sprintf("%s: %v", FeedsToolName, err), IsError: true}, nil
 		}
+	} else if spec, ok := t.session.optionalFeeds[sub.feed]; ok && spec.WorkspaceDependent {
+		if err := t.session.refuseWorkspaceRelativeFeed(fmt.Sprintf("the feed %q", sub.feed)); err != nil {
+			return ToolResult{Text: fmt.Sprintf("%s: %v", FeedsToolName, err), IsError: true}, nil
+		}
 	}
 	instance, started, err := t.session.subscribeFeed(sub)
 	if err != nil {

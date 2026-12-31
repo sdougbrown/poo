@@ -227,6 +227,11 @@ type BuildOptions struct {
 	// because a session of that build could not start what its
 	// profile selected.
 	LSPLauncher LSPLauncher
+	// WorkspaceDialer opens remote workspace clients. A build whose
+	// active workspace options bind a remote workspace needs it. A nil
+	// dialer fails the build naming the workspace rather than running
+	// against the local directory.
+	WorkspaceDialer poo.WorkspaceDialer
 	// MCPLauncher starts the MCP servers a session's profile selected.
 	//
 	// The settings and the profiles stay free of the client: the
@@ -792,6 +797,12 @@ func Build(opts BuildOptions) (*Runtime, error) {
 		return nil, err
 	}
 	if err := runtime.resolveProfile(opts, workingDir); err != nil {
+		return nil, err
+	}
+	if err := runtime.checkWorkspaceClient(opts); err != nil {
+		return nil, err
+	}
+	if err := runtime.checkWorkspaceCredentialBindings(); err != nil {
 		return nil, err
 	}
 	if err := runtime.resolveTools(opts, workingDir); err != nil {
@@ -2414,6 +2425,10 @@ func (r *Runtime) mcpFeedSpecs(servers []manifest.Server, running MCPRunning) ([
 				// A restarted feed attaches to the server's current generation.
 				Restart: true,
 				OnIdle:  onIdle,
+				// A script filter runs a local command in the session's
+				// working directory; a pure resource feed stays a
+				// non-workspace service.
+				WorkspaceDependent: decl.Filter.Script(),
 				// A feed's filter is one of the two kinds, and the core
 				// refuses a filter prompt on a feed whose manifest runs the
 				// script kind. The question is carried beside it, so a
@@ -2883,8 +2898,119 @@ func (r *Runtime) workspaceOptions(name string) *poo.WorkspaceOptions {
 	if configured := r.resolvedProfiles[name].workspaces; configured != nil {
 		return configured
 	}
+	if r.Settings.Workspaces != nil {
+		return r.Settings.Workspaces
+	}
 	if name == profile.CodeName && configuredExecutorName(r.Settings) == "local" {
 		return &poo.WorkspaceOptions{Enabled: true}
+	}
+	return nil
+}
+
+// workspaceCredentialEnvNames returns the deduplicated, sorted environment
+// variable names the top-level and every profile workspace bindings name as
+// credentials. Every binding is included, including an inactive profile's,
+// so a model-issued child cannot read or rebind any of them.
+func workspaceCredentialEnvNames(s *Settings) []string {
+	if s == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	add := func(options *poo.WorkspaceOptions) {
+		if options == nil {
+			return
+		}
+		for _, binding := range options.Remotes {
+			if binding.CredentialEnv != "" {
+				seen[binding.CredentialEnv] = true
+			}
+		}
+	}
+	add(s.Workspaces)
+	for _, profile := range s.Profiles {
+		add(profile.Workspaces)
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// checkWorkspaceClient refuses a build whose active workspace options bind
+// a remote workspace when the binary links no remote workspace client.
+func (r *Runtime) checkWorkspaceClient(opts BuildOptions) error {
+	if opts.WorkspaceDialer != nil {
+		return nil
+	}
+	options := r.workspaceOptions(r.Profile.Name)
+	if options == nil || len(options.Remotes) == 0 {
+		return nil
+	}
+	names := slices.Sorted(maps.Keys(options.Remotes))
+	return &Error{
+		Code:    CodeUnsupported,
+		Field:   "workspaces.remotes." + names[0],
+		Message: fmt.Sprintf("the profile %q selects the remote workspace %q, and this binary links no remote workspace client", r.Profile.Name, strings.Join(names, ", ")),
+	}
+}
+
+// checkWorkspaceCredentialBindings refuses explicit manifest env bindings
+// that would rebind a workspace credential environment name into a local
+// child process.
+func (r *Runtime) checkWorkspaceCredentialBindings() error {
+	names := workspaceCredentialEnvNames(r.Settings)
+	if len(names) == 0 {
+		return nil
+	}
+	reserved := make(map[string]bool, len(names))
+	for _, name := range names {
+		reserved[name] = true
+	}
+	if r.loaded != nil {
+		for _, entry := range r.loaded.Entries() {
+			bindings, _ := r.loaded.EnvBindings(entry.Name)
+			for _, binding := range bindings {
+				if reserved[binding.Name] {
+					return &Error{
+						Code:    CodeInvalid,
+						Field:   "cli_registry.paths",
+						Message: fmt.Sprintf("the CLI entry %q binds the workspace credential environment variable %q", entry.Name, binding.Name),
+					}
+				}
+			}
+		}
+	}
+	if r.Feeds != nil {
+		for _, spec := range r.Feeds.Specs() {
+			for _, binding := range spec.Env {
+				if reserved[binding.Name] {
+					return &Error{
+						Code:    CodeInvalid,
+						Field:   "feeds.paths",
+						Message: fmt.Sprintf("the feed %q binds the workspace credential environment variable %q", spec.Name, binding.Name),
+					}
+				}
+			}
+		}
+	}
+	if r.mcpSet != nil {
+		for _, server := range r.mcpSet.Names() {
+			entry, ok := r.mcpSet.Lookup(server)
+			if !ok {
+				continue
+			}
+			for name := range entry.Env {
+				if reserved[name] {
+					return &Error{
+						Code:    CodeInvalid,
+						Field:   "mcp.paths",
+						Message: fmt.Sprintf("the MCP server %q binds the workspace credential environment variable %q", server, name),
+					}
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -3788,6 +3914,15 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		Passthrough: append([]string(nil), settings.Tools.Env.Passthrough...),
 		Set:         maps.Clone(settings.Tools.Env.Set),
 	}
+	workspaceCredentials := workspaceCredentialEnvNames(settings)
+	for _, name := range workspaceCredentials {
+		if !slices.Contains(scrub.Names, name) {
+			scrub.Names = append(scrub.Names, name)
+		}
+		// The deny set applies after every overlay: a build that reaches
+		// here without the settings check still cannot rebind one.
+		delete(scrub.Set, name)
+	}
 	scrub.Names = append(scrub.Names, EnvOverrideNames...)
 	scrub.Names = append(scrub.Names, EnvClaudePath)
 	if r.Catalog != nil {
@@ -4210,6 +4345,7 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 		out.OnIdle = onIdle
 		out.MaxPending = spec.MaxPending
 		out.Optional = spec.Optional
+		out.WorkspaceDependent = true
 		out.Scope = scopeFields(spec.Scope)
 		// A feed's filter is one of the two kinds, and the core
 		// refuses a filter prompt on a feed whose manifest runs the
@@ -4265,6 +4401,7 @@ func (r *Runtime) ViewFeedsOption(liveState bool) poo.Option {
 		out := wiring.feedSpec(spec)
 		out.Kind = poo.FeedKindState
 		out.Target = []string{poo.FeedTargetView}
+		out.WorkspaceDependent = true
 		if r.executor == nil {
 			errMsg := r.viewExecutorErr
 			if errMsg == "" {
@@ -4770,6 +4907,7 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	r.Options.Profiles = r.Profiles
 	r.Options.Models = r.Models
 	r.Options.Workspaces = r.workspaceOptions(r.Profile.Name)
+	r.Options.WorkspaceDialer = opts.WorkspaceDialer
 	r.Options.WorkingDir = workingDir
 	r.Options.Env = r.Env
 	r.Options.ProtectedPaths = r.ProtectedPaths

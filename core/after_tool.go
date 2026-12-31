@@ -82,12 +82,11 @@ func (s *Session) runAfterTool(ctx context.Context, runID, job string, turn int,
 	}
 	current := result
 	for _, h := range s.opts.AfterTool {
-		hookInfo := info
-		hookInfo.Arguments = cloneArguments(info.Arguments)
+		hookInfo := cloneToolCallInfo(info)
 		hookResult := current
 		hookResult.ScriptDeps = cloneScriptRefs(current.ScriptDeps)
 		hookOut, err := s.callHook(ctx, h, func(hctx context.Context) (any, error) {
-			return h.AfterTool(s.hookContextForCall(hctx, runID, job, turn, false, info.workspaceName()), hookInfo, hookResult)
+			return h.AfterTool(s.hookContextForCall(hctx, runID, job, turn, false, info), hookInfo, hookResult)
 		})
 		if hookOut.interrupted {
 			out.interrupted = true

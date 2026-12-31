@@ -439,6 +439,16 @@ func (s *Session) planOneCall(ctx context.Context, handle string, index int, cal
 	if !ok {
 		return plan
 	}
+	// A surface with a local runner only refuses before any local process
+	// or file effect when a remote workspace is selected by default.
+	if err := s.refuseUnsupportedRemoteSurface(call.Name, tool); err != nil {
+		plan.invalid = true
+		plan.prepareErr = err
+		if truncated {
+			plan.complete = false
+		}
+		return plan
+	}
 	// The reserved background argument is validated and removed
 	// before the tool's own decoder sees the arguments, so a
 	// strict decoder never sees it. Only a tool that may become a

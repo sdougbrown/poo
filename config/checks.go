@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/safety/hook"
 	"github.com/sdougbrown/poo/safety/protect"
+	"github.com/sdougbrown/poo/workspace/protocol"
 )
 
 // The checks the settings must pass.
@@ -162,6 +163,9 @@ func (s *Settings) checkValues() error {
 	if err := s.checkProfilePermissions(); err != nil {
 		return err
 	}
+	if err := s.checkWorkspaces(); err != nil {
+		return err
+	}
 	if err := s.checkManifestPaths(); err != nil {
 		return err
 	}
@@ -228,6 +232,105 @@ func isTraversalSegment(segment string) bool {
 		return true
 	}
 	return strings.ContainsRune(segment, '.') && strings.Trim(segment, ". ") == ""
+}
+
+// checkWorkspaces validates the top-level and per-profile workspace blocks.
+//
+// Remote map entries are always validated as remote bindings, even when
+// address is empty, so an absolute path cannot quietly pass local rules.
+// The default's shape is checked, but its target may be a local workspace
+// saved at runtime and its existence is not checked here. The credential
+// environment names collected from every binding are reserved: a settings
+// env set or a workspace preset cannot rebind one into a model-issued child.
+func (s *Settings) checkWorkspaces() error {
+	if err := checkWorkspaceOptions("workspaces", s.Workspaces); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Profiles)) {
+		if err := checkWorkspaceOptions("profiles."+name+".workspaces", s.Profiles[name].Workspaces); err != nil {
+			return err
+		}
+	}
+	names := workspaceCredentialEnvNames(s)
+	if len(names) == 0 {
+		return nil
+	}
+	reserved := make(map[string]bool, len(names))
+	for _, name := range names {
+		reserved[name] = true
+		if _, ok := s.Tools.Env.Set[name]; ok {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   "tools.env.set." + name,
+				Message: fmt.Sprintf("the credential environment variable %q is reserved for a remote workspace and cannot be set here", name),
+			}
+		}
+	}
+	blocks := []struct {
+		field   string
+		options *core.WorkspaceOptions
+	}{{field: "workspaces", options: s.Workspaces}}
+	for _, name := range slices.Sorted(maps.Keys(s.Profiles)) {
+		blocks = append(blocks, struct {
+			field   string
+			options *core.WorkspaceOptions
+		}{field: "profiles." + name + ".workspaces", options: s.Profiles[name].Workspaces})
+	}
+	for _, block := range blocks {
+		if block.options == nil {
+			continue
+		}
+		for _, preset := range slices.Sorted(maps.Keys(block.options.Presets)) {
+			for _, key := range slices.Sorted(maps.Keys(block.options.Presets[preset])) {
+				if !reserved[key] {
+					continue
+				}
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   block.field + ".presets." + preset + "." + key,
+					Message: fmt.Sprintf("the preset %q cannot set the workspace credential environment variable %q", preset, key),
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func checkWorkspaceOptions(field string, options *core.WorkspaceOptions) error {
+	if options == nil {
+		return nil
+	}
+	for _, preset := range slices.Sorted(maps.Keys(options.Presets)) {
+		if preset == "" {
+			return &Error{Code: CodeInvalid, Field: field + ".presets", Message: "a workspace preset name cannot be empty"}
+		}
+		if err := (core.RemoteWorkspace{Address: "unix:///preset", CredentialEnv: "POO_KEY", Preset: preset}).Validate(options); err != nil {
+			return &Error{Code: CodeInvalid, Field: field + ".presets." + preset, Message: err.Error()}
+		}
+	}
+	if options.Default != "" && !core.ValidWorkspaceName(options.Default) {
+		return &Error{Code: CodeInvalid, Field: field + ".default", Message: "a workspace default must be a valid workspace name"}
+	}
+	for _, name := range slices.Sorted(maps.Keys(options.Remotes)) {
+		binding := options.Remotes[name]
+		remoteField := field + ".remotes." + name
+		if !core.ValidWorkspaceName(name) {
+			return &Error{Code: CodeInvalid, Field: remoteField, Message: "a remote workspace map key must be a valid workspace name"}
+		}
+		if binding.Name != "" && binding.Name != name {
+			return &Error{Code: CodeInvalid, Field: remoteField + ".name", Message: fmt.Sprintf("the binding name %q must match its map key %q", binding.Name, name)}
+		}
+		if strings.TrimSpace(binding.Address) == "" {
+			return &Error{Code: CodeInvalid, Field: remoteField + ".address", Message: "a remote workspace needs an address"}
+		}
+		if _, err := protocol.ParseAddress(binding.Address); err != nil {
+			return &Error{Code: CodeInvalid, Field: remoteField + ".address", Message: err.Error()}
+		}
+		if err := binding.Validate(options); err != nil {
+			return &Error{Code: CodeInvalid, Field: remoteField, Message: err.Error()}
+		}
+	}
+	return nil
 }
 
 // checkRoles checks that the settings name the roles they know.

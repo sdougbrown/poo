@@ -84,6 +84,10 @@ type Options struct {
 	// profile selected. It is the binary's link to the lsp package,
 	// and every runtime the server builds carries it.
 	LSPLauncher config.LSPLauncher
+	// WorkspaceDialer opens remote workspace clients. It is the
+	// binary's link to the workspace client, and every runtime the
+	// server builds carries it.
+	WorkspaceDialer core.WorkspaceDialer
 	// Executors are the executors the binary links.
 	Executors *exec.Registry
 	// Profiles are the profiles the binary links.
@@ -111,19 +115,20 @@ type Options struct {
 // a wire connection.
 func (opts Options) BuildOptions() config.BuildOptions {
 	return config.BuildOptions{
-		Settings:       opts.Settings,
-		Overrides:      opts.Overrides,
-		WorkingDir:     opts.WorkingDir,
-		DefaultProfile: opts.DefaultProfile,
-		UserPromptFile: opts.UserPromptFile,
-		Tools:          opts.Tools,
-		LSPLauncher:    opts.LSPLauncher,
-		MCPLauncher:    opts.MCPLauncher,
-		Profiles:       opts.Profiles,
-		Executors:      opts.Executors,
-		Build:          opts.Build,
-		PromptFS:       opts.PromptFS,
-		ObserveSocket:  opts.ObserveSocket,
+		Settings:        opts.Settings,
+		Overrides:       opts.Overrides,
+		WorkingDir:      opts.WorkingDir,
+		DefaultProfile:  opts.DefaultProfile,
+		UserPromptFile:  opts.UserPromptFile,
+		Tools:           opts.Tools,
+		LSPLauncher:     opts.LSPLauncher,
+		MCPLauncher:     opts.MCPLauncher,
+		WorkspaceDialer: opts.WorkspaceDialer,
+		Profiles:        opts.Profiles,
+		Executors:       opts.Executors,
+		Build:           opts.Build,
+		PromptFS:        opts.PromptFS,
+		ObserveSocket:   opts.ObserveSocket,
 	}
 }
 

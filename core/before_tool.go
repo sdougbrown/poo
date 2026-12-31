@@ -40,10 +40,9 @@ func (s *Session) runBeforeTool(owner *callOwner, turn int, handle, tool string,
 	// looks for a refusal.
 	var result *ToolResult
 	for _, h := range s.opts.BeforeTool {
-		hookInfo := info
-		hookInfo.Arguments = cloneArguments(info.Arguments)
+		hookInfo := cloneToolCallInfo(info)
 		out, err := s.callHook(ctx, h, func(hctx context.Context) (any, error) {
-			return h.BeforeTool(s.hookContextForCall(hctx, "", "", turn, false, info.workspaceName()), hookInfo)
+			return h.BeforeTool(s.hookContextForCall(hctx, "", "", turn, false, info), hookInfo)
 		})
 		if out.interrupted {
 			// The hook's decision is discarded, and that is not a
@@ -84,7 +83,7 @@ func (s *Session) callPolicy(ctx context.Context, owner *callOwner, h PolicyHook
 	// The slot gets the permission seam, so it can report the asks it
 	// made and clear the counters of a loop it allowed. An interrupt is
 	// its own provenance, so the slot can tell it from a cancelled run.
-	hctx := s.hookContextForCall(ctx, "", "", turn, false, info.workspaceName())
+	hctx := s.hookContextForCall(ctx, "", "", turn, false, info)
 	hctx.Permissions = &permissionReporter{session: s, owner: owner}
 	hctx.Interrupted = errors.Is(context.Cause(ctx), errInterrupted)
 	decision, err := h.BeforeTool(hctx, info)

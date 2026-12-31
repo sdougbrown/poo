@@ -311,7 +311,13 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	// a server claiming the extension can answer it.
 	ext := sourceExt(p.file)
 	untabled := p.symbol == "" && p.file != "" && ext != ".go" && outline.DeclarationQueries[ext] == ""
-	if t.locator != nil && (p.symbol != "" || (p.verb == "defs" && p.file != "")) {
+	locator := t.locator
+	if env.Remote {
+		// A remote call is tree-only on the host; the client never
+		// launches a local language server for it.
+		locator = nil
+	}
+	if locator != nil && (p.symbol != "" || (p.verb == "defs" && p.file != "")) {
 		// The base is the search's own: a single-file search resolves
 		// through that file, so a server's rows never reach past it —
 		// the walk reads only the file, and the locator tier does too.
@@ -321,14 +327,14 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		}
 		var answers []lsp.Answer
 		if p.symbol == "" {
-			answers, lspAnswered, lspNote = t.locator.Outline(ctx, p.file, env.WorkingDir, env.SessionID)
+			answers, lspAnswered, lspNote = locator.Outline(ctx, p.file, env.WorkingDir, env.SessionID)
 			if !lspAnswered && untabled {
 				// The file's shape is one no tier reads: say so instead
 				// of answering empty.
 				return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(p.file, env.WorkingDir)))
 			}
 		} else {
-			answers, lspAnswered, lspNote = t.locator.SymbolAnswers(ctx, verbLabel, p.symbol, base, env.WorkingDir, env.SessionID)
+			answers, lspAnswered, lspNote = locator.SymbolAnswers(ctx, verbLabel, p.symbol, base, env.WorkingDir, env.SessionID)
 		}
 		for _, a := range answers {
 			path, ok := lsp.URIToPath(a.Loc.URI)
@@ -366,7 +372,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	// standing, so the call still answers.
 	var skipExts map[string]bool
 	if lspAnswered && len(lspRows) > 0 {
-		skipExts = t.locator.AnsweredExtensions()
+		skipExts = locator.AnsweredExtensions()
 	}
 	rows, scanned, skipped, failed, err := t.search(ctx, p, env.PrepareEnv, gate, skipExts)
 	if err != nil {

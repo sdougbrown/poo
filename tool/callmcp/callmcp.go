@@ -222,6 +222,11 @@ func dispatched(entries []cli.Offered) []cli.Offered {
 	return own
 }
 
+// LocalWorkspaceSurface reports that an MCP call reaches a server the
+// session launched in its local working directory and has no remote
+// workspace transport.
+func (*Tool) LocalWorkspaceSurface() string { return "the MCP call" }
+
 // WithSearch says whether the session offers a search over the MCP tools.
 func (t *Tool) WithSearch(search bool) *Tool {
 	t.search = search

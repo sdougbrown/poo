@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 
 	registry "github.com/sdougbrown/cli-registry"
 
@@ -48,6 +49,13 @@ type entryTool struct {
 	// executor runs the entry. Nil means the local executor, the way it
 	// does for bash.
 	executor exec.Executor
+}
+
+// LocalWorkspaceSurface reports that a registered CLI entry runs a local
+// process in the session's working directory and has no remote workspace
+// transport.
+func (t *entryTool) LocalWorkspaceSurface() string {
+	return fmt.Sprintf("the CLI entry %q", t.entry.Name)
 }
 
 // CanBackgroundRunningCall reports that an entry's running command can

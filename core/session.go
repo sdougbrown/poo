@@ -1871,11 +1871,20 @@ func (s *Session) hookContextFor(ctx context.Context, runID, job string, turn in
 	}
 }
 
-// hookContextForCall is the hook context for one call, carrying the
-// remote workspace its probes inherit when they omit workspace.
-func (s *Session) hookContextForCall(ctx context.Context, runID, job string, turn int, interrupted bool, workspace string) HookContext {
+// hookContextForCall is the hook context for one call. It carries the
+// remote workspace its probes inherit when they omit workspace. It also
+// names the effective root as the hook's working directory.
+func (s *Session) hookContextForCall(ctx context.Context, runID, job string, turn int, interrupted bool, info ToolCallInfo) HookContext {
 	hctx := s.hookContextFor(ctx, runID, job, turn, interrupted)
-	if workspace != "" {
+	if info.Workspace != nil {
+		projection := *info.Workspace
+		hctx.Workspace = &projection
+	}
+	hctx.Remote = info.Remote
+	if info.Remote && info.WorkingDir != "" {
+		hctx.WorkingDir = info.WorkingDir
+	}
+	if workspace := info.workspaceName(); workspace != "" {
 		if caller, ok := hctx.ReadOnlyTools.(*readOnlyToolCaller); ok {
 			caller.workspace = workspace
 		}
