@@ -2064,3 +2064,512 @@ func TestNonLifecycleRecordCannotCarryLifecycleMetadata(t *testing.T) {
 		}
 	})
 }
+
+// mismatchedLifecycle returns a copy of rec whose metadata event name is
+// name.
+func mismatchedLifecycle(rec core.Record, name string) core.Record {
+	meta := *rec.Meta()
+	meta.Record = name
+	switch r := rec.(type) {
+	case *core.SessionHibernatedRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	case *core.SessionRestoredRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	case *core.SessionClosedRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	case *core.SessionReopenedRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	}
+	panic("not a lifecycle record")
+}
+
+// TestLifecycleGoTypeMustMatchItsEventName covers the canonical pair: a
+// lifecycle Go type whose metadata names another event is refused through
+// both append entry points before any transition, idempotent confirmation or
+// mutation, leaving the log and state unchanged. The next canonical write
+// still succeeds at the next dense sequence.
+func TestLifecycleGoTypeMustMatchItsEventName(t *testing.T) {
+	ctx := context.Background()
+	lifecycleNames := []string{"session.hibernated", "session.restored", "session.closed", "session.reopened"}
+	unrelatedNames := []string{"", "unrelated"}
+	cases := []struct {
+		name       string
+		seed       func(*testing.T, *FileStore)
+		record     func() core.Record
+		canonical  string
+		wantState  Lifecycle
+		next       func(*testing.T, *FileStore)
+		wantAfter  Lifecycle
+		finalState func(int64) Lifecycle
+	}{
+		{
+			name: "hibernate naming closed from active",
+			seed: func(t *testing.T, store *FileStore) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"))
+			},
+			record:    func() core.Record { return hibernatedRecord(testWakes()...) },
+			canonical: "session.hibernated",
+			wantState: LifecycleOpen,
+			next: func(t *testing.T, store *FileStore) {
+				if err := store.AppendLifecycle(ctx, hibernatedRecord(testWakes()...)); err != nil {
+					t.Fatalf("the canonical hibernation after the refusals: %v", err)
+				}
+			},
+			wantAfter: LifecycleHibernated,
+		},
+		{
+			name: "restore naming hibernated",
+			seed: func(t *testing.T, store *FileStore) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"), hibernatedRecord(testWakes()...))
+			},
+			record:    func() core.Record { return restoredRecord() },
+			canonical: "session.restored",
+			wantState: LifecycleHibernated,
+			next: func(t *testing.T, store *FileStore) {
+				if err := store.AppendLifecycle(ctx, restoredRecord()); err != nil {
+					t.Fatalf("the canonical restore after the refusals: %v", err)
+				}
+			},
+			wantAfter: LifecycleRestored,
+		},
+		{
+			name: "close naming restored from hibernated",
+			seed: func(t *testing.T, store *FileStore) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"), hibernatedRecord(testWakes()...))
+			},
+			record:    func() core.Record { return closedRecord("kill") },
+			canonical: "session.closed",
+			wantState: LifecycleHibernated,
+			next: func(t *testing.T, store *FileStore) {
+				if err := store.AppendLifecycle(ctx, restoredRecord()); err != nil {
+					t.Fatalf("the canonical restore after the refusals: %v", err)
+				}
+			},
+			wantAfter: LifecycleRestored,
+		},
+		{
+			name: "reopen naming another event",
+			seed: func(t *testing.T, store *FileStore) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"),
+					hibernatedRecord(testWakes()...), closedRecord("kill"))
+			},
+			record:    func() core.Record { return reopenedRecord() },
+			canonical: "session.reopened",
+			wantState: LifecycleClosed,
+			next: func(t *testing.T, store *FileStore) {
+				if _, err := store.Reopen(ctx, "s1"); err != nil {
+					t.Fatalf("the explicit reopen after the refusals: %v", err)
+				}
+			},
+			wantAfter: LifecycleReopened,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lifecycleModes(t, func(t *testing.T, leased bool) {
+				dir := t.TempDir()
+				clk := &testClock{t: pruneNow}
+				store := lifecycleStore(t, dir, clk, leased)
+				tc.seed(t, store)
+				path := store.path("s1")
+				beforeBytes, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("reading the log: %v", err)
+				}
+				beforeRecs := logRecords(t, path)
+				if got := LifecycleOf(beforeRecs); got != tc.wantState {
+					t.Fatalf("the seeded lifecycle is %q, want %q", got, tc.wantState)
+				}
+				attempts := []struct {
+					name  string
+					write func(core.Record) error
+				}{
+					{"Append", func(rec core.Record) error { return store.Append(ctx, rec) }},
+					{"AppendLifecycle", func(rec core.Record) error { return store.AppendLifecycle(ctx, rec) }},
+				}
+				for _, name := range append(append([]string{}, lifecycleNames...), unrelatedNames...) {
+					if name == tc.canonical {
+						continue
+					}
+					for _, attempt := range attempts {
+						cand := mismatchedLifecycle(tc.record(), name)
+						err := attempt.write(cand)
+						if err == nil {
+							t.Errorf("%s accepted %T with metadata name %q", attempt.name, cand, name)
+							continue
+						}
+						if code, ok := CodeOf(err); !ok || code != CodeStoreError {
+							t.Errorf("%s refused %T with metadata %q as %v, want a typed store_error", attempt.name, cand, name, err)
+						}
+						afterBytes, err := os.ReadFile(path)
+						if err != nil {
+							t.Fatalf("reading the log after the refusal: %v", err)
+						}
+						if !bytes.Equal(beforeBytes, afterBytes) {
+							t.Errorf("%s with metadata %q changed the log bytes", attempt.name, name)
+						}
+						afterRecs := logRecords(t, path)
+						if len(afterRecs) != len(beforeRecs) {
+							t.Errorf("%s with metadata %q changed the record count from %d to %d", attempt.name, name, len(beforeRecs), len(afterRecs))
+						}
+						if got := LifecycleOf(afterRecs); got != tc.wantState {
+							t.Errorf("%s with metadata %q changed the lifecycle to %q, want %q", attempt.name, name, got, tc.wantState)
+						}
+					}
+				}
+				tc.next(t, store)
+				finalRecs := logRecords(t, path)
+				if got := LifecycleOf(finalRecs); got != tc.wantAfter {
+					t.Errorf("the canonical operation left lifecycle %q, want %q", got, tc.wantAfter)
+				}
+				if len(finalRecs) != len(beforeRecs)+1 {
+					t.Errorf("the canonical operation left %d records, want %d", len(finalRecs), len(beforeRecs)+1)
+				}
+				for i, rec := range finalRecs {
+					if rec.Meta().Seq != int64(i+1) {
+						t.Errorf("the final record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+					}
+				}
+			})
+		})
+	}
+}
+
+// takeoverResult captures the successor that takes over a lease during a
+// stale load.
+type takeoverResult struct {
+	successor    *FileStore
+	successorErr error
+	bytes        []byte
+}
+
+// seedPendingRunSession writes a logged session with one unsettled run.
+func seedPendingRunSession(t *testing.T, dir string) string {
+	t.Helper()
+	ctx := context.Background()
+	seed, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the seed store: %v", err)
+	}
+	if _, err := seed.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	appendRecords(t, seed, runStarted("r1"))
+	path := seed.path("s1")
+	if err := seed.Close(); err != nil {
+		t.Fatalf("closing the seed store: %v", err)
+	}
+	return path
+}
+
+// seedReopenedPendingRunSession writes a reopened logged session with one
+// unsettled run after the reopen boundary.
+func seedReopenedPendingRunSession(t *testing.T, dir string) string {
+	t.Helper()
+	ctx := context.Background()
+	seed, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the seed store: %v", err)
+	}
+	if _, err := seed.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	appendRecords(t, seed, hibernatedRecord(testWakes()...), closedRecord("kill"))
+	if err := seed.Close(); err != nil {
+		t.Fatalf("closing the seed store: %v", err)
+	}
+	opener, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the reopen store: %v", err)
+	}
+	if _, err := opener.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the seeded session: %v", err)
+	}
+	appendRecords(t, opener, runStarted("r1"))
+	path := opener.path("s1")
+	if err := opener.Close(); err != nil {
+		t.Fatalf("closing the reopen store: %v", err)
+	}
+	return path
+}
+
+// takeoverAtClock expires the current lease on the fake clock and lets a
+// successor load, recover and keep the session open.
+func takeoverAtClock(ctx context.Context, dir, path string, clk *testClock, res *takeoverResult) error {
+	clk.Advance(51 * time.Millisecond)
+	successor, err := NewStore(dir, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+		TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor",
+	}))
+	if err != nil {
+		return err
+	}
+	res.successor = successor
+	if _, err := successor.Load(ctx, "s1"); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	res.bytes = append([]byte(nil), data...)
+	return nil
+}
+
+// takeoverStore opens the stale lease owner's store.
+func takeoverStore(t *testing.T, dir string, clk *testClock, policy RecoveryPolicy, codec Codec) *FileStore {
+	t.Helper()
+	opts := []Option{
+		WithClock(clk.Now),
+		WithLeaseOptions(LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "original",
+		}),
+	}
+	if policy != nil {
+		opts = append(opts, WithRecoveryPolicy(policy))
+	}
+	if codec != nil {
+		opts = append(opts, WithCodec(codec))
+	}
+	store, err := NewStore(dir, opts...)
+	if err != nil {
+		t.Fatalf("opening the stale store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
+// assertTakeoverOutcome checks the stale load's failure and that the
+// successor's bytes, one dense settlement and ownership survived, then runs
+// a fresh retry.
+func assertTakeoverOutcome(t *testing.T, dir, path string, clk *testClock, store *FileStore, loaded *Loaded, err error, res *takeoverResult) {
+	t.Helper()
+	ctx := context.Background()
+	if loaded != nil {
+		t.Errorf("the stale load returned %+v, want nil", loaded)
+	}
+	if !errors.Is(err, ErrLeaseLost) {
+		t.Errorf("the stale load returned %v, want ErrLeaseLost", err)
+	}
+	if store.open != nil {
+		t.Error("the stale load kept a session open")
+	}
+	if res.successorErr != nil {
+		t.Fatalf("the successor's takeover: %v", res.successorErr)
+	}
+	if res.successor == nil {
+		t.Fatal("the successor never loaded the session")
+	}
+	after, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatalf("reading the log after the stale load: %v", readErr)
+	}
+	if !bytes.Equal(res.bytes, after) {
+		t.Errorf("the stale load changed the successor's bytes")
+	}
+	recs := logRecords(t, path)
+	settlements := 0
+	for i, rec := range recs {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+		if _, ok := rec.(*core.RunSettledRecord); ok {
+			settlements++
+		}
+	}
+	if settlements != 1 {
+		t.Errorf("the log holds %d settlements, want one", settlements)
+	}
+	state, leaseErr := readLease(LeasePath(dir, "s1"))
+	if leaseErr != nil || state.OwnerID != "successor" {
+		t.Errorf("the successor's lease is owner %q err %v, want successor", state.OwnerID, leaseErr)
+	}
+	if err := res.successor.AppendLifecycle(ctx, hibernatedRecord(testWakes()...)); err != nil {
+		t.Errorf("the successor's lifecycle write after the stale failure: %v", err)
+	}
+	if err := res.successor.Close(); err != nil {
+		t.Errorf("closing the successor: %v", err)
+	}
+
+	fresh := lifecycleStore(t, dir, clk, true)
+	freshLoaded, freshErr := fresh.Load(ctx, "s1")
+	if freshErr != nil {
+		t.Fatalf("the fresh retry after the stale failure: %v", freshErr)
+	}
+	if freshLoaded == nil {
+		t.Fatal("the fresh retry returned no session")
+	}
+	if got := LifecycleOf(freshLoaded.Records); got != LifecycleHibernated {
+		t.Errorf("the fresh retry sees lifecycle %q, want hibernated", got)
+	}
+	freshRecs := logRecords(t, path)
+	if len(freshRecs) != len(recs)+1 {
+		t.Errorf("the fresh retry left %d records, want the successor's %d and its hibernation", len(freshRecs), len(recs)+1)
+	}
+	for i, rec := range freshRecs {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the fresh retry record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+	}
+}
+
+// TestLoadRecoveryMutationsAreFencedAgainstTakeover covers the recovery
+// mutation fence: a stale owner that loses its lease before the recovery
+// append, repair or sync cannot write into the successor's log.
+func TestLoadRecoveryMutationsAreFencedAgainstTakeover(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		seed func(*testing.T, string) string
+		call func(*FileStore) (*Loaded, error)
+		torn bool
+	}{
+		{
+			name: "load",
+			seed: seedPendingRunSession,
+			call: func(store *FileStore) (*Loaded, error) { return store.Load(ctx, "s1") },
+		},
+		{
+			name: "load with a torn suffix",
+			seed: seedPendingRunSession,
+			call: func(store *FileStore) (*Loaded, error) { return store.Load(ctx, "s1") },
+			torn: true,
+		},
+		{
+			name: "reopen",
+			seed: seedReopenedPendingRunSession,
+			call: func(store *FileStore) (*Loaded, error) { return store.Reopen(ctx, "s1") },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := tc.seed(t, dir)
+			if tc.torn {
+				appendBytes(t, path, []byte(`{"record":"run.settled","seq":99`))
+			}
+			clk := &testClock{t: pruneNow}
+			res := &takeoverResult{}
+			fired := false
+			policy := InterruptPolicy{Now: func() time.Time {
+				if !fired {
+					fired = true
+					res.successorErr = takeoverAtClock(ctx, dir, path, clk, res)
+				}
+				return clk.Now()
+			}}
+			store := takeoverStore(t, dir, clk, policy, nil)
+			loaded, err := tc.call(store)
+			assertTakeoverOutcome(t, dir, path, clk, store, loaded, err, res)
+		})
+	}
+
+	t.Run("stale repair with a torn suffix before the repair", func(t *testing.T) {
+		dir := t.TempDir()
+		path := seedPendingRunSession(t, dir)
+		appendBytes(t, path, []byte(`{"record":"run.settled","seq":99`))
+		clk := &testClock{t: pruneNow}
+		res := &takeoverResult{}
+		codec := &takeoverDecodeCodec{Codec: JSONLCodec{}}
+		codec.onRunStarted = func() {
+			res.successorErr = takeoverAtClock(ctx, dir, path, clk, res)
+		}
+		store := takeoverStore(t, dir, clk, nil, codec)
+		loaded, err := store.Load(ctx, "s1")
+		if !codec.fired {
+			t.Fatal("the stale load never decoded the pending run")
+		}
+		assertTakeoverOutcome(t, dir, path, clk, store, loaded, err, res)
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatalf("reading the repaired log: %v", readErr)
+		}
+		if len(data) == 0 || data[len(data)-1] != '\n' {
+			t.Error("the log still holds an incomplete tail after the successor's repair")
+		}
+	})
+
+	t.Run("sync exclusion after takeover", func(t *testing.T) {
+		dir := t.TempDir()
+		path := seedPendingRunSession(t, dir)
+		clk := &testClock{t: pruneNow}
+		res := &takeoverResult{}
+		loadCtx, cancel := context.WithCancel(ctx)
+		policy := &takeoverSyncPolicy{dir: dir, path: path, clk: clk, res: res, cancel: cancel}
+		store := takeoverStore(t, dir, clk, policy, nil)
+		loaded, err := store.Load(loadCtx, "s1")
+		assertTakeoverOutcome(t, dir, path, clk, store, loaded, err, res)
+	})
+}
+
+// takeoverDecodeCodec fires onRunStarted when it decodes a run.started
+// record.
+type takeoverDecodeCodec struct {
+	Codec
+	onRunStarted func()
+	fired        bool
+}
+
+// Decode decodes the line and fires onRunStarted once.
+func (c *takeoverDecodeCodec) Decode(line []byte) (core.Record, error) {
+	rec, err := c.Codec.Decode(line)
+	if err == nil && !c.fired {
+		if _, ok := rec.(*core.RunStartedRecord); ok {
+			c.fired = true
+			c.onRunStarted()
+		}
+	}
+	return rec, err
+}
+
+// takeoverSyncPolicy appends one recovery record while the lease is valid,
+// then lets a successor take over and cancels the load's context before the
+// recovery sync returns.
+type takeoverSyncPolicy struct {
+	dir    string
+	path   string
+	clk    *testClock
+	res    *takeoverResult
+	cancel context.CancelFunc
+}
+
+// Name names the policy.
+func (p *takeoverSyncPolicy) Name() string { return "takeover-sync" }
+
+// Resolve appends the settlement then triggers the takeover before sync.
+func (p *takeoverSyncPolicy) Resolve(ctx context.Context, sink core.RecordSink, pend *Pending) error {
+	if pend == nil || len(pend.Runs) == 0 {
+		return nil
+	}
+	rec := &core.RunSettledRecord{
+		RecordMeta: core.NewRecordMeta("run.settled"),
+		RunID:      pend.Runs[0].RunID,
+		Reason:     core.ReasonInterrupted,
+		Detail:     core.SettleDetail{Source: "recovery"},
+		SettledAt:  p.clk.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if err := sink.Append(ctx, rec); err != nil {
+		return err
+	}
+	p.res.successorErr = takeoverAtClock(ctx, p.dir, p.path, p.clk, p.res)
+	p.cancel()
+	return nil
+}

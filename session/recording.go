@@ -124,9 +124,11 @@ func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record, before
 // reconcileLifecycleReadFailure aligns the recording without the authoritative
 // read. It reports the read failure when the record cannot be matched. A fresh
 // record cannot name the store's tombstone. A pre-stamped record this call did
-// not stamp cannot be told apart from an earlier unsuccessful attempt. A close
-// newer than any already recorded close may be kept; a close at or before one
-// already recorded is stale and is not cached.
+// not stamp cannot be told apart from an earlier unsuccessful attempt. A held
+// record confirms only a provably current lifecycle outcome, not a historical
+// record the recording already holds. A fresh close must follow the latest
+// lifecycle progress the recording knows, including an intervening hibernation
+// and the timestamps a reopen merged.
 func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before recordStamp, readErr error) error {
 	if rec.Meta().Seq == 0 {
 		return readErr
@@ -134,21 +136,69 @@ func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before record
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.hasLifecycleLocked(rec) {
-		return nil
+		if r.isCurrentLifecycleLocked(rec) {
+			return nil
+		}
+		return readErr
 	}
 	if !before.establishedBy(rec) {
 		return readErr
 	}
 	if _, ok := rec.(*core.SessionClosedRecord); ok {
-		for _, existing := range r.records {
-			closed, isClosed := existing.(*core.SessionClosedRecord)
-			if isClosed && closed.Meta().Seq >= rec.Meta().Seq {
-				return readErr
-			}
+		if !r.isAfterLifecycleProgressLocked(rec) {
+			return readErr
 		}
 	}
 	r.recordLocked(rec)
 	return nil
+}
+
+// latestLifecycleProgressLocked returns the recording's latest held
+// lifecycle record by sequence. The caller holds the recording's mutex.
+func (r *Recording) latestLifecycleProgressLocked() (core.Record, bool) {
+	var latest core.Record
+	var seq int64
+	for _, rec := range r.records {
+		if !IsLifecycleRecord(rec) {
+			continue
+		}
+		if s := rec.Meta().Seq; s > seq {
+			seq = s
+			latest = rec
+		}
+	}
+	return latest, latest != nil
+}
+
+// isCurrentLifecycleLocked reports whether rec is provably the recording's
+// current lifecycle outcome: no held lifecycle record is later and no known
+// activity timestamp is later. The caller holds the recording's mutex.
+func (r *Recording) isCurrentLifecycleLocked(rec core.Record) bool {
+	if latest, ok := r.latestLifecycleProgressLocked(); ok {
+		if latest.Meta().Seq > rec.Meta().Seq {
+			return false
+		}
+		if latest.Meta().Seq == rec.Meta().Seq && latest.Meta().Record != rec.Meta().Record {
+			return false
+		}
+	}
+	if r.lastActivity != "" && laterTimestamp(rec.Meta().TS, r.lastActivity) != rec.Meta().TS {
+		return false
+	}
+	return true
+}
+
+// isAfterLifecycleProgressLocked reports whether a fresh lifecycle record
+// follows the latest progress the recording knows. The caller holds the
+// recording's mutex.
+func (r *Recording) isAfterLifecycleProgressLocked(rec core.Record) bool {
+	if latest, ok := r.latestLifecycleProgressLocked(); ok && rec.Meta().Seq <= latest.Meta().Seq {
+		return false
+	}
+	if r.lastActivity != "" && laterTimestamp(rec.Meta().TS, r.lastActivity) != rec.Meta().TS {
+		return false
+	}
+	return true
 }
 
 // keepStampedLifecycle keeps a stamped record the recording does not hold yet.

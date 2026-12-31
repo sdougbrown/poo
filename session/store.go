@@ -658,9 +658,13 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		return nil, err
 	}
 	// A torn tail is recovered only by an accepted, non-closed load: the
-	// bytes before the refusal stay as they were.
+	// bytes before the refusal stay as they were. The repair is fenced
+	// like every other mutation of the log.
 	if torn {
-		if _, _, err := s.readLog(path, true); err != nil {
+		if err := s.withOwnerFence(owner, func() error {
+			_, _, err := s.readLog(path, true)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -671,33 +675,29 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 	}
 	log.appendFault = s.appendFault
 	if err := s.verifyLoadOwner(owner); err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
 	}
 	// The recovery resolves the session's pending operations. A durable
 	// session's are planned instead, so its run continues. A failure
 	// partway leaves the log with what it wrote, and the next load
 	// finishes the job.
-	continuation, err := s.recover(ctx, log, pendingOf(id, recs), Mode(created.Mode), meta)
+	continuation, err := s.recover(ctx, owner, log, pendingOf(id, recs), Mode(created.Mode), meta)
 	if err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
 	}
 	// The records the session holds are the ones on disk, recovery
-	// included.
-	final, _, err := s.readLog(path, true)
+	// included. The read does not mutate the log: a stale owner has no
+	// repair left to make.
+	final, _, err := s.readLog(path, false)
 	if err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
 	}
 	recs, err = s.decodeRecords(final)
 	if err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
 	}
 	if err := s.verifyLoadOwner(owner); err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
 	}
 
 	s.open = &openSession{
@@ -763,16 +763,57 @@ func (s *FileStore) inspectLog(path string) (lines [][]byte, recs []core.Record,
 // for every other session: those settle what is pending.
 //
 // The recovery appends only what is missing, so it is idempotent: a
-// recovery that failed partway is finished by the next load.
-func (s *FileStore) recover(ctx context.Context, log *Log, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
-	continuation, err := s.recovery.Resolve(ctx, log, pending, mode, meta)
+// recovery that failed partway is finished by the next load. The policy
+// writes through a sink that validates the owner at every append, and the
+// final sync is fenced the same way, so a stale owner cannot write or sync
+// over a successor.
+func (s *FileStore) recover(ctx context.Context, owner sessionOwner, log *Log, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
+	sink := &authoritySink{store: s, owner: owner, log: log}
+	continuation, err := s.recovery.Resolve(ctx, sink, pending, mode, meta)
 	if err != nil {
+		if errors.Is(err, ErrLeaseLost) {
+			return nil, ErrLeaseLost
+		}
 		return nil, &Error{Code: CodeStoreError, Message: "recovering the session", Err: err}
 	}
-	if err := log.Sync(ctx); err != nil {
+	if err := s.withOwnerFence(owner, func() error { return log.Sync(ctx) }); err != nil {
+		if errors.Is(err, ErrLeaseLost) {
+			return nil, ErrLeaseLost
+		}
 		return nil, &Error{Code: CodeStoreError, Message: "syncing the session", Err: err}
 	}
 	return continuation, nil
+}
+
+// authoritySink writes recovery records through the session's owner fence.
+//
+// Each append and flush validates the owner under its authority before it
+// touches the log, so a recovery policy never receives the raw log and
+// cannot write after a takeover.
+type authoritySink struct {
+	store *FileStore
+	owner sessionOwner
+	log   *Log
+}
+
+// Append writes one record while the owner is validated.
+func (s *authoritySink) Append(ctx context.Context, rec core.Record) error {
+	return s.store.withOwnerFence(s.owner, func() error { return s.log.Append(ctx, rec) })
+}
+
+// Flush pushes buffered records out while the owner is validated.
+func (s *authoritySink) Flush(ctx context.Context) error {
+	return s.store.withOwnerFence(s.owner, func() error { return s.log.Flush(ctx) })
+}
+
+// closeLoadLog closes the log of a failed load without syncing it, joining
+// any close failure with the load's failure.
+func (s *FileStore) closeLoadLog(log *Log, opErr error) error {
+	closeErr := log.closeFile()
+	if closeErr != nil {
+		closeErr = &Error{Code: CodeStoreError, Message: "closing " + log.Path(), Err: closeErr}
+	}
+	return joinLifecycleResult(opErr, closeErr)
 }
 
 // readLog reads a session's records.
@@ -1126,19 +1167,49 @@ func isLifecycleEventName(name string) bool {
 	return false
 }
 
+// canonicalLifecycleEvent returns the event name a lifecycle Go type
+// carries.
+func canonicalLifecycleEvent(rec core.Record) (string, bool) {
+	switch rec.(type) {
+	case *core.SessionHibernatedRecord:
+		return "session.hibernated", true
+	case *core.SessionRestoredRecord:
+		return "session.restored", true
+	case *core.SessionClosedRecord:
+		return "session.closed", true
+	case *core.SessionReopenedRecord:
+		return "session.reopened", true
+	}
+	return "", false
+}
+
 // CheckLifecycleAppend validates a lifecycle record against a session's
 // latest lifecycle state and says whether to append it.
 //
-// A hibernation is allowed from an open, restored or reopened session. A
-// restore requires a hibernated session. A close is allowed after
-// hibernation or a restore. Repeating a complete close confirms the
-// existing one instead of appending twice. A closed session refuses every
-// other lifecycle write with ErrSessionClosed. A generic write of
-// session.reopened is refused. Only the explicit reopen operation writes
-// it. A lifecycle event name carried by a record of another kind is refused
-// like any other invalid lifecycle write.
+// The record's Go type and its metadata event name must be the canonical
+// pair: a hibernation record names session.hibernated, a restore names
+// session.restored, a close names session.closed and a reopen names
+// session.reopened. A mismatch is refused before any transition or
+// confirmation, so a wrong event cannot persist. A hibernation is allowed
+// from an open, restored or reopened session. A restore requires a
+// hibernated session. A close is allowed after hibernation or a restore.
+// Repeating a complete close confirms the existing one instead of appending
+// twice. A closed session refuses every other lifecycle write with
+// ErrSessionClosed. A generic write of session.reopened is refused. Only the
+// explicit reopen operation writes it. A lifecycle event name carried by a
+// record of another kind is refused like any other invalid lifecycle write.
 func CheckLifecycleAppend(current Lifecycle, rec core.Record) (LifecycleAction, error) {
-	if rec.Meta().Record == "session.reopened" {
+	event, ok := canonicalLifecycleEvent(rec)
+	if !ok {
+		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "not a lifecycle record"}
+	}
+	if rec.Meta().Record != event {
+		return LifecycleWrite, &Error{
+			Code:    CodeStoreError,
+			Message: event + " cannot carry the event " + rec.Meta().Record,
+		}
+	}
+	if event == "session.reopened" {
 		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.reopened requires an explicit reopen"}
 	}
 	switch rec.(type) {
@@ -1169,11 +1240,8 @@ func CheckLifecycleAppend(current Lifecycle, rec core.Record) (LifecycleAction, 
 		default:
 			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.closed requires a hibernated or restored session"}
 		}
-	case *core.SessionReopenedRecord:
-		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.reopened requires an explicit reopen"}
-	default:
-		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "not a lifecycle record"}
 	}
+	return LifecycleWrite, &Error{Code: CodeStoreError, Message: "not a lifecycle record"}
 }
 
 // Lifecycle is the latest lifecycle state a session log records.

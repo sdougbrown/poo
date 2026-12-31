@@ -1710,7 +1710,20 @@ func TestForkOfReopenedSessionPreservesCurrentGenerationResults(t *testing.T) {
 		jobEndedRecord("j-pre", "h-pre", "bash", "r1", "pre-job", "before the close"),
 		hibernatedRecord(testWakes()...),
 		closedRecord("kill"),
-		reopenedRecord(),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	reopenedSource, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the source: %v", err)
+	}
+	reopenedSeq := reopenedSource.Records[len(reopenedSource.Records)-1].Meta().Seq
+	if _, ok := reopenedSource.Records[len(reopenedSource.Records)-1].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the reopened source's last record is %T, want session.reopened", reopenedSource.Records[len(reopenedSource.Records)-1])
+	}
+	for _, rec := range []core.Record{
 		feedQueuedRecord("post-feed", "after the reopen"),
 		jobStartedRecord("j-post", "h-post", "bash", "r1"),
 		jobEndedRecord("j-post", "h-post", "bash", "r1", "post-job", "after the reopen"),
@@ -1723,7 +1736,7 @@ func TestForkOfReopenedSessionPreservesCurrentGenerationResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the source records: %v", err)
 	}
-	reopenedSeq, lastSeq := recs[7].Meta().Seq, recs[len(recs)-1].Meta().Seq
+	lastSeq := recs[len(recs)-1].Meta().Seq
 	atReopen, err := store.Fork(ctx, "s1", reopenedSeq, core.BuildInfo{Name: "fork-test"})
 	if err != nil {
 		t.Fatalf("forking at the reopen record: %v", err)

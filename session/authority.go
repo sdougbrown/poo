@@ -233,6 +233,27 @@ func (s *FileStore) withLifecycleFence(owner sessionOwner, id string, fn func() 
 	}
 }
 
+// withOwnerFence runs fn while the session's owner is validated under its
+// authority's fence.
+//
+// The lease authority holds the lease flock and validates the persisted
+// token and expiry for the whole of fn. The flock authority holds its lock
+// for the store's life, so it validates its held state without the mixed
+// lifecycle exclusion an explicit lifecycle write takes.
+func (s *FileStore) withOwnerFence(owner sessionOwner, fn func() error) error {
+	switch o := owner.(type) {
+	case *Authority:
+		if err := o.CheckHeld(); err != nil {
+			return err
+		}
+		return fn()
+	case *LeaseAuthority:
+		return o.withFence(fn)
+	default:
+		return &Error{Code: CodeStoreError, Message: "the session's authority is unknown"}
+	}
+}
+
 // appendLifecycleRecord writes rec to log and syncs it while the fence is
 // held.
 func (s *FileStore) appendLifecycleRecord(ctx context.Context, log *Log, rec core.Record) error {

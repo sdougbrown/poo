@@ -1810,3 +1810,193 @@ func TestNonLifecycleRecordCannotCarryLifecycleMetadata(t *testing.T) {
 		t.Errorf("the ordinary load after the refused forged records returned %v, want the closed session", err)
 	}
 }
+
+// mismatchedLifecycle returns a copy of rec whose metadata event name is
+// name.
+func mismatchedLifecycle(rec core.Record, name string) core.Record {
+	meta := *rec.Meta()
+	meta.Record = name
+	switch r := rec.(type) {
+	case *core.SessionHibernatedRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	case *core.SessionRestoredRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	case *core.SessionClosedRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	case *core.SessionReopenedRecord:
+		c := *r
+		c.RecordMeta = meta
+		return &c
+	}
+	panic("not a lifecycle record")
+}
+
+// TestLifecycleGoTypeMustMatchItsEventName covers the canonical pair on
+// SQLite: a lifecycle Go type whose metadata names another event is refused
+// through both append entry points before any transition, idempotent
+// confirmation or mutation, leaving the rows, state and sequence unchanged.
+func TestLifecycleGoTypeMustMatchItsEventName(t *testing.T) {
+	ctx := context.Background()
+	lifecycleNames := []string{"session.hibernated", "session.restored", "session.closed", "session.reopened"}
+	unrelatedNames := []string{"", "unrelated"}
+	cases := []struct {
+		name      string
+		seed      func(*testing.T, *Store)
+		record    func() core.Record
+		canonical string
+		wantState session.Lifecycle
+		next      func(*testing.T, *Store)
+		wantAfter session.Lifecycle
+	}{
+		{
+			name: "hibernate naming closed from active",
+			seed: func(t *testing.T, store *Store) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRun(t, store, "r1")
+			},
+			record:    func() core.Record { return hibernatedRecord(testWakes()...) },
+			canonical: "session.hibernated",
+			wantState: session.LifecycleOpen,
+			next: func(t *testing.T, store *Store) {
+				if err := store.AppendLifecycle(ctx, hibernatedRecord(testWakes()...)); err != nil {
+					t.Fatalf("the canonical hibernation after the refusals: %v", err)
+				}
+			},
+			wantAfter: session.LifecycleHibernated,
+		},
+		{
+			name: "restore naming hibernated",
+			seed: func(t *testing.T, store *Store) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRun(t, store, "r1")
+				if err := store.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+					t.Fatalf("appending the hibernation: %v", err)
+				}
+			},
+			record:    func() core.Record { return restoredRecord() },
+			canonical: "session.restored",
+			wantState: session.LifecycleHibernated,
+			next: func(t *testing.T, store *Store) {
+				if err := store.AppendLifecycle(ctx, restoredRecord()); err != nil {
+					t.Fatalf("the canonical restore after the refusals: %v", err)
+				}
+			},
+			wantAfter: session.LifecycleRestored,
+		},
+		{
+			name: "close naming restored from hibernated",
+			seed: func(t *testing.T, store *Store) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRun(t, store, "r1")
+				if err := store.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+					t.Fatalf("appending the hibernation: %v", err)
+				}
+			},
+			record:    func() core.Record { return closedRecord("kill") },
+			canonical: "session.closed",
+			wantState: session.LifecycleHibernated,
+			next: func(t *testing.T, store *Store) {
+				if err := store.AppendLifecycle(ctx, restoredRecord()); err != nil {
+					t.Fatalf("the canonical restore after the refusals: %v", err)
+				}
+			},
+			wantAfter: session.LifecycleRestored,
+		},
+		{
+			name: "reopen naming another event",
+			seed: func(t *testing.T, store *Store) {
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRun(t, store, "r1")
+				for _, rec := range []core.Record{hibernatedRecord(testWakes()...), closedRecord("kill")} {
+					if err := store.Append(ctx, rec); err != nil {
+						t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+					}
+				}
+			},
+			record:    func() core.Record { return reopenedRecord() },
+			canonical: "session.reopened",
+			wantState: session.LifecycleClosed,
+			next: func(t *testing.T, store *Store) {
+				if _, err := store.Reopen(ctx, "s1"); err != nil {
+					t.Fatalf("the explicit reopen after the refusals: %v", err)
+				}
+			},
+			wantAfter: session.LifecycleReopened,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			clk := &testClock{t: lifecycleNow}
+			store := lifecycleClockStore(t, path, clk, "mismatch")
+			tc.seed(t, store)
+			before, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the seeded records: %v", err)
+			}
+			if got := session.LifecycleOf(before); got != tc.wantState {
+				t.Fatalf("the seeded lifecycle is %q, want %q", got, tc.wantState)
+			}
+			attempts := []struct {
+				name  string
+				write func(core.Record) error
+			}{
+				{"Append", func(rec core.Record) error { return store.Append(ctx, rec) }},
+				{"AppendLifecycle", func(rec core.Record) error { return store.AppendLifecycle(ctx, rec) }},
+			}
+			for _, name := range append(append([]string{}, lifecycleNames...), unrelatedNames...) {
+				if name == tc.canonical {
+					continue
+				}
+				for _, attempt := range attempts {
+					cand := mismatchedLifecycle(tc.record(), name)
+					err := attempt.write(cand)
+					if err == nil {
+						t.Errorf("%s accepted %T with metadata name %q", attempt.name, cand, name)
+						continue
+					}
+					if code, ok := session.CodeOf(err); !ok || code != session.CodeStoreError {
+						t.Errorf("%s refused %T with metadata %q as %v, want a typed store_error", attempt.name, cand, name, err)
+					}
+					after, _, err := store.recordsFor(ctx, "s1")
+					if err != nil {
+						t.Fatalf("reading the records after the refusal: %v", err)
+					}
+					if !reflect.DeepEqual(after, before) {
+						t.Errorf("%s with metadata %q changed the records", attempt.name, name)
+					}
+				}
+			}
+			tc.next(t, store)
+			final, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the final records: %v", err)
+			}
+			if got := session.LifecycleOf(final); got != tc.wantAfter {
+				t.Errorf("the canonical operation left lifecycle %q, want %q", got, tc.wantAfter)
+			}
+			if len(final) != len(before)+1 {
+				t.Errorf("the canonical operation left %d records, want %d", len(final), len(before)+1)
+			}
+			for i, rec := range final {
+				if rec.Meta().Seq != int64(i+1) {
+					t.Errorf("the final record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+				}
+			}
+		})
+	}
+}

@@ -1259,15 +1259,24 @@ func TestForkOfReopenedSessionPreservesCurrentGenerationResults(t *testing.T) {
 	for _, rec := range oneRun("r1", "the question") {
 		appendRecords(t, store, rec)
 	}
-	seqs := appendRecords(t, store,
+	appendRecords(t, store,
 		forkFeedQueued("pre-feed", "before the close"),
 		jobStarted("j-pre", "h-pre", "echo", "r1"),
 		jobEnded("j-pre", "h-pre", "echo", "r1", "pre-job", "before the close"),
-		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord(),
+		hibernatedRecord(testWakes()...), closedRecord("kill"))
+	reopenedSource, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the source: %v", err)
+	}
+	reopenedSeq := reopenedSource.Records[len(reopenedSource.Records)-1].Meta().Seq
+	if _, ok := reopenedSource.Records[len(reopenedSource.Records)-1].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the reopened source's last record is %T, want session.reopened", reopenedSource.Records[len(reopenedSource.Records)-1])
+	}
+	postSeq := appendRecords(t, store,
 		forkFeedQueued("post-feed", "after the reopen"),
 		jobStarted("j-post", "h-post", "echo", "r1"),
 		jobEnded("j-post", "h-post", "echo", "r1", "post-job", "after the reopen"))
-	reopenedSeq, lastSeq := seqs[5], seqs[len(seqs)-1]
+	lastSeq := postSeq[len(postSeq)-1]
 
 	// A cut at the reopen record holds no current-generation results.
 	atReopen, err := Fork(ctx, dir, "s1", reopenedSeq, testBuild)
