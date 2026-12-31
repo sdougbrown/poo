@@ -2,9 +2,11 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 )
@@ -122,5 +124,76 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 	got = listings[0]
 	if got.Hibernated || !got.Closed() || len(got.Wakes) != 0 {
 		t.Errorf("the closed session is projected as %+v", got)
+	}
+}
+
+// TestListingRoundTripsClosedClassificationThroughJSON covers a listing
+// carried over the wire. encoding/json keeps the closed classification,
+// the hibernated state, and the wakes, with the exported field names
+// unchanged.
+func TestListingRoundTripsClosedClassificationThroughJSON(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	wakes := testWakes()
+	sessionAt(t, dir, "inactive", pruneNow.Add(-time.Hour))
+	hibernatedSessionAt(t, dir, "hibernated", pruneNow.Add(-time.Hour), wakes, false)
+	hibernatedSessionAt(t, dir, "closed", pruneNow.Add(-time.Hour), wakes, true)
+
+	listings, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(listings) != 3 {
+		t.Fatalf("the store lists %d sessions, want 3", len(listings))
+	}
+	want := map[string]struct {
+		closed     bool
+		hibernated bool
+	}{
+		"inactive":   {},
+		"hibernated": {hibernated: true},
+		"closed":     {closed: true},
+	}
+	for _, listing := range listings {
+		expect, ok := want[listing.ID]
+		if !ok {
+			t.Fatalf("unexpected listing %q", listing.ID)
+		}
+		if listing.Closed() != expect.closed || listing.Hibernated != expect.hibernated {
+			t.Fatalf("the store listing %q is %+v, want closed=%t hibernated=%t", listing.ID, listing, expect.closed, expect.hibernated)
+		}
+		raw, err := json.Marshal(listing)
+		if err != nil {
+			t.Fatalf("encoding the listing %q: %v", listing.ID, err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatalf("decoding the listing %q fields: %v", listing.ID, err)
+		}
+		for _, name := range []string{"ID", "WorkingDir", "LastActivity", "Hibernated", "Wakes"} {
+			if _, ok := fields[name]; !ok {
+				t.Errorf("the listing %q has no %q field: %s", listing.ID, name, raw)
+			}
+		}
+		if _, ok := fields["closed"]; ok != expect.closed {
+			t.Errorf("the listing %q closed discriminator is present=%t, want %t: %s", listing.ID, ok, expect.closed, raw)
+		}
+
+		var got Listing
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatalf("decoding the listing %q: %v", listing.ID, err)
+		}
+		if got.Closed() != expect.closed {
+			t.Errorf("the round-tripped listing %q has Closed()=%t, want %t", listing.ID, got.Closed(), expect.closed)
+		}
+		if got.Hibernated != expect.hibernated {
+			t.Errorf("the round-tripped listing %q has Hibernated=%t, want %t", listing.ID, got.Hibernated, expect.hibernated)
+		}
+		if !reflect.DeepEqual(got.Wakes, listing.Wakes) {
+			t.Errorf("the round-tripped listing %q has wakes %+v, want %+v", listing.ID, got.Wakes, listing.Wakes)
+		}
+		if got.ID != listing.ID || got.WorkingDir != listing.WorkingDir || !got.LastActivity.Equal(listing.LastActivity) {
+			t.Errorf("the round-tripped listing %q is %+v, want %+v", listing.ID, got, listing)
+		}
 	}
 }

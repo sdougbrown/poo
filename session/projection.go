@@ -135,6 +135,43 @@ type Listing struct {
 // session.closed: a tombstone that refuses every load.
 func (l Listing) Closed() bool { return l.lifecycle == LifecycleClosed }
 
+// listingAlias is Listing without its methods, so listingJSON embeds the
+// exported fields without recursing into MarshalJSON.
+type listingAlias Listing
+
+// listingJSON carries a listing's exported fields and the closed
+// discriminator. The exported fields keep their names; a non-closed
+// listing carries no discriminator.
+type listingJSON struct {
+	listingAlias
+	Closed bool `json:"closed,omitempty"`
+}
+
+// MarshalJSON encodes the listing with its closed classification, so a
+// store that carries a listing over JSON keeps Closed() across the trip.
+func (l Listing) MarshalJSON() ([]byte, error) {
+	return json.Marshal(listingJSON{listingAlias: listingAlias(l), Closed: l.Closed()})
+}
+
+// UnmarshalJSON decodes a listing and restores its closed
+// classification, so Closed() answers the same after a round trip.
+func (l *Listing) UnmarshalJSON(data []byte) error {
+	var wire listingJSON
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*l = Listing(wire.listingAlias)
+	switch {
+	case wire.Closed:
+		l.lifecycle = LifecycleClosed
+	case l.Hibernated:
+		l.lifecycle = LifecycleHibernated
+	default:
+		l.lifecycle = LifecycleOpen
+	}
+	return nil
+}
+
 // Projection computes the summaries of sessions.
 //
 // The projection is general: it computes summaries from records, and it
