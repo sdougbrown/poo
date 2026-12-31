@@ -587,22 +587,22 @@ func TestARemoteSessionResumesCarryingTheOriginalWakeDeadline(t *testing.T) {
 		}
 
 		remaining := time.Until(deadline)
-		if remaining <= time.Minute {
-			t.Fatalf("the recorded deadline is already within a minute: %s", remaining)
+		if remaining <= time.Nanosecond {
+			t.Fatalf("the recorded deadline has already passed: %s", remaining)
 		}
-		time.Sleep(remaining - time.Minute)
+		time.Sleep(remaining - time.Nanosecond)
 		synctest.Wait()
 		if got := resumed.Session.State(); got != core.StateWaiting {
-			t.Fatalf("state before the deadline = %s, want waiting", got)
+			t.Fatalf("state at the deadline minus one nanosecond = %s, want waiting", got)
 		}
 		if got := len(tr.Requests()); got != 0 {
-			t.Fatalf("early requests before the deadline = %d, want 0", got)
+			t.Fatalf("early requests at the deadline minus one nanosecond = %d, want 0", got)
 		}
 		if got := tool.Calls(); got != 0 {
 			t.Fatalf("the side-effecting call ran %d time(s) before the deadline, want 0", got)
 		}
 
-		time.Sleep(time.Minute)
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
 		if got := resumed.Session.State(); got != core.StateSettled {
 			t.Fatalf("state at the deadline = %s, want settled", got)
