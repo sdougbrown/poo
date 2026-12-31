@@ -616,6 +616,33 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 	}
 }
 
+func TestRemoteClientAcceptsEmptyResultText(t *testing.T) {
+	var calls atomic.Int32
+	d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+	remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == protocol.RouteInfo {
+			return response(200, infoJSON("/root")), nil
+		}
+		calls.Add(1)
+		return response(200, []byte(`{"result":{"text":""}}`)), nil
+	}))
+	client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "emptybox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer client.Close()
+	result, err := client.Call(context.Background(), core.WorkspaceRequest{Workspace: "ws", Root: "/root", Tool: "read"})
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if result.Text != "" || result.IsError {
+		t.Fatalf("result = %+v, want empty successful text", result)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("calls = %d, want one attempt", calls.Load())
+	}
+}
+
 func TestRemoteClientCallErrorBoundaries(t *testing.T) {
 	newClient := func(t *testing.T, callResponse func(*http.Request) (*http.Response, error)) (core.WorkspaceClient, *atomic.Int32) {
 		t.Helper()
@@ -719,6 +746,38 @@ func TestRemoteClientCallErrorBoundaries(t *testing.T) {
 		},
 		{
 			name: "trailing json", status: 200, body: `{"result":{"text":"ok"}}{}`,
+			check: func(t *testing.T, err error) {
+				if !errors.Is(err, remote.ErrProtocol) {
+					t.Fatalf("error = %v, want ErrProtocol", err)
+				}
+			},
+		},
+		{
+			name: "null response", status: 200, body: `null`,
+			check: func(t *testing.T, err error) {
+				if !errors.Is(err, remote.ErrProtocol) {
+					t.Fatalf("error = %v, want ErrProtocol", err)
+				}
+			},
+		},
+		{
+			name: "missing result", status: 200, body: `{}`,
+			check: func(t *testing.T, err error) {
+				if !errors.Is(err, remote.ErrProtocol) {
+					t.Fatalf("error = %v, want ErrProtocol", err)
+				}
+			},
+		},
+		{
+			name: "null result", status: 200, body: `{"result":null}`,
+			check: func(t *testing.T, err error) {
+				if !errors.Is(err, remote.ErrProtocol) {
+					t.Fatalf("error = %v, want ErrProtocol", err)
+				}
+			},
+		},
+		{
+			name: "missing result text", status: 200, body: `{"result":{}}`,
 			check: func(t *testing.T, err error) {
 				if !errors.Is(err, remote.ErrProtocol) {
 					t.Fatalf("error = %v, want ErrProtocol", err)

@@ -202,9 +202,56 @@ type Attachment struct {
 	Data      []byte `json:"data"`
 }
 
+// UnmarshalJSON requires a result object with a present text field.
+func (r *Result) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("workspace protocol: result is null")
+	}
+	var wire struct {
+		Text        *string         `json:"text"`
+		Attachments []Attachment    `json:"attachments,omitempty"`
+		Structured  json.RawMessage `json:"structured,omitempty"`
+		IsError     bool            `json:"is_error,omitempty"`
+	}
+	if err := decodeStrict(data, &wire); err != nil {
+		return err
+	}
+	if wire.Text == nil {
+		return errors.New("workspace protocol: result text is required")
+	}
+	r.Text = *wire.Text
+	r.Attachments = wire.Attachments
+	r.Structured = wire.Structured
+	r.IsError = wire.IsError
+	return nil
+}
+
 // CallResponse wraps the result of a successful call.
 type CallResponse struct {
 	Result Result `json:"result"`
+}
+
+// UnmarshalJSON requires a present non-null result object.
+func (c *CallResponse) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("workspace protocol: call response is null")
+	}
+	var wire struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if err := decodeStrict(data, &wire); err != nil {
+		return err
+	}
+	raw := bytes.TrimSpace(wire.Result)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return errors.New("workspace protocol: call response result is required")
+	}
+	var result Result
+	if err := decodeStrict(raw, &result); err != nil {
+		return err
+	}
+	c.Result = result
+	return nil
 }
 
 // CancelRequest asks the host to cancel the named active call.
@@ -230,6 +277,10 @@ func Decode(r io.Reader, limit int64, v any) error {
 	if int64(len(data)) > limit {
 		return ErrTooLarge
 	}
+	return decodeStrict(data, v)
+}
+
+func decodeStrict(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {

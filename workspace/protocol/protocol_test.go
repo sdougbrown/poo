@@ -87,6 +87,36 @@ func TestBearerHeaderFormat(t *testing.T) {
 	}
 }
 
+func TestCallResponseRequiresPresentResultText(t *testing.T) {
+	valid := []string{
+		`{"result":{"text":"ok"}}`,
+		`{"result":{"text":""}}`,
+	}
+	for _, body := range valid {
+		var out protocol.CallResponse
+		if err := protocol.Decode(strings.NewReader(body), 1024, &out); err != nil {
+			t.Errorf("Decode(%s) error: %v", body, err)
+		}
+	}
+	invalid := []string{
+		`null`,
+		`{}`,
+		`{"result":null}`,
+		`{"result":{}}`,
+		`{"result":{"text":null}}`,
+		`{"result":{"text":1}}`,
+		`{"result":{"text":"ok"},"extra":true}`,
+		`{"extra":true,"result":{"text":"ok"}}`,
+		`{"result":{"text":"ok","extra":1}}`,
+	}
+	for _, body := range invalid {
+		var out protocol.CallResponse
+		if err := protocol.Decode(strings.NewReader(body), 1024, &out); err == nil {
+			t.Errorf("Decode(%s) = %+v, want error", body, out)
+		}
+	}
+}
+
 func TestDecodeStrictLimits(t *testing.T) {
 	var info protocol.InfoRequest
 	if err := protocol.Decode(strings.NewReader(`{"version":1,"path":"sub"}`), 1024, &info); err != nil {
