@@ -220,6 +220,7 @@ func TestWorkspaceDefaultOnlyDoesNotFallBackToLocal(t *testing.T) {
 		{"omitted arguments false enabled", &core.WorkspaceOptions{Enabled: false, Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read"}, `read: unknown workspace "missing"`},
 		{"omitted arguments unavailable remote default", &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{"api": {Address: "unix:///tmp/a.sock", CredentialEnv: "POO_KEY"}}, Default: "api"}, unreachable.Dial, core.ToolCall{CallID: "1", Name: "read"}, `remote workspace "api": connection refused`},
 		{"undecodable arguments", &core.WorkspaceOptions{Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read", Arguments: json.RawMessage(`[]`)}, `read: the arguments:`},
+		{"null arguments", &core.WorkspaceOptions{Default: "missing"}, nil, core.ToolCall{CallID: "1", Name: "read", Arguments: json.RawMessage("null")}, `read: the arguments:`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := &sentinelReadTool{}
@@ -256,6 +257,7 @@ func TestWorkspaceDefaultOnlyDoesNotFallBackToLocal(t *testing.T) {
 		}{
 			{"omitted arguments", nil},
 			{"non-object arguments", json.RawMessage(`[]`)},
+			{"explicit null", json.RawMessage("null")},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				tool := &sentinelReadTool{}
@@ -282,11 +284,10 @@ func TestWorkspaceDefaultOnlyDoesNotFallBackToLocal(t *testing.T) {
 		d := &fakeRemoteDialer{}
 		ws := &core.WorkspaceOptions{
 			Remotes: map[string]core.RemoteWorkspace{"api": {Address: "unix:///tmp/a.sock", CredentialEnv: "POO_KEY"}},
-			Default: "api",
 		}
 		readTool := &sentinelReadTool{}
 		grepTool := &sentinelGrepTool{}
-		hook := &nilArgumentProbeHook{}
+		hook := &argumentProbeHook{}
 		tr := scripted([]fakeResponse{{calls: []core.ToolCall{
 			{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"workspace": "api", "path": "marker"})},
 		}}, {text: "done"}})
@@ -364,17 +365,18 @@ func (t *sentinelGrepTool) counts() (int, int) {
 	return t.prepares, t.calls
 }
 
-type nilArgumentProbeHook struct {
+type argumentProbeHook struct {
+	args json.RawMessage
 	mu   sync.Mutex
 	errs []error
 	obs  []core.HookToolObservation
 }
 
-func (h *nilArgumentProbeHook) BeforeTool(hctx core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {
+func (h *argumentProbeHook) BeforeTool(hctx core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {
 	if info.Spec.Name != "read" {
 		return core.Allow(), nil
 	}
-	obs, err := hctx.ReadOnlyTools.CallReadOnly(hctx, "grep", nil)
+	obs, err := hctx.ReadOnlyTools.CallReadOnly(hctx, "grep", h.args)
 	h.mu.Lock()
 	h.errs = append(h.errs, err)
 	h.obs = append(h.obs, obs)
@@ -383,6 +385,102 @@ func (h *nilArgumentProbeHook) BeforeTool(hctx core.HookContext, info core.ToolC
 		return core.ToolDecision{}, err
 	}
 	return core.Allow(), nil
+}
+
+func TestExplicitNullArgumentsNeverDispatchRemote(t *testing.T) {
+	t.Run("default distinguishes omitted from explicit null", func(t *testing.T) {
+		d := &fakeRemoteDialer{}
+		ws := &core.WorkspaceOptions{
+			Remotes: map[string]core.RemoteWorkspace{"api": {Address: "unix:///tmp/a.sock", CredentialEnv: "POO_KEY"}},
+			Default: "api",
+		}
+		grepTool := &sentinelGrepTool{}
+		tr := scripted(callSteps(
+			core.ToolCall{CallID: "1", Name: "grep"},
+			core.ToolCall{CallID: "2", Name: "grep", Arguments: json.RawMessage("null")},
+		))
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkspaceDialer = d.Dial
+		opts.Workspaces = ws
+		opts.Tools = map[string]core.Tool{"grep": grepTool}
+		opts.ToolOrder = []string{"grep"}
+		runSession(t, newTestSession(t, opts), "omitted and null")
+		got := toolResults(sink, "grep")
+		if len(got) != 2 {
+			t.Fatalf("results = %d, want 2: %+v", len(got), got)
+		}
+		if got[0].IsError || !strings.Contains(got[0].Text, "remote:grep") {
+			t.Errorf("omitted arguments = %+v, want the remote grep result", got[0])
+		}
+		if !got[1].IsError || !strings.Contains(got[1].Text, "grep: the arguments:") {
+			t.Errorf("explicit null = %+v, want an invalid arguments refusal", got[1])
+		}
+		if _, calls := grepTool.counts(); calls != 0 {
+			t.Fatalf("local grep ran for explicit null: calls=%d", calls)
+		}
+		client := d.client("api")
+		if client == nil {
+			t.Fatal("remote workspace was not dialed for the omitted call")
+		}
+		var probes int
+		for _, req := range client.requests() {
+			if req.Tool != "grep" {
+				continue
+			}
+			probes++
+			if hasWorkspaceArg(t, req.Arguments) {
+				t.Errorf("remote grep carries workspace: %s", req.Arguments)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(req.Arguments, &fields); err != nil || fields["path"] != "." {
+				t.Errorf("remote grep arguments = %s, want the default workspace root path", req.Arguments)
+			}
+		}
+		if probes != 1 {
+			t.Fatalf("remote grep requests = %d, want only the omitted call: %+v", probes, client.requests())
+		}
+	})
+
+	t.Run("inherited probe refuses explicit null", func(t *testing.T) {
+		d := &fakeRemoteDialer{}
+		ws := &core.WorkspaceOptions{
+			Remotes: map[string]core.RemoteWorkspace{"api": {Address: "unix:///tmp/a.sock", CredentialEnv: "POO_KEY"}},
+		}
+		readTool := &sentinelReadTool{}
+		grepTool := &sentinelGrepTool{}
+		hook := &argumentProbeHook{args: json.RawMessage("null")}
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{
+			{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"workspace": "api", "path": "marker"})},
+		}}, {text: "done"}})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkspaceDialer = d.Dial
+		opts.Workspaces = ws
+		opts.BeforeTool = []core.BeforeToolHook{hook}
+		opts.Tools = map[string]core.Tool{"grep": grepTool, "read": readTool}
+		opts.ToolOrder = []string{"grep", "read"}
+		runSession(t, newTestSession(t, opts), "null probe")
+		hook.mu.Lock()
+		errs := append([]error(nil), hook.errs...)
+		hook.mu.Unlock()
+		if len(errs) != 1 {
+			t.Fatalf("hook probe ran %d times, want 1", len(errs))
+		}
+		if errs[0] == nil || !strings.Contains(errs[0].Error(), "grep: the arguments:") {
+			t.Fatalf("hook probe err = %v, want an invalid arguments refusal", errs[0])
+		}
+		if _, calls := grepTool.counts(); calls != 0 {
+			t.Fatalf("local grep ran for explicit null probe: calls=%d", calls)
+		}
+		if client := d.client("api"); client != nil {
+			for _, req := range client.requests() {
+				if req.Tool == "grep" {
+					t.Fatalf("explicit null probe dispatched grep remotely: %+v", req)
+				}
+			}
+		}
+	})
 }
 
 func TestWorkspaceDefaultResolvesLocalBinding(t *testing.T) {

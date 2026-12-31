@@ -517,8 +517,8 @@ func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 // workspaceArgObject decodes a call's arguments as an object.
 //
 // Omitted arguments are the empty object, as the schema check treats
-// them. A shape that is not a JSON object is an error the caller may
-// refuse.
+// them. A nonempty input that is not a JSON object, including an
+// explicit JSON null, is an error the caller may refuse.
 func workspaceArgObject(tool string, raw json.RawMessage) (map[string]json.RawMessage, error) {
 	if len(raw) == 0 {
 		return map[string]json.RawMessage{}, nil
@@ -528,7 +528,7 @@ func workspaceArgObject(tool string, raw json.RawMessage) (map[string]json.RawMe
 		return nil, InvalidArgsf("%s: the arguments: %v", tool, err)
 	}
 	if fields == nil {
-		fields = map[string]json.RawMessage{}
+		return nil, InvalidArgsf("%s: the arguments: expected a JSON object", tool)
 	}
 	return fields, nil
 }
