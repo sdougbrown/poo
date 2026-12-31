@@ -281,6 +281,13 @@ type Session struct {
 	codemodeStoreMu chan struct{}
 	workspaces      map[string]Workspace
 	workspaceNotice bool
+	// workspaceClients caches one remote workspace client per binding
+	// target, with one in-flight dial per target.
+	workspaceClients map[WorkspaceTarget]*workspaceClientDial
+	// workspacesClosed reports that the session stopped serving workspace
+	// clients; workspaceClosedCh wakes waiters when it does.
+	workspacesClosed  bool
+	workspaceClosedCh chan struct{}
 	// adHocDeliveries counts queued inputs from agent-supplied feeds,
 	// across all such sources, for the session's delivery budget.
 	adHocDeliveries int
@@ -672,6 +679,9 @@ type issuedCall struct {
 // window, and no option that silently changes the loop's behaviour.
 type Options struct {
 	Workspaces *WorkspaceOptions
+	// WorkspaceDialer opens remote workspace clients. A session with an
+	// active remote binding and no dialer refuses remote calls by name.
+	WorkspaceDialer WorkspaceDialer
 	// Transport sends the provider requests. A session without one
 	// cannot be built.
 	Transport ChatTransport
@@ -1167,6 +1177,7 @@ func constructSession(opts Options) (*Session, error) {
 			s.startWarnings = []string{warning}
 		}
 	})
+	s.workspaceNotice = s.workspaceCountLocked()
 	if err := s.renderPromptLocked(); err != nil {
 		return nil, &ErrSessionInit{Cause: err}
 	}
@@ -1209,6 +1220,7 @@ func (s *Session) rollbackConstruction() {
 	if s.jobCancel != nil {
 		s.jobCancel(nil)
 	}
+	_ = s.closeWorkspaceClients()
 	if s.attachClose != nil {
 		_ = s.attachClose()
 	}
@@ -1857,6 +1869,18 @@ func (s *Session) hookContextFor(ctx context.Context, runID, job string, turn in
 		WorkingDir:    s.opts.WorkingDir,
 		ReadOnlyTools: &readOnlyToolCaller{session: s, runID: runID, parentCtx: ctx},
 	}
+}
+
+// hookContextForCall is the hook context for one call, carrying the
+// remote workspace its probes inherit when they omit workspace.
+func (s *Session) hookContextForCall(ctx context.Context, runID, job string, turn int, interrupted bool, workspace string) HookContext {
+	hctx := s.hookContextFor(ctx, runID, job, turn, interrupted)
+	if workspace != "" {
+		if caller, ok := hctx.ReadOnlyTools.(*readOnlyToolCaller); ok {
+			caller.workspace = workspace
+		}
+	}
+	return hctx
 }
 
 // view returns the model's history as a read-only view.

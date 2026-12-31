@@ -73,6 +73,7 @@ type prepared struct {
 	// unchanged reports that the call found the file already holding the
 	// content.
 	unchanged bool
+	workspace *core.WorkspaceProjection
 }
 
 // Unchanged reports that the call left the file as it was.
@@ -80,7 +81,7 @@ func (p *prepared) Unchanged() bool { return p.unchanged }
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
-	return fmt.Sprintf("%s (write)", p.path)
+	return p.workspace.Location() + fmt.Sprintf("%s (write)", p.path)
 }
 
 // CanonicalKey returns the call's prepared input.
@@ -95,9 +96,10 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 // EvidenceArguments returns the arguments a decision model may see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
-	}{p.path, p.content})
+		Path      string                    `json:"path"`
+		Content   string                    `json:"content"`
+		Workspace *core.WorkspaceProjection `json:"workspace,omitempty"`
+	}{p.path, p.content, p.workspace})
 	return args
 }
 
@@ -137,9 +139,10 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("write: path is protected by configuration: %s", a.Path)
 	}
 	return &prepared{
-		path:    a.Path,
-		abs:     abs,
-		content: a.Content,
+		path:      a.Path,
+		abs:       abs,
+		content:   a.Content,
+		workspace: env.WorkspaceProjection,
 	}, nil
 }
 

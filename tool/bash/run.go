@@ -60,6 +60,19 @@ func (t *Tool) childEnv(base []string) []string {
 	return exec.ChildEnvironment(base, t.Scrub)
 }
 
+// WorkspaceChildEnv builds the final permitted child environment for a
+// remote workspace call. It applies the workspace preset once, then the
+// tool's own scrub and editor defaults.
+func (t *Tool) WorkspaceChildEnv(base []string, set map[string]string) []string {
+	if base == nil {
+		base = []string{}
+	}
+	if len(set) > 0 {
+		base = exec.ScrubEnv(base, exec.Scrub{Set: set})
+	}
+	return t.childEnv(base)
+}
+
 // run executes the command through the tool's executor and collects its
 // output.
 //

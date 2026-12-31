@@ -1392,6 +1392,9 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	// The jobs are stopped before the fence, so a job's own record is
 	// written while the store still takes it.
 	s.closeJobs()
+	// Remote workspace clients close after the jobs so job contexts stop
+	// first; closing is best-effort and bounded.
+	errs = append(errs, s.closeWorkspaceClients()...)
 	// The attached subsystems stop after the jobs, outside the
 	// session's lock: their processes are the session's own, and a
 	// closer that fails says so without holding anything up — the

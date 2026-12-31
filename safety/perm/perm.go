@@ -464,7 +464,7 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 			if path == "" {
 				continue
 			}
-			outside, err := isOutsideDir(path, dir)
+			outside, err := outsideDirFor(info, path, dir)
 			if err != nil || outside {
 				return true
 			}
@@ -474,10 +474,19 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 	// A call that names no paths of its own is judged by the
 	// configured path argument.
 	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
-		outside, err := isOutsideDir(value, dir)
+		outside, err := outsideDirFor(info, value, dir)
 		return err != nil || outside
 	}
 	return false
+}
+
+// outsideDirFor reports whether path lies outside dir, using lexical
+// comparison for a remote call and local resolution otherwise.
+func outsideDirFor(info core.ToolCallInfo, path, dir string) (bool, error) {
+	if info.Remote {
+		return isOutsideDirLexical(path, dir)
+	}
+	return isOutsideDir(path, dir)
 }
 
 // isOutsideDir reports whether path resolves outside dir through fileio.Resolve.
@@ -736,6 +745,7 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 		Arguments:   argumentsOf(info),
 		HistoryView: ctx.HistoryView,
 		WorkingDir:  p.workingDirOf(info),
+		Workspace:   workspaceOf(info),
 		Interrupted: ctx.Interrupted,
 	}
 	resolution := p.chain.askReported(ctx, ask, ctx.Permissions)
@@ -771,6 +781,16 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 		denied = fmt.Sprintf(AskDeniedMessageText, resolution.answeredBy, resolution.message)
 	}
 	return core.Deny(denied), nil
+}
+
+// workspaceOf returns a copy of the call's sanitized remote workspace
+// projection, or nil for a local call.
+func workspaceOf(info core.ToolCallInfo) *core.WorkspaceProjection {
+	if info.Workspace == nil {
+		return nil
+	}
+	w := *info.Workspace
+	return &w
 }
 
 // scriptOf returns the saved script definition a prepared call resolved

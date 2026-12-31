@@ -338,6 +338,14 @@ type ToolCallInfo struct {
 	// judges a path against the working directory reads it here, not
 	// from a build-time setting: a session may name its own directory.
 	WorkingDir string
+	// Remote reports that the call targets a remote workspace. WorkingDir
+	// is then the host's effective root, and the call's paths are judged
+	// lexically.
+	Remote bool
+	// Workspace is the sanitized resolved workspace for a remote call: its
+	// name, effective path, preset and description. It is nil for a local
+	// call and never carries connection metadata.
+	Workspace *WorkspaceProjection
 	// Job is the identifier of the job the call runs as, e.g. "j3". It is
 	// empty when the call runs in the turn.
 	JobID string
@@ -353,6 +361,15 @@ type ToolCallInfo struct {
 	// RunningJobs lists the run's active bounded jobs when a wait-class
 	// call is evaluated by the permission policy.
 	RunningJobs []string
+}
+
+// workspaceName returns the resolved remote workspace name, if any, for
+// probe inheritance.
+func (info ToolCallInfo) workspaceName() string {
+	if info.Workspace == nil {
+		return ""
+	}
+	return info.Workspace.Name
 }
 
 // ToolDecision is what a before-tool hook returns.

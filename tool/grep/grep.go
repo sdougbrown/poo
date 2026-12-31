@@ -137,15 +137,16 @@ type prepared struct {
 	// afterContext is how many trailing lines follow each match in content mode.
 	afterContext int
 	// limit caps the results shown, when positive.
-	limit int
+	limit     int
+	workspace *core.WorkspaceProjection
 }
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
 	if p.source == "" {
-		return fmt.Sprintf("files in %s", p.root)
+		return p.workspace.Location() + fmt.Sprintf("files in %s", p.root)
 	}
-	return fmt.Sprintf("%q in %s", p.source, p.root)
+	return p.workspace.Location() + fmt.Sprintf("%q in %s", p.source, p.root)
 }
 
 // CanonicalKey returns the call's prepared input.
@@ -164,7 +165,17 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 
 // EvidenceArguments returns the arguments a decision model may see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
-	return p.CanonicalKey()
+	args, _ := json.Marshal(struct {
+		Pattern      string                    `json:"pattern"`
+		Root         string                    `json:"root"`
+		Glob         string                    `json:"glob"`
+		Mode         string                    `json:"mode"`
+		IgnoreCase   bool                      `json:"ignore_case,omitempty"`
+		AfterContext int                       `json:"after_context,omitempty"`
+		Limit        int                       `json:"limit,omitempty"`
+		Workspace    *core.WorkspaceProjection `json:"workspace,omitempty"`
+	}{p.source, p.root, p.glob, p.mode, p.ignoreCase, p.afterContext, p.limit, p.workspace})
+	return args
 }
 
 // Prepare validates the arguments.
@@ -247,6 +258,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			ignoreCase:   a.IgnoreCase,
 			afterContext: a.AfterContext,
 			limit:        a.Limit,
+			workspace:    env.WorkspaceProjection,
 		}, nil
 	}
 	root := a.Path
@@ -286,6 +298,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		ignoreCase:   a.IgnoreCase,
 		afterContext: a.AfterContext,
 		limit:        a.Limit,
+		workspace:    env.WorkspaceProjection,
 	}, nil
 }
 

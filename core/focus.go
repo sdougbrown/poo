@@ -475,6 +475,9 @@ func existingAncestor(path string) string {
 // all — its paths are not a list the core can read out of its arguments,
 // and a command may touch anything.
 func (s *Session) noteFocus(owner *callOwner, plan callPlan) {
+	if plan.remote != nil {
+		return
+	}
 	targets, ok := plan.prepared.(TargetLister)
 	if !ok {
 		return

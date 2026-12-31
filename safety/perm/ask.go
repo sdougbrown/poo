@@ -48,6 +48,10 @@ type Ask struct {
 	HistoryView core.View `json:"-"`
 	// WorkingDir is the directory the run works in.
 	WorkingDir string `json:"-"`
+	// Workspace is the sanitized resolved remote workspace for the call:
+	// name, effective path, preset and description. It is absent for a
+	// local call and never carries connection metadata.
+	Workspace *core.WorkspaceProjection `json:"workspace,omitempty"`
 	// Interrupted reports that an interrupt ended the activity while
 	// the ask was pending. Such an ask resolves as interrupted rather
 	// than cancelled.

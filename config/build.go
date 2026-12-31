@@ -2890,7 +2890,7 @@ func (r *Runtime) workspaceOptions(name string) *poo.WorkspaceOptions {
 }
 
 func (r *Runtime) withWorkspaceTool(p poo.Profile) []poo.ToolInfo {
-	if w := r.workspaceOptions(p.Name); w != nil && w.Enabled {
+	if w := r.workspaceOptions(p.Name); w.Active() {
 		return append(p.Tools, poo.ToolInfo{Name: poo.WorkspacesToolName, Class: poo.ClassSideEffecting, Background: poo.BackgroundNever})
 	}
 	return p.Tools

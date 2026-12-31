@@ -70,6 +70,9 @@ type readOnlyToolCaller struct {
 	runID string
 	// parentCtx is the hook's context.
 	parentCtx context.Context
+	// workspace is the remote workspace name of the call the hook judges,
+	// when it targets one. A probe that omits workspace inherits it.
+	workspace string
 }
 
 // CallReadOnly runs one read-only tool and returns what it saw.
@@ -121,14 +124,27 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 	if refusal := hookProbeRefusal(name, s.toolSpecFor(name)); refusal != "" {
 		return HookToolObservation{}, InvalidArgsf("%s", refusal)
 	}
+	// The probe ends with its caller, with the hook and with the
+	// session's jobs: whichever ends first stops it. The context is
+	// derived before remote resolution so a cancelled handshake starts
+	// no tool.
+	ctx, release := probeContext(ctx, c.parentCtx, jobCtx)
+	defer release()
+	if err := ctx.Err(); err != nil {
+		return HookToolObservation{}, err
+	}
 	if normalizer, ok := tool.(ArgNormalizer); ok && len(args) > 0 {
 		args = normalizer.NormalizeArgs(args)
+	}
+	args, err = inheritProbeWorkspace(name, args, c.workspace)
+	if err != nil {
+		return HookToolObservation{}, err
 	}
 	if err := s.argSchemas.validate(name, args); err != nil {
 		return HookToolObservation{}, err
 	}
 	prepEnv := s.prepareEnv()
-	args, err = s.workspaceArgs(name, args, &prepEnv)
+	args, remote, err := s.workspaceArgs(ctx, name, args, &prepEnv)
 	if err != nil {
 		return HookToolObservation{}, err
 	}
@@ -142,14 +158,6 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 		return HookToolObservation{}, InvalidArgsf("the tool %q cannot run as a read-only probe", name)
 	}
 
-	// The probe ends with its caller, with the hook and with the
-	// session's jobs: whichever ends first stops it.
-	ctx, release := probeContext(ctx, c.parentCtx, jobCtx)
-	defer release()
-	if err := ctx.Err(); err != nil {
-		return HookToolObservation{}, err
-	}
-
 	env := s.toolEnvFor(c.runID, "")
 	if name == findToolName {
 		env.DeferredTools = s.deferredToolDefs()
@@ -158,12 +166,36 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 	env.Decider = nil
 	env.Settings.ObservationCapChars = HookToolMaxOutputChars
 	env.Settings.ReadOutputCapChars = HookToolMaxOutputChars
-	result, callErr := tool.Call(ctx, prepared, env)
+	result, callErr := callPrepared(ctx, tool, name, args, prepared, env, remote)
 	if callErr != nil {
 		return HookToolObservation{}, callErr
 	}
 	text, elided := cutRuneHead(result.Text, HookToolMaxOutputChars)
 	return HookToolObservation{Text: text, IsError: result.IsError, Truncated: elided > 0}, nil
+}
+
+// inheritProbeWorkspace gives a probe that omits workspace the remote
+// workspace of the invocation the hook judges.
+func inheritProbeWorkspace(tool string, args json.RawMessage, workspace string) (json.RawMessage, error) {
+	if workspace == "" {
+		return args, nil
+	}
+	if _, ok := workspaceTargets[tool]; !ok {
+		return args, nil
+	}
+	fields, err := workspaceArgObject(tool, args)
+	if err != nil {
+		return nil, err
+	}
+	if _, present := fields["workspace"]; present {
+		return args, nil
+	}
+	fields["workspace"], _ = json.Marshal(workspace)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return nil, InvalidArgsf("%s: the arguments: %v", tool, err)
+	}
+	return out, nil
 }
 
 // probeContext binds a probe to its caller's context and to the

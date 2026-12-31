@@ -71,7 +71,7 @@ func TestPreparedClassControlsBatchAndProbe(t *testing.T) {
 	} {
 		tool.class = tc.static
 		args, _ := json.Marshal(actionInput{tc.action})
-		plan := s.planOneCall("r1", 0, ToolCall{Name: "read", Arguments: args}, false, false, nil)
+		plan := s.planOneCall(t.Context(), "r1", 0, ToolCall{Name: "read", Arguments: args}, false, false, nil)
 		if got := s.batchIsParallel([]callPlan{plan, plan}); got != tc.parallel {
 			t.Errorf("%+v: parallel = %v", tc, got)
 		}
@@ -111,7 +111,7 @@ func TestSyntheticReplayDoesNotReplaceOriginalCall(t *testing.T) {
 			if err := s.indexToolMigrations(); err != nil {
 				t.Fatal(err)
 			}
-			plans := s.replayPlans("run", []PlannedCall{{Handle: "r1", CallID: "c1", Tool: "old", Arguments: json.RawMessage(`{"action":"list"}`)}}, nil)
+			plans := s.replayPlans(t.Context(), "run", []PlannedCall{{Handle: "r1", CallID: "c1", Tool: "old", Arguments: json.RawMessage(`{"action":"list"}`)}}, nil)
 			s.claimBatch(&run.callOwner, 1, plans)
 			if path == "interrupt" {
 				s.skipPlans(&run.callOwner, 1, plans, "skipped")
@@ -134,7 +134,7 @@ func TestSyntheticRecordsKeepPreparedClass(t *testing.T) {
 			t.Cleanup(s.events.stop)
 			s.opts.Tools = map[string]Tool{"read": &actionTool{class: ClassSideEffecting}}
 			call := ToolCall{Name: "read", CallID: "c1", Arguments: json.RawMessage(`{"action":"list"}`)}
-			plan := s.planOneCall("r1", 0, call, false, false, nil)
+			plan := s.planOneCall(t.Context(), "r1", 0, call, false, false, nil)
 			want := ClassReadOnly
 			if path == "unprepared" {
 				want = ClassSideEffecting

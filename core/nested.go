@@ -144,7 +144,15 @@ func (n *nestedCaller) call(ctx context.Context, calls []NestedCall, parallel bo
 
 	// The batch is planned and validated before any of it is claimed.
 	// The planning is what validates each call's arguments, and it has
-	// no effect of its own.
+	// no effect of its own. The combined context is derived first so a
+	// cancelled nested call cancels a remote handshake and starts no
+	// tool.
+	callCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.activityContext(owner), cancel)
+	defer func() {
+		stop()
+		cancel()
+	}()
 	toolCalls := make([]ToolCall, len(calls))
 	for i, call := range calls {
 		if len(call.Arguments) > NestedArgumentMaxBytes {
@@ -152,7 +160,10 @@ func (n *nestedCaller) call(ctx context.Context, calls []NestedCall, parallel bo
 		}
 		toolCalls[i] = ToolCall{Name: call.Tool, Arguments: call.Arguments}
 	}
-	plans := s.planCalls(owner, n.turn, toolCalls, false, true)
+	plans := s.planCalls(callCtx, owner, n.turn, toolCalls, false, true)
+	if err := callCtx.Err(); err != nil {
+		return nil, fmt.Errorf("the nested call did not start: %w", err)
+	}
 	if err := s.validateNestedPlans(plans); err != nil {
 		return nil, err
 	}
@@ -162,12 +173,6 @@ func (n *nestedCaller) call(ctx context.Context, calls []NestedCall, parallel bo
 	// permission chain keeps running under the run's activity context,
 	// so an ask is bounded by the policy's own timeout and not by the
 	// script's deadline.
-	callCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.activityContext(owner), cancel)
-	defer func() {
-		stop()
-		cancel()
-	}()
 	for i := range plans {
 		plans[i].parent = n.parent
 		// A nested call runs in the turn, and it sees its caller's

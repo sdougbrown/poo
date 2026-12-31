@@ -83,6 +83,10 @@ const (
 type PrepareEnv struct {
 	Workspace    *Workspace
 	WorkspaceEnv map[string]string
+	// WorkspaceProjection is the sanitized view of a resolved workspace for
+	// tool summaries and evidence: name, effective path, preset and
+	// description only. It never carries connection metadata.
+	WorkspaceProjection *WorkspaceProjection
 	// WorkingDir is the absolute directory the run works in.
 	WorkingDir string
 	// Remote reports that the call targets a remote workspace. WorkingDir
@@ -370,6 +374,23 @@ type EvidenceArgumenter interface {
 	// EvidenceArguments returns the arguments a decision model may see,
 	// as a JSON object.
 	EvidenceArguments() json.RawMessage
+}
+
+// ChildEnver is implemented by a tool whose child process environment
+// composes the workspace preset with the tool's own scrub rules.
+type ChildEnver interface {
+	// WorkspaceChildEnv builds the final permitted child environment for a
+	// remote call: base with set applied once, then the tool's ordinary
+	// scrub and defaults.
+	WorkspaceChildEnv(base []string, set map[string]string) []string
+}
+
+// RemoteArgumenter is implemented by a prepared call whose remote
+// arguments differ from the normalized local arguments.
+type RemoteArgumenter interface {
+	// RemoteArguments returns the effective arguments to send to a remote
+	// workspace host.
+	RemoteArguments(args json.RawMessage) json.RawMessage
 }
 
 // AskSummaryer is implemented by a prepared call whose permission ask

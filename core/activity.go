@@ -24,6 +24,14 @@ func (s *Session) startActivity(run *runState) (context.Context, context.CancelC
 	return ctx, cancel
 }
 
+// honorPendingInterrupt ends a newly opened activity when an interrupt
+// was already accepted before it began.
+func (s *Session) honorPendingInterrupt(run *runState, cancel context.CancelCauseFunc) {
+	if s.interruptPending(&run.callOwner) {
+		cancel(errInterrupted)
+	}
+}
+
 // endActivity ends the run's current activity.
 //
 // The cause is nil, so the activity's end is not a cancellation the
