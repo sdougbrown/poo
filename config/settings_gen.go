@@ -93,6 +93,8 @@ type SettingsFields struct {
 	SessionDurableAutoResume        *bool          "json:\"session.durable.auto_resume,omitempty\""
 	SessionDurableLeaseTtlS         *float64       "json:\"session.durable.lease_ttl_s,omitempty\""
 	SessionDurableMaxResumptions    *float64       "json:\"session.durable.max_resumptions,omitempty\""
+	SessionDurableRemoteTokenEnv    *string        "json:\"session.durable.remote.token_env,omitempty\""
+	SessionDurableRemoteUrl         *string        "json:\"session.durable.remote.url,omitempty\""
 	SessionDurableStore             *string        "json:\"session.durable.store,omitempty\""
 	SessionMode                     *string        "json:\"session.mode,omitempty\""
 	SessionProjectPrompt            *bool          "json:\"session.project_prompt,omitempty\""
@@ -239,6 +241,8 @@ type SettingsAvailability struct {
 	SessionDurableAutoResume        FieldStatus
 	SessionDurableLeaseTtlS         FieldStatus
 	SessionDurableMaxResumptions    FieldStatus
+	SessionDurableRemoteTokenEnv    FieldStatus
+	SessionDurableRemoteUrl         FieldStatus
 	SessionDurableStore             FieldStatus
 	SessionMode                     FieldStatus
 	SessionProjectPrompt            FieldStatus
@@ -501,6 +505,10 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	SessionDurableLeaseTtlSSatisfied := f.SessionDurableLeaseTtlS != nil
 	SessionDurableMaxResumptionsEnabled := true
 	SessionDurableMaxResumptionsSatisfied := f.SessionDurableMaxResumptions != nil
+	SessionDurableRemoteTokenEnvEnabled := true
+	SessionDurableRemoteTokenEnvSatisfied := func() bool { v := f.SessionDurableRemoteTokenEnv; return v != nil && *v != "" }()
+	SessionDurableRemoteUrlEnabled := true
+	SessionDurableRemoteUrlSatisfied := func() bool { v := f.SessionDurableRemoteUrl; return v != nil && *v != "" }()
 	SessionDurableStoreEnabled := true
 	SessionDurableStoreSatisfied := func() bool { v := f.SessionDurableStore; return v != nil && *v != "" }()
 	SessionModeEnabled := true
@@ -2727,15 +2735,59 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		SessionDurableRemoteTokenEnv: FieldStatus{
+			Required:  SessionDurableRemoteTokenEnvEnabled && false,
+			Enabled:   SessionDurableRemoteTokenEnvEnabled,
+			Satisfied: SessionDurableRemoteTokenEnvSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		SessionDurableRemoteUrl: FieldStatus{
+			Required:  SessionDurableRemoteUrlEnabled && false,
+			Enabled:   SessionDurableRemoteUrlEnabled,
+			Satisfied: SessionDurableRemoteUrlSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		SessionDurableStore: FieldStatus{
 			Required:  SessionDurableStoreEnabled && false,
 			Enabled:   SessionDurableStoreEnabled,
 			Satisfied: SessionDurableStoreSatisfied,
-			Fair:      f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, "^(file|sqlite)$"),
+			Fair:      f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, "^(file|sqlite|remote)$"),
 			Reason: func() *string {
 				var reasons []string
-				if !(f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, "^(file|sqlite)$")) && "session.durable.store must be file or sqlite" != "" {
-					reasons = append(reasons, "session.durable.store must be file or sqlite")
+				if !(f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, "^(file|sqlite|remote)$")) && "session.durable.store must be file, sqlite or remote" != "" {
+					reasons = append(reasons, "session.durable.store must be file, sqlite or remote")
 				}
 				if len(reasons) == 0 {
 					return nil
@@ -2744,8 +2796,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			}(),
 			Reasons: func() []string {
 				var reasons []string
-				if !(f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, "^(file|sqlite)$")) && "session.durable.store must be file or sqlite" != "" {
-					reasons = append(reasons, "session.durable.store must be file or sqlite")
+				if !(f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, "^(file|sqlite|remote)$")) && "session.durable.store must be file, sqlite or remote" != "" {
+					reasons = append(reasons, "session.durable.store must be file, sqlite or remote")
 				}
 				if reasons == nil {
 					reasons = []string{}
@@ -4135,6 +4187,12 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.SessionDurableLeaseTtlS != nil
 	case "SessionDurableMaxResumptions":
 		return f.SessionDurableMaxResumptions != nil
+	case "SessionDurableRemoteTokenEnv":
+		v := f.SessionDurableRemoteTokenEnv
+		return v != nil && *v != ""
+	case "SessionDurableRemoteUrl":
+		v := f.SessionDurableRemoteUrl
+		return v != nil && *v != ""
 	case "SessionDurableStore":
 		v := f.SessionDurableStore
 		return v != nil && *v != ""
@@ -4414,7 +4472,7 @@ var ruleMeta = []RuleMetaEntry{
 	{Field: "ReasoningChat", RuleType: "check", Expr: "f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, \"^(default|off|minimal|low|medium|high|xhigh|max|persistent|([1-9][0-9]*))$\")", Reason: "reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max, persistent or a budget in tokens"},
 	{Field: "SessionDurableLeaseTtlS", RuleType: "check", Expr: "f.SessionDurableLeaseTtlS != nil && *f.SessionDurableLeaseTtlS >= 1", Reason: "session.durable.lease_ttl_s must be at least a second"},
 	{Field: "SessionDurableMaxResumptions", RuleType: "check", Expr: "f.SessionDurableMaxResumptions != nil && *f.SessionDurableMaxResumptions >= 1", Reason: "session.durable.max_resumptions must be at least one"},
-	{Field: "SessionDurableStore", RuleType: "check", Expr: "f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, \"^(file|sqlite)$\")", Reason: "session.durable.store must be file or sqlite"},
+	{Field: "SessionDurableStore", RuleType: "check", Expr: "f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, \"^(file|sqlite|remote)$\")", Reason: "session.durable.store must be file, sqlite or remote"},
 	{Field: "SessionMode", RuleType: "check", Expr: "f.SessionMode != nil && isValidRegexMatch(*f.SessionMode, \"^(logged|ephemeral|durable)$\")", Reason: "session.mode must be logged, ephemeral or durable"},
 	{Field: "SessionRetentionMaxAgeDays", RuleType: "check", Expr: "f.SessionRetentionMaxAgeDays != nil && *f.SessionRetentionMaxAgeDays >= 0", Reason: "session.retention.max_age_days must not be negative"},
 	{Field: "SessionRetentionMaxSessions", RuleType: "check", Expr: "f.SessionRetentionMaxSessions != nil && *f.SessionRetentionMaxSessions >= 0", Reason: "session.retention.max_sessions must not be negative"},
@@ -4988,13 +5046,25 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 			explanations = append(explanations, "* "+*status.Reason)
 		}
 		explanations = append(explanations, "* check: session.durable.max_resumptions must be at least one")
+	case "SessionDurableRemoteTokenEnv", "session.durable.remote.token_env":
+		found = true
+		status = avail.SessionDurableRemoteTokenEnv
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "SessionDurableRemoteUrl", "session.durable.remote.url":
+		found = true
+		status = avail.SessionDurableRemoteUrl
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "SessionDurableStore", "session.durable.store":
 		found = true
 		status = avail.SessionDurableStore
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
-		explanations = append(explanations, "* check: session.durable.store must be file or sqlite")
+		explanations = append(explanations, "* check: session.durable.store must be file, sqlite or remote")
 	case "SessionMode", "session.mode":
 		found = true
 		status = avail.SessionMode

@@ -5,6 +5,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/server/standard"
+	_ "github.com/sdougbrown/poo/server/standard/remote" // Register the remote store backend.
 	_ "github.com/sdougbrown/poo/server/standard/sqlite" // Register the SQLite store backend.
 )
 

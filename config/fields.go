@@ -156,6 +156,8 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.SessionDurableLeaseTtlS = count(s.Session.Durable.LeaseTTLS)
 	f.SessionDurableAutoResume = flag(s.Session.Durable.AutoResume)
 	f.SessionDurableStore = pointer(s.Session.Durable.Store)
+	f.SessionDurableRemoteUrl = pointer(s.Session.Durable.Remote.URL)
+	f.SessionDurableRemoteTokenEnv = pointer(s.Session.Durable.Remote.TokenEnv)
 
 	return f
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -198,7 +199,42 @@ func (s *Settings) checkValues() error {
 			Message: "quickjs does not support the exec_steps limit; use timeout_s, or set tools.codemode.engine to starlark",
 		}
 	}
+	if err := s.checkDurableRemote(); err != nil {
+		return err
+	}
 	return s.checkFiles()
+}
+
+// checkDurableRemote checks the remote store's settings: a remote store
+// names its service's URL and the environment variable its token is read
+// from.
+func (s *Settings) checkDurableRemote() error {
+	durable := s.Session.Durable
+	if durable.Store == nil || *durable.Store != "remote" {
+		return nil
+	}
+	rawURL := ""
+	if durable.Remote.URL != nil {
+		rawURL = *durable.Remote.URL
+	}
+	if rawURL == "" {
+		return &Error{Code: CodeInvalid, Field: "session.durable.remote.url", Message: "a remote store needs a service URL"}
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" {
+		return &Error{Code: CodeInvalid, Field: "session.durable.remote.url", Message: "must be an http or https URL with a host"}
+	}
+	env := ""
+	if durable.Remote.TokenEnv != nil {
+		env = *durable.Remote.TokenEnv
+	}
+	if env == "" {
+		return &Error{Code: CodeInvalid, Field: "session.durable.remote.token_env", Message: "a remote store needs the environment variable its token is read from"}
+	}
+	if strings.ContainsRune(env, '=') || strings.ContainsRune(env, 0) {
+		return &Error{Code: CodeInvalid, Field: "session.durable.remote.token_env", Message: "must name an environment variable, without '=' or NUL"}
+	}
+	return nil
 }
 
 // hasTraversalSegment reports whether any segment is a parent-directory
