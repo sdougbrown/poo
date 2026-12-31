@@ -209,22 +209,21 @@ func (s *FileStore) lifecycleSyncHook() {
 // withLifecycleFence runs fn while the session's authority is validated under
 // the backend's fence.
 //
-// The flock authority holds its exclusive lock for the owner's life and
-// refuses another live lease. The lease authority holds the lease flock and
-// validates the persisted token and expiry for the whole of fn, including
-// its sync.
+// The flock authority holds its exclusive lock for the owner's life, refuses
+// another live lease, and clears an expired one so its owner cannot renew it
+// past the takeover. The lease authority holds the lease flock and validates
+// the persisted token and expiry for the whole of fn, including its sync.
 func (s *FileStore) withLifecycleFence(owner sessionOwner, id string, fn func() error) error {
 	switch o := owner.(type) {
 	case *Authority:
 		if err := o.CheckHeld(); err != nil {
 			return err
 		}
-		live, err := LeaseLocked(LeasePath(s.dir, id), s.now())
-		if err != nil {
-			return &Error{Code: CodeStoreError, Message: "reading " + LeasePath(s.dir, id), Err: err}
-		}
-		if live {
-			return ErrSessionLocked
+		if err := takeOverLease(LeasePath(s.dir, id), s.now()); err != nil {
+			if errors.Is(err, ErrSessionLocked) {
+				return ErrSessionLocked
+			}
+			return &Error{Code: CodeStoreError, Message: "taking over " + LeasePath(s.dir, id), Err: err}
 		}
 		return fn()
 	case *LeaseAuthority:

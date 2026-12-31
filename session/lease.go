@@ -83,6 +83,31 @@ func LeaseLocked(path string, now time.Time) (bool, error) {
 	return now.Before(state.ExpiresAt), nil
 }
 
+// takeOverLease clears an expired lease under the flock authority.
+//
+// The flock holder has the session's exclusive lock, so no lease critical
+// section runs beside it. A live lease belongs to another opener and refuses
+// the takeover with ErrSessionLocked. An expired lease is the predecessor's:
+// removing it makes the predecessor's next renewal, release or fence find no
+// lease and lose the authority, instead of renewing the expired token past
+// the takeover.
+func takeOverLease(path string, now time.Time) error {
+	state, err := readLease(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if now.Before(state.ExpiresAt) {
+		return ErrSessionLocked
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // LeaseOptions configures a lease.
 type LeaseOptions struct {
 	// TTL is how long a lease lasts before it expires.

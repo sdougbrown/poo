@@ -942,6 +942,79 @@ func TestLifecycleWriteFencedAgainstTakeover(t *testing.T) {
 	})
 }
 
+// TestMixedOpenerFlockTakeoverFencesExpiredLeaseRenewal covers the mixed
+// openers. A paused lease owner expires, then a flock successor wakes the
+// session and releases its lock. The old heartbeat cannot restore the expired
+// lease, and the stale tombstone changes nothing.
+func TestMixedOpenerFlockTakeoverFencesExpiredLeaseRenewal(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range []struct {
+		name  string
+		write func(*FileStore, core.Record) error
+	}{
+		{
+			name:  "AppendLifecycle",
+			write: func(s *FileStore, rec core.Record) error { return s.AppendLifecycle(ctx, rec) },
+		},
+		{
+			name:  "Append",
+			write: func(s *FileStore, rec core.Record) error { return s.Append(ctx, rec) },
+		},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+			clk := &testClock{t: pruneNow}
+
+			old := lifecycleStore(t, dir, clk, true)
+			if _, err := old.Load(ctx, "s1"); err != nil {
+				t.Fatalf("the lease owner's load: %v", err)
+			}
+			oldAuthority, ok := old.open.owner.(*LeaseAuthority)
+			if !ok {
+				t.Fatalf("the old owner is %T, want a lease authority", old.open.owner)
+			}
+
+			// The lease owner pauses past its TTL.
+			clk.Advance(51 * time.Millisecond)
+
+			// A flock successor wakes the session and releases its lock.
+			successor := lifecycleStore(t, dir, clk, false)
+			if _, err := successor.Load(ctx, "s1"); err != nil {
+				t.Fatalf("the flock successor's load: %v", err)
+			}
+			if err := successor.AppendLifecycle(ctx, wokenRecord()); err != nil {
+				t.Fatalf("the flock successor's wake: %v", err)
+			}
+			successor.Close()
+
+			// The old heartbeat runs after the takeover.
+			oldAuthority.heartbeatTick()
+			if err := oldAuthority.CheckHeld(); !errors.Is(err, ErrLeaseLost) {
+				t.Fatalf("the old authority after its heartbeat returned %v, want the lease lost", err)
+			}
+			if _, err := readLease(LeasePath(dir, "s1")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the old heartbeat restored the expired lease: %v", err)
+			}
+
+			before := logRecords(t, path)
+			if err := entry.write(old, closedRecord("stale")); !errors.Is(err, ErrLeaseLost) {
+				t.Fatalf("the stale tombstone returned %v, want the lease lost", err)
+			}
+			after := logRecords(t, path)
+			if len(after) != len(before) {
+				t.Fatalf("the stale tombstone changed the log: %d records, want %d", len(after), len(before))
+			}
+			if got := closedCount(after); got != 0 {
+				t.Errorf("the log holds %d tombstones after the stale write, want none", got)
+			}
+			if _, ok := after[len(after)-1].(*core.SessionWokenRecord); !ok {
+				t.Errorf("the last record is %T, want the successor's wake", after[len(after)-1])
+			}
+		})
+	}
+}
+
 // hookFence installs a BeforeLifecycleFence hook that signals entered and
 // waits for release.
 func hookFence(store *FileStore) (entered chan struct{}, release chan struct{}) {
