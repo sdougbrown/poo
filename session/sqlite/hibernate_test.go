@@ -1805,10 +1805,23 @@ func TestForkOfReclosedSessionDropsOnlyLatestKilledResults(t *testing.T) {
 		jobEndedRecord("j-pre", "h-pre", "bash", "r1", "pre-job", "before the first close"),
 		hibernatedRecord(testWakes()...),
 		closedRecord("kill"),
-		reopenedRecord(),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	reopenedSource, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the source: %v", err)
+	}
+	if _, ok := reopenedSource.Records[len(reopenedSource.Records)-1].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the reopened source's last record is %T, want session.reopened", reopenedSource.Records[len(reopenedSource.Records)-1])
+	}
+	for _, rec := range []core.Record{
 		feedQueuedRecord("post-feed", "after the reopen"),
 		jobStartedRecord("j-post", "h-post", "bash", "r1"),
 		jobEndedRecord("j-post", "h-post", "bash", "r1", "post-job", "after the reopen"),
+		hibernatedRecord(testWakes()...),
 		closedRecord("reclose"),
 	} {
 		if err := store.Append(ctx, rec); err != nil {

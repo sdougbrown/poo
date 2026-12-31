@@ -239,7 +239,8 @@ func (s *FileStore) withLifecycleFence(owner sessionOwner, id string, fn func() 
 // The lease authority holds the lease flock and validates the persisted
 // token and expiry for the whole of fn. The flock authority holds its lock
 // for the store's life, so it validates its held state without the mixed
-// lifecycle exclusion an explicit lifecycle write takes.
+// lifecycle exclusion: recovery flush and the final load sync use it,
+// while actual log mutations take withLifecycleFence.
 func (s *FileStore) withOwnerFence(owner sessionOwner, fn func() error) error {
 	switch o := owner.(type) {
 	case *Authority:

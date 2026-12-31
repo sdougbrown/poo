@@ -1351,14 +1351,23 @@ func TestForkOfReclosedSessionDropsOnlyLatestKilledResults(t *testing.T) {
 	for _, rec := range oneRun("r1", "the question") {
 		appendRecords(t, store, rec)
 	}
-	seqs := appendRecords(t, store,
+	appendRecords(t, store,
 		forkFeedQueued("pre-feed", "before the first close"),
 		jobStarted("j-pre", "h-pre", "echo", "r1"),
 		jobEnded("j-pre", "h-pre", "echo", "r1", "pre-job", "before the first close"),
-		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord(),
+		hibernatedRecord(testWakes()...), closedRecord("kill"))
+	reopenedSource, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the source: %v", err)
+	}
+	if _, ok := reopenedSource.Records[len(reopenedSource.Records)-1].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the reopened source's last record is %T, want session.reopened", reopenedSource.Records[len(reopenedSource.Records)-1])
+	}
+	seqs := appendRecords(t, store,
 		forkFeedQueued("post-feed", "after the reopen"),
 		jobStarted("j-post", "h-post", "echo", "r1"),
 		jobEnded("j-post", "h-post", "echo", "r1", "post-job", "after the reopen"),
+		hibernatedRecord(testWakes()...),
 		closedRecord("reclose"))
 	closedSeq := seqs[len(seqs)-1]
 	forked, err := Fork(ctx, dir, "s1", closedSeq, testBuild)

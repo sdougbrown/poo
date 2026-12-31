@@ -658,10 +658,12 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		return nil, err
 	}
 	// A torn tail is recovered only by an accepted, non-closed load: the
-	// bytes before the refusal stay as they were. The repair is fenced
-	// like every other mutation of the log.
+	// bytes before the refusal stay as they were. The repair is a mutation
+	// of the log, so it takes the mixed-authority lifecycle fence: a flock
+	// load refuses a live lease and clears an expired one before it cuts
+	// the tail, and a lease load validates its token and expiry.
 	if torn {
-		if err := s.withOwnerFence(owner, func() error {
+		if err := s.withLifecycleFence(owner, id, func() error {
 			_, _, err := s.readLog(path, true)
 			return err
 		}); err != nil {
@@ -681,7 +683,7 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 	// session's are planned instead, so its run continues. A failure
 	// partway leaves the log with what it wrote, and the next load
 	// finishes the job.
-	continuation, err := s.recover(ctx, owner, log, pendingOf(id, recs), Mode(created.Mode), meta)
+	continuation, err := s.recover(ctx, owner, id, log, pendingOf(id, recs), Mode(created.Mode), meta)
 	if err != nil {
 		return nil, s.closeLoadLog(log, err)
 	}
@@ -764,21 +766,28 @@ func (s *FileStore) inspectLog(path string) (lines [][]byte, recs []core.Record,
 //
 // The recovery appends only what is missing, so it is idempotent: a
 // recovery that failed partway is finished by the next load. The policy
-// writes through a sink that validates the owner at every append, and the
-// final sync is fenced the same way, so a stale owner cannot write or sync
-// over a successor.
-func (s *FileStore) recover(ctx context.Context, owner sessionOwner, log *Log, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
-	sink := &authoritySink{store: s, owner: owner, log: log}
+// writes through a sink whose actual append takes the mixed-authority
+// lifecycle fence, while flush and the final sync keep their owner fence so
+// a clean flock load beside a live lease still syncs without writing. A
+// stale owner cannot write or sync over a successor.
+func (s *FileStore) recover(ctx context.Context, owner sessionOwner, id string, log *Log, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
+	sink := &authoritySink{store: s, owner: owner, id: id, log: log}
 	continuation, err := s.recovery.Resolve(ctx, sink, pending, mode, meta)
 	if err != nil {
 		if errors.Is(err, ErrLeaseLost) {
 			return nil, ErrLeaseLost
+		}
+		if errors.Is(err, ErrSessionLocked) {
+			return nil, ErrSessionLocked
 		}
 		return nil, &Error{Code: CodeStoreError, Message: "recovering the session", Err: err}
 	}
 	if err := s.withOwnerFence(owner, func() error { return log.Sync(ctx) }); err != nil {
 		if errors.Is(err, ErrLeaseLost) {
 			return nil, ErrLeaseLost
+		}
+		if errors.Is(err, ErrSessionLocked) {
+			return nil, ErrSessionLocked
 		}
 		return nil, &Error{Code: CodeStoreError, Message: "syncing the session", Err: err}
 	}
@@ -787,21 +796,25 @@ func (s *FileStore) recover(ctx context.Context, owner sessionOwner, log *Log, p
 
 // authoritySink writes recovery records through the session's owner fence.
 //
-// Each append and flush validates the owner under its authority before it
-// touches the log, so a recovery policy never receives the raw log and
-// cannot write after a takeover.
+// Each actual append takes the mixed-authority lifecycle fence, so a flock
+// recovery refuses a live lease or clears an expired one before it writes,
+// and a lease recovery validates its token and expiry. Flush validates the
+// owner under its own authority, and the policy never receives the raw log.
 type authoritySink struct {
 	store *FileStore
 	owner sessionOwner
+	id    string
 	log   *Log
 }
 
-// Append writes one record while the owner is validated.
+// Append writes one record while the owner is validated under the mixed
+// lifecycle fence.
 func (s *authoritySink) Append(ctx context.Context, rec core.Record) error {
-	return s.store.withOwnerFence(s.owner, func() error { return s.log.Append(ctx, rec) })
+	return s.store.withLifecycleFence(s.owner, s.id, func() error { return s.log.Append(ctx, rec) })
 }
 
-// Flush pushes buffered records out while the owner is validated.
+// Flush pushes buffered records out while the owner is validated under its
+// own authority.
 func (s *authoritySink) Flush(ctx context.Context) error {
 	return s.store.withOwnerFence(s.owner, func() error { return s.log.Flush(ctx) })
 }
@@ -1046,11 +1059,17 @@ func (s *FileStore) ensureExplicitReopen(ctx context.Context, id string, owner s
 
 // appendLifecycleLocked validates and appends a lifecycle record through the
 // authority fence. The caller holds the store's lock and the store has an
-// open session.
+// open session. Inspection is nonmutating, and only an accepted record may
+// cut a torn tail, reconcile the live sequence, confirm a complete close or
+// append.
 func (s *FileStore) appendLifecycleLocked(ctx context.Context, open *openSession, rec core.Record) error {
 	s.lifecycleFenceHook()
 	return s.withLifecycleFence(open.owner, open.id, func() error {
 		_, recs, torn, _, err := s.inspectLog(open.path)
+		if err != nil {
+			return err
+		}
+		action, err := CheckLifecycleAppend(LifecycleOf(recs), rec)
 		if err != nil {
 			return err
 		}
@@ -1063,10 +1082,6 @@ func (s *FileStore) appendLifecycleLocked(ctx context.Context, open *openSession
 		// holds. A lifecycle write that failed before its bytes reached the
 		// file then does not leave a gap in the numbering.
 		open.log.setSeq(int64(len(recs)))
-		action, err := CheckLifecycleAppend(LifecycleOf(recs), rec)
-		if err != nil {
-			return err
-		}
 		if action == LifecycleAlreadyClosed {
 			return s.syncLifecycleLog(ctx, open.log, rec.Meta().Record)
 		}

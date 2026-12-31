@@ -917,3 +917,204 @@ func TestRecordingHeldCloseDoesNotMaskNewerLifecycleOutcome(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordingEqualClockHeldCloseDoesNotMaskNewerLifecycleOutcome covers
+// the authoritative lifecycle high-water with equal timestamps: a held
+// close from the first generation cannot authorize a failed-readback retry
+// after an explicit reopen, an uncached sync-failed hibernation and a
+// second close, while the authoritative close is recorded once with its
+// original metadata after the read recovers.
+func TestRecordingEqualClockHeldCloseDoesNotMaskNewerLifecycleOutcome(t *testing.T) {
+	ctx := context.Background()
+	entries := []struct {
+		name  string
+		write func(*Recording, context.Context, core.Record) error
+	}{
+		{
+			name:  "AppendLifecycle",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.AppendLifecycle(ctx, rec) },
+		},
+		{
+			name:  "Append",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.Append(ctx, rec) },
+		},
+	}
+	for _, entry := range entries {
+		t.Run(entry.name, func(t *testing.T) {
+			now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+			store, err := NewStore(t.TempDir(), WithClock(func() time.Time { return now }))
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			rec := &Recording{Store: store}
+
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the first hibernation: %v", err)
+			}
+			a := recordingClosed("2026-10-20T12:10:00Z", "kill")
+			if err := entry.write(rec, ctx, a); err != nil {
+				t.Fatalf("recording the first close: %v", err)
+			}
+			if a.Meta().Seq != 3 {
+				t.Fatalf("the first close stamped sequence %d, want 3", a.Meta().Seq)
+			}
+			if _, err := rec.Reopen(ctx, "s1"); err != nil {
+				t.Fatalf("reopening the session: %v", err)
+			}
+			if got := len(rec.Records()); got != 2 {
+				t.Fatalf("the recording holds %d records after reopen, want 2 (no synthetic reopened record)", got)
+			}
+
+			// Hibernation at sequence 5 and close B at sequence 6 both
+			// reach the log but report a sync failure, leaving them
+			// visible and uncached while the clock stays fixed.
+			store.lifecycleSyncFault = errInjected
+			if err := rec.Append(ctx, hibernatedRecord()); !errors.Is(err, errInjected) {
+				t.Fatalf("the uncached hibernation returned %v, want the injected sync failure", err)
+			}
+			b := recordingClosed("2026-10-20T13:00:00Z", "other")
+			if err := entry.write(rec, ctx, b); !errors.Is(err, errInjected) {
+				t.Fatalf("the ambiguous close returned %v, want the injected sync failure", err)
+			}
+			store.lifecycleSyncFault = nil
+			if b.Meta().Seq != 6 {
+				t.Fatalf("the ambiguous close stamped sequence %d, want 6", b.Meta().Seq)
+			}
+			chain := logRecords(t, store.path("s1"))
+			if len(chain) != 6 {
+				t.Fatalf("the log holds %d records, want 6", len(chain))
+			}
+			if got := closedCount(chain); got != 2 {
+				t.Fatalf("the log holds %d closes, want 2", got)
+			}
+			if got := len(rec.Records()); got != 2 {
+				t.Fatalf("the recording holds %d records after the uncached writes, want 2", got)
+			}
+
+			beforeRecords := rec.Records()
+			_, beforeLast := rec.Timestamps()
+			store.readFault = errInjected
+			if err := entry.write(rec, ctx, a); !errors.Is(err, errInjected) {
+				t.Fatalf("the unreadable historical retry returned %v, want the read failure", err)
+			}
+			afterFailure := rec.Records()
+			if len(afterFailure) != len(beforeRecords) {
+				t.Fatalf("the recording holds %d records after the unreadable retry, want %d", len(afterFailure), len(beforeRecords))
+			}
+			if _, afterLast := rec.Timestamps(); afterLast != beforeLast {
+				t.Errorf("the recording's last activity after the unreadable retry is %q, want the unchanged %q", afterLast, beforeLast)
+			}
+
+			store.readFault = nil
+			for i := 0; i < 2; i++ {
+				if err := entry.write(rec, ctx, a); err != nil {
+					t.Fatalf("the retry %d after the read recovered returned %v, want nil", i+1, err)
+				}
+			}
+			records := rec.Records()
+			if len(records) != 3 {
+				t.Fatalf("the recording holds %d records after the retries, want 3", len(records))
+			}
+			var closes []*core.SessionClosedRecord
+			for _, recorded := range records {
+				if closed, ok := recorded.(*core.SessionClosedRecord); ok {
+					closes = append(closes, closed)
+				}
+			}
+			if len(closes) != 2 {
+				t.Fatalf("the recording holds %d closes, want A and B once each", len(closes))
+			}
+			storedB, ok := chain[len(chain)-1].(*core.SessionClosedRecord)
+			if !ok {
+				t.Fatalf("the stored last record is %T, want session.closed", chain[len(chain)-1])
+			}
+			if closes[0].Meta().Seq != 3 || closes[0].Meta().TS != time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano) ||
+				closes[0].At != "2026-10-20T12:10:00Z" || closes[0].Source != "kill" {
+				t.Errorf("the recording's first close is %+v, want A unchanged", closes[0])
+			}
+			if closes[1].Meta().Seq != 6 || closes[1].Meta().TS != storedB.Meta().TS ||
+				closes[1].At != storedB.At || closes[1].Source != storedB.Source {
+				t.Errorf("the recording's second close is %+v, want the stored B %+v", closes[1], storedB)
+			}
+		})
+	}
+}
+
+// TestRecordingBackwardClockCurrentWriteAndRepeat covers a backward clock:
+// a fresh close stamped earlier than the last activity is still a proven
+// current write that follows the authoritative lifecycle high-water, and
+// repeating the held close during a failed readback succeeds once without
+// duplicating the record.
+func TestRecordingBackwardClockCurrentWriteAndRepeat(t *testing.T) {
+	ctx := context.Background()
+	entries := []struct {
+		name  string
+		write func(*Recording, context.Context, core.Record) error
+	}{
+		{
+			name:  "AppendLifecycle",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.AppendLifecycle(ctx, rec) },
+		},
+		{
+			name:  "Append",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.Append(ctx, rec) },
+		},
+	}
+	for _, entry := range entries {
+		t.Run(entry.name, func(t *testing.T) {
+			now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+			store, err := NewStore(t.TempDir(), WithClock(func() time.Time { return now }))
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			rec := &Recording{Store: store}
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+
+			now = now.Add(-time.Second)
+			store.readFault = errInjected
+			closed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, closed); err != nil {
+				t.Fatalf("the backward-clock close during the read failure returned %v, want nil", err)
+			}
+			if closed.Meta().Seq != 3 {
+				t.Fatalf("the backward-clock close stamped sequence %d, want 3", closed.Meta().Seq)
+			}
+			if got := len(rec.Records()); got != 2 {
+				t.Fatalf("the recording holds %d records after the close, want 2", got)
+			}
+			if err := entry.write(rec, ctx, closed); err != nil {
+				t.Fatalf("the repeated close during the read failure returned %v, want nil", err)
+			}
+			records := rec.Records()
+			if len(records) != 2 {
+				t.Fatalf("the recording holds %d records after the repeated close, want 2", len(records))
+			}
+			closes := 0
+			for _, recorded := range records {
+				if _, ok := recorded.(*core.SessionClosedRecord); ok {
+					closes++
+				}
+			}
+			if closes != 1 {
+				t.Errorf("the recording holds %d closes, want one", closes)
+			}
+			chain := logRecords(t, store.path("s1"))
+			if len(chain) != 3 {
+				t.Errorf("the log holds %d records, want 3", len(chain))
+			}
+			if got := closedCount(chain); got != 1 {
+				t.Errorf("the log holds %d closes, want one", got)
+			}
+		})
+	}
+}

@@ -2573,3 +2573,360 @@ func (p *takeoverSyncPolicy) Resolve(ctx context.Context, sink core.RecordSink, 
 	p.cancel()
 	return nil
 }
+
+// TestMixedRecoveryFlockLoadRefusedBesideLiveLease covers recovery
+// mutations under mixed ownership: while a lease owner recovers a session,
+// an ordinary flock load that would repair torn bytes or append recovery
+// records is refused with ErrSessionLocked before it changes anything. The
+// lease holder stays usable and its recovery leaves one dense settlement.
+func TestMixedRecoveryFlockLoadRefusedBesideLiveLease(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		seed func(*testing.T, string) string
+		call func(*FileStore) (*Loaded, error)
+		torn bool
+	}{
+		{
+			name: "load",
+			seed: seedPendingRunSession,
+			call: func(store *FileStore) (*Loaded, error) { return store.Load(ctx, "s1") },
+		},
+		{
+			name: "load with a torn suffix",
+			seed: seedPendingRunSession,
+			call: func(store *FileStore) (*Loaded, error) { return store.Load(ctx, "s1") },
+			torn: true,
+		},
+		{
+			name: "reopen",
+			seed: seedReopenedPendingRunSession,
+			call: func(store *FileStore) (*Loaded, error) { return store.Reopen(ctx, "s1") },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := tc.seed(t, dir)
+			if tc.torn {
+				appendBytes(t, path, []byte(`{"record":"run.settled","seq":99`))
+			}
+			clk := &testClock{t: pruneNow}
+			var (
+				fired           bool
+				competingLoaded *Loaded
+				competingErr    error
+				competingOpen   *openSession
+				bytesBefore     []byte
+				bytesAfter      []byte
+				readErr         error
+			)
+			policy := InterruptPolicy{Now: func() time.Time {
+				if !fired {
+					fired = true
+					bytesBefore, readErr = os.ReadFile(path)
+					competitor, err := NewStore(dir, WithClock(clk.Now))
+					if err != nil {
+						competingErr = err
+					} else {
+						competingLoaded, competingErr = competitor.Load(ctx, "s1")
+						competingOpen = competitor.open
+						_ = competitor.Close()
+					}
+					bytesAfter, _ = os.ReadFile(path)
+				}
+				return clk.Now()
+			}}
+			holder, err := NewStore(dir, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+				TTL:               50 * time.Millisecond,
+				HeartbeatInterval: time.Hour,
+				OwnerID:           "holder",
+			}), WithRecoveryPolicy(policy))
+			if err != nil {
+				t.Fatalf("opening the lease holder: %v", err)
+			}
+			loaded, err := tc.call(holder)
+			if err != nil {
+				holder.Close()
+				t.Fatalf("the lease holder's call returned %v, want success", err)
+			}
+			if loaded == nil {
+				holder.Close()
+				t.Fatal("the lease holder's call returned no session")
+			}
+			if !fired {
+				holder.Close()
+				t.Fatal("the recovery policy never ran, so the competing flock load never raced it")
+			}
+			if readErr != nil {
+				holder.Close()
+				t.Fatalf("reading the log before the competing load: %v", readErr)
+			}
+			if competingLoaded != nil {
+				t.Errorf("the competing flock load returned %+v, want nil", competingLoaded)
+			}
+			if !errors.Is(competingErr, ErrSessionLocked) {
+				t.Errorf("the competing flock load returned %v, want ErrSessionLocked", competingErr)
+			}
+			if competingErr != nil && errors.Is(competingErr, ErrLeaseLost) {
+				t.Errorf("the competing flock load returned %v, want ErrSessionLocked rather than ErrLeaseLost", competingErr)
+			}
+			if competingOpen != nil {
+				t.Error("the refused flock load kept a session open")
+			}
+			if !bytes.Equal(bytesBefore, bytesAfter) {
+				t.Errorf("the refused flock load changed the log bytes from %d to %d", len(bytesBefore), len(bytesAfter))
+			}
+			state, leaseErr := readLease(LeasePath(dir, "s1"))
+			if leaseErr != nil || state.OwnerID != "holder" {
+				t.Errorf("the holder's lease is owner %q err %v after the refusal, want holder", state.OwnerID, leaseErr)
+			}
+			if err := holder.AppendLifecycle(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Errorf("the lease holder cannot append after the refusal: %v", err)
+			}
+			if err := holder.Close(); err != nil {
+				t.Fatalf("closing the lease holder: %v", err)
+			}
+			reloadedStore, err := NewStore(dir, WithClock(clk.Now))
+			if err != nil {
+				t.Fatalf("opening the reload store: %v", err)
+			}
+			t.Cleanup(func() { reloadedStore.Close() })
+			if _, err := reloadedStore.Load(ctx, "s1"); err != nil {
+				t.Fatalf("reloading the session: %v", err)
+			}
+			recs := logRecords(t, path)
+			settlements := 0
+			for i, rec := range recs {
+				if rec.Meta().Seq != int64(i+1) {
+					t.Errorf("record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+				}
+				if _, ok := rec.(*core.RunSettledRecord); ok {
+					settlements++
+				}
+			}
+			if settlements != 1 {
+				t.Errorf("the log holds %d settlements, want one", settlements)
+			}
+		})
+	}
+}
+
+// TestMixedRecoveryFlockLoadTakesOverExpiredLease covers the expired
+// predecessor: a flock load under recovery takes over an expired lease
+// before its actual mutations, leaving the log dense and the old token
+// unable to renew or release a successor's lease.
+func TestMixedRecoveryFlockLoadTakesOverExpiredLease(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := seedPendingRunSession(t, dir)
+	appendBytes(t, path, []byte(`{"record":"run.settled","seq":99`))
+	clk := &testClock{t: pruneNow}
+	old, err := AcquireLease(dir, "s1", LeaseOptions{
+		TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "expired", Now: clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("acquiring the expired lease: %v", err)
+	}
+	clk.Advance(51 * time.Millisecond)
+	flock, err := NewStore(dir, WithClock(clk.Now))
+	if err != nil {
+		t.Fatalf("opening the flock store: %v", err)
+	}
+	loaded, err := flock.Load(ctx, "s1")
+	if err != nil {
+		flock.Close()
+		t.Fatalf("the flock load under the expired lease returned %v, want success", err)
+	}
+	if loaded == nil {
+		flock.Close()
+		t.Fatal("the flock load under the expired lease returned no session")
+	}
+	if _, err := readLease(LeasePath(dir, "s1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the flock recovery left the expired lease in place: %v", err)
+	}
+	recs := logRecords(t, path)
+	settlements := 0
+	for i, rec := range recs {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+		if _, ok := rec.(*core.RunSettledRecord); ok {
+			settlements++
+		}
+	}
+	if settlements != 1 {
+		t.Errorf("the log holds %d settlements, want one", settlements)
+	}
+	old.heartbeatTick()
+	if err := old.CheckHeld(); !errors.Is(err, ErrLeaseLost) {
+		t.Errorf("the expired authority after its heartbeat returned %v, want ErrLeaseLost", err)
+	}
+	if _, err := readLease(LeasePath(dir, "s1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the expired authority renewed its removed lease: %v", err)
+	}
+	if err := flock.Close(); err != nil {
+		t.Fatalf("closing the flock store: %v", err)
+	}
+	successor, err := AcquireLease(dir, "s1", LeaseOptions{
+		TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor", Now: clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("acquiring the successor lease: %v", err)
+	}
+	successorState, err := readLease(LeasePath(dir, "s1"))
+	if err != nil {
+		t.Fatalf("reading the successor lease: %v", err)
+	}
+	if err := old.Release(); err != nil {
+		t.Fatalf("releasing the expired authority returned %v, want nil", err)
+	}
+	old.heartbeatTick()
+	afterState, err := readLease(LeasePath(dir, "s1"))
+	if err != nil {
+		t.Fatalf("reading the successor lease after the old release: %v", err)
+	}
+	if afterState.OwnerID != "successor" || afterState.Token != successorState.Token {
+		t.Errorf("the expired authority touched the successor's lease: %+v", afterState)
+	}
+	if err := successor.CheckHeld(); err != nil {
+		t.Errorf("the successor's authority after the old release returned %v, want nil", err)
+	}
+	if err := successor.Release(); err != nil {
+		t.Fatalf("releasing the successor lease: %v", err)
+	}
+}
+
+// TestCleanFlockLoadBesideLiveLeaseStillSucceeds keeps the mixed-opener
+// control: an ordinary flock load of a clean session beside a live lease
+// takes no recovery mutation, so it still succeeds.
+func TestCleanFlockLoadBesideLiveLeaseStillSucceeds(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+	clk := &testClock{t: pruneNow}
+	holder, err := AcquireLease(dir, "s1", LeaseOptions{
+		TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "holder", Now: clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("acquiring the live lease: %v", err)
+	}
+	flock := lifecycleStore(t, dir, clk, false)
+	loaded, err := flock.Load(ctx, "s1")
+	if err != nil || loaded == nil {
+		t.Fatalf("the clean flock load beside the live lease returned (%+v, %v), want a loaded session", loaded, err)
+	}
+	if err := flock.Close(); err != nil {
+		t.Fatalf("closing the flock store: %v", err)
+	}
+	if err := holder.Release(); err != nil {
+		t.Fatalf("releasing the holder lease: %v", err)
+	}
+}
+
+// TestLifecycleRefusalLeavesTornLogUnchanged covers validation ordering:
+// an invalid lifecycle write on a log with an incomplete tail is refused
+// before any truncation, sequence reconciliation or stamping, and the
+// canonical retry then repairs the tail and appends densely.
+func TestLifecycleRefusalLeavesTornLogUnchanged(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		rec  func() core.Record
+	}{
+		{
+			name: "malformed hibernation naming closed",
+			rec: func() core.Record {
+				return mismatchedLifecycle(hibernatedRecord(testWakes()...), "session.closed")
+			},
+		},
+		{
+			name: "invalid restore from open",
+			rec:  func() core.Record { return restoredRecord() },
+		},
+	}
+	for _, tc := range cases {
+		for _, entry := range []struct {
+			name  string
+			write func(*FileStore, core.Record) error
+		}{
+			{"Append", func(s *FileStore, rec core.Record) error { return s.Append(ctx, rec) }},
+			{"AppendLifecycle", func(s *FileStore, rec core.Record) error { return s.AppendLifecycle(ctx, rec) }},
+		} {
+			t.Run(tc.name+"/"+entry.name, func(t *testing.T) {
+				lifecycleModes(t, func(t *testing.T, leased bool) {
+					dir := t.TempDir()
+					clk := &testClock{t: pruneNow}
+					store := lifecycleStore(t, dir, clk, leased)
+					if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+						t.Fatalf("creating the session: %v", err)
+					}
+					appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"))
+					// A zero-byte failure advances the live log sequence
+					// without writing a record; the incomplete suffix then
+					// sits after the complete lines.
+					store.open.log.writeFault = store.open.log.writes + 1
+					if err := store.Append(ctx, runStarted("r2")); err == nil {
+						t.Fatal("the zero-byte write succeeded")
+					}
+					store.open.log.writeFault = 0
+					path := store.path("s1")
+					appendBytes(t, path, []byte(`{"record":"run.settled","seq":99`))
+					beforeBytes, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatalf("reading the log: %v", err)
+					}
+					beforeRecs := logRecords(t, path)
+					beforeSeq := store.open.log.seq
+					if beforeSeq != int64(len(beforeRecs))+1 {
+						t.Fatalf("the live sequence is %d, want %d", beforeSeq, len(beforeRecs)+1)
+					}
+					cand := tc.rec()
+					if err := entry.write(store, cand); err == nil {
+						t.Fatal("the invalid lifecycle record was accepted")
+					} else if code, ok := CodeOf(err); !ok || code != CodeStoreError {
+						t.Errorf("the refusal returned %v, want a typed store_error", err)
+					}
+					if cand.Meta().Seq != 0 || cand.Meta().TS != "" {
+						t.Errorf("the refused record was stamped seq %d ts %q, want unstamped", cand.Meta().Seq, cand.Meta().TS)
+					}
+					afterBytes, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatalf("reading the log after the refusal: %v", err)
+					}
+					if !bytes.Equal(beforeBytes, afterBytes) {
+						t.Errorf("the refusal changed the log bytes from %d to %d", len(beforeBytes), len(afterBytes))
+					}
+					afterRecs := logRecords(t, path)
+					if !reflect.DeepEqual(afterRecs, beforeRecs) {
+						t.Errorf("the refusal changed the complete records")
+					}
+					if got := LifecycleOf(afterRecs); got != LifecycleOpen {
+						t.Errorf("the refusal left lifecycle %q, want open", got)
+					}
+					if got := store.open.log.seq; got != beforeSeq {
+						t.Errorf("the refusal changed the live sequence from %d to %d", beforeSeq, got)
+					}
+					canonical := hibernatedRecord(testWakes()...)
+					if err := entry.write(store, canonical); err != nil {
+						t.Fatalf("the canonical retry: %v", err)
+					}
+					finalRecs := logRecords(t, path)
+					if len(finalRecs) != len(beforeRecs)+1 {
+						t.Errorf("the canonical retry left %d records, want %d", len(finalRecs), len(beforeRecs)+1)
+					}
+					if got := LifecycleOf(finalRecs); got != LifecycleHibernated {
+						t.Errorf("the canonical retry left lifecycle %q, want hibernated", got)
+					}
+					for i, rec := range finalRecs {
+						if rec.Meta().Seq != int64(i+1) {
+							t.Errorf("the final record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+						}
+					}
+					if canonical.Meta().Seq != int64(len(finalRecs)) {
+						t.Errorf("the canonical record is stamped seq %d, want %d", canonical.Meta().Seq, len(finalRecs))
+					}
+				})
+			})
+		}
+	}
+}

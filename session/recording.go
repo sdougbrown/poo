@@ -19,12 +19,50 @@ type Recording struct {
 	// nothing keeps its records in memory.
 	Store
 
-	// mu guards the records and their cached timestamp summary.
+	// mu guards the records, their cached timestamp summary and the
+	// authoritative lifecycle high-water.
 	mu sync.Mutex
 	// records are the records that were written, in order.
 	records      []core.Record
 	createdAt    string
 	lastActivity string
+	// lifecycle is the latest authoritative lifecycle position the
+	// recording knows, by sequence and canonical event name.
+	lifecycle lifecycleMark
+}
+
+// lifecycleMark is a lifecycle record's place in the authoritative log: its
+// sequence number and canonical event name, copied by value.
+type lifecycleMark struct {
+	seq  int64
+	kind string
+}
+
+// present reports whether the mark names a lifecycle record.
+func (m lifecycleMark) present() bool { return m.seq > 0 }
+
+// markOfLifecycle returns rec's lifecycle place, copied by value.
+func markOfLifecycle(rec core.Record) lifecycleMark {
+	return lifecycleMark{seq: rec.Meta().Seq, kind: rec.Meta().Record}
+}
+
+// latestLifecycleMark returns the latest lifecycle position a history
+// holds, or the zero mark when it holds none.
+func latestLifecycleMark(recs []core.Record) lifecycleMark {
+	var mark lifecycleMark
+	for _, rec := range recs {
+		if !IsLifecycleRecord(rec) {
+			continue
+		}
+		seq := rec.Meta().Seq
+		if seq <= 0 {
+			continue
+		}
+		if seq >= mark.seq {
+			mark = lifecycleMark{seq: seq, kind: rec.Meta().Record}
+		}
+	}
+	return mark
 }
 
 // Append writes a record and keeps it.
@@ -85,21 +123,23 @@ func (r *Recording) recordLocked(rec core.Record) {
 	if ts := rec.Meta().TS; ts != "" {
 		r.lastActivity = laterTimestamp(r.lastActivity, ts)
 	}
+	r.observeLifecycleLocked(rec)
 }
 
 // recordLifecycle keeps the recording aligned with the lifecycle record the
 // wrapped store now holds and reports when it cannot.
 //
 // A store appends a lifecycle record or confirms an existing complete
-// tombstone. Reading the authoritative chain tells the two apart and keeps the
-// stored record once with its sequence and original metadata.
+// tombstone. Reading the authoritative chain tells the two apart, advances
+// the lifecycle high-water and keeps the stored record once with its sequence
+// and original metadata.
 //
 // When the read fails, the recording falls back only to what this call proves.
-// A record the recording already holds is a duplicate. A record stamped by
-// this call is the write's own record. A record that carried its stamp in may
-// name an unsuccessful earlier attempt while the store confirmed a different
-// record. An unseen pre-stamped record is never cached; the read failure is
-// returned.
+// A record the recording already holds is a duplicate only when it matches
+// the authoritative high-water. A record stamped by this call is the write's
+// own record. A record that carried its stamp in may name an unsuccessful
+// earlier attempt while the store confirmed a different record. An unseen
+// pre-stamped record is never cached; the read failure is returned.
 func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record, before recordStamp) error {
 	recs, err := r.Store.ReadRecords(ctx)
 	if err != nil {
@@ -114,6 +154,7 @@ func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record, before
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.observeLifecycleLocked(auth)
 	if r.hasLifecycleLocked(auth) {
 		return nil
 	}
@@ -125,10 +166,9 @@ func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record, before
 // read. It reports the read failure when the record cannot be matched. A fresh
 // record cannot name the store's tombstone. A pre-stamped record this call did
 // not stamp cannot be told apart from an earlier unsuccessful attempt. A held
-// record confirms only a provably current lifecycle outcome, not a historical
-// record the recording already holds. A fresh close must follow the latest
-// lifecycle progress the recording knows, including an intervening hibernation
-// and the timestamps a reopen merged.
+// record confirms only the authoritative lifecycle high-water, not a
+// historical record the recording already holds. A fresh close must follow
+// the high-water, independent of timestamp aggregation.
 func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before recordStamp, readErr error) error {
 	if rec.Meta().Seq == 0 {
 		return readErr
@@ -153,52 +193,47 @@ func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before record
 	return nil
 }
 
-// latestLifecycleProgressLocked returns the recording's latest held
-// lifecycle record by sequence. The caller holds the recording's mutex.
-func (r *Recording) latestLifecycleProgressLocked() (core.Record, bool) {
-	var latest core.Record
-	var seq int64
-	for _, rec := range r.records {
-		if !IsLifecycleRecord(rec) {
-			continue
-		}
-		if s := rec.Meta().Seq; s > seq {
-			seq = s
-			latest = rec
-		}
+// observeLifecycleLocked advances the lifecycle high-water with a lifecycle
+// record's sequence and canonical event name, copied by value. The caller
+// holds the recording's mutex.
+func (r *Recording) observeLifecycleLocked(rec core.Record) {
+	if !IsLifecycleRecord(rec) {
+		return
 	}
-	return latest, latest != nil
+	r.observeMarkLocked(markOfLifecycle(rec))
 }
 
-// isCurrentLifecycleLocked reports whether rec is provably the recording's
-// current lifecycle outcome: no held lifecycle record is later and no known
-// activity timestamp is later. The caller holds the recording's mutex.
+// observeMarkLocked advances the lifecycle high-water to a newer mark. The
+// caller holds the recording's mutex.
+func (r *Recording) observeMarkLocked(mark lifecycleMark) {
+	if !mark.present() {
+		return
+	}
+	if mark.seq > r.lifecycle.seq {
+		r.lifecycle = mark
+	}
+}
+
+// isCurrentLifecycleLocked reports whether rec matches the recording's
+// authoritative lifecycle high-water by sequence and event name. The caller
+// holds the recording's mutex.
 func (r *Recording) isCurrentLifecycleLocked(rec core.Record) bool {
-	if latest, ok := r.latestLifecycleProgressLocked(); ok {
-		if latest.Meta().Seq > rec.Meta().Seq {
-			return false
-		}
-		if latest.Meta().Seq == rec.Meta().Seq && latest.Meta().Record != rec.Meta().Record {
-			return false
-		}
-	}
-	if r.lastActivity != "" && laterTimestamp(rec.Meta().TS, r.lastActivity) != rec.Meta().TS {
-		return false
-	}
-	return true
+	mark := markOfLifecycle(rec)
+	return mark.present() && r.lifecycle.present() && mark == r.lifecycle
 }
 
 // isAfterLifecycleProgressLocked reports whether a fresh lifecycle record
-// follows the latest progress the recording knows. The caller holds the
-// recording's mutex.
+// follows the authoritative lifecycle high-water by sequence. The caller
+// holds the recording's mutex.
 func (r *Recording) isAfterLifecycleProgressLocked(rec core.Record) bool {
-	if latest, ok := r.latestLifecycleProgressLocked(); ok && rec.Meta().Seq <= latest.Meta().Seq {
+	mark := markOfLifecycle(rec)
+	if !mark.present() {
 		return false
 	}
-	if r.lastActivity != "" && laterTimestamp(rec.Meta().TS, r.lastActivity) != rec.Meta().TS {
-		return false
+	if !r.lifecycle.present() {
+		return true
 	}
-	return true
+	return mark.seq > r.lifecycle.seq
 }
 
 // keepStampedLifecycle keeps a stamped record the recording does not hold yet.
@@ -286,13 +321,17 @@ func (r *Recording) Reopen(ctx context.Context, id string) (*Loaded, error) {
 	// The loaded history is authoritative from the reopen onward. The
 	// recording keeps the records it already wrote and does not append a
 	// speculative copy of the reopened record. Its timestamps follow the
-	// loaded history, which carries any event the recording did not write.
+	// loaded history, which carries any event the recording did not write,
+	// and its lifecycle high-water takes the loaded history's latest
+	// lifecycle position by value.
 	createdAt, lastActivity := RecordTimestamps(loaded.Records)
+	mark := latestLifecycleMark(loaded.Records)
 	r.mu.Lock()
 	if r.createdAt == "" {
 		r.createdAt = createdAt
 	}
 	r.lastActivity = laterTimestamp(r.lastActivity, lastActivity)
+	r.observeMarkLocked(mark)
 	r.mu.Unlock()
 	return loaded, nil
 }

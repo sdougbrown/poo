@@ -2000,3 +2000,94 @@ func TestLifecycleGoTypeMustMatchItsEventName(t *testing.T) {
 		})
 	}
 }
+
+// TestLifecycleRefusalLeavesStateUnchanged covers SQLite parity for an
+// invalid lifecycle write: both entry points refuse without changing the
+// stored rows, the open sequence or the candidate's stamp, and the
+// canonical retry appends densely.
+func TestLifecycleRefusalLeavesStateUnchanged(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		rec  func() core.Record
+	}{
+		{
+			name: "malformed hibernation naming closed",
+			rec: func() core.Record {
+				return mismatchedLifecycle(hibernatedRecord(testWakes()...), "session.closed")
+			},
+		},
+		{
+			name: "invalid restore from open",
+			rec:  func() core.Record { return restoredRecord() },
+		},
+	}
+	for _, tc := range cases {
+		for _, entry := range []struct {
+			name  string
+			write func(*Store, core.Record) error
+		}{
+			{"Append", func(s *Store, rec core.Record) error { return s.Append(ctx, rec) }},
+			{"AppendLifecycle", func(s *Store, rec core.Record) error { return s.AppendLifecycle(ctx, rec) }},
+		} {
+			t.Run(tc.name+"/"+entry.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "test.db")
+				clk := &testClock{t: lifecycleNow}
+				store := lifecycleClockStore(t, path, clk, "refusal")
+				if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				appendRun(t, store, "r1")
+				before, _, err := store.recordsFor(ctx, "s1")
+				if err != nil {
+					t.Fatalf("reading the seeded records: %v", err)
+				}
+				beforeSeq := store.open.seq
+				cand := tc.rec()
+				if err := entry.write(store, cand); err == nil {
+					t.Fatal("the invalid lifecycle record was accepted")
+				} else if code, ok := session.CodeOf(err); !ok || code != session.CodeStoreError {
+					t.Errorf("the refusal returned %v, want a typed store_error", err)
+				}
+				if cand.Meta().Seq != 0 || cand.Meta().TS != "" {
+					t.Errorf("the refused record was stamped seq %d ts %q, want unstamped", cand.Meta().Seq, cand.Meta().TS)
+				}
+				after, _, err := store.recordsFor(ctx, "s1")
+				if err != nil {
+					t.Fatalf("reading the records after the refusal: %v", err)
+				}
+				if !reflect.DeepEqual(after, before) {
+					t.Errorf("the refusal changed the stored records")
+				}
+				if got := session.LifecycleOf(after); got != session.LifecycleOpen {
+					t.Errorf("the refusal left lifecycle %q, want open", got)
+				}
+				if got := store.open.seq; got != beforeSeq {
+					t.Errorf("the refusal changed the open sequence from %d to %d", beforeSeq, got)
+				}
+				canonical := hibernatedRecord(testWakes()...)
+				if err := entry.write(store, canonical); err != nil {
+					t.Fatalf("the canonical retry: %v", err)
+				}
+				final, _, err := store.recordsFor(ctx, "s1")
+				if err != nil {
+					t.Fatalf("reading the final records: %v", err)
+				}
+				if len(final) != len(before)+1 {
+					t.Errorf("the canonical retry left %d records, want %d", len(final), len(before)+1)
+				}
+				if got := session.LifecycleOf(final); got != session.LifecycleHibernated {
+					t.Errorf("the canonical retry left lifecycle %q, want hibernated", got)
+				}
+				for i, rec := range final {
+					if rec.Meta().Seq != int64(i+1) {
+						t.Errorf("the final record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+					}
+				}
+				if canonical.Meta().Seq != int64(len(final)) {
+					t.Errorf("the canonical record is stamped seq %d, want %d", canonical.Meta().Seq, len(final))
+				}
+			})
+		}
+	}
+}
