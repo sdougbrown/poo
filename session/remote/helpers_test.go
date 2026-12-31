@@ -538,6 +538,13 @@ func setCheckHook(lease *remoteLease, hook func()) {
 	lease.mu.Unlock()
 }
 
+// setWatchHook installs the lease's watchDeadline test hook.
+func setWatchHook(lease *remoteLease, hook func()) {
+	lease.mu.Lock()
+	lease.watchHook = hook
+	lease.mu.Unlock()
+}
+
 // waitClosed waits for a channel to close, failing after a hang guard.
 func waitClosed(t *testing.T, ch <-chan struct{}, what string) {
 	t.Helper()

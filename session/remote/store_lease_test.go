@@ -152,10 +152,11 @@ func TestTheRemoteLeaseHeartbeatRenewsBeforeExpiry(t *testing.T) {
 	}
 }
 
-// TestACheckHeldPausedAcrossATimelyRenewalDoesNotFenceTheLease pauses an
-// append's lease check after its deadline snapshot, renews the lease in
-// time, advances past the original deadline but not the renewed one, and
-// resumes the check. The lease must stay held and the append must commit.
+// TestACheckHeldPausedAcrossATimelyRenewalDoesNotFenceTheLease pauses
+// an append's lease check after its deadline snapshot and renews the
+// lease in time. It then advances past the original deadline but not the
+// renewed one and resumes the check. The lease must stay held and the
+// append must commit.
 func TestACheckHeldPausedAcrossATimelyRenewalDoesNotFenceTheLease(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
@@ -208,6 +209,69 @@ func TestACheckHeldPausedAcrossATimelyRenewalDoesNotFenceTheLease(t *testing.T) 
 	requireLeaseLost(t, a.Append(ctx, note("late")))
 	if got := len(serviceRecords(t, env.svc, "s1")); got != 3 {
 		t.Fatalf("the fenced worker wrote %d records", got-3)
+	}
+}
+
+// TestTheDeadlineWatcherPausedAcrossATimelyRenewalStaysOpen pauses a
+// watcher pass after its deadline snapshot. It publishes a timely
+// renewal, advances past the snapshotted deadline but not the renewed
+// one, and resumes the watcher. The watcher must keep watching and an
+// append must still commit; true expiry must still fence it.
+func TestTheDeadlineWatcherPausedAcrossATimelyRenewalStaysOpen(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	armed := env.clock.TimerArmed()
+	a := env.newStore(t, WithLeaseOptions(leaseOptions("owner-a", 50*time.Millisecond, 10*time.Millisecond, env.clock)))
+	if _, err := a.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	lease := openLease(t, a)
+	tickDone := make(chan struct{}, 4)
+	setTickHooks(lease, nil, func() { tickDone <- struct{}{} })
+	waitValue(t, armed, "the initial deadline timer")
+
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	var once sync.Once
+	setWatchHook(lease, func() {
+		once.Do(func() { close(entered) })
+		<-gate
+	})
+
+	// The first renewal wakes the watcher, which snapshots the renewed
+	// deadline and pauses before it samples the clock.
+	env.clock.Advance(10 * time.Millisecond)
+	env.clock.Tick()
+	waitValue(t, tickDone, "the first renewal")
+	waitClosed(t, entered, "the paused watcher pass")
+
+	// A second timely renewal extends the deadline again while the
+	// watcher holds its stale snapshot.
+	env.clock.Advance(10 * time.Millisecond)
+	env.clock.Tick()
+	waitValue(t, tickDone, "the second renewal")
+
+	// The snapshotted window ended at 60ms; the second renewal moved the
+	// current deadline to 70ms.
+	env.clock.Advance(45 * time.Millisecond)
+	close(gate)
+	if err := a.Append(ctx, note("after the watcher resumes")); err != nil {
+		t.Fatalf("Append after the resumed watcher error = %v, want nil", err)
+	}
+	select {
+	case <-a.LeaseLost():
+		t.Fatal("the watcher fenced the lease against its stale deadline snapshot")
+	default:
+	}
+	if got := len(serviceRecords(t, env.svc, "s1")); got != 2 {
+		t.Fatalf("the service holds %d records, want the header and the append", got)
+	}
+
+	env.clock.Advance(10 * time.Millisecond)
+	waitClosed(t, a.LeaseLost(), "the renewed lease's expiry")
+	requireLeaseLost(t, a.Append(ctx, note("late")))
+	if got := len(serviceRecords(t, env.svc, "s1")); got != 2 {
+		t.Fatalf("the fenced worker wrote %d records", got-2)
 	}
 }
 

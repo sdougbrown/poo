@@ -118,6 +118,11 @@ type remoteLease struct {
 	// and before it reads the lease clock. It is a test hook: unset in
 	// production, it lets a test hold an expiry check across a renewal.
 	checkHook func()
+	// watchHook is called by watchDeadline after it snapshots the
+	// deadline and before it reads the lease clock. It is a test hook:
+	// unset in production, it lets a test hold a watcher pass across a
+	// renewal.
+	watchHook func()
 }
 
 // newRemoteLease builds a lease from a create or acquire grant and starts
@@ -181,9 +186,9 @@ func (l *remoteLease) Warning() string {
 // authority is lost, or its confirmed validity window has ended, a write
 // fails with ErrLeaseLost.
 //
-// When the sampled deadline has expired, CheckHeld revalidates the loss
-// against the current deadline under the lease mutex before fencing, so
-// a renewal published after the snapshot is never mistaken for expiry.
+// When the sampled deadline has expired, CheckHeld revalidates under the
+// lease mutex before fencing. A renewal published after the snapshot is
+// never mistaken for expiry.
 func (l *remoteLease) CheckHeld() error {
 	if l == nil {
 		return nil
@@ -413,7 +418,10 @@ func (l *remoteLease) heartbeatTick() {
 }
 
 // watchDeadline watches the confirmed validity window and marks the
-// authority lost when the clock reaches its end.
+// authority lost when the clock reaches its end. When the sampled
+// deadline has expired, it revalidates under the lease mutex before
+// fencing. A renewal published after the snapshot is never mistaken for
+// expiry.
 func (l *remoteLease) watchDeadline() {
 	for {
 		if l.isLost() || l.isStopped() {
@@ -421,10 +429,19 @@ func (l *remoteLease) watchDeadline() {
 		}
 		l.mu.Lock()
 		deadline := l.deadline
+		hook := l.watchHook
 		l.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		if !l.now().Before(deadline) {
-			l.markLost()
-			return
+			l.mu.Lock()
+			expired := l.expireLocked()
+			l.mu.Unlock()
+			if expired {
+				return
+			}
+			continue
 		}
 		timer := l.store.newTimer(l.now, deadline)
 		select {
