@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 // lifecycleSink is a recording sink that implements the session's lifecycle
@@ -2658,6 +2660,314 @@ func TestUnloadArbitratesWithLeaseLoss(t *testing.T) {
 			if closedErr := s.WaitClosed(context.Background()); !errors.Is(closedErr, session.ErrLeaseLost) {
 				t.Fatalf("WaitClosed after the lease loss = %v, want the lease-lost store error", closedErr)
 			}
+		})
+	})
+}
+
+// hibernateAdHocRunner is an ad-hoc feed runner the test drives with its
+// own line channel, so a feed input arrives on the test's schedule.
+type hibernateAdHocRunner struct {
+	started chan struct{}
+	lines   chan string
+}
+
+func (r *hibernateAdHocRunner) runner(string, []string, *string) core.FeedRunner {
+	return func(ctx context.Context, io core.FeedIO) error {
+		if r.started != nil {
+			select {
+			case r.started <- struct{}{}:
+			default:
+			}
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case line, ok := <-r.lines:
+				if !ok {
+					return nil
+				}
+				if err := io.Emit("", line, nil, nil); err != nil {
+					return err
+				}
+			}
+		}
+	}
+}
+
+// adHocHibernateOptions builds a logged session with an agent-supplied feed
+// runner whose lines the test feeds.
+func adHocHibernateOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink, runner *hibernateAdHocRunner, adHoc core.AdHocFeedOptions) core.Options {
+	t.Helper()
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Tools[core.ScriptEngineBash] = &bash.Tool{}
+	opts.ToolOrder = append(opts.ToolOrder, core.ScriptEngineBash)
+	opts.Jobs = core.JobOptions{OnIdle: core.OnIdleWake}
+	adHoc.Enabled = true
+	adHoc.Runner = runner.runner
+	opts.AdHoc = adHoc
+	return opts
+}
+
+// subscribeAdHocForTest subscribes an agent-supplied feed through the feeds
+// tool, the way the model does.
+func subscribeAdHocForTest(t *testing.T, s *core.Session, args string) core.ToolResult {
+	t.Helper()
+	tool := s.FeedsToolForTest()
+	prepared, err := tool.Prepare(json.RawMessage(args), core.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("Prepare %s: %v", args, err)
+	}
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{SessionID: "s1", RunID: "r1"})
+	if err != nil {
+		t.Fatalf("subscribe ad-hoc feed: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("subscribe ad-hoc feed = %+v, want success", res)
+	}
+	return res
+}
+
+// awaitHibernateState waits on the session's blocker notification until the
+// sampled state satisfies ok.
+func awaitHibernateState(t *testing.T, s *core.Session, ok func(core.HibernationState) bool) core.HibernationState {
+	t.Helper()
+	changed := s.HibernateStateChanged()
+	for {
+		state := s.HibernateState()
+		if ok(state) {
+			return state
+		}
+		awaitSignal(t, changed, "the hibernation state to settle")
+	}
+}
+
+// onlyBlockerPrefix reports that every blocker in the state names the
+// prefix (or that there are none).
+func onlyBlockerPrefix(state core.HibernationState, prefix string) bool {
+	for _, b := range state.Blockers {
+		if b != prefix && !strings.HasPrefix(b, prefix+":") {
+			return false
+		}
+	}
+	return true
+}
+
+// sinkHasMessage reports that the model read one message containing substr.
+func sinkHasMessage(sink *recordingSink, substr string) bool {
+	for _, m := range sink.messages() {
+		for _, block := range m.Content {
+			if strings.Contains(block.Text, substr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestHibernateBlocksUnsubscribeInFlight covers the subscription-mutation
+// eligibility rule: while an unsubscribe record is in flight, hibernation is
+// refused. It includes two concurrent cancellers, where only the first
+// writes the record and the second marks the instance cancelled while the
+// first write is still in flight.
+func TestHibernateBlocksUnsubscribeInFlight(t *testing.T) {
+	t.Run("unsubscribe write in flight", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+			sink := newLifecycleSink()
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			sink.setBefore(func(rec core.Record) error {
+				if rec.Meta().Record == "feed.unsubscribed" {
+					once.Do(func() { close(entered) })
+					<-release
+				}
+				return nil
+			})
+			s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink),
+				core.WithOpening("logged"), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+			origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"})
+			if err != nil || !started {
+				t.Fatalf("SubscribeFeed = %v, %v", started, err)
+			}
+			clock.awaitWait(t)
+			awaitEligible(t, s)
+			cancelled := make(chan error, 1)
+			go func() { cancelled <- s.CancelJob(origin) }()
+			awaitSignal(t, entered, "the unsubscribe write")
+			state := s.HibernateState()
+			if state.Eligible || !hasBlockerPrefix(state, core.BlockerMutableSubscription) {
+				close(release)
+				t.Fatalf("state while the unsubscribe is in flight = %+v, want mutable_subscription", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				close(release)
+				t.Fatalf("Hibernate while the unsubscribe is in flight = %v, want ErrNotHibernatable", err)
+			}
+			close(release)
+			if err := awaitSignal(t, cancelled, "the cancellation"); err != nil {
+				t.Fatalf("CancelJob: %v", err)
+			}
+			awaitEligible(t, s)
+		})
+	})
+
+	t.Run("duplicate cancellation keeps the unsubscribe blocker", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+			sink := newLifecycleSink()
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			sink.setBefore(func(rec core.Record) error {
+				if rec.Meta().Record == "feed.unsubscribed" {
+					once.Do(func() { close(entered) })
+					<-release
+				}
+				return nil
+			})
+			s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink),
+				core.WithOpening("logged"), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+			origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"})
+			if err != nil || !started {
+				t.Fatalf("SubscribeFeed = %v, %v", started, err)
+			}
+			clock.awaitWait(t)
+			awaitEligible(t, s)
+			first := make(chan error, 1)
+			go func() { first <- s.CancelJob(origin) }()
+			awaitSignal(t, entered, "the unsubscribe write")
+			second := make(chan error, 1)
+			go func() { second <- s.CancelJob(origin) }()
+			if err := awaitSignal(t, second, "the duplicate cancellation"); err != nil {
+				close(release)
+				t.Fatalf("duplicate CancelJob: %v", err)
+			}
+			state := s.HibernateState()
+			if state.Eligible || !hasBlockerPrefix(state, core.BlockerMutableSubscription) {
+				close(release)
+				t.Fatalf("state after the duplicate cancellation with the unsubscribe in flight = %+v, want mutable_subscription", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				close(release)
+				t.Fatalf("Hibernate after the duplicate cancellation = %v, want ErrNotHibernatable", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				close(release)
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			close(release)
+			if err := awaitSignal(t, first, "the first cancellation"); err != nil && !errors.Is(err, core.ErrUnknownJob) {
+				t.Fatalf("first CancelJob: %v", err)
+			}
+			if got := sink.count("feed.unsubscribed"); got != 1 {
+				t.Fatalf("feed.unsubscribed records = %d, want 1", got)
+			}
+			awaitEligible(t, s)
+		})
+	})
+}
+
+// TestHibernateBlocksAdHocFeedStates covers the narrowed eligibility rule:
+// any ad-hoc feed instance blocks hibernation, whether it is running, has
+// ended (with its terminal work not yet noticed), or was stopped by the
+// session's delivery budget.
+func TestHibernateBlocksAdHocFeedStates(t *testing.T) {
+	t.Run("running ad-hoc feed", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			runner := &hibernateAdHocRunner{started: make(chan struct{}, 1)}
+			sink := newLifecycleSink()
+			opts := adHocHibernateOptions(t, scripted([]fakeResponse{{text: "handled"}}), sink, runner, core.AdHocFeedOptions{})
+			s := newTestSession(t, opts, core.WithOpening("logged"))
+			subscribeAdHocForTest(t, s, `{"action":"subscribe","command":"watch"}`)
+			awaitSignal(t, runner.started, "the ad-hoc command to start")
+			state := s.HibernateState()
+			if state.Eligible || !hasBlockerPrefix(state, core.BlockerAdHocFeed) {
+				t.Fatalf("state with a running ad-hoc feed = %+v, want ad_hoc_feed", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				t.Fatalf("Hibernate with a running ad-hoc feed = %v, want ErrNotHibernatable", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			s.Close()
+		})
+	})
+
+	t.Run("ended ad-hoc feed", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			runner := &hibernateAdHocRunner{started: make(chan struct{}, 1), lines: make(chan string, 1)}
+			sink := newLifecycleSink()
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			sink.setBefore(func(rec core.Record) error {
+				if rec.Meta().Record == "feed.ended" {
+					once.Do(func() { close(entered) })
+					<-release
+				}
+				return nil
+			})
+			opts := adHocHibernateOptions(t, scripted([]fakeResponse{{text: "handled"}}), sink, runner, core.AdHocFeedOptions{})
+			s := newTestSession(t, opts, core.WithOpening("logged"))
+			subscribeAdHocForTest(t, s, `{"action":"subscribe","command":"watch","once":true}`)
+			awaitSignal(t, runner.started, "the ad-hoc command to start")
+			runner.lines <- `event`
+			awaitSignal(t, entered, "the ad-hoc feed's end record")
+			// The instance has ended and its end record is in flight; the
+			// ad-hoc instance blocks hibernation even before the record
+			// lands and its input is noticed.
+			state := s.HibernateState()
+			if state.Eligible || !hasBlockerPrefix(state, core.BlockerAdHocFeed) {
+				close(release)
+				t.Fatalf("state at the ad-hoc end record = %+v, want ad_hoc_feed", state)
+			}
+			close(release)
+			waitForSink(t, sink.recordingSink, "the ad-hoc input and its run to settle", func() bool {
+				return sink.count("feed.ended") >= 1 && sink.count("run.settled") >= 1
+			})
+			state = awaitHibernateState(t, s, func(st core.HibernationState) bool {
+				return onlyBlockerPrefix(st, core.BlockerAdHocFeed)
+			})
+			if state.Eligible || !hasBlockerPrefix(state, core.BlockerAdHocFeed) {
+				t.Fatalf("state after the ad-hoc feed ended = %+v, want ad_hoc_feed", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				t.Fatalf("Hibernate after the ad-hoc feed ended = %v, want ErrNotHibernatable", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			s.Close()
+		})
+	})
+
+	t.Run("budget-stopped ad-hoc feed", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			runner := &hibernateAdHocRunner{started: make(chan struct{}, 1), lines: make(chan string, 2)}
+			sink := newLifecycleSink()
+			opts := adHocHibernateOptions(t, scripted([]fakeResponse{{text: "handled"}}), sink, runner,
+				core.AdHocFeedOptions{MaxDeliveries: 1, MaxWakes: 100})
+			s := newTestSession(t, opts, core.WithOpening("logged"))
+			subscribeAdHocForTest(t, s, `{"action":"subscribe","command":"watch"}`)
+			awaitSignal(t, runner.started, "the ad-hoc command to start")
+			runner.lines <- `one`
+			runner.lines <- `two`
+			waitForSink(t, sink.recordingSink, "the budget cutoff and its notice to settle", func() bool {
+				return sink.count("feed.ended") >= 1 && sinkHasMessage(sink.recordingSink, "delivery budget")
+			})
+			state := awaitHibernateState(t, s, func(st core.HibernationState) bool {
+				return onlyBlockerPrefix(st, core.BlockerAdHocFeed)
+			})
+			if state.Eligible || !hasBlockerPrefix(state, core.BlockerAdHocFeed) {
+				t.Fatalf("state after the ad-hoc budget stop = %+v, want ad_hoc_feed", state)
+			}
+			if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+				t.Fatalf("Hibernate after the ad-hoc budget stop = %v, want ErrNotHibernatable", err)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records = %d, want 0", got)
+			}
+			s.Close()
 		})
 	})
 }

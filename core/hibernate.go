@@ -40,6 +40,9 @@ const (
 	BlockerJobCompleting = "job_completing"
 	// BlockerFeed means a non-timer feed instance is still live.
 	BlockerFeed = "feed"
+	// BlockerAdHocFeed means an ad-hoc feed instance exists, whether it is
+	// running, has ended, or was stopped by a budget.
+	BlockerAdHocFeed = "ad_hoc_feed"
 	// BlockerTimerUntilJob means a timer instance ends with a job, which
 	// does not survive a reload.
 	BlockerTimerUntilJob = "timer_until_job"
