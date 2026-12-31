@@ -73,6 +73,11 @@ type LeaseAuthority struct {
 	lostOnce sync.Once
 	stopOnce sync.Once
 	mu       sync.Mutex
+	// fenceMu serializes this authority's own critical sections on the
+	// database: renewal, release and a lifecycle write. A slow commit
+	// therefore does not collide with the heartbeat's renewal. Other openers
+	// are excluded by SQLite's write lock and the lease row.
+	fenceMu  sync.Mutex
 	released bool
 	warning  string
 	// tickHook is called at the top of heartbeatTick. It is a test hook:
@@ -191,6 +196,35 @@ func (a *LeaseAuthority) LeaseLost() <-chan struct{} {
 	return a.lost
 }
 
+// checkInTx validates this authority's lease row inside the write transaction
+// that appends a lifecycle record. The row must still carry this authority's
+// token. It must not have expired at now.
+//
+// A missing, changed or expired row fences the authority and returns
+// ErrLeaseLost. The check runs inside the transaction's write lock, so a
+// takeover that commits before the write is seen.
+func (a *LeaseAuthority) checkInTx(tx *sql.Tx, now time.Time) error {
+	var token, expiresAt string
+	err := tx.QueryRow(`SELECT token, expires_at FROM leases WHERE session_id = ?`, a.sessionID).Scan(&token, &expiresAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			a.markLost()
+			return session.ErrLeaseLost
+		}
+		return err
+	}
+	exp, err := time.Parse(time.RFC3339Nano, expiresAt)
+	if err != nil {
+		a.markLost()
+		return session.ErrLeaseLost
+	}
+	if token != a.token || !now.Before(exp) {
+		a.markLost()
+		return session.ErrLeaseLost
+	}
+	return nil
+}
+
 // Release gives the authority up.
 //
 // The lease is removed only when the lease on disk carries this
@@ -226,6 +260,8 @@ func (a *LeaseAuthority) Release() error {
 		return nil
 	}
 
+	a.fenceMu.Lock()
+	defer a.fenceMu.Unlock()
 	tx, err := a.db.Begin()
 	if err != nil {
 		return err
@@ -304,6 +340,11 @@ func (a *LeaseAuthority) heartbeatTick() {
 	if hook != nil {
 		hook()
 	}
+	if a.isLost() {
+		return
+	}
+	a.fenceMu.Lock()
+	defer a.fenceMu.Unlock()
 	if a.isLost() {
 		return
 	}

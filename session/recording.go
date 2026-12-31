@@ -35,6 +35,12 @@ func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 			return err
 		}
 	}
+	r.record(rec)
+	return nil
+}
+
+// record keeps a record the wrapped store accepted.
+func (r *Recording) record(rec core.Record) {
 	r.mu.Lock()
 	r.records = append(r.records, rec)
 	if r.createdAt == "" {
@@ -46,7 +52,36 @@ func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 		r.lastActivity = ts
 	}
 	r.mu.Unlock()
+}
+
+// AppendLifecycle appends a lifecycle record through the wrapped store's
+// retained-authority writer and keeps it.
+//
+// A store that does not implement LifecycleWriter does not support lifecycle
+// writes: the call fails instead of acknowledging a record it did not store.
+func (r *Recording) AppendLifecycle(ctx context.Context, rec core.Record) error {
+	writer, ok := r.Store.(LifecycleWriter)
+	if !ok || writer == nil {
+		return &Error{Code: CodeStoreError, Message: "the store cannot append lifecycle records"}
+	}
+	if err := writer.AppendLifecycle(ctx, rec); err != nil {
+		return err
+	}
+	r.record(rec)
 	return nil
+}
+
+// EndSession ends a stored session through the wrapped store's SessionEnder.
+//
+// A store that does not implement SessionEnder does not support ending a
+// session: the call fails instead of acknowledging a session it did not
+// end.
+func (r *Recording) EndSession(ctx context.Context, id, source string) error {
+	ender, ok := r.Store.(SessionEnder)
+	if !ok || ender == nil {
+		return &Error{Code: CodeStoreError, Message: "the store cannot end a session"}
+	}
+	return ender.EndSession(ctx, id, source)
 }
 
 // RecordTimestamps returns the created_at header timestamp and the latest

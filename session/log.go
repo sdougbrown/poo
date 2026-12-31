@@ -295,6 +295,31 @@ func (l *Log) Close() error {
 	return cerr
 }
 
+// setSeq sets the sequence number the log's next record continues from.
+//
+// It is for a store that cut a torn tail away under its authority before it
+// appended a record.
+func (l *Log) setSeq(seq int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seq = seq
+}
+
+// closeFile closes the log's file without syncing it.
+//
+// It is the cleanup after a failed write or sync. Another sync cannot turn
+// the failure into a success. A partial line is not made durable.
+func (l *Log) closeFile() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	return err
+}
+
 // DefaultPath returns the path a session log gets when none is given.
 //
 // The name carries a timestamp, so concurrent runs in one directory do not
