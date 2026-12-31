@@ -623,6 +623,74 @@ func TestPeerErrorMessagesMappedToBoundedRefusals(t *testing.T) {
 			}
 		}
 	})
+	t.Run("peer-named refusals with credential and URL fall back without local names", func(t *testing.T) {
+		shapes := []struct {
+			name    string
+			status  int
+			message string
+		}{
+			{"does not link", http.StatusBadRequest, `workspace "` + testSecret + `" does not link tool "http://127.0.0.1:9"`},
+			{"cannot run", http.StatusNotImplemented, `workspace "http://127.0.0.1:9" cannot run tool "` + testSecret + `" on this host`},
+		}
+		leaked := []string{testSecret, "http://", "127.0.0.1"}
+		checkFallback := func(t *testing.T, err error, status int) {
+			t.Helper()
+			want := "workspace host returned status " + strconv.Itoa(status)
+			var responseErr *remote.ResponseError
+			if !errors.As(err, &responseErr) || responseErr.Status != status {
+				t.Fatalf("error = %v, want ResponseError %d", err, status)
+			}
+			if responseErr.Message != want {
+				t.Fatalf("message = %q, want %q", responseErr.Message, want)
+			}
+			for _, value := range leaked {
+				if strings.Contains(err.Error(), value) {
+					t.Fatalf("error %q copies %q", err, value)
+				}
+			}
+		}
+		for _, shape := range shapes {
+			t.Run("handshake "+shape.name, func(t *testing.T) {
+				body, err := json.Marshal(protocol.ErrorResponse{Message: shape.message})
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+				remote.SetTestTransport(d, roundTripFunc(func(*http.Request) (*http.Response, error) {
+					return response(shape.status, body), nil
+				}))
+				_, err = d.Dial(context.Background(), core.WorkspaceTarget{Name: "infobox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
+				if err == nil {
+					t.Fatal("Dial succeeded")
+				}
+				if !strings.Contains(err.Error(), "infobox") {
+					t.Fatalf("error = %q, want workspace name", err)
+				}
+				checkFallback(t, err, shape.status)
+			})
+			localCases := []struct {
+				name string
+				req  core.WorkspaceRequest
+			}{
+				{"empty workspace", core.WorkspaceRequest{Root: "/root", Tool: "read"}},
+				{"empty tool", core.WorkspaceRequest{Workspace: "ws", Root: "/root"}},
+			}
+			for _, local := range localCases {
+				t.Run("call "+local.name+" "+shape.name, func(t *testing.T) {
+					body, err := json.Marshal(protocol.ErrorResponse{Message: shape.message})
+					if err != nil {
+						t.Fatal(err)
+					}
+					client := newCallClient(t, shape.status, body)
+					_, err = client.Call(context.Background(), local.req)
+					if err == nil {
+						t.Fatal("Call succeeded")
+					}
+					checkFallback(t, err, shape.status)
+				})
+			}
+		}
+	})
 }
 
 func TestCredentialEchoResultAndMetadataRejected(t *testing.T) {

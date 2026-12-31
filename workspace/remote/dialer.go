@@ -242,39 +242,26 @@ func mapRefusal(message, workspace, tool string, status int) string {
 	if _, ok := boundedHostRefusals[message]; ok {
 		return message
 	}
-	if ws, t, ok := parseToolRefusal(message, "does not link", ""); ok {
-		if validRefusalName(workspace) && validRefusalName(tool) {
-			return fmt.Sprintf("workspace %q does not link tool %q", workspace, tool)
-		}
-		if validRefusalName(ws) && validRefusalName(t) {
-			return fmt.Sprintf("workspace %q does not link tool %q", ws, t)
-		}
+	if isToolRefusal(message, "does not link", "") && validRefusalName(workspace) && validRefusalName(tool) {
+		return fmt.Sprintf("workspace %q does not link tool %q", workspace, tool)
 	}
-	if ws, t, ok := parseToolRefusal(message, "cannot run", " on this host"); ok {
-		if validRefusalName(workspace) && validRefusalName(tool) {
-			return fmt.Sprintf("workspace %q cannot run tool %q on this host", workspace, tool)
-		}
-		if validRefusalName(ws) && validRefusalName(t) {
-			return fmt.Sprintf("workspace %q cannot run tool %q on this host", ws, t)
-		}
+	if isToolRefusal(message, "cannot run", " on this host") && validRefusalName(workspace) && validRefusalName(tool) {
+		return fmt.Sprintf("workspace %q cannot run tool %q on this host", workspace, tool)
 	}
 	return fmt.Sprintf("workspace host returned status %d", status)
 }
 
-func parseToolRefusal(message, verb, suffix string) (string, string, bool) {
+func isToolRefusal(message, verb, suffix string) bool {
 	rest, ok := strings.CutPrefix(message, `workspace "`)
 	if !ok {
-		return "", "", false
+		return false
 	}
-	workspace, rest, ok := strings.Cut(rest, `" `+verb+` tool "`)
+	_, rest, ok = strings.Cut(rest, `" `+verb+` tool "`)
 	if !ok {
-		return "", "", false
+		return false
 	}
-	tool, rest, ok := strings.Cut(rest, `"`)
-	if !ok || rest != suffix {
-		return "", "", false
-	}
-	return workspace, tool, true
+	_, rest, ok = strings.Cut(rest, `"`)
+	return ok && rest == suffix
 }
 
 func validRefusalName(name string) bool {
