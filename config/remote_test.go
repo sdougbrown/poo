@@ -56,6 +56,16 @@ func TestRemoteStoreSettingsSelectTheBackend(t *testing.T) {
 	if got := plain.DurableSettings(); got.RemoteURL != "" || got.RemoteTokenEnv != "" {
 		t.Errorf("the durable defaults name remote settings %q and %q, want empty", got.RemoteURL, got.RemoteTokenEnv)
 	}
+	for _, rawURL := range []string{"http://store.example:8080", "http://192.0.2.10:8080"} {
+		body := strings.Replace(theRemoteSettings, "https://store.example:8443", rawURL, 1)
+		plaintext, err := config.Parse([]byte(body), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("decoding the settings with %s: %v", rawURL, err)
+		}
+		if got := plaintext.DurableSettings().RemoteURL; got != rawURL {
+			t.Errorf("the remote URL = %q, want %q preserved", got, rawURL)
+		}
+	}
 
 	const name = "remote_config_test"
 	fake := &fakeStore{name: name}
