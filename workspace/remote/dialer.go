@@ -181,6 +181,9 @@ func handshake(ctx context.Context, client *http.Client, addr protocol.Address, 
 	if payload.Version != protocol.Version || payload.Root == "" || !filepath.IsAbs(payload.Root) {
 		return core.WorkspaceInfo{}, fmt.Errorf("remote workspace %q: %w", target.Name, ErrProtocol)
 	}
+	if infoContainsCredential(payload, credential) {
+		return core.WorkspaceInfo{}, fmt.Errorf("remote workspace %q: %w", target.Name, ErrProtocol)
+	}
 	tools := make([]string, len(payload.Tools))
 	copy(tools, payload.Tools)
 	return core.WorkspaceInfo{Root: payload.Root, Tools: tools}, nil

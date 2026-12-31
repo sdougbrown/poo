@@ -98,6 +98,9 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &answer); err != nil {
 		return core.ToolResult{}, fmt.Errorf("remote workspace %q: %w", c.name, ErrProtocol)
 	}
+	if resultContainsCredential(answer.Result, c.credential) {
+		return core.ToolResult{}, fmt.Errorf("remote workspace %q: %w", c.name, ErrProtocol)
+	}
 	return resultFrom(answer.Result), nil
 }
 

@@ -517,6 +517,85 @@ func TestCredentialEchoRedacted(t *testing.T) {
 	})
 }
 
+func TestCredentialEchoResultAndMetadataRejected(t *testing.T) {
+	resultCases := []struct {
+		name   string
+		result protocol.Result
+	}{
+		{"text", protocol.Result{Text: "ok " + testSecret, IsError: true}},
+		{"structured", protocol.Result{Text: "ok", Structured: json.RawMessage(`{"token":"` + testSecret + `"}`)}},
+		{"attachment modality", protocol.Result{Text: "ok", Attachments: []protocol.Attachment{{Modality: testSecret, MediaType: "image/png", Data: []byte{1}}}}},
+		{"attachment media type", protocol.Result{Text: "ok", Attachments: []protocol.Attachment{{Modality: "image", MediaType: "image/" + testSecret, Data: []byte{1}}}}},
+		{"attachment data", protocol.Result{Text: "ok", Attachments: []protocol.Attachment{{Modality: "image", MediaType: "image/png", Data: []byte("prefix" + testSecret)}}}},
+	}
+	for _, tc := range resultCases {
+		t.Run("result "+tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+			remote.SetTestTransport(d, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path == protocol.RouteInfo {
+					return response(200, infoJSON("/root")), nil
+				}
+				calls.Add(1)
+				answer, err := protocol.Encode(protocol.CallResponse{Result: tc.result}, protocol.MaxResponseBytes)
+				if err != nil {
+					t.Fatalf("encode result: %v", err)
+				}
+				return response(200, answer), nil
+			}))
+			client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "echobox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			defer client.Close()
+			result, err := client.Call(context.Background(), core.WorkspaceRequest{Workspace: "ws", Root: "/root", Tool: "read"})
+			if err == nil {
+				t.Fatalf("Call returned credential-bearing result %+v", result)
+			}
+			if !errors.Is(err, remote.ErrProtocol) || !strings.Contains(err.Error(), "echobox") {
+				t.Fatalf("error = %v, want workspace-named ErrProtocol", err)
+			}
+			if strings.Contains(err.Error(), testSecret) {
+				t.Fatalf("error %q leaks the credential", err)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("calls = %d, want one attempt", calls.Load())
+			}
+		})
+	}
+
+	metadataCases := []struct {
+		name string
+		info protocol.InfoResponse
+	}{
+		{"root", protocol.InfoResponse{Version: protocol.Version, Root: "/root/" + testSecret, Tools: []string{"read"}}},
+		{"tool", protocol.InfoResponse{Version: protocol.Version, Root: "/root", Tools: []string{"read", "tool-" + testSecret}}},
+	}
+	for _, tc := range metadataCases {
+		t.Run("info "+tc.name, func(t *testing.T) {
+			body, err := json.Marshal(tc.info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+			remote.SetTestTransport(d, roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return response(200, body), nil
+			}))
+			client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "echobox", Address: "tcp://127.0.0.1:1", CredentialEnv: "WS_TOKEN"})
+			if err == nil {
+				_ = client.Close()
+				t.Fatalf("Dial returned credential-bearing metadata %+v", client.Info())
+			}
+			if !errors.Is(err, remote.ErrProtocol) || !strings.Contains(err.Error(), "echobox") {
+				t.Fatalf("error = %v, want workspace-named ErrProtocol", err)
+			}
+			if strings.Contains(err.Error(), testSecret) {
+				t.Fatalf("error %q leaks the credential", err)
+			}
+		})
+	}
+}
+
 func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 	var decoded []protocol.CallRequest
 	d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
