@@ -129,7 +129,14 @@ type batchOutcome struct {
 // other than skipped: truncated) and whether a yield or auto-wait settled
 // the turn into waiting.
 func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, truncated bool) batchOutcome {
-	plans := s.planCalls(run.callOwner.ctx, &run.callOwner, turn, calls, truncated, false)
+	if len(calls) == 0 {
+		return batchOutcome{}
+	}
+	// The activity is open before planning, so an interrupt ends a
+	// remote handshake wait and no tool starts.
+	activityCtx, _ := s.startActivity(run)
+	defer s.endActivity(run)
+	plans := s.planCalls(activityCtx, &run.callOwner, turn, calls, truncated, false)
 	if len(plans) == 0 {
 		return batchOutcome{}
 	}
@@ -157,11 +164,6 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	// The turn's summary is built from the calls the model made, so a
 	// hook and a stop condition can see what the turn did.
 	s.beginTurn(run, turn, plans)
-
-	// The batch runs under the run's activity context, so an interrupt
-	// cancels the calls that are running.
-	s.startActivity(run)
-	defer s.endActivity(run)
 
 	s.runBatch(&run.callOwner, turn, plans, false)
 	s.events.batchPhase(run.id, "turn_end")
@@ -596,7 +598,14 @@ func (s *Session) resumeExecuting(run *runState, plan *ContinuationPlan) []candi
 // is the turn the log's last record belongs to: a batch that stopped partway
 // held the turn open.
 func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcome {
-	plans := s.replayPlans(run.callOwner.ctx, run.id, plan.ReplayCalls, plan.LiveAsks)
+	if len(plan.ReplayCalls) == 0 && len(plan.LiveAsks) == 0 {
+		return batchOutcome{}
+	}
+	// The activity is open before replay planning, so an interrupt ends
+	// a remote handshake wait and no tool starts.
+	activityCtx, _ := s.startActivity(run)
+	defer s.endActivity(run)
+	plans := s.replayPlans(activityCtx, run.id, plan.ReplayCalls, plan.LiveAsks)
 	if len(plans) == 0 {
 		return batchOutcome{}
 	}
@@ -612,8 +621,6 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcom
 	s.transitionLocked(nil, StateExecuting)
 	s.mu.Unlock()
 	s.beginTurn(run, turn, plans)
-	s.startActivity(run)
-	defer s.endActivity(run)
 	s.runBatch(&run.callOwner, turn, plans, false)
 	s.events.batchPhase(run.id, "turn_end")
 	s.mu.Lock()

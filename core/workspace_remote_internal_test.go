@@ -234,6 +234,69 @@ func TestConcurrentFirstUse(t *testing.T) {
 	})
 }
 
+func TestReplayHandshakeWaitEndsOnInterruptWithoutReleasingSharedDial(t *testing.T) {
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	release := func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	}
+	t.Cleanup(release)
+	client := &cacheClient{info: WorkspaceInfo{Root: "/srv/ws"}, closeCh: make(chan struct{})}
+	d := &cacheDialer{entered: entered, dialFn: func(context.Context, WorkspaceTarget) (WorkspaceClient, error) {
+		<-gate
+		return client, nil
+	}}
+	s, run := askTestSession(nil)
+	t.Cleanup(s.events.stop)
+	s.opts.Workspaces = &WorkspaceOptions{
+		Remotes: map[string]RemoteWorkspace{"ws": {Address: "unix:///tmp/a.sock", CredentialEnv: "KEY"}},
+		Default: "ws",
+	}
+	s.opts.WorkspaceDialer = d.Dial
+	tool := &cacheTool{}
+	s.opts.Tools = map[string]Tool{"read": tool}
+	s.results = map[string]ToolResult{}
+	run.callOwner.run = run
+	plan := &ContinuationPlan{
+		Turn: 1,
+		ReplayCalls: []PlannedCall{{
+			Handle: "r1", CallID: "c1", Tool: "read",
+			Arguments: json.RawMessage(`{"workspace":"ws","path":"f"}`),
+		}},
+	}
+	done := make(chan struct{})
+	go func() {
+		s.replayBatch(run, plan)
+		close(done)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the replay dialer was not entered")
+	}
+	s.mu.Lock()
+	s.raiseInterruptLocked(&run.callOwner, "in1")
+	s.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("the replay handshake waiter did not end on interrupt while the shared dial stayed open")
+	}
+	if prepares, calls := tool.counts(); prepares != 0 || calls != 0 {
+		t.Fatalf("tool ran after the interrupted replay handshake: prepares=%d calls=%d", prepares, calls)
+	}
+	if dials, _ := d.stats(); dials != 1 {
+		t.Fatalf("dialer called %d times, want one shared dial", dials)
+	}
+	release()
+	_ = s.closeWorkspaceClients()
+	waitClosed(t, client.closeCh, "late replay client close")
+}
+
 func TestRemoteWorkspaceCacheValidatesRootAndClosesFailedClients(t *testing.T) {
 	binding := func() *WorkspaceOptions {
 		return &WorkspaceOptions{

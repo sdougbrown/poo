@@ -414,6 +414,127 @@ func TestMissingCredentialHandshakeSanitizesModelVisibleError(t *testing.T) {
 	}
 }
 
+type blockingRemoteDialer struct {
+	enteredOnce sync.Once
+	doneOnce    sync.Once
+	entered     chan struct{}
+	gate        chan struct{}
+	done        chan struct{}
+	mu          sync.Mutex
+	dials       int
+	client      core.WorkspaceClient
+	err         error
+}
+
+func newBlockingRemoteDialer(client core.WorkspaceClient) *blockingRemoteDialer {
+	return &blockingRemoteDialer{
+		entered: make(chan struct{}),
+		gate:    make(chan struct{}),
+		done:    make(chan struct{}),
+		client:  client,
+	}
+}
+
+func (d *blockingRemoteDialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.WorkspaceClient, error) {
+	d.mu.Lock()
+	d.dials++
+	d.mu.Unlock()
+	d.enteredOnce.Do(func() { close(d.entered) })
+	<-d.gate
+	d.doneOnce.Do(func() { close(d.done) })
+	return d.client, d.err
+}
+
+func (d *blockingRemoteDialer) release() {
+	select {
+	case <-d.gate:
+	default:
+		close(d.gate)
+	}
+}
+
+func (d *blockingRemoteDialer) dialCount() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.dials
+}
+
+func TestRemoteHandshakeWaitEndsOnInterruptWithoutReleasingSharedDial(t *testing.T) {
+	client := &fakeRemoteClient{info: core.WorkspaceInfo{Root: "/srv/ws"}}
+	dialer := newBlockingRemoteDialer(client)
+	t.Cleanup(dialer.release)
+	tool := &sentinelReadTool{}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"workspace": "ws", "path": "f"})}}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.WorkspaceDialer = dialer.Dial
+	opts.Workspaces = &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{
+		"ws": {Address: "unix:///tmp/a.sock", CredentialEnv: "KEY"},
+	}}
+	opts.Tools = map[string]core.Tool{"read": tool}
+	opts.ToolOrder = []string{"read"}
+	s := newTestSession(t, opts)
+	if _, err := s.Prompt(context.Background(), "start"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	select {
+	case <-dialer.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handshake dialer was not entered")
+	}
+	if _, err := s.Send("stop", core.Interrupt); err != nil {
+		t.Fatalf("sending the interrupt: %v", err)
+	}
+	settled := make(chan core.Result, 1)
+	waitErr := make(chan error, 1)
+	go func() {
+		res, err := s.Wait(context.Background())
+		settled <- res
+		waitErr <- err
+	}()
+	select {
+	case <-settled:
+	case <-time.After(time.Second):
+		t.Fatal("the handshake waiter did not end on interrupt while the shared dial stayed open")
+	}
+	if err := <-waitErr; err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	select {
+	case <-dialer.done:
+		t.Fatal("the shared dial was released by the interrupted waiter")
+	default:
+	}
+	if prepares, calls := tool.counts(); prepares != 0 || calls != 0 {
+		t.Fatalf("tool ran after the interrupted handshake: prepares=%d calls=%d", prepares, calls)
+	}
+	if dialer.dialCount() != 1 {
+		t.Fatalf("dialer called %d times, want one shared dial", dialer.dialCount())
+	}
+	var skipped bool
+	for _, rec := range sink.Records() {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == "read" && r.Outcome == core.OutcomeSkipped && r.Text != "" && strings.Contains(r.Text, "interrupted") {
+			skipped = true
+		}
+	}
+	if !skipped {
+		t.Fatalf("no skipped-interrupted result was recorded: %v", sink.Names())
+	}
+	dialer.release()
+	select {
+	case <-dialer.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the shared dial did not finish after release")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	waitFor(t, "the late shared client to close", func() bool { return client.closeCount() == 1 })
+}
+
 func TestUnknownRemoteWorkspaceNeverFallsBackToLocal(t *testing.T) {
 	local := t.TempDir()
 	if err := os.WriteFile(filepath.Join(local, "marker"), []byte("local-secret"), 0o600); err != nil {
