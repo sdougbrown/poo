@@ -49,8 +49,7 @@ func WithServiceClock(now func() time.Time) ServiceOption {
 	}
 }
 
-// WithServiceCodec sets the codec the service decodes the session header
-// with.
+// WithServiceCodec sets the codec the service decodes record lines with.
 //
 // The default is the current session log format's codec.
 func WithServiceCodec(codec session.Codec) ServiceOption {
@@ -99,11 +98,12 @@ func clampTTL(ttl time.Duration) time.Duration {
 // Create stores a session's header and takes its lease in one immediate
 // transaction.
 //
-// The header is the encoded session.created line already stamped sequence
-// 1, and it is stored verbatim. The lease is granted to the caller with a
-// fresh token. A session that already exists fails with session_exists.
-// A live lease a local create already took fails with session_locked.
-// The create returns no takeover warning.
+// The header is the encoded session.created line stamped sequence 1, and
+// it is stored verbatim. A header whose decoded sequence is not 1 is
+// refused before any row is written. The lease is granted to the caller
+// with a fresh token. A session that already exists fails with
+// session_exists. A live lease a local create already took fails with
+// session_locked. The create returns no takeover warning.
 func (s *Service) Create(ctx context.Context, header []byte, ownerID string, pid int, host string, ttl time.Duration) (string, time.Time, string, error) {
 	rec, err := s.codec.Decode(header)
 	if err != nil {
@@ -112,6 +112,9 @@ func (s *Service) Create(ctx context.Context, header []byte, ownerID string, pid
 	created, ok := rec.(*core.SessionCreatedRecord)
 	if !ok {
 		return "", time.Time{}, "", &session.Error{Code: session.CodeStoreError, Message: "the session header is not a session.created record"}
+	}
+	if created.Seq != 1 {
+		return "", time.Time{}, "", &session.Error{Code: session.CodeStoreError, Message: fmt.Sprintf("the session header carries sequence %d, want 1", created.Seq)}
 	}
 	if created.SessionID == "" {
 		return "", time.Time{}, "", &session.Error{Code: session.CodeStoreError, Message: "the session has no id"}
@@ -312,6 +315,11 @@ func (s *Service) Release(ctx context.Context, id, token string) error {
 // authority check requires token equality and an unexpired lease. The
 // clock is sampled after the transaction begins.
 //
+// Every line is decoded with the service codec. A line whose record name
+// the codec knows but whose body does not decode refuses the whole batch
+// and writes nothing. A line whose record name the codec does not know is
+// stored byte for byte.
+//
 // A retry of the same batch id succeeds only when its first sequence and
 // record count agree with the committed batch. Every encoded line's bytes
 // must agree with the committed batch. The retry then returns the stored
@@ -344,6 +352,11 @@ func (s *Service) AppendBatch(ctx context.Context, id, token, batchID string, fi
 		}
 		if want := firstSeq + int64(i); metas[i].Seq != want {
 			return 0, &session.Error{Code: session.CodeStoreError, Message: fmt.Sprintf("the batch's sequence %d does not continue %d", metas[i].Seq, want)}
+		}
+		if _, err := s.codec.Decode(line); err != nil {
+			if code, ok := session.CodeOf(err); !ok || code != session.CodeCodecMismatch {
+				return 0, &session.Error{Code: session.CodeStoreError, Message: "the batch holds a line that does not decode: " + metas[i].Record, Err: err}
+			}
 		}
 	}
 	lastSeq := firstSeq + int64(len(lines)) - 1
@@ -477,8 +490,9 @@ func (s *Service) List(ctx context.Context) ([]session.Listing, error) {
 //
 // The policy's clock decides retention; the service clock decides lease
 // liveness, and each deletion rechecks it inside the transaction that
-// deletes. There are no temporary files in the database, so Removed stays
-// nil.
+// deletes. That transaction also skips a session discarded and
+// recreated, or one that gained a record, after selection. There are no
+// temporary files in the database, so Removed stays nil.
 func (s *Service) Prune(ctx context.Context, policy session.Policy) (*session.PruneResult, error) {
 	return pruneSessions(ctx, s.db, s.codec, s.now, policy)
 }

@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -172,6 +173,46 @@ func TestServiceLeaseTransitionsAreTokenChecked(t *testing.T) {
 	}
 	if _, _, _, err := svc.Acquire(ctx, "missing", "owner3", 33, "host3", time.Minute); !errors.Is(err, session.ErrSessionNotFound) {
 		t.Errorf("acquiring a missing session returned %v, want not found", err)
+	}
+}
+
+func TestServiceCreateRejectsAHeaderWhoseSequenceIsNotOne(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	clk := serviceClock()
+	svc := newTestService(t, path, clk)
+	at := clk.Now()
+	codec := session.NewCodec()
+
+	for _, seq := range []int64{0, 2} {
+		created := createdRecord(fmt.Sprintf("s%d", seq))
+		created.CreatedAt = at.Format(time.RFC3339Nano)
+		line := encodeLine(t, codec, created, seq, at)
+		if _, _, _, err := svc.Create(ctx, line, "owner1", 1, "host1", time.Minute); !isStoreError(err) {
+			t.Errorf("create with a header at sequence %d returned %v, want a store error", seq, err)
+		}
+	}
+	for _, id := range []string{"s0", "s2"} {
+		if _, err := svc.Metadata(ctx, id); !errors.Is(err, session.ErrSessionNotFound) {
+			t.Errorf("metadata after the refused create of %s returned %v, want not found", id, err)
+		}
+	}
+	for _, table := range []string{"sessions", "records", "leases"} {
+		var n int
+		if err := svc.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatalf("counting %s: %v", table, err)
+		}
+		if n != 0 {
+			t.Errorf("%s holds %d rows after the refused creates, want 0", table, n)
+		}
+	}
+	// A sequence-one header still creates the session.
+	token, _, _, err := svc.Create(ctx, serviceHeader(t, "s1", at), "owner1", 1, "host1", time.Minute)
+	if err != nil {
+		t.Fatalf("create with a sequence-one header: %v", err)
+	}
+	if _, err := svc.Renew(ctx, "s1", token, time.Minute); err != nil {
+		t.Errorf("renew after the valid create: %v", err)
 	}
 }
 
@@ -791,6 +832,112 @@ func TestAppendBatchIsIdempotentByBatchID(t *testing.T) {
 func isStoreError(err error) bool {
 	code, ok := session.CodeOf(err)
 	return ok && code == session.CodeStoreError
+}
+
+func TestAppendBatchRefusesAKnownRecordThatDoesNotDecode(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	clk := serviceClock()
+	codec := session.NewCodec()
+	svc := newTestService(t, path, clk)
+	at := clk.Now()
+
+	token, _, _, err := svc.Create(ctx, serviceHeader(t, "s1", at), "ownerA", 1, "hostA", time.Hour)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	valid := encodeLine(t, codec, runStarted("r1"), 2, at)
+	// run.started is a known record name, but run_id must be a string.
+	bad := []byte(fmt.Sprintf(`{"record":"run.started","seq":3,"ts":%q,"run_id":42}`, at.Format(time.RFC3339Nano)))
+	if _, err := svc.AppendBatch(ctx, "s1", token, "batch-bad", 2, [][]byte{valid, bad}); !isStoreError(err) {
+		t.Errorf("append of an undecodable known record returned %v, want a store error", err)
+	}
+	if got := sessionSeqs(t, svc.db, "s1"); !reflect.DeepEqual(got, []int64{1}) {
+		t.Errorf("session_seq after the refused batch = %v, want [1]", got)
+	}
+	records, err := svc.ReadRecordsFrom(ctx, "s1", 1)
+	if err != nil || len(records) != 1 {
+		t.Errorf("records after the refused batch = %d, %v; want only the header", len(records), err)
+	}
+	// The service still accepts a batch of known records that decode.
+	if next, err := svc.AppendBatch(ctx, "s1", token, "batch-good", 2, [][]byte{valid}); err != nil || next != 3 {
+		t.Errorf("append of a valid known record = %d, %v; want 3, nil", next, err)
+	}
+}
+
+func TestServiceToleratesAnUnknownRecordInSessionReads(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	clk := serviceClock()
+	svc := newTestService(t, path, clk)
+	at := clk.Now()
+
+	token, _, _, err := svc.Create(ctx, serviceHeader(t, "s1", at), "ownerA", 1, "hostA", time.Hour)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// A record name this build's codec does not know, with noncanonical
+	// spacing and an escaped character.
+	unknown := []byte(fmt.Sprintf(`{"record": "future.record", "seq": 2, "ts": %q, "extension": {"note": "a\/b"}}`, at.Format(time.RFC3339Nano)))
+	if next, err := svc.AppendBatch(ctx, "s1", token, "batch-unknown", 2, [][]byte{unknown}); err != nil || next != 3 {
+		t.Fatalf("append of an unknown record = %d, %v; want 3, nil", next, err)
+	}
+	records, err := svc.ReadRecordsFrom(ctx, "s1", 1)
+	if err != nil || len(records) != 2 {
+		t.Fatalf("records = %d, %v; want the header and the unknown record", len(records), err)
+	}
+	if !bytes.Equal(records[1], unknown) {
+		t.Errorf("stored unknown record = %q, want the bytes %q", records[1], unknown)
+	}
+
+	meta, err := svc.Metadata(ctx, "s1")
+	if err != nil || meta.SessionID != "s1" {
+		t.Errorf("metadata = %+v, %v; want s1", meta, err)
+	}
+	list, err := svc.List(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != "s1" {
+		t.Errorf("list = %+v, %v; want s1", list, err)
+	}
+
+	fork, err := svc.Fork(ctx, "s1", 2, core.BuildInfo{Name: "forker"})
+	if err != nil {
+		t.Fatalf("fork at the unknown record: %v", err)
+	}
+	forkRecords, err := svc.ReadRecordsFrom(ctx, fork.SessionID, 1)
+	if err != nil || len(forkRecords) != 2 {
+		t.Fatalf("fork records = %d, %v; want the header and the copied record", len(forkRecords), err)
+	}
+	if !bytes.Equal(forkRecords[1], unknown) {
+		t.Errorf("forked unknown record = %q, want the bytes %q", forkRecords[1], unknown)
+	}
+	if got := sessionSeqs(t, svc.db, fork.SessionID); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Errorf("fork session_seq = %v, want [1 2]", got)
+	}
+
+	if err := svc.Release(ctx, "s1", token); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	policy := session.Policy{MaxAge: time.Hour, DryRun: true, Now: at.Add(2 * time.Hour)}
+	dry, err := svc.Prune(ctx, policy)
+	if err != nil {
+		t.Fatalf("dry-run prune: %v", err)
+	}
+	found := false
+	for _, listing := range dry.Deleted {
+		if listing.ID == "s1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("dry-run prune deleted %+v, want s1 marked", dry.Deleted)
+	}
+	policy.DryRun = false
+	if _, err := svc.Prune(ctx, policy); err != nil {
+		t.Errorf("prune: %v", err)
+	}
+	if list, err := svc.List(ctx); err != nil || len(list) != 0 {
+		t.Errorf("list after prune = %+v, %v; want empty", list, err)
+	}
 }
 
 func TestTheSessionSequenceIsContiguousAfterRecovery(t *testing.T) {
