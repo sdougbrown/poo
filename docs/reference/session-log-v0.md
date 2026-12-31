@@ -79,6 +79,9 @@ A record that someone produced also carries an `origin`:
 | `compaction` | Once per compaction a compactor produced. |
 | `session.models_changed` | Once per model switch, between the runs. |
 | `session.named` | Once per name set or cleared. The latest record wins. |
+| `session.hibernated` | Once per hibernation, when an idle hosted session unloads with its absolute wake deadlines. The latest lifecycle record wins. |
+| `session.woken` | Once per restore, when a hibernated session activates again. The latest lifecycle record wins. |
+| `session.closed` | Once per closed session, when a kill writes the tombstone every load refuses. The latest lifecycle record wins. |
 | `model.output_limit` | Once per learned output cap, when an endpoint rejects a request's `max_tokens`. |
 | `decision` | Once per decision call, failures included. |
 | `permission.asked` | Once per permission ask, when the run starts waiting for an answer. |
@@ -516,6 +519,7 @@ in, so a reader of the log sees where the run picked up.
 | `resumption_attempt` | integer | The resumption's number, counting from 1. |
 | `from_phase` | string | The phase the run was in when it stopped: one of the session's states, e.g. `"executing"`. |
 | `turn` | integer | The turn the run was in when it stopped. |
+| `planned` | boolean | `true` when the resumption is a planned wake of a hibernated run, not a crash resumption. **Absent** for a crash resumption. |
 
 ## `run.waiting`
 
@@ -568,6 +572,41 @@ A feed instance unsubscribed. The record marks an unsubscribe. Durable sessions 
 |---|---|---|
 | `feed` | string | The feed's name, e.g. `"inbox"`. |
 | `instance` | string | The instance's identifier. |
+
+## `session.hibernated`
+
+A hosted session unloaded after staying idle with nothing to lose. The record carries the absolute wake deadlines a host restores it at. A restore arms the recorded instants and does not recompute them. A log whose latest lifecycle record is `session.hibernated` is dormant: a host may wake it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session hibernated. |
+| `wakes` | array of objects | The absolute wake deadlines the session kept. **Absent** when it has none. |
+
+Each `wakes` entry holds:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `kind` | string | What the deadline waits for: `"wait"` for a run's timed wait, or `"timer"` for a built-in timer instance. |
+| `instance` | string | The timer instance's identifier. **Absent** for a `"wait"` deadline. |
+| `at` | string | RFC 3339 with nanosecond precision, UTC: the exact instant the wake is due. |
+| `schedule` | string | The timer instance's schedule. **Absent** for a `"wait"` deadline. |
+
+## `session.woken`
+
+A hibernated session was restored and activated again. The record follows `session.hibernated` and makes the session live again.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session woke. |
+
+## `session.closed`
+
+Tombstones a session. A kill ends a hibernated session for good. Every load of a log whose latest lifecycle record is `session.closed` is refused with `session_closed` before recovery or auto-resume. A fork of a closed session is refused too.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session closed. |
+| `source` | string | What closed it: `"kill"` for an operator kill. **Absent** when the closer names none. |
 
 ## Workspace records
 
@@ -936,6 +975,8 @@ A consumer reads the file line by line and decodes each line as a JSON
 object. It keys off `record` and must tolerate unknown fields. Newer logs can add records and fields.
 
 A log written by an earlier core is still readable. Fields added after the first version are optional. Older logs omit `message_id`, `input_id`, `delivery_note` and `trigger`. Treat absent values as unknown.
+
+Older binaries reject a record name they do not know. The hibernation records `session.hibernated`, `session.woken` and `session.closed` are written only when a session hibernates or a hibernated session is killed. Hibernation is opt-in and off by default.
 
 The order of the records is the order of the events. A `tool.call` is
 always followed by its `tool.result`, and a `run.started` is always

@@ -120,7 +120,20 @@ type Listing struct {
 	Locked bool
 	// LastActivity is when the session's last record was written.
 	LastActivity time.Time
+	// Hibernated reports that the session's latest lifecycle record is
+	// session.hibernated: the session is dormant with its wake schedule.
+	Hibernated bool
+	// Wakes are the absolute wake deadlines the latest session.hibernated
+	// record carries. It is empty unless Hibernated.
+	Wakes []core.WakeDeadline
+	// lifecycle is the session's latest lifecycle state. A closed log is
+	// distinguished from an ordinary inactive one through it.
+	lifecycle Lifecycle
 }
+
+// Closed reports whether the session's latest lifecycle record is
+// session.closed: a tombstone that refuses every load.
+func (l Listing) Closed() bool { return l.lifecycle == LifecycleClosed }
 
 // Projection computes the summaries of sessions.
 //
@@ -131,7 +144,7 @@ type Projection struct{}
 // Summarize computes the summary of a session from its header and its
 // records.
 func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
-	scan := &scanned{}
+	scan := newScanned()
 	for _, rec := range recs {
 		line := summaryLine{Record: rec.Meta().Record, TS: rec.Meta().TS}
 		switch r := rec.(type) {
@@ -145,6 +158,8 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 			line.Build = r.Build
 		case *core.SessionNamedRecord:
 			line.Name = r.Name
+		case *core.SessionHibernatedRecord:
+			line.Wakes = r.Wakes
 		}
 		scan.add(line)
 	}
@@ -161,6 +176,9 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 		LastRunID:     scan.lastRunID,
 		LastSettledAt: scan.lastSettledAt,
 		LastActivity:  scan.lastActivity,
+		Hibernated:    scan.lifecycle == LifecycleHibernated,
+		Wakes:         scan.wakes,
+		lifecycle:     scan.lifecycle,
 	}
 	return sum
 }
@@ -190,7 +208,14 @@ type summaryLine struct {
 	// Name is the name a session.named record set. The latest record
 	// wins, so a reader folds them in order.
 	Name string `json:"name"`
+	// Wakes are the absolute wake deadlines a session.hibernated record
+	// carries.
+	Wakes []core.WakeDeadline `json:"wakes"`
 }
+
+// newScanned starts a scan at the open lifecycle: a log with no lifecycle
+// record is an ordinary open session.
+func newScanned() *scanned { return &scanned{lifecycle: LifecycleOpen} }
 
 // scanned is what a summary is built from.
 type scanned struct {
@@ -215,6 +240,11 @@ type scanned struct {
 	lastSettledAt time.Time
 	// lastActivity is when the session's last record was written.
 	lastActivity time.Time
+	// lifecycle is the latest lifecycle record's state.
+	lifecycle Lifecycle
+	// wakes are the wake deadlines of the latest session.hibernated
+	// record.
+	wakes []core.WakeDeadline
 }
 
 // add reads one record into the scan.
@@ -241,6 +271,15 @@ func (s *scanned) add(line summaryLine) {
 	case "session.named":
 		// The latest record wins, and an empty name clears it.
 		s.name = line.Name
+	case "session.hibernated":
+		s.lifecycle = LifecycleHibernated
+		s.wakes = line.Wakes
+	case "session.woken":
+		s.lifecycle = LifecycleWoken
+		s.wakes = nil
+	case "session.closed":
+		s.lifecycle = LifecycleClosed
+		s.wakes = nil
 	}
 	if ts := parseTime(line.TS); ts.After(s.lastActivity) {
 		s.lastActivity = ts
