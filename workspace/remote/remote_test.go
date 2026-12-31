@@ -8,12 +8,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -108,6 +110,61 @@ func fakeServer(t *testing.T, handler http.HandlerFunc) string {
 	return "tcp://" + srv.Listener.Addr().String()
 }
 
+type cookieLog struct {
+	mu      sync.Mutex
+	headers []string
+}
+
+func (l *cookieLog) record(header string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.headers = append(l.headers, header)
+}
+
+func (l *cookieLog) snapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.headers...)
+}
+
+func startUnixCookieServer(t *testing.T, socketPath, root, cookieValue string, log *cookieLog) {
+	t.Helper()
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatalf("listening on unix socket: %v", err)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		log.record(r.Header.Get("Cookie"))
+		http.SetCookie(w, &http.Cookie{Name: "binding", Value: cookieValue, Path: "/"})
+		w.Header().Set("Content-Type", protocol.ContentTypeJSON)
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch r.URL.Path {
+		case protocol.RouteInfo:
+			_, _ = w.Write(infoJSON(root))
+		case protocol.RouteCall:
+			answer, err := protocol.Encode(protocol.CallResponse{Result: protocol.Result{Text: cookieValue}}, protocol.MaxResponseBytes)
+			if err != nil {
+				t.Errorf("encode call response: %v", err)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write(answer)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	server := &http.Server{Handler: handler}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(ctx)
+		_ = server.Close()
+		<-done
+	})
+}
+
 func TestRemoteWorkspaceUnreachableNamesWorkspace(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "missing.sock")
 	closedListener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -192,6 +249,68 @@ func TestRemoteWorkspaceDialRoundTripsEscapedUnixSocketPath(t *testing.T) {
 	wantRoot, _ := filepath.EvalSymlinks(root)
 	if got := client.Info(); got.Root != wantRoot {
 		t.Fatalf("Info root = %q, want %q", got.Root, wantRoot)
+	}
+}
+
+func TestRemoteWorkspaceCookieJarStaysPerBinding(t *testing.T) {
+	dir := t.TempDir()
+	socketA := filepath.Join(dir, "cookie-a.sock")
+	socketB := filepath.Join(dir, "cookie-b.sock")
+	logA := &cookieLog{}
+	logB := &cookieLog{}
+	startUnixCookieServer(t, socketA, "/root-a", "a-cookie", logA)
+	startUnixCookieServer(t, socketB, "/root-b", "b-cookie", logB)
+
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin, err := url.Parse("http://workspace/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(origin, []*http.Cookie{{Name: "existing", Value: "preloaded-cookie", Path: "/"}})
+
+	d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+	d.Client = &http.Client{Jar: jar}
+	dial := func(name, socketPath, root string) {
+		t.Helper()
+		client, err := d.Dial(context.Background(), core.WorkspaceTarget{
+			Name:          name,
+			Address:       "unix://" + socketPath,
+			CredentialEnv: "WS_TOKEN",
+		})
+		if err != nil {
+			t.Fatalf("Dial %s: %v", name, err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		if _, err := client.Call(context.Background(), core.WorkspaceRequest{Workspace: name, Root: root, Tool: "read"}); err != nil {
+			t.Fatalf("Call %s: %v", name, err)
+		}
+	}
+	dial("cooka", socketA, "/root-a")
+	dial("cookb", socketB, "/root-b")
+
+	for _, tc := range []struct {
+		name string
+		log  *cookieLog
+	}{
+		{"binding A", logA},
+		{"binding B", logB},
+	} {
+		headers := tc.log.snapshot()
+		if len(headers) != 2 {
+			t.Fatalf("%s requests = %d, want handshake and call", tc.name, len(headers))
+		}
+		for _, header := range headers {
+			if header != "" {
+				t.Errorf("%s received Cookie %q", tc.name, header)
+			}
+		}
+	}
+	stored := jar.Cookies(origin)
+	if len(stored) != 1 || stored[0].Name != "existing" || stored[0].Value != "preloaded-cookie" {
+		t.Fatalf("supplied jar after calls = %+v, want only the preloaded cookie", stored)
 	}
 }
 

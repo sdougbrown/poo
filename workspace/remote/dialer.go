@@ -50,8 +50,8 @@ type Dialer struct {
 	LookupEnv func(string) (string, bool)
 	// HandshakeTimeout bounds the info handshake; zero uses 10s.
 	HandshakeTimeout time.Duration
-	// Client supplies non-transport HTTP client options. Its transport and
-	// redirect policy are always replaced by the dedicated dialect routing.
+	// Client contributes only its Timeout to each binding's HTTP client.
+	// Transport, redirects and cookies are never shared between bindings.
 	Client        *http.Client
 	testTransport http.RoundTripper
 }
@@ -111,10 +111,7 @@ func (d *Dialer) httpClient(addr protocol.Address) *http.Client {
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: noRedirect}
 	if d.Client != nil {
-		copied := *d.Client
-		copied.Transport = transport
-		copied.CheckRedirect = noRedirect
-		client = &copied
+		client.Timeout = d.Client.Timeout
 	}
 	return client
 }
