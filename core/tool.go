@@ -482,6 +482,10 @@ var ErrJobDetached = errors.New("poo: the job was detached")
 // ErrJobNotDetachable reports a job that cannot leave the session.
 var ErrJobNotDetachable = errors.New("poo: the job is not a detachable service")
 
+// ErrDetachUnsupported reports a detach request the workspace's executor
+// cannot satisfy.
+var ErrDetachUnsupported = errors.New("detach isn't supported by this workspace's executor")
+
 // BackgroundIntent requests a job when Effective is non-nil or Service is true.
 type BackgroundIntent struct {
 	Effective json.RawMessage

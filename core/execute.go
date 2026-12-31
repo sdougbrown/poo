@@ -509,6 +509,11 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	// Validate the advertised arguments before resolving the selected workspace.
 	if err := s.argSchemas.validate(call.Name, plan.stripped); err != nil {
+		if jt, ok := tool.(*JobTool); ok {
+			if refusal := jt.detachRefusalFor(plan.stripped); refusal != nil {
+				err = refusal
+			}
+		}
 		if s.deferredTools[call.Name] {
 			err = fmt.Errorf("%w (schema is deferred; call find_tool with %q to load its argument schema)", err, call.Name)
 		}
