@@ -126,10 +126,11 @@ var ErrSessionUnloaded = errors.New("poo: the session was unloaded")
 // stalled driver is diagnosed, never treated as quiescent.
 var ErrUnloadStalled = errors.New("poo: the session's run did not stop for hibernation")
 
-// ErrUnloadOutcomeUncertain is the failure Hibernate joins when the lifecycle
-// append failed after its record may have reached the log. Admission stays
-// frozen and the teardown completes; the caller must reconcile the durable
-// lifecycle before treating the session as live or dormant.
+// ErrUnloadOutcomeUncertain is the failure Hibernate joins when a lifecycle
+// append failed or panicked without proof that its record did not reach the
+// log. Admission stays frozen and the teardown completes; the caller must
+// reconcile the durable lifecycle before treating the session as live or
+// dormant.
 var ErrUnloadOutcomeUncertain = errors.New("poo: the hibernation record's durable outcome is uncertain")
 
 // errRunUnloaded is the cancellation cause a preserved waiting run carries
@@ -154,15 +155,16 @@ type LifecycleSupport interface {
 	SupportsLifecycle() bool
 }
 
-// LifecycleWriteAmbiguity is the optional classification a failed lifecycle
-// append error carries. A sink error that reports true failed after the
-// record's bytes may have reached the log; one that does not implement it, or
-// reports false, is a proven noncommitment.
-type LifecycleWriteAmbiguity interface {
+// LifecycleWriteNoncommitment is the optional classification a failed
+// lifecycle append error carries to prove the record did not reach the log.
+// Only an error that reports true proves noncommitment; an error without the
+// classification, or one that reports false, leaves the durable outcome
+// uncertain.
+type LifecycleWriteNoncommitment interface {
 	error
-	// LifecycleWriteAmbiguous reports whether the record may have reached
-	// the log despite the failure.
-	LifecycleWriteAmbiguous() bool
+	// LifecycleWriteNoncommitted reports whether the record provably did
+	// not reach the log.
+	LifecycleWriteNoncommitted() bool
 }
 
 // supportsLifecycle reports whether the sink can persist lifecycle records.
@@ -177,11 +179,11 @@ func supportsLifecycle(sink RecordSink) bool {
 	return ok && writer != nil
 }
 
-// lifecycleWriteAmbiguous reports whether a failed lifecycle append may have
-// reached the log.
-func lifecycleWriteAmbiguous(err error) bool {
-	var ambiguous LifecycleWriteAmbiguity
-	return errors.As(err, &ambiguous) && ambiguous.LifecycleWriteAmbiguous()
+// lifecycleWriteNoncommitted reports whether a failed lifecycle append
+// provably did not commit. Absence of proof keeps the outcome uncertain.
+func lifecycleWriteNoncommitted(err error) bool {
+	var noncommitted LifecycleWriteNoncommitment
+	return errors.As(err, &noncommitted) && noncommitted.LifecycleWriteNoncommitted()
 }
 
 // HibernateHooks are the seams an unload is tested at.
@@ -467,9 +469,11 @@ func (s *Session) anyJobCompletingLocked() bool {
 // exact wake list. It cancels a preserved waiting run with the unload cause
 // and joins its driver without writing run.settled. Then it runs the shared
 // close teardown. A refusal before commitment leaves the live session
-// usable. An error after commitment completes the teardown, resolves every
-// waiter and reports the joined errors. It returns the exact committed
-// snapshot; wakes are never resampled later.
+// usable. A failure or panic without proof of noncommitment keeps admission
+// frozen, completes the teardown and reports ErrUnloadOutcomeUncertain. An
+// error after commitment completes the teardown, resolves every waiter and
+// reports the joined errors. It returns the exact committed snapshot; wakes
+// are never resampled later.
 func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -515,14 +519,23 @@ func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err er
 	s.mu.Unlock()
 
 	committed := false
+	inAppend := false
 	defer func() {
 		if r := recover(); r != nil {
 			panicErr := fmt.Errorf("poo: hibernating the session: %v", r)
-			if committed || !s.abandonUnload(run, gate) {
+			switch {
+			case committed:
 				err = s.finishUnload([]error{panicErr}, gate)
-				return
+			case inAppend:
+				// The append was entered without proof of noncommitment, so
+				// the record may have landed. Fail closed like an ambiguous
+				// write rather than reopening a possibly hibernated log.
+				err = s.finishUnload([]error{panicErr, ErrUnloadOutcomeUncertain}, gate)
+			case s.abandonUnload(run, gate):
+				err = panicErr
+			default:
+				err = s.finishUnload([]error{panicErr}, gate)
 			}
-			err = panicErr
 		}
 	}()
 
@@ -533,25 +546,29 @@ func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err er
 		Wakes:      append([]WakeDeadline(nil), state.Wakes...),
 	}
 	writeCtx, cancelWrite := s.recordContext(ctx)
+	inAppend = true
 	writeErr := s.writeLifecycle(writeCtx, rec, gate)
+	inAppend = false
 	cancelWrite()
 	if writeErr != nil {
-		if lifecycleWriteAmbiguous(writeErr) {
-			// The record may have landed: reopening admission would leave a
-			// live session against a log whose latest lifecycle says
-			// hibernated. Keep admission frozen, complete the teardown and
-			// report the durable outcome as uncertain to the owner.
+		if lifecycleWriteNoncommitted(writeErr) {
+			if s.abandonUnload(run, nil) {
+				return state, writeErr
+			}
+			// The session is already closed, broken or lost: complete the
+			// teardown so no waiter or driver is stranded.
 			committed = true
-			return state, s.finishUnload([]error{writeErr, ErrUnloadOutcomeUncertain}, nil)
+			return state, s.finishUnload([]error{writeErr}, nil)
 		}
-		if s.abandonUnload(run, nil) {
-			return state, writeErr
-		}
-		// The session is already closed, broken or lost: complete the
-		// teardown so no waiter or driver is stranded.
+		// The record may have landed: reopening admission would leave a
+		// live session against a log whose latest lifecycle says
+		// hibernated. Keep admission frozen, complete the teardown and
+		// report the durable outcome as uncertain to the owner.
 		committed = true
-		return state, s.finishUnload([]error{writeErr}, nil)
+		return state, s.finishUnload([]error{writeErr, ErrUnloadOutcomeUncertain}, nil)
 	}
+	// The append succeeded: it is irreversible before the flush runs.
+	committed = true
 
 	var errs []error
 	flushCtx, cancelFlush := context.WithTimeout(context.Background(), s.recordBudget())
@@ -559,7 +576,6 @@ func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err er
 		errs = append(errs, flushErr)
 	}
 	cancelFlush()
-	committed = true
 	s.hibernateHook("after-write")
 	return state, s.finishUnload(errs, nil)
 }
@@ -686,38 +702,61 @@ func (s *Session) awaitRunDriver(run *runState) error {
 //
 // It changes no session state and fences nothing: it is the live tombstone an
 // activated session writes before its ordinary close. A hibernated or fenced
-// session is closed by the store's authority instead. Store errors come back
-// to the caller.
+// session is closed by the store's authority instead. The live path waits for
+// a competing unload claim to resolve and is refused once the unload commits
+// or the session closes. Store errors come back to the caller.
 func (s *Session) RecordClosed(ctx context.Context, source string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rec := &SessionClosedRecord{
-		RecordMeta: NewRecordMeta("session.closed"),
-		At:         s.now().UTC().Format(time.RFC3339Nano),
-		Source:     source,
+	for {
+		s.mu.Lock()
+		if s.unloading {
+			if s.unloadCommitted || s.closed || s.unloadDecision == nil {
+				s.mu.Unlock()
+				return ErrSessionClosed
+			}
+			decision := s.unloadDecision
+			s.mu.Unlock()
+			select {
+			case <-decision:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			continue
+		}
+		if s.closed || s.unloadCommitted || s.fenced {
+			s.mu.Unlock()
+			return ErrSessionClosed
+		}
+		gate, ok := s.beginWriteLocked("session.closed")
+		if !ok {
+			s.mu.Unlock()
+			return ErrSessionClosed
+		}
+		rec := &SessionClosedRecord{
+			RecordMeta: NewRecordMeta("session.closed"),
+			At:         s.now().UTC().Format(time.RFC3339Nano),
+			Source:     source,
+		}
+		s.mu.Unlock()
+		writeCtx, cancel := s.recordContext(ctx)
+		err := s.writeLifecycle(writeCtx, rec, gate)
+		cancel()
+		return err
 	}
-	writeCtx, cancel := s.recordContext(ctx)
-	defer cancel()
-	return s.writeLifecycle(writeCtx, rec, nil)
 }
 
 // writeLifecycle appends one lifecycle record through the sink's lifecycle
-// capability under the session's write fence registration.
+// capability under the caller's write fence registration.
 func (s *Session) writeLifecycle(ctx context.Context, rec Record, gate *writeGate) error {
+	if gate == nil {
+		return ErrSessionClosed
+	}
 	writer, ok := s.opts.Sink.(LifecycleSink)
 	if !ok || writer == nil {
-		if gate != nil {
-			s.endWrite(gate)
-		}
+		s.endWrite(gate)
 		return errors.New("poo: the session's sink cannot persist lifecycle records")
-	}
-	if gate == nil {
-		var ok bool
-		gate, ok = s.beginWrite(rec.Meta().Record)
-		if !ok {
-			return ErrSessionClosed
-		}
 	}
 	defer s.endWrite(gate)
 	return writer.AppendLifecycle(ctx, rec)

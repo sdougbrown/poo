@@ -1352,13 +1352,25 @@ func isLeaseLost(err error) bool {
 // The flush runs on its own and is not tracked or cancelled: a sink that
 // ignores ctx can keep the goroutine blocked after the caller's bound.
 // The finalization and Close both call this, so a sink must tolerate a
-// second Flush while the first is still in flight.
+// second Flush while the first is still in flight. A panic in the flush is
+// recovered at the goroutine boundary and returned as an error.
 func (s *Session) flushBounded(ctx context.Context) error {
 	if s.opts.Sink == nil {
 		return nil
 	}
 	flushed := make(chan error, 1)
-	go func() { flushed <- s.opts.Sink.Flush(ctx) }()
+	go func() {
+		var err error
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					err = fmt.Errorf("poo: the session's flush panicked: %v", r)
+				}
+			}()
+			err = s.opts.Sink.Flush(ctx)
+		}()
+		flushed <- err
+	}()
 	select {
 	case err := <-flushed:
 		return err
