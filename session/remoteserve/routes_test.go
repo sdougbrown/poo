@@ -347,6 +347,7 @@ func TestTheServiceBoundsRequestBody(t *testing.T) {
 	}{
 		{"trailing JSON value", `{"owner_id":"o","pid":1,"ttl_ms":1000} {"extra":true}`},
 		{"malformed JSON", `{"owner_id":`},
+		{"null body", `null`},
 		{"empty body", ``},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -144,8 +144,13 @@ func (s *Server) decodeBody(w http.ResponseWriter, r *http.Request, dst any) boo
 	if !ok {
 		return false
 	}
-	if len(bytes.TrimSpace(body)) == 0 {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
 		writeError(w, remotewire.CodeInvalidRequest, "the request body is empty")
+		return false
+	}
+	if bytes.Equal(trimmed, []byte("null")) {
+		writeError(w, remotewire.CodeInvalidRequest, "the request body is not a JSON object")
 		return false
 	}
 	if err := json.Unmarshal(body, dst); err != nil {
