@@ -17,6 +17,9 @@ func TestParseAddress(t *testing.T) {
 	}{
 		{"unix:///tmp/ws.sock", "unix", "/tmp/ws.sock"},
 		{"unix:///srv/poo/workspace.sock", "unix", "/srv/poo/workspace.sock"},
+		{"unix:///tmp/ws%23.sock", "unix", "/tmp/ws#.sock"},
+		{"unix:///tmp/ws%25.sock", "unix", "/tmp/ws%.sock"},
+		{"unix:///tmp/ws%3F.sock", "unix", "/tmp/ws?.sock"},
 		{"tcp://127.0.0.1:8080", "tcp", "127.0.0.1:8080"},
 		{"tcp://localhost:0", "tcp", "localhost:0"},
 		{"tcp://[::1]:443", "tcp", "[::1]:443"},
@@ -37,7 +40,9 @@ func TestParseAddress(t *testing.T) {
 		"unix://",
 		"unix://relative.sock",
 		"unix:///tmp/ws.sock?x=1",
+		"unix:///tmp/ws.sock?",
 		"unix:///tmp/ws.sock#frag",
+		"unix:///tmp/ws.sock#",
 		"unix://user@/tmp/ws.sock",
 		"unix://host/tmp/ws.sock",
 		"unix:/tmp/ws.sock",
@@ -49,10 +54,15 @@ func TestParseAddress(t *testing.T) {
 		"tcp://127.0.0.1:/v1",
 		"tcp://user@127.0.0.1:80",
 		"tcp://127.0.0.1:80?x=1",
+		"tcp://127.0.0.1:80?",
 		"tcp://127.0.0.1:80#frag",
+		"tcp://127.0.0.1:80#",
 		"tcp://127.0.0.1:80/",
 		"http://127.0.0.1:80",
 		"unix:///tmp/ws\n.sock",
+		"unix:///tmp/ws%0A.sock",
+		"unix:///tmp/ws%00.sock",
+		"unix:///tmp/ws%7F.sock",
 	}
 	for _, raw := range invalid {
 		if addr, err := protocol.ParseAddress(raw); err == nil {

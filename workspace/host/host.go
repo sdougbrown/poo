@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -136,9 +137,10 @@ func New(cfg Config) (*Host, error) {
 		}
 		h.listener = listener
 	}
-	h.addr = addr.Scheme + "://" + h.listener.Addr().String()
 	if addr.Scheme == "unix" {
-		h.addr = "unix://" + h.socketPath
+		h.addr = (&url.URL{Scheme: "unix", Path: h.socketPath}).String()
+	} else {
+		h.addr = (&url.URL{Scheme: "tcp", Host: h.listener.Addr().String()}).String()
 	}
 
 	errorLog := log.New(io.Discard, "", 0)

@@ -55,14 +55,20 @@ func ParseAddress(raw string) (Address, error) {
 	if hasControl(raw) {
 		return Address{}, errors.New("workspace address: contains control characters")
 	}
+	if strings.ContainsAny(raw, "?#") {
+		return Address{}, errors.New("workspace address: takes no query or fragment")
+	}
 	switch {
 	case strings.HasPrefix(raw, "unix://"):
 		u, err := url.Parse(raw)
 		if err != nil {
 			return Address{}, errors.New("workspace address: malformed unix address")
 		}
-		if u.User != nil || u.Host != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		if u.User != nil || u.Host != "" || u.Opaque != "" {
 			return Address{}, errors.New("workspace address: unix address takes no host, query or fragment")
+		}
+		if hasControl(u.Path) {
+			return Address{}, errors.New("workspace address: contains control characters")
 		}
 		if u.Path == "" || !strings.HasPrefix(u.Path, "/") {
 			return Address{}, errors.New("workspace address: unix address needs an absolute path")
@@ -73,11 +79,11 @@ func ParseAddress(raw string) (Address, error) {
 		if err != nil {
 			return Address{}, errors.New("workspace address: malformed tcp address")
 		}
-		if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		if u.User != nil || u.Path != "" || u.Opaque != "" {
 			return Address{}, errors.New("workspace address: tcp address takes no user, path, query or fragment")
 		}
 		host, port, err := net.SplitHostPort(u.Host)
-		if err != nil || host == "" || strings.TrimSpace(host) != host {
+		if err != nil || host == "" || strings.TrimSpace(host) != host || hasControl(host) || hasControl(port) {
 			return Address{}, errors.New("workspace address: tcp address needs host:port")
 		}
 		number, err := strconv.Atoi(port)

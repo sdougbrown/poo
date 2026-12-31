@@ -62,8 +62,13 @@ func dialerFor(lookup func(string) (string, bool)) *remote.Dialer {
 
 func startUnixHost(t *testing.T, root, credentialName, credential string) *host.Host {
 	t.Helper()
+	return startUnixHostAt(t, filepath.Join(t.TempDir(), "ws.sock"), root, credentialName, credential)
+}
+
+func startUnixHostAt(t *testing.T, socketPath, root, credentialName, credential string) *host.Host {
+	t.Helper()
 	h, err := host.New(host.Config{
-		Listen:        "unix://" + filepath.Join(t.TempDir(), "ws.sock"),
+		Listen:        (&url.URL{Scheme: "unix", Path: socketPath}).String(),
 		Root:          root,
 		CredentialEnv: credentialName,
 		LookupEnv: func(name string) (string, bool) {
@@ -164,6 +169,29 @@ func TestRemoteWorkspaceAuthFailureNamesWorkspace(t *testing.T) {
 	wantRoot, _ := filepath.EvalSymlinks(sub)
 	if got := client.Info(); got.Root != wantRoot || len(got.Tools) != 0 {
 		t.Fatalf("Info = %+v, want root %q", got, wantRoot)
+	}
+}
+
+func TestRemoteWorkspaceDialRoundTripsEscapedUnixSocketPath(t *testing.T) {
+	socketPath := filepath.Join(t.TempDir(), "w#%.sock")
+	root := t.TempDir()
+	h := startUnixHostAt(t, socketPath, root, "HOST_WS_TOKEN", testSecret)
+	parsed, err := protocol.ParseAddress(h.Addr())
+	if err != nil {
+		t.Fatalf("ParseAddress(%q): %v", h.Addr(), err)
+	}
+	if parsed.Scheme != "unix" || parsed.Target != socketPath {
+		t.Fatalf("Host.Addr() = %q parses to %+v, want socket %q", h.Addr(), parsed, socketPath)
+	}
+	target := core.WorkspaceTarget{Name: "escaped", Address: h.Addr(), CredentialEnv: "WS_TOKEN"}
+	client, err := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret})).Dial(context.Background(), target)
+	if err != nil {
+		t.Fatalf("Dial escaped socket: %v", err)
+	}
+	defer client.Close()
+	wantRoot, _ := filepath.EvalSymlinks(root)
+	if got := client.Info(); got.Root != wantRoot {
+		t.Fatalf("Info root = %q, want %q", got.Root, wantRoot)
 	}
 }
 

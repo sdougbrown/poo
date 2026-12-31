@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -592,6 +593,32 @@ func TestUnauthenticatedCancelRejected(t *testing.T) {
 	}
 	if tool.called.Load() != 0 {
 		t.Fatal("cancel ran a tool")
+	}
+}
+
+func TestHostAddrEscapesUnixSocketPath(t *testing.T) {
+	socketPath := filepath.Join(t.TempDir(), "w#%.sock")
+	listen := (&url.URL{Scheme: "unix", Path: socketPath}).String()
+	_, addr := startHost(t, host.Config{
+		Listen:        listen,
+		CredentialEnv: "TOKEN",
+		LookupEnv:     envLookup(map[string]string{"TOKEN": testCredential}),
+	})
+	if addr == "unix://"+socketPath {
+		t.Fatalf("Addr = %q does not escape the socket path", addr)
+	}
+	parsed, err := protocol.ParseAddress(addr)
+	if err != nil {
+		t.Fatalf("ParseAddress(%q): %v", addr, err)
+	}
+	if parsed.Scheme != "unix" || parsed.Target != socketPath {
+		t.Fatalf("parsed Addr = %+v, want unix target %q", parsed, socketPath)
+	}
+	client := rawHTTPClient(t, addr)
+	body, _ := json.Marshal(protocol.InfoRequest{Version: protocol.Version})
+	resp, data := rawDo(t, client, httpBase(t, addr), http.MethodGet, protocol.RouteInfo, body, validAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("escaped socket info status = %d, body %s", resp.StatusCode, data)
 	}
 }
 
