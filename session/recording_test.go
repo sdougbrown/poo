@@ -125,6 +125,9 @@ func TestRecordingForwardsLifecycleCapabilities(t *testing.T) {
 	if _, ok := any(rec).(session.SessionEnder); !ok {
 		t.Fatal("the recording hides the store's SessionEnder")
 	}
+	if _, ok := any(rec).(session.SessionReopener); !ok {
+		t.Fatal("the recording hides the store's SessionReopener")
+	}
 	if err := rec.Append(ctx, hibernate); err != nil {
 		t.Fatalf("recording the hibernation: %v", err)
 	}
@@ -161,5 +164,8 @@ func TestRecordingForwardsLifecycleCapabilities(t *testing.T) {
 	}
 	if err := bare.AppendLifecycle(ctx, closed); err == nil {
 		t.Error("the recording acknowledged a lifecycle write over a store that cannot write one")
+	}
+	if _, err := bare.Reopen(ctx, "s1"); err == nil {
+		t.Error("the recording acknowledged a reopen over a store that cannot reopen")
 	}
 }

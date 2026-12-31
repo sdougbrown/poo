@@ -561,8 +561,8 @@ func TestForkOfReopenedSessionDoesNotReviveKilledWork(t *testing.T) {
 	}
 	seqs := appendRecords(t, store, runStarted("r1"),
 		runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
-		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord())
-	closedSeq, reopenedSeq := seqs[len(seqs)-2], seqs[len(seqs)-1]
+		hibernatedRecord(testWakes()...), closedRecord("kill"))
+	closedSeq := seqs[len(seqs)-1]
 
 	// A cut ending at the close still sees the killed run as pending.
 	if _, err := Fork(ctx, dir, "s1", closedSeq, testBuild); err != nil {
@@ -571,6 +571,15 @@ func TestForkOfReopenedSessionDoesNotReviveKilledWork(t *testing.T) {
 		}
 	} else {
 		t.Fatal("the cut at the close succeeded, want fork_cut for the killed run")
+	}
+
+	reopenedSource, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the source: %v", err)
+	}
+	reopenedSeq := reopenedSource.Records[len(reopenedSource.Records)-1].Meta().Seq
+	if _, ok := reopenedSource.Records[len(reopenedSource.Records)-1].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the reopened source's last record is %T, want session.reopened", reopenedSource.Records[len(reopenedSource.Records)-1])
 	}
 
 	forked, err := Fork(ctx, dir, "s1", reopenedSeq, testBuild)

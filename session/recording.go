@@ -24,6 +24,10 @@ type Recording struct {
 	records      []core.Record
 	createdAt    string
 	lastActivity string
+	// reopenSeq is the sequence number of the latest session.reopened
+	// record a confirmed Reopen returned. A close at or before it belongs
+	// to an earlier lifecycle generation.
+	reopenSeq int64
 }
 
 // Append writes a record and keeps it.
@@ -137,14 +141,29 @@ func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before record
 		return readErr
 	}
 	if _, ok := rec.(*core.SessionClosedRecord); ok {
+		boundary := r.reopenBoundaryLocked()
 		for _, existing := range r.records {
-			if _, closed := existing.(*core.SessionClosedRecord); closed {
+			closed, isClosed := existing.(*core.SessionClosedRecord)
+			if isClosed && closed.Meta().Seq > boundary {
 				return readErr
 			}
 		}
 	}
 	r.recordLocked(rec)
 	return nil
+}
+
+// reopenBoundaryLocked returns the sequence number of the latest confirmed
+// reopen. An existing close at or before it belongs to an earlier lifecycle
+// generation. The caller holds the recording's mutex.
+func (r *Recording) reopenBoundaryLocked() int64 {
+	boundary := r.reopenSeq
+	for _, existing := range r.records {
+		if reopened, ok := existing.(*core.SessionReopenedRecord); ok && reopened.Meta().Seq > boundary {
+			boundary = reopened.Meta().Seq
+		}
+	}
+	return boundary
 }
 
 // keepStampedLifecycle keeps a stamped record the recording does not hold yet.
@@ -198,7 +217,7 @@ func (r *Recording) AppendLifecycle(ctx context.Context, rec core.Record) error 
 	return r.recordLifecycle(ctx, rec, before)
 }
 
-// EndSession ends a stored session through the wrapped store's SessionEnder.
+// EndSession closes a stored session through the wrapped store's SessionEnder.
 //
 // A store that does not implement SessionEnder does not support ending a
 // session: the call fails instead of acknowledging a session it did not
@@ -209,6 +228,48 @@ func (r *Recording) EndSession(ctx context.Context, id, source string) error {
 		return &Error{Code: CodeStoreError, Message: "the store cannot end a session"}
 	}
 	return ender.EndSession(ctx, id, source)
+}
+
+// Reopen explicitly reopens a closed session through the wrapped store's
+// SessionReopener.
+//
+// A store that does not implement SessionReopener does not support explicit
+// reopening: the call fails instead of falling back to an ordinary load. The
+// returned loaded session carries the authoritative history. The
+// session.reopened record is present whether newly appended or already
+// present after a retry. The recording does not append a speculative copy,
+// so the loaded history is initialized once.
+func (r *Recording) Reopen(ctx context.Context, id string) (*Loaded, error) {
+	reopener, ok := r.Store.(SessionReopener)
+	if !ok || reopener == nil {
+		return nil, &Error{Code: CodeStoreError, Message: "the store cannot reopen a session"}
+	}
+	loaded, err := reopener.Reopen(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	// The loaded history is authoritative from the reopen onward. The
+	// recording keeps the records it already wrote and does not append a
+	// speculative copy of the reopened record. The reopen generation
+	// boundary is kept for later lifecycle reconciliation.
+	seq := latestReopenSeq(loaded.Records)
+	r.mu.Lock()
+	if seq > r.reopenSeq {
+		r.reopenSeq = seq
+	}
+	r.mu.Unlock()
+	return loaded, nil
+}
+
+// latestReopenSeq returns the sequence number of the latest session.reopened
+// record in recs, or zero when none is present.
+func latestReopenSeq(recs []core.Record) int64 {
+	for i := len(recs) - 1; i >= 0; i-- {
+		if rec, ok := recs[i].(*core.SessionReopenedRecord); ok {
+			return rec.Meta().Seq
+		}
+	}
+	return 0
 }
 
 // RecordTimestamps returns the created_at header timestamp and the latest
@@ -282,12 +343,26 @@ func (r *Recording) Records() []core.Record {
 
 // RecordsWith returns the records of a loaded session: the ones that
 // were read, and the ones that were written since.
+//
+// A recorded record whose sequence number is already in the loaded history
+// is not repeated, so a reopened load's history is initialized once.
 func (r *Recording) RecordsWith(loaded []core.Record) []core.Record {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	seen := make(map[int64]bool, len(loaded))
+	for _, rec := range loaded {
+		if seq := rec.Meta().Seq; seq > 0 {
+			seen[seq] = true
+		}
+	}
 	out := make([]core.Record, 0, len(loaded)+len(r.records))
 	out = append(out, loaded...)
-	out = append(out, r.records...)
+	for _, rec := range r.records {
+		if seq := rec.Meta().Seq; seq > 0 && seen[seq] {
+			continue
+		}
+		out = append(out, rec)
+	}
 	return out
 }
 

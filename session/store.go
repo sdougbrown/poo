@@ -95,44 +95,61 @@ type Store interface {
 	Close() error
 }
 
-// SessionEnder is an optional store capability: ending a stored session for
-// good under the store's authority.
+// SessionEnder is an optional store capability: ending a stored session
+// under the store's authority.
 //
 // A store that keeps sessions on disk implements it. An ephemeral store
 // does not: there is nothing durable to end.
 type SessionEnder interface {
-	// EndSession writes and syncs a session.closed tombstone for a
-	// hibernated session, or confirms the durability of an existing one,
-	// under the store's own authority.
+	// EndSession writes and syncs session.closed under the store's own
+	// authority. The session must be hibernated, or already closed for a
+	// durability confirmation.
 	//
-	// A session whose latest lifecycle record is neither session.hibernated
-	// nor session.closed is refused with ErrSessionNotFound. Only a
-	// hibernated session, or a kill racing its wake, is tombstoned here.
-	// A session another opener holds is refused with ErrSessionLocked and is
-	// left untouched. The tombstone is durable before EndSession returns nil.
+	// A closed log is refused by every ordinary load until an explicit
+	// reopen. A session whose latest lifecycle record is neither
+	// session.hibernated nor session.closed is refused with
+	// ErrSessionNotFound. A session another opener holds is refused with
+	// ErrSessionLocked and is left untouched. The close is durable before
+	// EndSession returns nil.
 	//
 	// A failure can leave the record written while its durability or cleanup
 	// is unconfirmed. A retry reads the authoritative records and confirms
 	// the one tombstone. It does not append another. A visible session.closed
-	// refuses every load, even when the kill returned an error.
+	// refuses every ordinary load, even when the kill returned an error.
 	EndSession(ctx context.Context, id, source string) error
 }
 
 // LifecycleWriter is an optional opening capability: appending a lifecycle
 // record through the authority the opening already holds.
 //
-// It is how a caller writes session.woken or session.closed while it still
-// owns the session. The caller does not reacquire the authority or write
-// through a core session. The store validates the opening's authority under
-// the backend's fence before the record is synced or committed. It never
-// releases the authority.
+// It is how a caller writes session.hibernated, session.restored or
+// session.closed while it still owns the session. The caller does not
+// reacquire the authority or write through a core session. The store
+// validates the opening's authority under the backend's fence before the
+// record is synced or committed. It never releases the authority. The
+// writer refuses session.reopened: only the explicit reopen operation
+// writes that record.
 type LifecycleWriter interface {
 	// AppendLifecycle appends one lifecycle record (session.hibernated,
-	// session.woken or session.closed) to the open session and syncs or
+	// session.restored or session.closed) to the open session and syncs or
 	// commits it. A record that would repeat a complete session.closed
 	// tombstone is not appended again: the existing tombstone's durability
-	// is confirmed and nil is returned.
+	// is confirmed and nil is returned. A generic write of session.reopened
+	// is refused.
 	AppendLifecycle(ctx context.Context, rec core.Record) error
+}
+
+// SessionReopener is an optional store capability: explicitly reopening a
+// closed session through the shared load path.
+type SessionReopener interface {
+	// Reopen acquires the store's authority once and reuses the normal load
+	// path on that authority. A closed log gets one durable
+	// session.reopened record before the load continues. An active session
+	// is an ordinary load. A hibernated session follows the ordinary
+	// planned restoration. A retry after a committed response was lost
+	// continues from the committed state without a second record. A store
+	// that cannot reopen reports unsupported instead of falling back.
+	Reopen(ctx context.Context, id string) (*Loaded, error)
 }
 
 // The stores the package ships.
@@ -141,6 +158,7 @@ var (
 	_ Store           = (*Memory)(nil)
 	_ SessionEnder    = (*FileStore)(nil)
 	_ LifecycleWriter = (*FileStore)(nil)
+	_ SessionReopener = (*FileStore)(nil)
 )
 
 // FileStore is the file-backed store: one JSONL file per session.
@@ -524,6 +542,41 @@ func (s *FileStore) Metadata(ctx context.Context, id string) (Metadata, error) {
 // that failed partway is finished by the next one, without writing a
 // record twice.
 func (s *FileStore) Load(ctx context.Context, id string) (*Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadOrdinary)
+}
+
+// Reopen explicitly reopens a closed session and loads it.
+//
+// It takes the session's authority once and reuses the shared load path on
+// that same authority. A closed log gets one session.reopened record,
+// written and synced under the authority fence. The load continues with the
+// updated authoritative records. An active session is an ordinary load
+// without another record. A hibernated session follows the ordinary planned
+// restoration without an artificial reopen record. A visible reopened
+// record whose earlier sync failed is confirmed durable before a retry
+// succeeds. A failure releases the authority and leaves the committed
+// durable state as it is.
+func (s *FileStore) Reopen(ctx context.Context, id string) (*Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadExplicitReopen)
+}
+
+// loadIntent is the internal intent of a load.
+//
+// Ordinary callers use Load; only Reopen carries the explicit reopen
+// intent. The unexported type keeps the intent unforgeable from outside
+// the package.
+type loadIntent int
+
+const (
+	// loadOrdinary is a normal load: a closed log is refused.
+	loadOrdinary loadIntent = iota
+	// loadExplicitReopen is an explicit reopen request: a closed log is
+	// reopened under the authority fence before the shared load path runs.
+	loadExplicitReopen
+)
+
+// loadWithIntent acquires the session's authority and loads it.
+func (s *FileStore) loadWithIntent(ctx context.Context, id string, intent loadIntent) (*Loaded, error) {
 	if err := ValidateID(id); err != nil {
 		return nil, err
 	}
@@ -537,7 +590,7 @@ func (s *FileStore) Load(ctx context.Context, id string) (*Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := s.loadLocked(ctx, id, owner)
+	loaded, err := s.loadLocked(ctx, id, owner, intent)
 	if err != nil {
 		owner.Release()
 		return nil, err
@@ -547,15 +600,33 @@ func (s *FileStore) Load(ctx context.Context, id string) (*Loaded, error) {
 
 // loadLocked loads a session with the owner already taken.
 //
-// The owner is the caller's: a failure gives it up.
-func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwner) (*Loaded, error) {
+// The owner is the caller's: a failure gives it up. The intent is internal:
+// only loadExplicitReopen may write a session.reopened record.
+func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwner, intent loadIntent) (*Loaded, error) {
 	path := s.path(id)
 	_, recs, torn, meta, err := s.inspectLog(path)
 	if err != nil {
 		return nil, err
 	}
-	if LifecycleOf(recs) == LifecycleClosed {
-		return nil, ErrSessionClosed
+	lifecycle := LifecycleOf(recs)
+	if lifecycle == LifecycleClosed {
+		if intent != loadExplicitReopen {
+			return nil, ErrSessionClosed
+		}
+		if err := s.ensureExplicitReopen(ctx, id, owner, path); err != nil {
+			return nil, err
+		}
+		_, recs, torn, meta, err = s.inspectLog(path)
+		if err != nil {
+			return nil, err
+		}
+		if LifecycleOf(recs) == LifecycleClosed {
+			return nil, ErrSessionClosed
+		}
+	} else if lifecycle == LifecycleReopened && intent == loadExplicitReopen {
+		if err := s.ensureExplicitReopen(ctx, id, owner, path); err != nil {
+			return nil, err
+		}
 	}
 	// A torn tail is recovered only by an accepted, non-closed load: the
 	// bytes before the refusal stay as they were.
@@ -761,15 +832,16 @@ func (s *FileStore) AppendLifecycle(ctx context.Context, rec core.Record) error 
 	return s.appendLifecycleLocked(ctx, s.open, rec)
 }
 
-// EndSession ends a stored session for good under the store's authority.
+// EndSession closes a stored session under the store's authority.
 //
 // The store takes the session's authority and inspects its records without
 // recovering them. When the latest lifecycle record is session.hibernated, it
-// writes and syncs a session.closed tombstone. A log whose latest lifecycle
+// writes and syncs a session.closed record. A log whose latest lifecycle
 // record is already session.closed is synced and confirmed. It is not
 // appended twice. Any other lifecycle is refused with ErrSessionNotFound. A
 // session another opener holds is refused with ErrSessionLocked. The
-// authority is released on every path.
+// authority is released on every path. A durable close blocks ordinary
+// revival until an explicit reopen.
 func (s *FileStore) EndSession(ctx context.Context, id, source string) error {
 	if err := ValidateID(id); err != nil {
 		return err
@@ -833,14 +905,65 @@ func (s *FileStore) endSessionWithOwner(ctx context.Context, id, source string, 
 // syncExistingClosed establishes the durability of an existing tombstone
 // under the fence without appending another record.
 func (s *FileStore) syncExistingClosed(ctx context.Context, path string, recs int64) error {
+	return s.syncExistingLifecycle(ctx, path, recs, "session.closed")
+}
+
+// syncExistingLifecycle syncs an existing complete lifecycle record under the
+// fence without appending another record.
+func (s *FileStore) syncExistingLifecycle(ctx context.Context, path string, recs int64, name string) error {
 	log, err := openLog(path, recs, s.now)
 	if err != nil {
 		return &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
 	}
-	if err := s.syncLifecycleLog(ctx, log, "session.closed"); err != nil {
+	if err := s.syncLifecycleLog(ctx, log, name); err != nil {
 		return s.closeLifecycleCleanup(log, err)
 	}
 	return s.closeLifecycleLog(log)
+}
+
+// ensureExplicitReopen handles the reopen record for an explicit reopen under
+// the authority fence.
+//
+// A closed log gets one session.reopened record at the next complete
+// sequence. It cuts only an incomplete tail under the fence before the
+// append. A visible session.reopened record whose earlier sync may have
+// failed is synced and confirmed before a retry succeeds. Any other
+// lifecycle is left to the shared load path. An active session is an
+// ordinary load. A hibernated session is planned restoration without a
+// reopen record.
+func (s *FileStore) ensureExplicitReopen(ctx context.Context, id string, owner sessionOwner, path string) error {
+	s.lifecycleFenceHook()
+	return s.withLifecycleFence(owner, id, func() error {
+		_, recs, torn, _, err := s.inspectLog(path)
+		if err != nil {
+			return err
+		}
+		switch LifecycleOf(recs) {
+		case LifecycleClosed:
+			if torn {
+				if _, _, err := s.readLog(path, true); err != nil {
+					return err
+				}
+			}
+			log, err := openLog(path, int64(len(recs)), s.now)
+			if err != nil {
+				return &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
+			}
+			nowT := s.now()
+			rec := &core.SessionReopenedRecord{
+				RecordMeta: core.NewRecordMeta("session.reopened"),
+				At:         nowT.UTC().Format(time.RFC3339Nano),
+			}
+			if err := s.appendLifecycleRecord(ctx, log, rec); err != nil {
+				return s.closeLifecycleCleanup(log, err)
+			}
+			return s.closeLifecycleLog(log)
+		case LifecycleReopened:
+			return s.syncExistingLifecycle(ctx, path, int64(len(recs)), "session.reopened")
+		default:
+			return nil
+		}
+	})
 }
 
 // appendLifecycleLocked validates and appends a lifecycle record through the
@@ -942,10 +1065,10 @@ const (
 )
 
 // IsLifecycleRecord reports whether rec is one of the lifecycle records:
-// session.hibernated, session.woken or session.closed.
+// session.hibernated, session.restored, session.closed or session.reopened.
 func IsLifecycleRecord(rec core.Record) bool {
 	switch rec.(type) {
-	case *core.SessionHibernatedRecord, *core.SessionWokenRecord, *core.SessionClosedRecord:
+	case *core.SessionHibernatedRecord, *core.SessionRestoredRecord, *core.SessionClosedRecord, *core.SessionReopenedRecord:
 		return true
 	}
 	return false
@@ -954,39 +1077,44 @@ func IsLifecycleRecord(rec core.Record) bool {
 // CheckLifecycleAppend validates a lifecycle record against a session's
 // latest lifecycle state and says whether to append it.
 //
-// A tombstone is allowed after hibernation or a wake, and repeating a
-// complete tombstone confirms the existing one instead of appending twice.
-// A session.woken record requires a hibernated session. A closed session
-// refuses every other lifecycle write with ErrSessionClosed.
+// A hibernation is allowed from an open, restored or reopened session. A
+// restore requires a hibernated session. A close is allowed after
+// hibernation or a restore. Repeating a complete close confirms the
+// existing one instead of appending twice. A closed session refuses every
+// other lifecycle write with ErrSessionClosed. A generic write of
+// session.reopened is refused. Only the explicit reopen operation writes
+// it.
 func CheckLifecycleAppend(current Lifecycle, rec core.Record) (LifecycleAction, error) {
 	switch rec.(type) {
 	case *core.SessionHibernatedRecord:
 		switch current {
-		case LifecycleOpen, LifecycleWoken:
+		case LifecycleOpen, LifecycleRestored, LifecycleReopened:
 			return LifecycleWrite, nil
 		case LifecycleClosed:
 			return LifecycleWrite, ErrSessionClosed
 		default:
 			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "the session is already hibernated"}
 		}
-	case *core.SessionWokenRecord:
+	case *core.SessionRestoredRecord:
 		switch current {
 		case LifecycleHibernated:
 			return LifecycleWrite, nil
 		case LifecycleClosed:
 			return LifecycleWrite, ErrSessionClosed
 		default:
-			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.woken requires a hibernated session"}
+			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.restored requires a hibernated session"}
 		}
 	case *core.SessionClosedRecord:
 		switch current {
-		case LifecycleHibernated, LifecycleWoken:
+		case LifecycleHibernated, LifecycleRestored:
 			return LifecycleWrite, nil
 		case LifecycleClosed:
 			return LifecycleAlreadyClosed, nil
 		default:
-			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.closed requires a hibernated or woken session"}
+			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.closed requires a hibernated or restored session"}
 		}
+	case *core.SessionReopenedRecord:
+		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.reopened requires an explicit reopen"}
 	default:
 		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "not a lifecycle record"}
 	}

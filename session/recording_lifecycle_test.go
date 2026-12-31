@@ -403,3 +403,264 @@ func TestRecordingPreStampConfirmedByAnotherCloseIsNotCached(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordingKeepsSeparateCloseGenerations covers multiple close
+// generations through the recording: the reopen boundary lets a second
+// close record alongside the first, and the combined load history holds
+// both closes and one reopened record once.
+func TestRecordingKeepsSeparateCloseGenerations(t *testing.T) {
+	ctx := context.Background()
+	store, rec := newRecordingStore(t)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the first hibernation: %v", err)
+	}
+	gen1 := recordingClosed("2026-10-20T12:12:00Z", "kill")
+	if err := rec.AppendLifecycle(ctx, gen1); err != nil {
+		t.Fatalf("recording the first close: %v", err)
+	}
+	loaded, err := rec.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if len(loaded.Records) != 4 {
+		t.Fatalf("the reopened history holds %d records, want 4", len(loaded.Records))
+	}
+	if _, ok := loaded.Records[2].(*core.SessionClosedRecord); !ok {
+		t.Fatalf("the reopened history's third record is %T, want the first close", loaded.Records[2])
+	}
+	if _, ok := loaded.Records[3].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the reopened history's last record is %T, want session.reopened", loaded.Records[3])
+	}
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the second hibernation: %v", err)
+	}
+	gen2 := recordingClosed("2026-10-20T13:00:00Z", "kill")
+	if err := rec.AppendLifecycle(ctx, gen2); err != nil {
+		t.Fatalf("recording the second close: %v", err)
+	}
+	records := rec.Records()
+	if len(records) != 4 {
+		t.Fatalf("the recording holds %d records, want 4", len(records))
+	}
+	var closes []*core.SessionClosedRecord
+	for _, rec := range records {
+		if closed, ok := rec.(*core.SessionClosedRecord); ok {
+			closes = append(closes, closed)
+		}
+	}
+	if len(closes) != 2 {
+		t.Fatalf("the recording holds %d closes, want 2", len(closes))
+	}
+	if closes[0].Meta().Seq != 3 || closes[0].At != "2026-10-20T12:12:00Z" || closes[0].Source != "kill" {
+		t.Errorf("the first close is %+v, want sequence 3 from the first generation", closes[0])
+	}
+	if closes[1].Meta().Seq != 6 || closes[1].At != "2026-10-20T13:00:00Z" || closes[1].Source != "kill" {
+		t.Errorf("the second close is %+v, want sequence 6 from the second generation", closes[1])
+	}
+	combined := rec.RecordsWith(loaded.Records)
+	if len(combined) != 6 {
+		t.Fatalf("the combined history holds %d records, want 6", len(combined))
+	}
+	for i, rec := range combined {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the combined record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+	}
+	if got := closedCount(combined); got != 2 {
+		t.Errorf("the combined history holds %d closes, want 2", got)
+	}
+	if got := reopenedCount(combined); got != 1 {
+		t.Errorf("the combined history holds %d reopen records, want 1", got)
+	}
+	chain, err := store.ReadRecords(ctx)
+	if err != nil {
+		t.Fatalf("reading the authoritative chain: %v", err)
+	}
+	if got := closedCount(chain); got != 2 {
+		t.Errorf("the store holds %d closes, want 2", got)
+	}
+	if got := reopenedCount(chain); got != 1 {
+		t.Errorf("the store holds %d reopen records, want 1", got)
+	}
+}
+
+// TestRecordingReconcilesReopenRetry covers a reopen whose record is
+// durable but whose sync failed: the retry confirms the committed reopened
+// record and the recording neither duplicates it nor loses its metadata.
+func TestRecordingReconcilesReopenRetry(t *testing.T) {
+	ctx := context.Background()
+	store, rec := newRecordingStore(t)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the hibernation: %v", err)
+	}
+	if err := rec.AppendLifecycle(ctx, recordingClosed("2026-10-20T12:12:00Z", "kill")); err != nil {
+		t.Fatalf("recording the close: %v", err)
+	}
+	store.lifecycleSyncFault = errInjected
+	loaded, err := rec.Reopen(ctx, "s1")
+	if loaded != nil {
+		t.Errorf("the failed reopen returned %+v, want no session", loaded)
+	}
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("the reopen returned %v, want the sync failure", err)
+	}
+	if got := reopenedCount(logRecords(t, store.path("s1"))); got != 1 {
+		t.Fatalf("the failed reopen left %d reopened records, want 1", got)
+	}
+	store.lifecycleSyncFault = nil
+	loaded, err = rec.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("the retried reopen returned %v, want success", err)
+	}
+	chain, err := store.ReadRecords(ctx)
+	if err != nil {
+		t.Fatalf("reading the authoritative chain: %v", err)
+	}
+	if got := reopenedCount(chain); got != 1 {
+		t.Errorf("the store holds %d reopened records, want 1", got)
+	}
+	reopened, ok := chain[len(chain)-1].(*core.SessionReopenedRecord)
+	if !ok {
+		t.Fatalf("the last stored record is %T, want session.reopened", chain[len(chain)-1])
+	}
+	if got := reopenedCount(loaded.Records); got != 1 {
+		t.Errorf("the reopened load holds %d reopened records, want 1", got)
+	}
+	recorded, ok := loaded.Records[len(loaded.Records)-1].(*core.SessionReopenedRecord)
+	if !ok {
+		t.Fatalf("the last loaded record is %T, want session.reopened", loaded.Records[len(loaded.Records)-1])
+	}
+	if recorded.Meta().Seq != reopened.Meta().Seq || recorded.At != reopened.At {
+		t.Errorf("the loaded reopened record is %+v, want the stored metadata %+v", recorded, reopened)
+	}
+	if got := len(rec.Records()); got != 2 {
+		t.Errorf("the recording holds %d records, want the hibernation and close only", got)
+	}
+	if combined := rec.RecordsWith(loaded.Records); len(combined) != len(loaded.Records) {
+		t.Errorf("the combined history holds %d records, want the %d loaded records once", len(combined), len(loaded.Records))
+	}
+}
+
+// TestRecordingReconcilesNewCloseAfterReopenReadFailure covers the
+// generation-scoped close check: with a prior generation's close in the
+// recording, a new close established after a confirmed reopen is kept when
+// its post-write read fails.
+func TestRecordingReconcilesNewCloseAfterReopenReadFailure(t *testing.T) {
+	ctx := context.Background()
+	store, rec := newRecordingStore(t)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the first hibernation: %v", err)
+	}
+	if err := rec.AppendLifecycle(ctx, recordingClosed("2026-10-20T12:12:00Z", "kill")); err != nil {
+		t.Fatalf("recording the first close: %v", err)
+	}
+	if _, err := rec.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the second hibernation: %v", err)
+	}
+	store.readFault = errInjected
+	gen2 := recordingClosed("2026-10-20T13:00:00Z", "kill")
+	if err := rec.AppendLifecycle(ctx, gen2); err != nil {
+		t.Fatalf("the new close under a read failure returned %v, want nil", err)
+	}
+	store.readFault = nil
+	records := rec.Records()
+	if len(records) != 4 {
+		t.Fatalf("the recording holds %d records, want 4", len(records))
+	}
+	recorded, ok := records[len(records)-1].(*core.SessionClosedRecord)
+	if !ok {
+		t.Fatalf("the recording's last record is %T, want session.closed", records[len(records)-1])
+	}
+	if recorded.Meta().Seq != 6 || recorded.At != "2026-10-20T13:00:00Z" || recorded.Source != "kill" {
+		t.Errorf("the recorded close is %+v, want sequence 6 from the new generation", recorded)
+	}
+	chain, err := store.ReadRecords(ctx)
+	if err != nil {
+		t.Fatalf("reading the authoritative chain: %v", err)
+	}
+	if got := closedCount(chain); got != 2 {
+		t.Errorf("the store holds %d closes, want 2", got)
+	}
+	if got := reopenedCount(chain); got != 1 {
+		t.Errorf("the store holds %d reopened records, want 1", got)
+	}
+}
+
+// TestRecordingStillRejectsUnverifiedPriorGenerationStamp covers the
+// pre-stamp safeguard after a reopen: an unseen pre-stamped close that a
+// retry did not stamp is not cached on read failure, and a later successful
+// readback keeps the authoritative close once.
+func TestRecordingStillRejectsUnverifiedPriorGenerationStamp(t *testing.T) {
+	ctx := context.Background()
+	store, rec := newRecordingStore(t)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the first hibernation: %v", err)
+	}
+	if err := rec.AppendLifecycle(ctx, recordingClosed("2026-10-20T12:12:00Z", "kill")); err != nil {
+		t.Fatalf("recording the first close: %v", err)
+	}
+	if _, err := rec.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the second hibernation: %v", err)
+	}
+
+	// A zero-byte failure stamps the close at sequence 6 without writing it.
+	store.open.log.writeFault = store.open.log.writes + 1
+	stamped := recordingClosed("2026-10-20T13:00:00Z", "kill")
+	if err := rec.AppendLifecycle(ctx, stamped); !errors.Is(err, errInjected) {
+		t.Fatalf("the zero-byte close returned %v, want the write failure", err)
+	}
+	if stamped.Meta().Seq != 6 {
+		t.Fatalf("the failed close stamped sequence %d, want 6", stamped.Meta().Seq)
+	}
+	if got := len(rec.Records()); got != 3 {
+		t.Fatalf("the recording holds %d records after the zero-byte failure, want 3", got)
+	}
+
+	// A different close reaches the log at the same sequence with a sync
+	// failure, leaving the authoritative close visible but unrecorded.
+	store.open.log.writeFault = 0
+	store.lifecycleSyncFault = errInjected
+	actual := recordingClosed("2026-10-20T13:01:00Z", "other")
+	if err := rec.AppendLifecycle(ctx, actual); !errors.Is(err, errInjected) {
+		t.Fatalf("the ambiguous close returned %v, want the sync failure", err)
+	}
+	store.lifecycleSyncFault = nil
+	if got := closedCount(logRecords(t, store.path("s1"))); got != 2 {
+		t.Fatalf("the log holds %d closes after the ambiguous close, want 2", got)
+	}
+
+	// Retrying the pre-stamped record confirms the visible close without
+	// restamping the retry record. The unreadable readback must report the
+	// failure and leave the prior-generation stamp out of the recording.
+	store.readFault = errInjected
+	if err := rec.AppendLifecycle(ctx, stamped); !errors.Is(err, errInjected) {
+		t.Fatalf("the unreadable confirmation returned %v, want the read failure", err)
+	}
+	if got := len(rec.Records()); got != 3 {
+		t.Fatalf("the recording holds %d records after the unreadable confirmation, want 3", got)
+	}
+
+	// After the read recovers, the retry keeps the authoritative close once
+	// with its own metadata.
+	store.readFault = nil
+	if err := rec.AppendLifecycle(ctx, stamped); err != nil {
+		t.Fatalf("the retry after the read recovered returned %v, want nil", err)
+	}
+	records := rec.Records()
+	if len(records) != 4 {
+		t.Fatalf("the recording holds %d records after the retry, want 4", len(records))
+	}
+	recorded, ok := records[len(records)-1].(*core.SessionClosedRecord)
+	if !ok {
+		t.Fatalf("the recording's last record is %T, want session.closed", records[len(records)-1])
+	}
+	if recorded.Meta().Seq != 6 || recorded.At != "2026-10-20T13:01:00Z" || recorded.Source != "other" {
+		t.Errorf("the recorded close is %+v, want the authoritative sequence 6 metadata", recorded)
+	}
+}

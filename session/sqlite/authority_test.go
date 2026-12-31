@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -169,22 +170,22 @@ func TestClosingANonHibernatedStoredLogReturnsNotFound(t *testing.T) {
 		t.Fatalf("creating the open session: %v", err)
 	}
 	appendRun(t, seed, "r1")
-	if _, err := seed.Create(ctx, createdRecord("woken")); err != nil {
-		t.Fatalf("creating the woken session: %v", err)
+	if _, err := seed.Create(ctx, createdRecord("restored")); err != nil {
+		t.Fatalf("creating the restored session: %v", err)
 	}
 	appendRun(t, seed, "r1")
 	if err := seed.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
-		t.Fatalf("hibernating the woken session: %v", err)
+		t.Fatalf("hibernating the restored session: %v", err)
 	}
-	if err := seed.Append(ctx, wokenRecord()); err != nil {
-		t.Fatalf("waking the woken session: %v", err)
+	if err := seed.Append(ctx, restoredRecord()); err != nil {
+		t.Fatalf("restoring the restored session: %v", err)
 	}
 	if err := seed.Close(); err != nil {
 		t.Fatalf("closing the seed store: %v", err)
 	}
 
 	killer := lifecycleClockStore(t, path, clk, "killer")
-	for _, id := range []string{"missing", "open", "woken"} {
+	for _, id := range []string{"missing", "open", "restored"} {
 		if err := killer.EndSession(ctx, id, "kill"); !errors.Is(err, session.ErrSessionNotFound) {
 			t.Errorf("ending %s returned %v, want not found", id, err)
 		}
@@ -192,7 +193,7 @@ func TestClosingANonHibernatedStoredLogReturnsNotFound(t *testing.T) {
 			t.Errorf("%s's lease is live = %v, %v after the refusal, want released", id, live, err)
 		}
 	}
-	for _, id := range []string{"open", "woken"} {
+	for _, id := range []string{"open", "restored"} {
 		if got := closedRows(t, killer, id); got != 0 {
 			t.Errorf("%s holds %d tombstones after a refusal, want none", id, got)
 		}
@@ -262,7 +263,7 @@ func TestClosingAHibernatedSessionIsIdempotentAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
-	if len(list) != 1 || !list[0].Closed() || list[0].Hibernated || len(list[0].Wakes) != 0 {
+	if len(list) != 1 || list[0].State != session.StateClosed || len(list[0].Wakes) != 0 {
 		t.Errorf("the listing is %+v, want one closed session with no wakes", list)
 	}
 	if _, ok := leaseOwner(t, second, "s1"); ok {
@@ -477,7 +478,7 @@ func TestKillReleaseFailureDoesNotRearm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listing: %v", err)
 	}
-	if len(list) != 1 || !list[0].Closed() || list[0].Hibernated || len(list[0].Wakes) != 0 {
+	if len(list) != 1 || list[0].State != session.StateClosed || len(list[0].Wakes) != 0 {
 		t.Errorf("the listing is %+v, want one closed session with no wakes to rearm", list)
 	}
 	store.lifecycleReleaseFault = nil
@@ -846,7 +847,7 @@ func TestRetainedOwnerCloseIsIdempotentOnSQLite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(list) != 1 || !list[0].Closed() || list[0].Hibernated || len(list[0].Wakes) != 0 {
+		if len(list) != 1 || list[0].State != session.StateClosed || len(list[0].Wakes) != 0 {
 			t.Errorf("the listing is %+v, want one closed session with no wakes", list)
 		}
 		if _, err := store.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionClosed) {
@@ -892,4 +893,654 @@ func TestRetainedOwnerCloseIsIdempotentOnSQLite(t *testing.T) {
 			t.Errorf("the confirmation changed the original tombstone: %+v", closed)
 		}
 	})
+}
+
+// seedClosedSQLite creates a settled, hibernated and closed session at at and
+// closes the store.
+func seedClosedSQLite(t *testing.T, path, id string, at time.Time) {
+	t.Helper()
+	store, err := New(path, WithClock(func() time.Time { return at }))
+	if err != nil {
+		t.Fatalf("opening the seed store: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := store.Create(ctx, createdRecord(id)); err != nil {
+		t.Fatalf("creating the session %s: %v", id, err)
+	}
+	if err := store.Append(ctx, runStarted("r1")); err != nil {
+		t.Fatalf("appending the run to %s: %v", id, err)
+	}
+	if err := store.Append(ctx, runSettled("r1")); err != nil {
+		t.Fatalf("settling the run of %s: %v", id, err)
+	}
+	if err := store.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+		t.Fatalf("hibernating %s: %v", id, err)
+	}
+	if err := store.Append(ctx, closedRecord("kill")); err != nil {
+		t.Fatalf("closing %s: %v", id, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the seed store: %v", err)
+	}
+}
+
+// reopenedRows counts the session.reopened records a session holds.
+func reopenedRows(t *testing.T, store *Store, id string) int {
+	t.Helper()
+	recs, _, err := store.recordsFor(context.Background(), id)
+	if err != nil {
+		t.Fatalf("reading %s's records: %v", id, err)
+	}
+	count := 0
+	for _, rec := range recs {
+		if _, ok := rec.(*core.SessionReopenedRecord); ok {
+			count++
+		}
+	}
+	return count
+}
+
+// TestExplicitReopenOfClosedSessionPreservesHistory covers the explicit
+// reopen on SQLite: the closed log gets one reopened record at the next
+// dense sequence, keeps its prior history and metadata, and becomes active
+// and loadable.
+func TestExplicitReopenOfClosedSessionPreservesHistory(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+	clk := &testClock{t: lifecycleNow}
+	store := lifecycleClockStore(t, path, clk, "reopen")
+	before, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the record before reopen: %v", err)
+	}
+	loaded, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if loaded == nil || loaded.ID != "s1" || loaded.Metadata.SessionID != "s1" {
+		t.Fatalf("the reopen returned %+v, want the loaded session s1", loaded)
+	}
+	if len(loaded.Records) != len(before)+1 {
+		t.Fatalf("the reopened load holds %d records, want the %d prior records and one reopened", len(loaded.Records), len(before))
+	}
+	for i, rec := range before {
+		if loaded.Records[i].Meta().Record != rec.Meta().Record || loaded.Records[i].Meta().Seq != rec.Meta().Seq {
+			t.Errorf("the reopened history changed at %d: %+v, want %+v", i, loaded.Records[i].Meta(), rec.Meta())
+		}
+	}
+	for i, rec := range loaded.Records {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the reopened record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+	}
+	reopened, ok := loaded.Records[len(loaded.Records)-1].(*core.SessionReopenedRecord)
+	if !ok {
+		t.Fatalf("the last record is %T, want session.reopened", loaded.Records[len(loaded.Records)-1])
+	}
+	if reopened.Meta().Seq != int64(len(before)+1) {
+		t.Errorf("the reopened record has seq %d, want %d", reopened.Meta().Seq, len(before)+1)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, reopened.At); err != nil {
+		t.Errorf("the reopened record's at is %q: %v", reopened.At, err)
+	}
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(list) != 1 || list[0].State != session.StateActive || list[0].Closed() || len(list[0].Wakes) != 0 {
+		t.Errorf("the reopened listing is %+v, want active with no wakes", list)
+	}
+	if _, err := store.Load(ctx, "s1"); err != nil {
+		t.Errorf("an ordinary load after reopen returned %v, want success", err)
+	}
+}
+
+// TestOrdinaryLoadStillRefusesClosedSession covers the ordinary load's
+// refusal on SQLite: the closed log is refused before recovery with no
+// reopened record, and an explicit reopen then succeeds.
+func TestOrdinaryLoadStillRefusesClosedSession(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+	clk := &testClock{t: lifecycleNow}
+	store := lifecycleClockStore(t, path, clk, "ordinary")
+	before, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records: %v", err)
+	}
+	if _, err := store.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionClosed) {
+		t.Fatalf("the ordinary load returned %v, want the closed session", err)
+	}
+	after, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records again: %v", err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Error("the refused ordinary load changed the records")
+	}
+	if got := reopenedRows(t, store, "s1"); got != 0 {
+		t.Errorf("the refused ordinary load wrote %d reopened records, want none", got)
+	}
+	if _, err := store.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("the explicit reopen returned %v, want success", err)
+	}
+	if got := reopenedRows(t, store, "s1"); got != 1 {
+		t.Errorf("the explicit reopen left %d reopened records, want 1", got)
+	}
+}
+
+// TestReopenRequiresAuthority covers the lease requirement on SQLite: a live
+// holder refuses another opener's reopen with ErrSessionLocked and no
+// reopened record; after release the reopen succeeds.
+func TestReopenRequiresAuthority(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	clk := &testClock{t: lifecycleNow}
+	holder := lifecycleClockStore(t, path, clk, "holder")
+	if _, err := holder.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if err := holder.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+		t.Fatalf("appending the hibernation: %v", err)
+	}
+	if err := holder.Append(ctx, closedRecord("kill")); err != nil {
+		t.Fatalf("appending the close: %v", err)
+	}
+	competitor := lifecycleClockStore(t, path, clk, "competitor")
+	if _, err := competitor.Reopen(ctx, "s1"); !errors.Is(err, session.ErrSessionLocked) {
+		t.Fatalf("the reopen under a live holder returned %v, want locked", err)
+	}
+	if got := reopenedRows(t, competitor, "s1"); got != 0 {
+		t.Errorf("the refused reopen wrote %d reopened records, want none", got)
+	}
+	if err := holder.Close(); err != nil {
+		t.Fatalf("closing the holder: %v", err)
+	}
+	if _, err := competitor.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("the reopen after the holder released returned %v, want success", err)
+	}
+	if got := reopenedRows(t, competitor, "s1"); got != 1 {
+		t.Errorf("the reopen wrote %d reopened records, want 1", got)
+	}
+}
+
+// TestReopenFencedAgainstTakeover covers the SQLite transaction fence: a
+// reopen that pauses before its fence cannot append after its lease expires
+// or is taken over, and never releases the successor's lease.
+func TestReopenFencedAgainstTakeover(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("lease takeover", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+		clk := &testClock{t: lifecycleNow}
+		store := lifecycleClockStore(t, path, clk, "reopen")
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		store.SetLifecycleHooks(&session.LifecycleHooks{BeforeLifecycleFence: func() {
+			close(entered)
+			<-release
+		}})
+		result := make(chan error, 1)
+		go func() {
+			_, err := store.Reopen(ctx, "s1")
+			result <- err
+		}()
+		<-entered
+		clk.Advance(51 * time.Millisecond)
+		successor, err := AcquireLease(store.db, "s1", LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor", Now: clk.Now,
+		})
+		if err != nil {
+			t.Fatalf("the successor's takeover: %v", err)
+		}
+		close(release)
+		if err := <-result; !errors.Is(err, session.ErrLeaseLost) {
+			t.Fatalf("the stale reopen returned %v, want the lease lost", err)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 0 {
+			t.Errorf("the stale reopen wrote %d reopened records, want none", got)
+		}
+		if owner, ok := leaseOwner(t, store, "s1"); !ok || owner != "successor" {
+			t.Errorf("the successor's lease owner is %q (present=%t), want successor", owner, ok)
+		}
+		if err := successor.Release(); err != nil {
+			t.Fatalf("releasing the successor's lease: %v", err)
+		}
+	})
+
+	t.Run("expired lease without takeover", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+		clk := &testClock{t: lifecycleNow}
+		store := lifecycleClockStore(t, path, clk, "reopen")
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		store.SetLifecycleHooks(&session.LifecycleHooks{BeforeLifecycleFence: func() {
+			close(entered)
+			<-release
+		}})
+		result := make(chan error, 1)
+		go func() {
+			_, err := store.Reopen(ctx, "s1")
+			result <- err
+		}()
+		<-entered
+		clk.Advance(51 * time.Millisecond)
+		close(release)
+		if err := <-result; !errors.Is(err, session.ErrLeaseLost) {
+			t.Fatalf("the expired reopen returned %v, want the lease lost", err)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 0 {
+			t.Errorf("the expired reopen wrote %d reopened records, want none", got)
+		}
+	})
+}
+
+// TestReopenRetryDoesNotDuplicateRecord covers a reopen whose commit
+// committed but whose response was lost: the retry continues from the
+// committed state without writing a second reopened event.
+func TestReopenRetryDoesNotDuplicateRecord(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+	clk := &testClock{t: lifecycleNow}
+	store := lifecycleClockStore(t, path, clk, "reopen")
+	store.lifecycleAfterCommitFault = errLifecycleInjected
+	loaded, err := store.Reopen(ctx, "s1")
+	if loaded != nil {
+		t.Errorf("the failed reopen returned %+v, want no session", loaded)
+	}
+	if !errors.Is(err, errLifecycleInjected) {
+		t.Fatalf("the reopen returned %v, want the injected failure", err)
+	}
+	if got := reopenedRows(t, store, "s1"); got != 1 {
+		t.Fatalf("the lost response left %d reopened records, want 1", got)
+	}
+	store.lifecycleAfterCommitFault = nil
+	loaded, err = store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("the retried reopen returned %v, want success", err)
+	}
+	if got := reopenedRows(t, store, "s1"); got != 1 {
+		t.Errorf("the retried reopen left %d reopened records, want 1", got)
+	}
+	reopened := 0
+	for _, rec := range loaded.Records {
+		if _, ok := rec.(*core.SessionReopenedRecord); ok {
+			reopened++
+		}
+	}
+	if reopened != 1 {
+		t.Errorf("the retried loaded history holds %d reopened records, want 1", reopened)
+	}
+}
+
+// TestReopenCommitResponseLostIsIdempotent covers the two SQLite commit
+// failure boundaries: a pre-commit failure leaves the session closed, and a
+// post-commit response loss retries from the committed reopened state with
+// its original metadata and without a second record.
+func TestReopenCommitResponseLostIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("commit failure leaves closed", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+		clk := &testClock{t: lifecycleNow}
+		store := lifecycleClockStore(t, path, clk, "reopen")
+		store.lifecycleCommitFault = errLifecycleInjected
+		loaded, err := store.Reopen(ctx, "s1")
+		if loaded != nil || !errors.Is(err, errLifecycleInjected) {
+			t.Fatalf("the failed commit returned %+v, %v, want the injected failure alone", loaded, err)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 0 {
+			t.Errorf("the failed commit left %d reopened records, want none", got)
+		}
+		if _, err := store.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionClosed) {
+			t.Errorf("the load after the failed commit returned %v, want the closed session", err)
+		}
+		store.lifecycleCommitFault = nil
+		if _, err := store.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the reopen after the commit failure cleared returned %v, want success", err)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 1 {
+			t.Errorf("the retried reopen left %d reopened records, want 1", got)
+		}
+	})
+
+	t.Run("lost commit response retries from committed state", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+		clk := &testClock{t: lifecycleNow}
+		store := lifecycleClockStore(t, path, clk, "reopen")
+		store.lifecycleAfterCommitFault = errLifecycleInjected
+		loaded, err := store.Reopen(ctx, "s1")
+		if loaded != nil || !errors.Is(err, errLifecycleInjected) {
+			t.Fatalf("the lost response returned %+v, %v, want the injected failure alone", loaded, err)
+		}
+		recs, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the committed records: %v", err)
+		}
+		if len(recs) == 0 {
+			t.Fatal("the committed state holds no records")
+		}
+		committed, ok := recs[len(recs)-1].(*core.SessionReopenedRecord)
+		if !ok {
+			t.Fatalf("the last committed record is %T, want session.reopened", recs[len(recs)-1])
+		}
+		store.lifecycleAfterCommitFault = nil
+		loaded, err = store.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("the retried reopen returned %v, want success", err)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 1 {
+			t.Errorf("the retried reopen left %d reopened records, want 1", got)
+		}
+		got, ok := loaded.Records[len(loaded.Records)-1].(*core.SessionReopenedRecord)
+		if !ok {
+			t.Fatalf("the retried load's last record is %T, want session.reopened", loaded.Records[len(loaded.Records)-1])
+		}
+		if got.Meta().Seq != committed.Meta().Seq || got.At != committed.At {
+			t.Errorf("the retried reopen changed the committed record: %+v, want %+v", got, committed)
+		}
+	})
+}
+
+// TestReopenValidatesCurrentLeaseInsideTransaction covers the transaction
+// validation: a changed lease token or an expired lease found inside the
+// reopen transaction fences the reopen without writing a reopened record.
+func TestReopenValidatesCurrentLeaseInsideTransaction(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("changed token", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+		clk := &testClock{t: lifecycleNow}
+		store := lifecycleClockStore(t, path, clk, "reopen")
+		var hookErr error
+		store.SetLifecycleHooks(&session.LifecycleHooks{BeforeLifecycleFence: func() {
+			_, hookErr = store.db.Exec(`UPDATE leases SET token = ? WHERE session_id = ?`, "stolen", "s1")
+		}})
+		if _, err := store.Reopen(ctx, "s1"); !errors.Is(err, session.ErrLeaseLost) {
+			t.Fatalf("the reopen with a changed lease token returned %v, want the lease lost", err)
+		}
+		if hookErr != nil {
+			t.Fatalf("changing the lease token: %v", hookErr)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 0 {
+			t.Errorf("the fenced reopen wrote %d reopened records, want none", got)
+		}
+	})
+
+	t.Run("expired lease", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+		clk := &testClock{t: lifecycleNow}
+		store := lifecycleClockStore(t, path, clk, "reopen")
+		store.SetLifecycleHooks(&session.LifecycleHooks{BeforeLifecycleFence: func() {
+			clk.Advance(51 * time.Millisecond)
+		}})
+		if _, err := store.Reopen(ctx, "s1"); !errors.Is(err, session.ErrLeaseLost) {
+			t.Fatalf("the reopen with an expired lease returned %v, want the lease lost", err)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 0 {
+			t.Errorf("the fenced reopen wrote %d reopened records, want none", got)
+		}
+	})
+}
+
+// TestReopenDoesNotRestartKilledWaitingRun covers the recovery-generation
+// boundary on SQLite: reopening a closed log with a killed waiting run
+// appends only the reopened record and plans no continuation in any mode.
+func TestReopenDoesNotRestartKilledWaitingRun(t *testing.T) {
+	ctx := context.Background()
+	for _, mode := range []string{string(session.ModeLogged), string(session.ModeDurable)} {
+		t.Run(mode, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			store, err := New(path)
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			header := createdRecord("s1")
+			header.Mode = mode
+			if _, err := store.Create(ctx, header); err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			for _, rec := range []core.Record{
+				runStarted("r1"),
+				waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
+				hibernatedRecord(testWakes()...),
+				closedRecord("kill"),
+			} {
+				if err := store.Append(ctx, rec); err != nil {
+					t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+				}
+			}
+			before, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records: %v", err)
+			}
+			loaded, err := store.Reopen(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reopening the session: %v", err)
+			}
+			if loaded.Continuation != nil {
+				t.Errorf("the reopened session planned a continuation %+v, want none", loaded.Continuation)
+			}
+			if pending := session.PendingOf("s1", loaded.Records); !pending.IsEmpty() {
+				t.Errorf("the reopened log has pending work %+v, want none", pending)
+			}
+			after, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records after reopen: %v", err)
+			}
+			if len(after) != len(before)+1 {
+				t.Errorf("the reopen changed the record count from %d to %d, want only the reopened record", len(before), len(after))
+			}
+			for _, rec := range after {
+				switch r := rec.(type) {
+				case *core.RunSettledRecord:
+					t.Errorf("the reopened load settled run %s: %+v", r.RunID, r)
+				case *core.RunResumedRecord:
+					t.Errorf("the reopened load resumed run %s: %+v", r.RunID, r)
+				}
+			}
+			list, err := store.List(ctx)
+			if err != nil {
+				t.Fatalf("listing: %v", err)
+			}
+			if len(list) != 1 || list[0].State != session.StateActive || len(list[0].Wakes) != 0 {
+				t.Errorf("the reopened listing is %+v, want active with no wakes", list)
+			}
+		})
+	}
+}
+
+// TestReopenDoesNotRearmKilledTimer covers the generation boundary for
+// timers and subscriptions on SQLite: the killed subscription is history
+// after reopen and the listing keeps no wake schedule.
+func TestReopenDoesNotRearmKilledTimer(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	store, err := New(path)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		&core.FeedSubscribedRecord{
+			RecordMeta: core.NewRecordMeta("feed.subscribed"),
+			Feed:       "timer",
+			Instance:   "watch",
+			Scope:      "user",
+			Prompt:     "watch the timer",
+		},
+		runStarted("r1"),
+		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	loaded, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if pending := session.PendingOf("s1", loaded.Records); !pending.IsEmpty() || len(pending.Subscriptions) != 0 {
+		t.Errorf("the reopened session rearmed %+v, want no subscriptions or pending work", pending.Subscriptions)
+	}
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(list) != 1 || list[0].State != session.StateActive || len(list[0].Wakes) != 0 {
+		t.Errorf("the reopened listing is %+v, want active with no wakes", list)
+	}
+}
+
+// TestReopenedSessionCanHibernateAndCloseAgain covers multiple lifecycle
+// generations on SQLite: a reopened session hibernates, closes once more,
+// and can be reopened again with independent durable records.
+func TestReopenedSessionCanHibernateAndCloseAgain(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+	clk := &testClock{t: lifecycleNow}
+	store := lifecycleClockStore(t, path, clk, "reopen")
+	if _, err := store.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("the first reopen: %v", err)
+	}
+	newWakes := []core.WakeDeadline{{Kind: core.WakeKindTimer, Instance: "watch", At: "2026-10-20T13:05:00Z", Schedule: "@every 5m"}}
+	if err := store.Append(ctx, hibernatedRecord(newWakes...)); err != nil {
+		t.Fatalf("hibernating after reopen: %v", err)
+	}
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(list) != 1 || list[0].State != session.StateHibernated || !reflect.DeepEqual(list[0].Wakes, newWakes) {
+		t.Errorf("the re-hibernated listing is %+v, want hibernated with %+v", list, newWakes)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the store: %v", err)
+	}
+	killer := lifecycleClockStore(t, path, clk, "killer")
+	if err := killer.EndSession(ctx, "s1", "kill"); err != nil {
+		t.Fatalf("the second kill: %v", err)
+	}
+	if got := closedRows(t, killer, "s1"); got != 2 {
+		t.Errorf("the log holds %d closes, want 2", got)
+	}
+	if got := reopenedRows(t, killer, "s1"); got != 1 {
+		t.Errorf("the log holds %d reopens, want 1", got)
+	}
+	if _, err := killer.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionClosed) {
+		t.Errorf("the ordinary load after the second close returned %v, want the closed session", err)
+	}
+	if _, err := killer.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("the second reopen: %v", err)
+	}
+	if got := reopenedRows(t, killer, "s1"); got != 2 {
+		t.Errorf("the log holds %d reopens after the second reopen, want 2", got)
+	}
+	list, err = killer.List(ctx)
+	if err != nil {
+		t.Fatalf("listing after the second reopen: %v", err)
+	}
+	if len(list) != 1 || list[0].State != session.StateActive || len(list[0].Wakes) != 0 {
+		t.Errorf("the second reopened listing is %+v, want active with no wakes", list)
+	}
+}
+
+// TestGenericLifecycleAppendCannotReopenClosedSession covers the reserved
+// reopen event on SQLite: neither Append nor AppendLifecycle writes a
+// reopened record, and the closed log stays refused by an ordinary load.
+func TestGenericLifecycleAppendCannotReopenClosedSession(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	clk := &testClock{t: lifecycleNow}
+	store := lifecycleClockStore(t, path, clk, "owner")
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if err := store.Append(ctx, runStarted("r1")); err != nil {
+		t.Fatalf("appending the run: %v", err)
+	}
+	if err := store.Append(ctx, runSettled("r1")); err != nil {
+		t.Fatalf("settling the run: %v", err)
+	}
+	if err := store.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+		t.Fatalf("appending the hibernation: %v", err)
+	}
+	if err := store.Append(ctx, closedRecord("kill")); err != nil {
+		t.Fatalf("appending the close: %v", err)
+	}
+	before, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records: %v", err)
+	}
+	if err := store.AppendLifecycle(ctx, reopenedRecord()); err == nil {
+		t.Error("AppendLifecycle wrote a generic reopen")
+	}
+	if err := store.Append(ctx, reopenedRecord()); err == nil {
+		t.Error("Append wrote a generic reopen")
+	}
+	if got := reopenedRows(t, store, "s1"); got != 0 {
+		t.Errorf("the generic writes left %d reopened records, want none", got)
+	}
+	after, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records after the refused writes: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Errorf("the refused generic writes changed the record count from %d to %d", len(before), len(after))
+	}
+	if _, err := store.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionClosed) {
+		t.Errorf("the ordinary load returned %v, want the closed session", err)
+	}
+}
+
+// TestEndSessionDoesNotTombstoneReopenedActiveLog covers the close policy
+// on SQLite: a reopened active log is an ordinary active session, so
+// EndSession refuses it with ErrSessionNotFound and writes no close record.
+func TestEndSessionDoesNotTombstoneReopenedActiveLog(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	seedClosedSQLite(t, path, "s1", lifecycleNow.Add(-time.Hour))
+	clk := &testClock{t: lifecycleNow}
+	store := lifecycleClockStore(t, path, clk, "reopen")
+	if _, err := store.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the store: %v", err)
+	}
+	killer := lifecycleClockStore(t, path, clk, "killer")
+	if err := killer.EndSession(ctx, "s1", "kill"); !errors.Is(err, session.ErrSessionNotFound) {
+		t.Fatalf("ending the reopened session returned %v, want not found", err)
+	}
+	if got := closedRows(t, killer, "s1"); got != 1 {
+		t.Errorf("the log holds %d closes after the refusal, want 1", got)
+	}
+	if got := reopenedRows(t, killer, "s1"); got != 1 {
+		t.Errorf("the log holds %d reopens, want 1", got)
+	}
+	list, err := killer.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(list) != 1 || list[0].State != session.StateActive || len(list[0].Wakes) != 0 {
+		t.Errorf("the listing is %+v, want active with no wakes", list)
+	}
+	if _, err := killer.Load(ctx, "s1"); err != nil {
+		t.Errorf("the ordinary load after the refused EndSession returned %v, want success", err)
+	}
 }

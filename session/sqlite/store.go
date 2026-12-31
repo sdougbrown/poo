@@ -20,6 +20,7 @@ var _ session.Store = (*Store)(nil)
 var (
 	_ session.SessionEnder    = (*Store)(nil)
 	_ session.LifecycleWriter = (*Store)(nil)
+	_ session.SessionReopener = (*Store)(nil)
 )
 
 // The store names its directory, so the seam that asks a store where its
@@ -489,6 +490,41 @@ func (s *Store) takeOwner(id string) (*LeaseAuthority, error) {
 // recovery is idempotent, so a load that failed partway is finished by
 // the next one, without writing a record twice.
 func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadOrdinary)
+}
+
+// Reopen explicitly reopens a closed session and loads it.
+//
+// It takes the session's lease once and reuses the shared load path on that
+// same authority. A closed log gets one session.reopened record committed
+// through the authority-fenced write transaction. The load continues with
+// the updated authoritative records. An active session is an ordinary load
+// without another record. A hibernated session follows the ordinary planned
+// restoration without an artificial reopen record. A retry after a lost
+// commit response continues from the committed state without writing a
+// second reopened event. A failure releases the lease and leaves the
+// committed durable state as it is.
+func (s *Store) Reopen(ctx context.Context, id string) (*session.Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadExplicitReopen)
+}
+
+// loadIntent is the internal intent of a load.
+//
+// Ordinary callers use Load; only Reopen carries the explicit reopen
+// intent. The unexported type keeps the intent unforgeable from outside
+// the package.
+type loadIntent int
+
+const (
+	// loadOrdinary is a normal load: a closed log is refused.
+	loadOrdinary loadIntent = iota
+	// loadExplicitReopen is an explicit reopen request: a closed log is
+	// reopened under the authority fence before the shared load path runs.
+	loadExplicitReopen
+)
+
+// loadWithIntent acquires the session's lease and loads it.
+func (s *Store) loadWithIntent(ctx context.Context, id string, intent loadIntent) (*session.Loaded, error) {
 	if err := session.ValidateID(id); err != nil {
 		return nil, err
 	}
@@ -502,7 +538,7 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := s.loadLocked(ctx, id, owner)
+	loaded, err := s.loadLocked(ctx, id, owner, intent)
 	if err != nil {
 		owner.Release()
 		return nil, err
@@ -512,8 +548,9 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
 
 // loadLocked loads a session with the owner already taken.
 //
-// The owner is the caller's: a failure gives it up.
-func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority) (*session.Loaded, error) {
+// The owner is the caller's: a failure gives it up. The intent is internal:
+// only loadExplicitReopen may write a session.reopened record.
+func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority, intent loadIntent) (*session.Loaded, error) {
 	var metadataJSON string
 	err := s.db.QueryRowContext(ctx, `SELECT metadata_json FROM sessions WHERE id = ?`, id).Scan(&metadataJSON)
 	if err != nil {
@@ -537,7 +574,19 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 		return nil, &session.Error{Code: session.CodeCorruptLog, Message: "the log holds no session"}
 	}
 	if session.LifecycleOf(recs) == session.LifecycleClosed {
-		return nil, session.ErrSessionClosed
+		if intent != loadExplicitReopen {
+			return nil, session.ErrSessionClosed
+		}
+		if err := s.reopenClosedLoad(ctx, owner, id); err != nil {
+			return nil, err
+		}
+		recs, _, err = s.recordsFor(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if session.LifecycleOf(recs) == session.LifecycleClosed {
+			return nil, session.ErrSessionClosed
+		}
 	}
 	sink, err := s.makeSink(ctx, id)
 	if err != nil {
@@ -737,16 +786,16 @@ func (s *Store) appendLifecycleLocked(ctx context.Context, open *openSession, re
 	return err
 }
 
-// EndSession ends a stored session for good under the store's lease
-// authority.
+// EndSession closes a stored session under the store's lease authority.
 //
 // The store takes the session's lease and inspects its records in the same
 // write transaction that validates the lease. When the latest lifecycle
-// record is session.hibernated, it commits a session.closed tombstone. A log
+// record is session.hibernated, it commits a session.closed record. A log
 // whose latest lifecycle record is already session.closed is confirmed. It is
 // not appended twice. Any other lifecycle is refused with ErrSessionNotFound.
 // A session another opener holds is refused with ErrSessionLocked. The lease
-// is released on every path.
+// is released on every path. A durable close blocks ordinary revival until an
+// explicit reopen.
 func (s *Store) EndSession(ctx context.Context, id, source string) error {
 	if err := session.ValidateID(id); err != nil {
 		return err
@@ -777,6 +826,31 @@ func (s *Store) EndSession(ctx context.Context, id, source string) error {
 		releaseErr = s.lifecycleReleaseFault
 	}
 	return joinLifecycleResult(opErr, releaseErr)
+}
+
+// reopenClosedLoad appends one session.reopened record for a closed session
+// through the authority-fenced write transaction. It keeps the owner across
+// the transition and the load that follows it.
+//
+// A transaction that finds the session already reopened confirms the
+// committed state without appending a second event. Any other lifecycle is
+// no longer closed and refuses the reopen before writing.
+func (s *Store) reopenClosedLoad(ctx context.Context, owner *LeaseAuthority, id string) error {
+	s.lifecycleFenceHook()
+	_, err := s.lifecycleWriteTx(ctx, owner, id, func(current session.Lifecycle, _ int, nowT time.Time) (core.Record, error) {
+		switch current {
+		case session.LifecycleClosed:
+			return &core.SessionReopenedRecord{
+				RecordMeta: core.NewRecordMeta("session.reopened"),
+				At:         nowT.UTC().Format(time.RFC3339Nano),
+			}, nil
+		case session.LifecycleReopened:
+			return nil, nil
+		default:
+			return nil, &session.Error{Code: session.CodeStoreError, Message: "the session is not closed"}
+		}
+	})
+	return err
 }
 
 // lifecycleWriteTx is the store's one authority-fenced lifecycle write path.

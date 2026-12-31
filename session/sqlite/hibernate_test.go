@@ -308,8 +308,8 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 		t.Errorf("the closed session is projected as %+v, want closed, not hibernated", got)
 	}
 
-	if err := store.Append(ctx, reopenedRecord()); err != nil {
-		t.Fatalf("appending the reopen: %v", err)
+	if _, err := store.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the session: %v", err)
 	}
 	listings, err = store.List(ctx)
 	if err != nil {
@@ -509,7 +509,6 @@ func TestForkOfReopenedSessionDoesNotReviveKilledWork(t *testing.T) {
 		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
 		hibernatedRecord(testWakes()...),
 		closedRecord("kill"),
-		reopenedRecord(),
 	} {
 		if err := store.Append(ctx, rec); err != nil {
 			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
@@ -519,13 +518,21 @@ func TestForkOfReopenedSessionDoesNotReviveKilledWork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the records: %v", err)
 	}
-	closedSeq := recs[len(recs)-2].Meta().Seq
-	reopenedSeq := recs[len(recs)-1].Meta().Seq
+	closedSeq := recs[len(recs)-1].Meta().Seq
 
 	if _, err := store.Fork(ctx, "s1", closedSeq, core.BuildInfo{}); err == nil {
 		t.Fatal("the cut at the close held the killed run as pending, want fork_cut")
 	} else if code, ok := session.CodeOf(err); !ok || code != session.CodeForkCut {
 		t.Fatalf("the cut at the close returned %v, want the %q code", err, session.CodeForkCut)
+	}
+
+	reopenedSource, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the source: %v", err)
+	}
+	reopenedSeq := reopenedSource.Records[len(reopenedSource.Records)-1].Meta().Seq
+	if _, ok := reopenedSource.Records[len(reopenedSource.Records)-1].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the reopened source's last record is %T, want session.reopened", reopenedSource.Records[len(reopenedSource.Records)-1])
 	}
 
 	fork, err := store.Fork(ctx, "s1", reopenedSeq, core.BuildInfo{Name: "fork-test"})
@@ -1114,33 +1121,35 @@ func TestReopenedSessionDoesNotRecoverKilledWaitingRun(t *testing.T) {
 				waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
 				hibernatedRecord(testWakes()...),
 				closedRecord("kill"),
-				reopenedRecord(),
 			} {
 				if err := store.Append(ctx, rec); err != nil {
 					t.Fatalf("appending %s: %v", rec.Meta().Record, err)
 				}
 			}
-			recs, _, err := store.recordsFor(ctx, "s1")
+			closedRecs, _, err := store.recordsFor(ctx, "s1")
 			if err != nil {
 				t.Fatalf("reading the records: %v", err)
 			}
-			if pending := session.PendingOf("s1", recs); !pending.IsEmpty() {
-				t.Errorf("the reopened log has pending work %+v, want none", pending)
-			}
-			before := len(recs)
-			loaded, err := store.Load(ctx, "s1")
+			closedCount := len(closedRecs)
+			loaded, err := store.Reopen(ctx, "s1")
 			if err != nil {
-				t.Fatalf("loading the reopened session: %v", err)
+				t.Fatalf("reopening the session: %v", err)
 			}
 			if loaded.Continuation != nil {
 				t.Errorf("the reopened session planned a continuation %+v, want none", loaded.Continuation)
 			}
+			if pending := session.PendingOf("s1", loaded.Records); !pending.IsEmpty() {
+				t.Errorf("the reopened log has pending work %+v, want none", pending)
+			}
 			after, _, err := store.recordsFor(ctx, "s1")
 			if err != nil {
-				t.Fatalf("reading the records after load: %v", err)
+				t.Fatalf("reading the records after reopen: %v", err)
 			}
-			if len(after) != before {
-				t.Errorf("the reopened load changed the record count from %d to %d", before, len(after))
+			if len(after) != closedCount+1 {
+				t.Errorf("the reopen changed the record count from %d to %d, want only the reopened record", closedCount, len(after))
+			}
+			if _, ok := after[len(after)-1].(*core.SessionReopenedRecord); !ok {
+				t.Errorf("the last record is %T, want session.reopened", after[len(after)-1])
 			}
 		})
 	}
@@ -1171,11 +1180,13 @@ func TestReopenedSessionDoesNotRearmKilledSubscriptions(t *testing.T) {
 		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
 		hibernatedRecord(testWakes()...),
 		closedRecord("kill"),
-		reopenedRecord(),
 	} {
 		if err := store.Append(ctx, rec); err != nil {
 			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
 		}
+	}
+	if _, err := store.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the session: %v", err)
 	}
 	pending, err := store.Pending(ctx, "s1")
 	if err != nil {
@@ -1183,16 +1194,6 @@ func TestReopenedSessionDoesNotRearmKilledSubscriptions(t *testing.T) {
 	}
 	if len(pending.Subscriptions) != 0 || !pending.IsEmpty() {
 		t.Errorf("the reopened session rearmed subscriptions %+v, want none", pending.Subscriptions)
-	}
-	if _, err := store.Load(ctx, "s1"); err != nil {
-		t.Fatalf("loading the reopened session: %v", err)
-	}
-	pending, err = store.Pending(ctx, "s1")
-	if err != nil {
-		t.Fatalf("reading the pending work after load: %v", err)
-	}
-	if len(pending.Subscriptions) != 0 || !pending.IsEmpty() {
-		t.Errorf("the loaded reopened session holds subscriptions %+v, want none", pending.Subscriptions)
 	}
 }
 
@@ -1216,7 +1217,15 @@ func TestReopenedSessionRecoversOnlySubsequentWork(t *testing.T) {
 		waitingRecord("r1", 1, "2026-10-20T12:10:00Z"),
 		hibernatedRecord(testWakes()...),
 		closedRecord("kill"),
-		reopenedRecord(),
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	if _, err := store.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	for _, rec := range []core.Record{
 		runStarted("r2"),
 		toolCall("r2", 1, "r2", "bash"),
 	} {
@@ -1224,15 +1233,18 @@ func TestReopenedSessionRecoversOnlySubsequentWork(t *testing.T) {
 			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
 		}
 	}
-	recs, _, err := store.recordsFor(ctx, "s1")
+	pending, err := store.Pending(ctx, "s1")
 	if err != nil {
-		t.Fatalf("reading the records: %v", err)
+		t.Fatalf("reading the pending work: %v", err)
 	}
-	pending := session.PendingOf("s1", recs)
 	if len(pending.Runs) != 1 || pending.Runs[0].RunID != "r2" {
 		t.Fatalf("the reopened log's pending runs are %+v, want only r2", pending.Runs)
 	}
-	loaded, err := store.Load(ctx, "s1")
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the store: %v", err)
+	}
+	reloader := newTestStoreAt(t, path)
+	loaded, err := reloader.Load(ctx, "s1")
 	if err != nil {
 		t.Fatalf("loading the reopened session: %v", err)
 	}

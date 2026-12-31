@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -82,9 +83,9 @@ func TestClosingANonHibernatedStoredLogReturnsNotFound(t *testing.T) {
 	at := pruneNow.Add(-time.Hour)
 
 	openPath := sessionAt(t, dir, "open", at)
-	wokenPath := writeSession(t, dir, "woken",
-		createdRecord("woken"), runStarted("r1"), lifecycleSettled("r1"),
-		hibernatedRecord(), wokenRecord(),
+	restoredPath := writeSession(t, dir, "restored",
+		createdRecord("restored"), runStarted("r1"), lifecycleSettled("r1"),
+		hibernatedRecord(), restoredRecord(),
 	)
 	openBefore, err := os.ReadFile(openPath)
 	if err != nil {
@@ -96,10 +97,10 @@ func TestClosingANonHibernatedStoredLogReturnsNotFound(t *testing.T) {
 	if err := store.EndSession(ctx, "open", "kill"); !errors.Is(err, ErrSessionNotFound) {
 		t.Errorf("ending an open session returned %v, want not found", err)
 	}
-	if err := store.EndSession(ctx, "woken", "kill"); !errors.Is(err, ErrSessionNotFound) {
-		t.Errorf("ending a woken session returned %v, want not found", err)
+	if err := store.EndSession(ctx, "restored", "kill"); !errors.Is(err, ErrSessionNotFound) {
+		t.Errorf("ending a restored session returned %v, want not found", err)
 	}
-	for _, path := range []string{openPath, wokenPath} {
+	for _, path := range []string{openPath, restoredPath} {
 		if got := closedCount(logRecords(t, path)); got != 0 {
 			t.Errorf("%s holds %d tombstones after a refusal, want none", filepath.Base(path), got)
 		}
@@ -128,7 +129,7 @@ func TestClosingANonHibernatedStoredLogReturnsNotFound(t *testing.T) {
 	if !bytes.Equal(tornBefore, tornAfter) {
 		t.Error("the refusal truncated or changed the non-hibernated log's torn tail")
 	}
-	for _, id := range []string{"open", "woken"} {
+	for _, id := range []string{"open", "restored"} {
 		authority, err := Acquire(LockPath(dir, id))
 		if err != nil {
 			t.Fatalf("the refusal left %s's authority held: %v", id, err)
@@ -188,7 +189,7 @@ func TestClosingAHibernatedSessionIsIdempotentAcrossRestart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(list) != 1 || !list[0].Closed() || list[0].Hibernated || len(list[0].Wakes) != 0 {
+		if len(list) != 1 || list[0].State != StateClosed || len(list[0].Wakes) != 0 {
 			t.Errorf("the listing is %+v, want one closed session with no wakes", list)
 		}
 		if leased {
@@ -232,7 +233,7 @@ func TestClosingAHibernatedSessionIsIdempotentAcrossRestart(t *testing.T) {
 	t.Run("closed log with a torn tail stays byte-for-byte", func(t *testing.T) {
 		dir := t.TempDir()
 		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
-		appendBytes(t, path, []byte(`{"record":"session.woken","seq":9`))
+		appendBytes(t, path, []byte(`{"record":"session.restored","seq":9`))
 		before, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("reading the closed log: %v", err)
@@ -725,7 +726,7 @@ func TestKillReleaseFailureDoesNotRearm(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listing: %v", err)
 		}
-		if len(list) != 1 || !list[0].Closed() || list[0].Hibernated || len(list[0].Wakes) != 0 {
+		if len(list) != 1 || list[0].State != StateClosed || len(list[0].Wakes) != 0 {
 			t.Errorf("the listing is %+v, want one closed session with no wakes to rearm", list)
 		}
 		store.lifecycleReleaseFault = nil
@@ -983,7 +984,7 @@ func TestMixedOpenerFlockTakeoverFencesExpiredLeaseRenewal(t *testing.T) {
 			if _, err := successor.Load(ctx, "s1"); err != nil {
 				t.Fatalf("the flock successor's load: %v", err)
 			}
-			if err := successor.AppendLifecycle(ctx, wokenRecord()); err != nil {
+			if err := successor.AppendLifecycle(ctx, restoredRecord()); err != nil {
 				t.Fatalf("the flock successor's wake: %v", err)
 			}
 			successor.Close()
@@ -1008,7 +1009,7 @@ func TestMixedOpenerFlockTakeoverFencesExpiredLeaseRenewal(t *testing.T) {
 			if got := closedCount(after); got != 0 {
 				t.Errorf("the log holds %d tombstones after the stale write, want none", got)
 			}
-			if _, ok := after[len(after)-1].(*core.SessionWokenRecord); !ok {
+			if _, ok := after[len(after)-1].(*core.SessionRestoredRecord); !ok {
 				t.Errorf("the last record is %T, want the successor's wake", after[len(after)-1])
 			}
 		})
@@ -1039,16 +1040,22 @@ func TestLifecycleTransitions(t *testing.T) {
 		fail    bool
 	}{
 		{"open hibernates", LifecycleOpen, hibernatedRecord(), LifecycleWrite, nil, false},
-		{"woken hibernates again", LifecycleWoken, hibernatedRecord(), LifecycleWrite, nil, false},
+		{"restored hibernates again", LifecycleRestored, hibernatedRecord(), LifecycleWrite, nil, false},
+		{"reopened hibernates again", LifecycleReopened, hibernatedRecord(), LifecycleWrite, nil, false},
 		{"hibernated does not hibernate twice", LifecycleHibernated, hibernatedRecord(), LifecycleWrite, nil, true},
 		{"closed refuses hibernation", LifecycleClosed, hibernatedRecord(), LifecycleWrite, ErrSessionClosed, true},
-		{"hibernated wakes", LifecycleHibernated, wokenRecord(), LifecycleWrite, nil, false},
-		{"closed refuses wake", LifecycleClosed, wokenRecord(), LifecycleWrite, ErrSessionClosed, true},
-		{"open refuses wake", LifecycleOpen, wokenRecord(), LifecycleWrite, nil, true},
+		{"hibernated restores", LifecycleHibernated, restoredRecord(), LifecycleWrite, nil, false},
+		{"closed refuses restore", LifecycleClosed, restoredRecord(), LifecycleWrite, ErrSessionClosed, true},
+		{"open refuses restore", LifecycleOpen, restoredRecord(), LifecycleWrite, nil, true},
+		{"restored refuses restore", LifecycleRestored, restoredRecord(), LifecycleWrite, nil, true},
 		{"hibernated closes", LifecycleHibernated, closedRecord("kill"), LifecycleWrite, nil, false},
-		{"woken closes", LifecycleWoken, closedRecord("kill"), LifecycleWrite, nil, false},
+		{"restored closes", LifecycleRestored, closedRecord("kill"), LifecycleWrite, nil, false},
+		{"reopened refuses close", LifecycleReopened, closedRecord("kill"), LifecycleWrite, nil, true},
 		{"closed confirms without appending", LifecycleClosed, closedRecord("kill"), LifecycleAlreadyClosed, nil, false},
 		{"open refuses close", LifecycleOpen, closedRecord("kill"), LifecycleWrite, nil, true},
+		{"open refuses generic reopen", LifecycleOpen, reopenedRecord(), LifecycleWrite, nil, true},
+		{"hibernated refuses generic reopen", LifecycleHibernated, reopenedRecord(), LifecycleWrite, nil, true},
+		{"closed refuses generic reopen", LifecycleClosed, reopenedRecord(), LifecycleWrite, nil, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1077,14 +1084,681 @@ func TestLifecycleTransitions(t *testing.T) {
 		if err := store.AppendLifecycle(ctx, runStarted("r1")); err == nil {
 			t.Error("AppendLifecycle accepted a non-lifecycle record")
 		}
-		if err := store.AppendLifecycle(ctx, wokenRecord()); err == nil {
-			t.Error("AppendLifecycle accepted a wake of an open session")
+		if err := store.AppendLifecycle(ctx, restoredRecord()); err == nil {
+			t.Error("AppendLifecycle accepted a restore of an open session")
+		}
+		if err := store.AppendLifecycle(ctx, reopenedRecord()); err == nil {
+			t.Error("AppendLifecycle accepted a generic reopen")
+		}
+		if err := store.Append(ctx, reopenedRecord()); err == nil {
+			t.Error("Append accepted a generic reopen")
 		}
 		if err := store.Append(ctx, closedRecord("kill")); err == nil {
 			t.Error("Append tombstoned an open session")
 		}
 		if got := len(logRecords(t, filepath.Join(dir, "s1.jsonl"))); got != 1 {
 			t.Errorf("the refused writes left %d records, want only the header", got)
+		}
+	})
+}
+
+// reopenedCount returns how many session.reopened records a log holds.
+func reopenedCount(recs []core.Record) int {
+	count := 0
+	for _, rec := range recs {
+		if _, ok := rec.(*core.SessionReopenedRecord); ok {
+			count++
+		}
+	}
+	return count
+}
+
+// TestExplicitReopenOfClosedSessionPreservesHistory covers the explicit
+// reopen on both file ownership modes: the closed log gets one reopened
+// record at the next dense sequence, keeps its prior history and metadata,
+// and becomes active and loadable.
+func TestExplicitReopenOfClosedSessionPreservesHistory(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		for _, rec := range oneRun("r1", "the question") {
+			if err := store.Append(ctx, rec); err != nil {
+				t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+			}
+		}
+		if err := store.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+			t.Fatalf("appending the hibernation: %v", err)
+		}
+		if err := store.Append(ctx, closedRecord("kill")); err != nil {
+			t.Fatalf("appending the close: %v", err)
+		}
+		before := logRecords(t, store.path("s1"))
+		loaded, err := store.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reopening the session: %v", err)
+		}
+		if loaded == nil || loaded.ID != "s1" || loaded.Metadata.SessionID != "s1" {
+			t.Fatalf("the reopen returned %+v, want the loaded session s1", loaded)
+		}
+		if len(loaded.Records) != len(before)+1 {
+			t.Fatalf("the reopened load holds %d records, want the %d prior records and one reopened", len(loaded.Records), len(before))
+		}
+		for i, rec := range before {
+			if loaded.Records[i].Meta().Record != rec.Meta().Record || loaded.Records[i].Meta().Seq != rec.Meta().Seq {
+				t.Errorf("the reopened history changed at %d: %+v, want %+v", i, loaded.Records[i].Meta(), rec.Meta())
+			}
+		}
+		for i, rec := range loaded.Records {
+			if rec.Meta().Seq != int64(i+1) {
+				t.Errorf("the reopened record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+			}
+		}
+		reopened, ok := loaded.Records[len(loaded.Records)-1].(*core.SessionReopenedRecord)
+		if !ok {
+			t.Fatalf("the last record is %T, want session.reopened", loaded.Records[len(loaded.Records)-1])
+		}
+		if reopened.Meta().Seq != int64(len(before)+1) {
+			t.Errorf("the reopened record has seq %d, want %d", reopened.Meta().Seq, len(before)+1)
+		}
+		if _, err := time.Parse(time.RFC3339Nano, reopened.At); err != nil {
+			t.Errorf("the reopened record's at is %q: %v", reopened.At, err)
+		}
+		list, err := store.List(ctx)
+		if err != nil {
+			t.Fatalf("listing: %v", err)
+		}
+		if len(list) != 1 || list[0].State != StateActive || list[0].Closed() || len(list[0].Wakes) != 0 {
+			t.Errorf("the reopened listing is %+v, want active with no wakes", list)
+		}
+		if _, err := store.Load(ctx, "s1"); err != nil {
+			t.Errorf("an ordinary load after reopen returned %v, want success", err)
+		}
+	})
+}
+
+// TestOrdinaryLoadStillRefusesClosedSession covers the ordinary load's
+// refusal staying in place: a closed log is refused before recovery with
+// the typed error and no reopened record, and an explicit reopen then
+// succeeds.
+func TestOrdinaryLoadStillRefusesClosedSession(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading the closed log: %v", err)
+		}
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		if _, err := store.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+			t.Fatalf("the ordinary load returned %v, want the closed session", err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading the closed log again: %v", err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Error("the refused ordinary load changed the closed log")
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the refused ordinary load wrote %d reopened records, want none", got)
+		}
+		if _, err := store.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the explicit reopen returned %v, want success", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the explicit reopen left %d reopened records, want 1", got)
+		}
+	})
+}
+
+// TestReopenRequiresAuthority covers the authority requirement: a live
+// holder refuses another opener's reopen with ErrSessionLocked and no
+// reopened record; after release the reopen succeeds.
+func TestReopenRequiresAuthority(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		clk := &testClock{t: pruneNow}
+		holder := lifecycleStore(t, dir, clk, leased)
+		if _, err := holder.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		appendRecords(t, holder, runStarted("r1"), lifecycleSettled("r1"), hibernatedRecord(testWakes()...), closedRecord("kill"))
+		path := holder.path("s1")
+		competitor := lifecycleStore(t, dir, clk, leased)
+		if _, err := competitor.Reopen(ctx, "s1"); !errors.Is(err, ErrSessionLocked) {
+			t.Fatalf("the reopen under a live holder returned %v, want locked", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the refused reopen wrote %d reopened records, want none", got)
+		}
+		if err := holder.Close(); err != nil {
+			t.Fatalf("closing the holder: %v", err)
+		}
+		if _, err := competitor.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the reopen after the holder released returned %v, want success", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the reopen wrote %d reopened records, want 1", got)
+		}
+	})
+}
+
+// TestReopenFencedAgainstTakeover covers the lease fence: an old reopen
+// that pauses before its fence cannot append after its lease expires or is
+// taken over, and never releases the successor's lease.
+func TestReopenFencedAgainstTakeover(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("lease takeover", func(t *testing.T) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, true)
+		entered, release := hookFence(store)
+		result := make(chan error, 1)
+		go func() {
+			_, err := store.Reopen(ctx, "s1")
+			result <- err
+		}()
+		<-entered
+		clk.Advance(51 * time.Millisecond)
+		successor, err := AcquireLease(dir, "s1", LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor", Now: clk.Now,
+		})
+		if err != nil {
+			t.Fatalf("the successor's takeover: %v", err)
+		}
+		close(release)
+		if err := <-result; !errors.Is(err, ErrLeaseLost) {
+			t.Fatalf("the stale reopen returned %v, want the lease lost", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the stale reopen wrote %d reopened records, want none", got)
+		}
+		state, err := readLease(LeasePath(dir, "s1"))
+		if err != nil {
+			t.Fatalf("reading the successor's lease: %v", err)
+		}
+		if state.OwnerID != "successor" {
+			t.Errorf("the stale reopen released the successor's lease: owner %q", state.OwnerID)
+		}
+		if err := successor.Release(); err != nil {
+			t.Fatalf("releasing the successor's lease: %v", err)
+		}
+	})
+
+	t.Run("expired lease without takeover", func(t *testing.T) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, true)
+		entered, release := hookFence(store)
+		result := make(chan error, 1)
+		go func() {
+			_, err := store.Reopen(ctx, "s1")
+			result <- err
+		}()
+		<-entered
+		clk.Advance(51 * time.Millisecond)
+		close(release)
+		if err := <-result; !errors.Is(err, ErrLeaseLost) {
+			t.Fatalf("the expired reopen returned %v, want the lease lost", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the expired reopen wrote %d reopened records, want none", got)
+		}
+	})
+}
+
+// TestReopenRetryDoesNotDuplicateRecord covers a reopen whose record is
+// durable but whose cleanup reports a failure: the retry confirms the
+// existing reopened record and loads without writing a second one.
+func TestReopenRetryDoesNotDuplicateRecord(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		store.lifecycleCloseFault = errCloseInjected
+		loaded, err := store.Reopen(ctx, "s1")
+		if loaded != nil {
+			t.Errorf("the failed reopen returned %+v, want no session", loaded)
+		}
+		if !errors.Is(err, errCloseInjected) {
+			t.Fatalf("the reopen returned %v, want the cleanup failure", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Fatalf("the failed reopen left %d reopened records, want 1", got)
+		}
+		store.lifecycleCloseFault = nil
+		loaded, err = store.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("the retried reopen returned %v, want success", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the retried reopen left %d reopened records, want 1", got)
+		}
+		reopened := 0
+		for _, rec := range loaded.Records {
+			if _, ok := rec.(*core.SessionReopenedRecord); ok {
+				reopened++
+			}
+		}
+		if reopened != 1 {
+			t.Errorf("the retried loaded history holds %d reopened records, want 1", reopened)
+		}
+	})
+}
+
+// TestReopenSyncFailureCannotBecomeUnsyncedSuccess covers the file sync
+// boundary: a failed sync is not a successful reopen, a retry while the
+// sync still fails confirms the existing record without appending another,
+// and the retry after the sync works succeeds with one reopened record.
+func TestReopenSyncFailureCannotBecomeUnsyncedSuccess(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		store.lifecycleSyncFault = errInjected
+		loaded, err := store.Reopen(ctx, "s1")
+		if loaded != nil {
+			t.Errorf("the unsynced reopen returned %+v, want no session", loaded)
+		}
+		if !errors.Is(err, errInjected) {
+			t.Fatalf("the unsynced reopen returned %v, want the sync failure", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Fatalf("the unsynced reopen left %d reopened records, want 1", got)
+		}
+		if _, err := store.Reopen(ctx, "s1"); !errors.Is(err, errInjected) {
+			t.Fatalf("the unsynced confirmation returned %v, want the sync failure", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the failed confirmation left %d reopened records, want 1", got)
+		}
+		store.lifecycleSyncFault = nil
+		loaded, err = store.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("the retried reopen returned %v, want success", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the retried reopen left %d reopened records, want 1", got)
+		}
+	})
+}
+
+// TestReopenRepairsOnlyIncompleteTailUnderAuthority covers the torn-tail
+// boundary: an ordinary closed load leaves the torn suffix untouched, while
+// the explicit reopen cuts only the incomplete tail under the fence and
+// appends its complete reopened record at the next sequence.
+func TestReopenRepairsOnlyIncompleteTailUnderAuthority(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+	appendBytes(t, path, []byte(`{"record":"session.reopened","seq":9`))
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the closed log: %v", err)
+	}
+	if _, err := store.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+		t.Fatalf("the ordinary load returned %v, want the closed session", err)
+	}
+	afterRefusal, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the closed log again: %v", err)
+	}
+	if !bytes.Equal(before, afterRefusal) {
+		t.Error("the ordinary closed read changed the torn tail")
+	}
+	if got := reopenedCount(logRecords(t, path)); got != 0 {
+		t.Errorf("the refused load wrote %d reopened records, want none", got)
+	}
+	loaded, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("the explicit reopen returned %v, want success", err)
+	}
+	recs := logRecords(t, path)
+	if got := reopenedCount(recs); got != 1 {
+		t.Fatalf("the explicit reopen left %d reopened records, want 1", got)
+	}
+	last := recs[len(recs)-1]
+	if _, ok := last.(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the last record is %T, want session.reopened", last)
+	}
+	if last.Meta().Seq != int64(len(recs)) {
+		t.Errorf("the reopened record has seq %d, want %d", last.Meta().Seq, len(recs))
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the repaired log: %v", err)
+	}
+	if len(data) == 0 || data[len(data)-1] != '\n' {
+		t.Error("the reopened log still holds an incomplete tail")
+	}
+	if loaded == nil || len(loaded.Records) != len(recs) {
+		t.Errorf("the reopened load holds %d records, want %d", len(loaded.Records), len(recs))
+	}
+}
+
+// TestReopenWithMixedFlockAndLeaseOpeners covers mixed openers for the
+// explicit reopen: a flock reopen refuses a live lease, a lease reopen
+// refuses a live flock, and a flock reopen takes over an expired lease.
+func TestReopenWithMixedFlockAndLeaseOpeners(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("flock reopen refuses a live lease", func(t *testing.T) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		holder, err := AcquireLease(dir, "s1", LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "holder", Now: clk.Now,
+		})
+		if err != nil {
+			t.Fatalf("acquiring the live lease: %v", err)
+		}
+		flockStore := lifecycleStore(t, dir, clk, false)
+		if _, err := flockStore.Reopen(ctx, "s1"); !errors.Is(err, ErrSessionLocked) {
+			t.Fatalf("the flock reopen under a live lease returned %v, want locked", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the refused flock reopen wrote %d reopened records, want none", got)
+		}
+		if err := holder.Release(); err != nil {
+			t.Fatalf("releasing the lease: %v", err)
+		}
+		if _, err := flockStore.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the flock reopen after the lease released returned %v, want success", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the flock reopen left %d reopened records, want 1", got)
+		}
+	})
+
+	t.Run("lease reopen refuses a live flock", func(t *testing.T) {
+		dir := t.TempDir()
+		clk := &testClock{t: pruneNow}
+		holder := lifecycleStore(t, dir, clk, false)
+		if _, err := holder.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		appendRecords(t, holder, runStarted("r1"), lifecycleSettled("r1"), hibernatedRecord(testWakes()...), closedRecord("kill"))
+		path := holder.path("s1")
+		leaseStore := lifecycleStore(t, dir, clk, true)
+		if _, err := leaseStore.Reopen(ctx, "s1"); !errors.Is(err, ErrSessionLocked) {
+			t.Fatalf("the lease reopen under a live flock returned %v, want locked", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the refused lease reopen wrote %d reopened records, want none", got)
+		}
+		if err := holder.Close(); err != nil {
+			t.Fatalf("closing the flock holder: %v", err)
+		}
+		if _, err := leaseStore.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the lease reopen after the flock released returned %v, want success", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the lease reopen left %d reopened records, want 1", got)
+		}
+	})
+
+	t.Run("flock reopen takes over an expired lease", func(t *testing.T) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		holder, err := AcquireLease(dir, "s1", LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "old", Now: clk.Now,
+		})
+		if err != nil {
+			t.Fatalf("acquiring the expired lease: %v", err)
+		}
+		_ = holder
+		clk.Advance(51 * time.Millisecond)
+		flockStore := lifecycleStore(t, dir, clk, false)
+		if _, err := flockStore.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the flock reopen over an expired lease returned %v, want success", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the flock reopen left %d reopened records, want 1", got)
+		}
+		if _, err := readLease(LeasePath(dir, "s1")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the expired lease was not cleared by the takeover: %v", err)
+		}
+	})
+}
+
+// TestReopenDoesNotRestartKilledWaitingRun covers the recovery-generation
+// boundary: reopening a closed log with a killed waiting run appends only
+// the reopened record and plans no continuation in either mode.
+func TestReopenDoesNotRestartKilledWaitingRun(t *testing.T) {
+	ctx := context.Background()
+	modes := []struct {
+		name   string
+		header func(string) *core.SessionCreatedRecord
+	}{
+		{"logged", createdRecord},
+		{"durable", func(id string) *core.SessionCreatedRecord { return durableHeader(id) }},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := NewStore(dir, WithClock(planClock), WithDurableOptions(planOptions()))
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			if _, err := store.Create(ctx, mode.header("s1")); err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			appendRecords(t, store, runStarted("r1"),
+				runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
+				hibernatedRecord(testWakes()...), closedRecord("kill"))
+			loaded, err := store.Reopen(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reopening the session: %v", err)
+			}
+			if loaded.Continuation != nil {
+				t.Errorf("the reopened session planned a continuation %+v, want none", loaded.Continuation)
+			}
+			recs := logRecords(t, store.path("s1"))
+			if got := len(recs); got != 6 {
+				t.Errorf("the reopened log holds %d records, want 6", got)
+			}
+			for _, rec := range recs {
+				switch r := rec.(type) {
+				case *core.RunSettledRecord:
+					t.Errorf("the reopened load settled run %s: %+v", r.RunID, r)
+				case *core.RunResumedRecord:
+					t.Errorf("the reopened load resumed run %s: %+v", r.RunID, r)
+				}
+			}
+			list, err := store.List(ctx)
+			if err != nil {
+				t.Fatalf("listing: %v", err)
+			}
+			if len(list) != 1 || list[0].State != StateActive || len(list[0].Wakes) != 0 {
+				t.Errorf("the reopened listing is %+v, want active with no wakes", list)
+			}
+		})
+	}
+}
+
+// TestReopenDoesNotRearmKilledTimer covers the generation boundary for
+// timers and subscriptions: the killed subscription before the close is
+// history after reopen and the listing keeps no wake schedule.
+func TestReopenDoesNotRearmKilledTimer(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := NewStore(dir, WithClock(planClock))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	appendRecords(t, store,
+		&core.FeedSubscribedRecord{
+			RecordMeta: core.NewRecordMeta("feed.subscribed"),
+			Feed:       "timer",
+			Instance:   "watch",
+			Scope:      "user",
+			Prompt:     "watch the timer",
+		},
+		runStarted("r1"),
+		runWaiting("r1", 1, planNow.Add(10*time.Minute), "10m0s"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+	)
+	loaded, err := store.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if pending := PendingOf("s1", loaded.Records); !pending.IsEmpty() || len(pending.Subscriptions) != 0 {
+		t.Errorf("the reopened session rearmed %+v, want no subscriptions or pending work", pending.Subscriptions)
+	}
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(list) != 1 || list[0].State != StateActive || len(list[0].Wakes) != 0 {
+		t.Errorf("the reopened listing is %+v, want active with no wakes", list)
+	}
+}
+
+// TestReopenedSessionCanHibernateAndCloseAgain covers multiple lifecycle
+// generations: a reopened session hibernates, closes once more, and can be
+// reopened again with independent durable records.
+func TestReopenedSessionCanHibernateAndCloseAgain(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		if _, err := store.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the first reopen: %v", err)
+		}
+		newWakes := []core.WakeDeadline{{Kind: core.WakeKindTimer, Instance: "watch", At: "2026-10-20T13:05:00Z", Schedule: "@every 5m"}}
+		if err := store.Append(ctx, hibernatedRecord(newWakes...)); err != nil {
+			t.Fatalf("hibernating after reopen: %v", err)
+		}
+		list, err := store.List(ctx)
+		if err != nil {
+			t.Fatalf("listing: %v", err)
+		}
+		if len(list) != 1 || list[0].State != StateHibernated || !reflect.DeepEqual(list[0].Wakes, newWakes) {
+			t.Errorf("the re-hibernated listing is %+v, want hibernated with %+v", list, newWakes)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatalf("closing the store: %v", err)
+		}
+		if err := store.EndSession(ctx, "s1", "kill"); err != nil {
+			t.Fatalf("the second kill: %v", err)
+		}
+		if got := closedCount(logRecords(t, path)); got != 2 {
+			t.Errorf("the log holds %d closes, want 2", got)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the log holds %d reopens, want 1", got)
+		}
+		if _, err := store.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+			t.Errorf("the ordinary load after the second close returned %v, want the closed session", err)
+		}
+		if _, err := store.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("the second reopen: %v", err)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 2 {
+			t.Errorf("the log holds %d reopens after the second reopen, want 2", got)
+		}
+		list, err = store.List(ctx)
+		if err != nil {
+			t.Fatalf("listing after the second reopen: %v", err)
+		}
+		if len(list) != 1 || list[0].State != StateActive || len(list[0].Wakes) != 0 {
+			t.Errorf("the second reopened listing is %+v, want active with no wakes", list)
+		}
+	})
+}
+
+// TestGenericLifecycleAppendCannotReopenClosedSession covers the reserved
+// reopen event: neither Append nor AppendLifecycle writes a reopened record,
+// and the closed log stays refused by an ordinary load.
+func TestGenericLifecycleAppendCannotReopenClosedSession(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"), hibernatedRecord(testWakes()...), closedRecord("kill"))
+		path := store.path("s1")
+		before := logRecords(t, path)
+		if err := store.Append(ctx, reopenedRecord()); err == nil {
+			t.Error("Append wrote a generic reopen")
+		}
+		if err := store.AppendLifecycle(ctx, reopenedRecord()); err == nil {
+			t.Error("AppendLifecycle wrote a generic reopen")
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the generic writes left %d reopened records, want none", got)
+		}
+		if got := len(logRecords(t, path)); got != len(before) {
+			t.Errorf("the refused generic writes changed the log from %d to %d records", len(before), got)
+		}
+		if _, err := store.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+			t.Errorf("the ordinary load returned %v, want the closed session", err)
+		}
+	})
+}
+
+// TestEndSessionDoesNotTombstoneReopenedActiveLog covers the close policy:
+// a reopened active log is an ordinary active session, so EndSession refuses
+// it with ErrSessionNotFound and writes no close record.
+func TestEndSessionDoesNotTombstoneReopenedActiveLog(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		if _, err := store.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("reopening the session: %v", err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatalf("closing the store: %v", err)
+		}
+		killer := lifecycleStore(t, dir, clk, leased)
+		if err := killer.EndSession(ctx, "s1", "kill"); !errors.Is(err, ErrSessionNotFound) {
+			t.Fatalf("ending the reopened session returned %v, want not found", err)
+		}
+		if got := closedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the log holds %d closes after the refusal, want 1", got)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the log holds %d reopens, want 1", got)
+		}
+		list, err := killer.List(ctx)
+		if err != nil {
+			t.Fatalf("listing: %v", err)
+		}
+		if len(list) != 1 || list[0].State != StateActive || len(list[0].Wakes) != 0 {
+			t.Errorf("the listing is %+v, want active with no wakes", list)
+		}
+		if _, err := killer.Load(ctx, "s1"); err != nil {
+			t.Errorf("the ordinary load after the refused EndSession returned %v, want success", err)
 		}
 	})
 }
