@@ -111,6 +111,17 @@ func TestTheContinuePickerTakesTheNewestUnlockedSessionOfTheDirectory(t *testing
 			Locked:       locked,
 		}
 	}
+	closedListing := func(id, workingDir string, minute int, locked bool) session.Listing {
+		ts := at.Add(time.Duration(minute) * time.Minute).Format(time.RFC3339Nano)
+		rec := &core.SessionClosedRecord{
+			RecordMeta: core.RecordMeta{Record: "session.closed", Seq: 2, TS: ts},
+			At:         ts,
+			Source:     "kill",
+		}
+		got := session.Projection{}.Summarize(session.Metadata{SessionID: id, WorkingDir: workingDir}, []core.Record{rec})
+		got.Locked = locked
+		return got
+	}
 
 	cases := []struct {
 		name     string
@@ -140,6 +151,22 @@ func TestTheContinuePickerTakesTheNewestUnlockedSessionOfTheDirectory(t *testing
 				listing("locked", dir, 9, true),
 			},
 			want: "free",
+		},
+		{
+			name: "a newer closed session is not continued",
+			listings: []session.Listing{
+				listing("available", dir, 1, false),
+				closedListing("closed", dir, 9, false),
+			},
+			want: "available",
+		},
+		{
+			name: "everything in the directory is closed",
+			listings: []session.Listing{
+				closedListing("closed-older", dir, 1, false),
+				closedListing("closed-newer", dir, 9, false),
+			},
+			want: "",
 		},
 		{
 			name: "another spelling of the directory is the same directory",
