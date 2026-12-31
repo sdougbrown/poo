@@ -69,7 +69,7 @@ func (s *Session) SetName(ctx context.Context, name string) error {
 		return ErrSessionClosed
 	}
 	s.mu.Lock()
-	closed, broken := s.closed, s.broken
+	closed, broken := s.closed || s.unloading, s.broken
 	s.mu.Unlock()
 	if closed {
 		s.endWrite(gate)

@@ -85,9 +85,21 @@ type FeedIO struct {
 	// without restarting it. The field is nil when the runner's builder
 	// passed no seam to one.
 	FilterPrompt func() (FeedFilterPrompt, bool)
+	// ArmedWake publishes the absolute time the feed's next wake is due,
+	// or the zero time when no wake is armed. It is nil for a feed that
+	// arms no wake. A timer publishes it when it arms, advances or stops,
+	// so a hibernation snapshot reads the exact armed instant.
+	ArmedWake func(at time.Time)
 	// Log receives the runner's diagnostics, such as the child's stderr.
 	// It is never nil.
 	Log *slog.Logger
+}
+
+// publishArmedWake reports a feed's armed wake, when the runner publishes one.
+func (io FeedIO) publishArmedWake(at time.Time) {
+	if io.ArmedWake != nil {
+		io.ArmedWake(at)
+	}
 }
 
 // FeedFilterPrompt is the question the model set on one feed instance
@@ -645,6 +657,10 @@ type feedState struct {
 	// adHoc is set for an agent-supplied feed command, and nil for a
 	// configured feed.
 	adHoc *adHocFeed
+	// wakeAt is the absolute instant a timer instance's next wake is
+	// armed, and zero when no wake is armed or the instance is not a
+	// timer. Protected by the session's lock.
+	wakeAt time.Time
 }
 
 // listed reports that the feed is a job a list should carry.
@@ -928,8 +944,22 @@ func (s *Session) runFeedAttempt(f *feedState, attempt int) (err error) {
 			prompt.Data = slices.Clone(f.filterPrompt.Data)
 			return prompt, true
 		},
-		Log: s.feedLogger(f.instance),
+		ArmedWake: func(at time.Time) { s.setFeedWakeAt(f, at) },
+		Log:       s.feedLogger(f.instance),
 	})
+}
+
+// setFeedWakeAt records the absolute instant a timer instance armed, or
+// clears it when the instance has no wake armed. The caller holds no lock.
+func (s *Session) setFeedWakeAt(f *feedState, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at.IsZero() {
+		f.wakeAt = time.Time{}
+	} else {
+		f.wakeAt = at.UTC()
+	}
+	s.noteHibernateChangeLocked()
 }
 
 // cloneScope copies a subscription's values, so a runner may not change
@@ -1812,6 +1842,10 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			return "", false, InvalidArgsf("%s: %v", FeedsToolName, err)
 		}
 		f, known := s.feeds[id]
+		if s.unloading {
+			s.mu.Unlock()
+			return "", false, ErrSessionClosed
+		}
 		if known && f.starting != nil {
 			// Another subscription for this instance is writing its record.
 			// Wait for that start to land or to be abandoned, then decide

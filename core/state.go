@@ -101,4 +101,5 @@ func (s *Session) transitionLocked(tx *liveTx, to State) {
 	if to == StateSettling && tx != nil {
 		s.stageRunLocked(tx)
 	}
+	s.noteHibernateChangeLocked()
 }

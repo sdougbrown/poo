@@ -154,6 +154,25 @@ type Session struct {
 	// closeDone publishes closeErr when teardown ends.
 	closeDone chan struct{}
 	closeErr  error
+	// unloading reports that Hibernate owns a pre-commit unload claim:
+	// admissions, producer delivery and finalizations are frozen while it
+	// stands.
+	unloading bool
+	// unloadCommitted reports that session.hibernated landed and the
+	// unload is irreversible.
+	unloadCommitted bool
+	// unloadDecision is closed when a pending unload claim commits or
+	// rolls back, so a finalizer or close can wait for the decision.
+	unloadDecision chan struct{}
+	// hibernateChanged receives a signal when the hibernation blocker set
+	// changes.
+	hibernateChanged chan struct{}
+	// hibernateSigSet and hibernateSig remember the blocker set last
+	// signalled.
+	hibernateSigSet bool
+	hibernateSig    string
+	// hibernateHooks are the seams an unload is tested at.
+	hibernateHooks *HibernateHooks
 	// configureMu serializes competing Configure and SetModel calls across
 	// their lock holds and models_changed record writes. It is a one-slot
 	// channel rather than a sync.Mutex because a goroutine blocked on a
@@ -380,7 +399,7 @@ type Session struct {
 	lastPromptText string
 
 	// waiters are the goroutines waiting for the run to settle.
-	waiters []chan Result
+	waiters []chan waitOutcome
 	// lastResult is the outcome of the run that finished last.
 	//
 	// A waiter that arrives after the run has settled reads it here,
@@ -495,6 +514,11 @@ type callOwner struct {
 
 type runState struct {
 	compactAtTried bool
+	// exitOwner says which protocol owns the run's exit.
+	exitOwner runExitOwner
+	// driverDone is closed when the run's driver goroutine has ended,
+	// after its timer and panic cleanup.
+	driverDone chan struct{}
 	// callOwner holds the claims, records and asks of the run's calls.
 	callOwner
 	// cancel stops the run's work, with a cause.
@@ -1381,6 +1405,7 @@ func (s *Session) setPendingRun(plan *ContinuationPlan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = plan
+	s.noteHibernateChangeLocked()
 }
 
 // pendingCoveredCalls returns the calls a continuation answers, by the
@@ -1513,6 +1538,7 @@ func (s *Session) claimPendingRun() (*ContinuationPlan, string, error) {
 	s.pending = nil
 	s.unattendedWakes = 0
 	s.reserveLocked(plan.RunID)
+	s.noteHibernateChangeLocked()
 	return plan, plan.RunID, nil
 }
 
@@ -1557,10 +1583,11 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 			repeats:      newRepeatCounter(),
 			turn:         plan.Turn,
 		},
-		cancel:    cancel,
-		startedAt: s.now(),
-		wake:      make(chan struct{}, 1),
-		orphaned:  make(chan struct{}, 1),
+		cancel:     cancel,
+		startedAt:  s.now(),
+		wake:       make(chan struct{}, 1),
+		orphaned:   make(chan struct{}, 1),
+		driverDone: make(chan struct{}),
 	}
 	run.callOwner.run = run
 
@@ -1582,6 +1609,7 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 	active, expired := s.resumeAsks(plan)
 	s.resumedAsks = active
 	s.awaiting = awaitingOf(active)
+	s.noteHibernateChangeLocked()
 	tx := s.liveTxLocked()
 	s.transitionLocked(tx, StateRequesting)
 	s.stageRunLocked(tx)
@@ -2111,6 +2139,7 @@ func (s *Session) markBroken() {
 	s.sunk = true
 	cancels := s.feedCancelsLocked()
 	s.publishRunLocked()
+	s.noteHibernateChangeLocked()
 	s.mu.Unlock()
 	// A feed feeds the store the session writes to: a store that refuses
 	// a record keeps losing the inputs the feed produces, so the feeds
@@ -2207,6 +2236,7 @@ func (s *Session) endWriteLocked(gate *writeGate) {
 		}
 	}
 	s.signalGatesLocked()
+	s.noteHibernateChangeLocked()
 }
 
 // signalGatesLocked wakes the close, which waits for the writes.
@@ -2229,6 +2259,7 @@ func (s *Session) signalGatesLocked() {
 func (s *Session) endJobCompletionLocked() {
 	s.jobCompletions--
 	s.noteWakeSourceLostLocked()
+	s.noteHibernateChangeLocked()
 	if s.jobCompletionsDone == nil {
 		return
 	}

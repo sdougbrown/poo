@@ -36,6 +36,22 @@ func newTimer(d time.Duration) (<-chan time.Time, func()) {
 	return t.C, func() { t.Stop() }
 }
 
+// timerNextFire returns the absolute instant a timer instance's schedule
+// fires next after at, along with the parsed schedule. The timer runner and
+// the hibernation eligibility sample share it, so both read one schedule
+// rule.
+func timerNextFire(scope map[string]string, at time.Time) (time.Time, timerSchedule, error) {
+	schedule, err := parseTimerSchedule(scope["schedule"])
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	next, err := schedule.next(at)
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	return next, schedule, nil
+}
+
 // timerFeed is TimerFeed with the clock and the wait handed in, so a test
 // drives a tick without sleeping.
 func timerFeed(now func() time.Time, after func(time.Duration) (<-chan time.Time, func())) FeedSpec {
@@ -56,20 +72,16 @@ func timerFeed(now func() time.Time, after func(time.Duration) (<-chan time.Time
 			Description: "a five-field cron expression (minute hour day month weekday) or a Go duration such as 5m",
 		}},
 		ValidateScope: func(scope map[string]string) error {
-			schedule, err := parseTimerSchedule(scope[scheduleField])
-			if err != nil {
-				return err
-			}
-			if _, err := schedule.next(now()); err != nil {
-				return err
-			}
-			return nil
+			_, _, err := timerNextFire(scope, now())
+			return err
 		},
 		Run: func(ctx context.Context, io FeedIO) error {
-			schedule, err := parseTimerSchedule(io.Scope[scheduleField])
+			_, schedule, err := timerNextFire(io.Scope, now())
 			if err != nil {
 				return err
 			}
+			// A stopped or interrupted timer has no wake armed.
+			defer io.publishArmedWake(time.Time{})
 			for {
 				current := now()
 				next, err := schedule.next(current)
@@ -81,6 +93,7 @@ func timerFeed(now func() time.Time, after func(time.Duration) (<-chan time.Time
 					wait = 0
 				}
 				fired, stop := after(wait)
+				io.publishArmedWake(next)
 				select {
 				case <-ctx.Done():
 					stop()
@@ -88,6 +101,9 @@ func timerFeed(now func() time.Time, after func(time.Duration) (<-chan time.Time
 				case <-fired:
 					stop()
 				}
+				// A tick in flight is not a stable armed wake: the session
+				// blocks hibernation until the next wake is published.
+				io.publishArmedWake(time.Time{})
 				if err := ctx.Err(); err != nil {
 					return err
 				}

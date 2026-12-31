@@ -9,6 +9,24 @@ import (
 	"time"
 )
 
+// runExitOwner says which protocol owns a run's exit: ordinary
+// finalization and settlement, or a clean unload that suspends the run
+// without a run.settled record.
+type runExitOwner uint8
+
+const (
+	runExitUnclaimed runExitOwner = iota
+	runExitFinalize
+	runExitUnload
+)
+
+// waitOutcome is what a Wait or WaitRun waiter receives: a settled
+// result, or the error that ended the run without a settle.
+type waitOutcome struct {
+	result Result
+	err    error
+}
+
 // finalize settles a run.
 //
 // The first call starts the finalization. Later calls only add
@@ -27,37 +45,58 @@ func (s *Session) finalize(run *runState, cands ...candidate) Result {
 // result reports that the finalization was abandoned. Any other caller
 // has a non-natural candidate, which is never abandoned.
 func (s *Session) finalizeCandidates(run *runState, resumable bool, cands []candidate) (Result, bool) {
-	s.mu.Lock()
-	if run.committed {
-		// A candidate arriving after the commit point is logged and
-		// ignored: it never mutates a settled run. The log runs after
-		// the lock is released, so it cannot hold the loop up.
-		result := run.result
-		runID := run.id
-		s.mu.Unlock()
-		for _, c := range cands {
-			s.logLateCandidate(runID, c)
+	for {
+		s.mu.Lock()
+		if run.exitOwner == runExitUnload {
+			if s.unloadCommitted {
+				s.mu.Unlock()
+				return Result{}, false
+			}
+			decision := s.unloadDecision
+			s.mu.Unlock()
+			if decision != nil {
+				<-decision
+				continue
+			}
+			// No decision stands: the claim is gone, so finalization
+			// proceeds normally.
+			s.mu.Lock()
+			run.exitOwner = runExitUnclaimed
+			s.mu.Unlock()
+			continue
 		}
-		return result, false
-	}
-	if run.finalizing {
-		// The finalization is under way. The candidates are added, and
-		// the finalization picks them up at the commit point.
+		if run.committed {
+			// A candidate arriving after the commit point is logged and
+			// ignored: it never mutates a settled run. The log runs after
+			// the lock is released, so it cannot hold the loop up.
+			result := run.result
+			runID := run.id
+			s.mu.Unlock()
+			for _, c := range cands {
+				s.logLateCandidate(runID, c)
+			}
+			return result, false
+		}
+		if run.finalizing {
+			// The finalization is under way. The candidates are added, and
+			// the finalization picks them up at the commit point.
+			run.candidates = append(run.candidates, cands...)
+			s.mu.Unlock()
+			return Result{}, false
+		}
+		run.exitOwner = runExitFinalize
+		run.finalizing = true
+		if run.finalizeDone == nil {
+			run.finalizeDone = make(chan struct{})
+		}
 		run.candidates = append(run.candidates, cands...)
+		// A run that is ending waits on nothing: the ask it published is
+		// over with the run, whenever the ask itself is answered.
+		s.awaiting = nil
 		s.mu.Unlock()
-		return Result{}, false
-	}
-	run.finalizing = true
-	if run.finalizeDone == nil {
-		run.finalizeDone = make(chan struct{})
-	}
-	run.candidates = append(run.candidates, cands...)
-	// A run that is ending waits on nothing: the ask it published is over
-	// with the run, whenever the ask itself is answered.
-	s.awaiting = nil
-	s.mu.Unlock()
 
-	return s.finalizeRun(run, resumable)
+		return s.finalizeRun(run, resumable)
+	}
 }
 
 // finalizeRun runs the finalization protocol.
@@ -337,6 +376,7 @@ func (s *Session) abandonFinalize(run *runState) bool {
 	// the next-request gate. The AfterTurn hooks and the stop conditions
 	// are not re-run, and this does not count against MaxContinuations.
 	run.finalizing = false
+	run.exitOwner = runExitUnclaimed
 	run.candidates = nil
 	return true
 }
@@ -752,7 +792,7 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 // The caller holds the session's lock and publishes the outcome before
 // it releases the waiters the return names, so a waiter never runs
 // ahead of what the session reports.
-func (s *Session) commitRunLocked(tx *liveTx, run *runState, result Result) []chan Result {
+func (s *Session) commitRunLocked(tx *liveTx, run *runState, result Result) []chan waitOutcome {
 	if s.run == run {
 		s.run = nil
 		// A reservation that outlives its run no longer names it: the row
@@ -772,14 +812,15 @@ func (s *Session) commitRunLocked(tx *liveTx, run *runState, result Result) []ch
 	s.settleCodes = append(s.settleCodes, ExitCode(result.Reason))
 	waiters := s.waiters
 	s.waiters = nil
+	s.noteHibernateChangeLocked()
 	return waiters
 }
 
 // releaseWaiters hands a committed result to the waiters that were
 // waiting for it.
-func releaseWaiters(waiters []chan Result, result Result) {
+func releaseWaiters(waiters []chan waitOutcome, result Result) {
 	for _, w := range waiters {
-		w <- result
+		w <- waitOutcome{result: result}
 	}
 }
 
@@ -853,8 +894,12 @@ func cancelSource(source string) string {
 // covers a run whose own context is the same one, and then returns the
 // context's error while the run goes on. Cancel ends the run.
 func (s *Session) Wait(ctx context.Context) (Result, error) {
-	ch := make(chan Result, 1)
+	ch := make(chan waitOutcome, 1)
 	s.mu.Lock()
+	if s.unloadCommitted {
+		s.mu.Unlock()
+		return Result{}, ErrSessionUnloaded
+	}
 	if s.run == nil {
 		// The run has already settled, and its outcome is the answer.
 		result := s.lastResult
@@ -872,8 +917,12 @@ func (s *Session) Wait(ctx context.Context) (Result, error) {
 // (a woken one) is active. The client therefore reads the outcome of the
 // run it asked for, not whichever run happens to be current.
 func (s *Session) WaitRun(ctx context.Context, runID string) (Result, error) {
-	ch := make(chan Result, 1)
+	ch := make(chan waitOutcome, 1)
 	s.mu.Lock()
+	if s.unloadCommitted {
+		s.mu.Unlock()
+		return Result{}, ErrSessionUnloaded
+	}
 	if result, ok := s.runResults[runID]; ok {
 		s.mu.Unlock()
 		return result, nil
@@ -892,15 +941,15 @@ func (s *Session) WaitRun(ctx context.Context, runID string) (Result, error) {
 // The context ends the wait with a bounded grace period: a run started
 // under the same context settles on its own, so the grace covers a run
 // that is finishing its work.
-func (s *Session) awaitResult(ctx context.Context, ch chan Result) (Result, error) {
+func (s *Session) awaitResult(ctx context.Context, ch chan waitOutcome) (Result, error) {
 	select {
-	case res := <-ch:
-		return res, nil
+	case out := <-ch:
+		return out.result, out.err
 	case <-ctx.Done():
 	}
 	select {
-	case res := <-ch:
-		return res, nil
+	case out := <-ch:
+		return out.result, out.err
 	case <-time.After(s.recordBudget()):
 		return Result{}, ctx.Err()
 	}
@@ -1095,12 +1144,14 @@ func (s *Session) removeQueuedInputLockedBool(input queuedInput) bool {
 	for i, queued := range s.steerQueue {
 		if queued.id == input.id {
 			s.steerQueue = append(s.steerQueue[:i], s.steerQueue[i+1:]...)
+			s.noteHibernateChangeLocked()
 			return true
 		}
 	}
 	for i, queued := range s.followUpQueue {
 		if queued.id == input.id {
 			s.followUpQueue = append(s.followUpQueue[:i], s.followUpQueue[i+1:]...)
+			s.noteHibernateChangeLocked()
 			return true
 		}
 	}
@@ -1122,6 +1173,7 @@ func (s *Session) finishInputAcceptanceLocked(run *runState, input queuedInput) 
 		}
 	}
 	s.signalWorkLocked(&run.callOwner)
+	s.noteHibernateChangeLocked()
 	return owned
 }
 
@@ -1342,16 +1394,25 @@ func (s *Session) Close() error {
 // run commits, teardown continues and the error wraps ErrCloseStalled.
 // A nonpositive bound uses the record-write budget.
 func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
-	s.mu.Lock()
-	if s.closed {
-		err := ErrCloseInProgress
-		select {
-		case <-s.closeDone:
-			err = s.closeErr
-		default:
+	for {
+		s.mu.Lock()
+		if s.unloading && !s.unloadCommitted && s.unloadDecision != nil {
+			decision := s.unloadDecision
+			s.mu.Unlock()
+			<-decision
+			continue
 		}
-		s.mu.Unlock()
-		return err
+		if s.closed {
+			err := ErrCloseInProgress
+			select {
+			case <-s.closeDone:
+				err = s.closeErr
+			default:
+			}
+			s.mu.Unlock()
+			return err
+		}
+		break
 	}
 	s.closing.Store(true)
 	s.closed = true
@@ -1359,6 +1420,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	run := s.run
 	compactCancel := s.compactCancel
 	s.publishRunLocked()
+	s.noteHibernateChangeLocked()
 	// The lease watcher ends with the session: the lease it watched is
 	// gone with the close.
 	stopWatch := s.leaseStop
@@ -1385,6 +1447,20 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 			errs = append(errs, err)
 		}
 	}
+	errs = s.teardownTail(lost, errs)
+	err := errors.Join(errs...)
+	s.mu.Lock()
+	s.closeErr = err
+	close(s.closeDoneLocked())
+	s.mu.Unlock()
+	return err
+}
+
+// teardownTail stops the session's producers and attachments, fences
+// record writes, waits for the writes in flight, flushes and stops the
+// event bus and log dispatcher. CloseWithSettleWait and Hibernate share it,
+// so an unloaded session releases exactly what a closed one does.
+func (s *Session) teardownTail(lost bool, errs []error) []error {
 	// The feeds stop before the jobs are held: an input a feed accepts on
 	// the way down is on the queue when the close holds it, so a later
 	// load delivers it.
@@ -1444,12 +1520,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	if s.logs != nil {
 		s.logs.stop()
 	}
-	err := errors.Join(errs...)
-	s.mu.Lock()
-	s.closeErr = err
-	close(s.closeDoneLocked())
-	s.mu.Unlock()
-	return err
+	return errs
 }
 
 // WaitClosed waits for the result of Close without starting it.

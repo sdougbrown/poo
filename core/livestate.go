@@ -908,7 +908,7 @@ func (s *Session) ActiveWork() ActiveWork {
 // admissionLocked reports the same admission decision as Prompt.
 func (s *Session) admissionLocked() string {
 	switch {
-	case s.closed:
+	case s.closed || s.unloading:
 		return liveAdmissionClosing
 	case s.broken:
 		return liveAdmissionBroken
@@ -925,6 +925,7 @@ func (s *Session) reserveLocked(runID string) {
 	s.reserved = true
 	s.reservedID = runID
 	s.publishRunLocked()
+	s.noteHibernateChangeLocked()
 }
 
 // releaseReservationLocked gives up the reservation and publishes what the
@@ -934,6 +935,7 @@ func (s *Session) releaseReservationLocked() {
 	s.reserved = false
 	s.reservedID = ""
 	s.publishRunLocked()
+	s.noteHibernateChangeLocked()
 	if s.limitWait != nil {
 		select {
 		case s.limitWait.released <- struct{}{}:
@@ -1138,6 +1140,7 @@ func (s *Session) publishFeedLocked(f *feedState) {
 	tx := s.liveTxLocked()
 	s.stageFeedLocked(tx, f)
 	tx.commitLocked()
+	s.noteHibernateChangeLocked()
 }
 
 // liveScope copies the values a subscription supplied into a row.

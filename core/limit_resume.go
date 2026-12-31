@@ -84,6 +84,7 @@ func (s *Session) planLimitWaitLocked(runID string, reason Reason, detail Settle
 		stop:     make(chan struct{}),
 		released: make(chan struct{}, 1),
 	}
+	s.noteHibernateChangeLocked()
 }
 
 // startLimitWaitLocked publishes the wait the run planned and starts its timer.
@@ -110,6 +111,7 @@ func (s *Session) endLimitWaitLocked() {
 	close(s.limitWait.stop)
 	s.limitWait = nil
 	s.publishLimitWaitLocked(nil)
+	s.noteHibernateChangeLocked()
 }
 
 func (s *Session) publishLimitWaitLocked(row *LiveLimitWait) {
