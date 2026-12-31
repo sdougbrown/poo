@@ -1,6 +1,7 @@
 package remoteserve
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -407,6 +408,214 @@ func TestTheWireLeaseClampMatchesTheSQLiteService(t *testing.T) {
 				t.Fatalf("the SQLite service granted %s for a requested %s, want the wire clamp %s", got, tc.ttl, want)
 			}
 		})
+	}
+}
+
+// gatedListBackend blocks List until release and ignores request
+// cancellation.
+type gatedListBackend struct {
+	Backend
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *gatedListBackend) List(ctx context.Context) ([]session.Listing, error) {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return nil, nil
+}
+
+// failingAcceptListener accepts one connection, waits for ready, then
+// fails every later accept with err.
+type failingAcceptListener struct {
+	net.Listener
+	accepted atomic.Int32
+	ready    <-chan struct{}
+	err      error
+}
+
+func (l *failingAcceptListener) Accept() (net.Conn, error) {
+	if l.accepted.Add(1) == 1 {
+		return l.Listener.Accept()
+	}
+	<-l.ready
+	return nil, l.err
+}
+
+func TestServeCleansUpWhenTheListenerFails(t *testing.T) {
+	type answer struct {
+		status int
+		body   []byte
+		err    error
+	}
+	startRequest := func(t *testing.T, addr string, answered chan<- answer) {
+		t.Helper()
+		go func() {
+			req, err := http.NewRequest(http.MethodGet, "http://"+addr+remotewire.SessionsPath, nil)
+			if err != nil {
+				answered <- answer{err: err}
+				return
+			}
+			req.Header.Set(remotewire.AuthorizationHeader, bearer())
+			resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+			if err != nil {
+				answered <- answer{err: err}
+				return
+			}
+			defer resp.Body.Close()
+			body, readErr := io.ReadAll(resp.Body)
+			answered <- answer{status: resp.StatusCode, body: body, err: readErr}
+		}()
+	}
+
+	t.Run("drains an active request before returning the serving error", func(t *testing.T) {
+		gated := &gatedListBackend{entered: make(chan struct{}), release: make(chan struct{})}
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(gated.release) }) }
+		t.Cleanup(release)
+		srv := newTestServer(t, gated)
+		raw, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		wantErr := errors.New("injected listener failure")
+		ln := &failingAcceptListener{Listener: raw, ready: gated.entered, err: wantErr}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		serveDone := make(chan error, 1)
+		go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+		answered := make(chan answer, 1)
+		startRequest(t, ln.Addr().String(), answered)
+		select {
+		case <-gated.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the request never reached the backend")
+		}
+		select {
+		case err := <-serveDone:
+			t.Fatalf("Serve returned %v while an accepted request was still active", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		release()
+		got := <-answered
+		if got.err != nil {
+			t.Fatalf("the active request failed during the drain: %v", got.err)
+		}
+		if got.status != http.StatusOK {
+			t.Fatalf("the active request returned status %d body %s, want 200", got.status, got.body)
+		}
+		if env := decodeEnvelope(t, got.body); !env.OK {
+			t.Fatalf("the active request returned failure envelope %s", got.body)
+		}
+		select {
+		case err := <-serveDone:
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("Serve returned %v, want the original serving error %v", err, wantErr)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve did not return after the drain completed")
+		}
+	})
+
+	t.Run("force closes after the teardown bound", func(t *testing.T) {
+		gated := &gatedListBackend{entered: make(chan struct{}), release: make(chan struct{})}
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(gated.release) }) }
+		t.Cleanup(release)
+		srv := newTestServer(t, gated)
+		srv.shutdownTimeout = 100 * time.Millisecond
+		raw, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		wantErr := errors.New("injected listener failure")
+		ln := &failingAcceptListener{Listener: raw, ready: gated.entered, err: wantErr}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		serveDone := make(chan error, 1)
+		go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+		answered := make(chan answer, 1)
+		startRequest(t, ln.Addr().String(), answered)
+		select {
+		case <-gated.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the request never reached the backend")
+		}
+		select {
+		case err := <-serveDone:
+			t.Fatalf("Serve returned %v without waiting for the teardown bound", err)
+		case <-time.After(40 * time.Millisecond):
+		}
+		select {
+		case err := <-serveDone:
+			if !errors.Is(err, wantErr) {
+				t.Fatalf("Serve returned %v, want the original serving error %v", err, wantErr)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve did not return after the teardown bound")
+		}
+		select {
+		case got := <-answered:
+			if got.err == nil {
+				t.Fatalf("the accepted connection still produced a response: status %d body %s", got.status, got.body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the accepted connection was not closed by the force-close teardown")
+		}
+	})
+}
+
+func TestGeneralOptionsIsRefusedWithoutTheBearerToken(t *testing.T) {
+	backend := &countingBackend{}
+	srv := newTestServer(t, backend)
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(ctx, raw, "", "") }()
+
+	conn, err := net.DialTimeout("tcp", raw.Addr().String(), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dialling the service: %v", err)
+	}
+	request := "OPTIONS * HTTP/1.1\r\nHost: " + raw.Addr().String() + "\r\nConnection: close\r\n\r\n"
+	if _, err := io.WriteString(conn, request); err != nil {
+		conn.Close()
+		t.Fatalf("writing the OPTIONS request: %v", err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodOptions})
+	if err != nil {
+		conn.Close()
+		t.Fatalf("reading the OPTIONS response: %v", err)
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	conn.Close()
+	if readErr != nil {
+		t.Fatalf("reading the OPTIONS body: %v", readErr)
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("OPTIONS * returned status %d body %s, want 401", resp.StatusCode, body)
+	}
+	env := decodeEnvelope(t, body)
+	if env.OK || env.Error == nil || env.Error.Code != remotewire.CodeUnauthorized {
+		t.Fatalf("OPTIONS * returned envelope %s, want unauthorized", body)
+	}
+	if got := backend.Calls(); got != 0 {
+		t.Fatalf("OPTIONS * made %d backend calls, want 0", got)
+	}
+	cancel()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after cancellation")
 	}
 }
 

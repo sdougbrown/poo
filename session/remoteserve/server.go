@@ -115,9 +115,10 @@ func (s *Server) Handler() http.Handler {
 // requires both tlsCert and tlsKey. A partial certificate pair or
 // unreadable TLS material fails before any connection is served, and
 // the listener is closed on every startup failure. When ctx is
-// cancelled, active requests drain within ShutdownTimeout before their
-// connections are force-closed; Serve joins the serving goroutine before
-// it returns.
+// cancelled or serving fails, active requests drain within
+// ShutdownTimeout before their connections are force-closed; Serve
+// joins the serving goroutine before it returns. A serving failure is
+// returned after the cleanup, preserving the original error.
 func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey string) error {
 	if ln == nil {
 		return errors.New("remoteserve: a listener is required")
@@ -149,10 +150,11 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 		errorLog = slog.NewLogLogger(s.logger.Handler(), slog.LevelError)
 	}
 	srv := &http.Server{
-		Handler:           s.handler,
-		ReadHeaderTimeout: readHeaderTimeout,
-		ErrorLog:          errorLog,
-		TLSConfig:         tlsConfig,
+		Handler:                      s.handler,
+		ReadHeaderTimeout:            readHeaderTimeout,
+		ErrorLog:                     errorLog,
+		TLSConfig:                    tlsConfig,
+		DisableGeneralOptionsHandler: true,
 	}
 
 	errCh := make(chan error, 1)
@@ -169,14 +171,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
+		_ = s.teardown(srv)
 		return err
 	case <-ctx.Done():
-		drainCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
-		defer cancel()
-		shutdownErr := srv.Shutdown(drainCtx)
-		if shutdownErr != nil {
-			_ = srv.Close()
-		}
+		shutdownErr := s.teardown(srv)
 		serveErr := <-errCh
 		if shutdownErr != nil {
 			return shutdownErr
@@ -186,6 +184,18 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey str
 		}
 		return nil
 	}
+}
+
+// teardown drains active requests within the shutdown timeout and
+// force-closes their connections when the drain does not finish.
+func (s *Server) teardown(srv *http.Server) error {
+	drainCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
+	defer cancel()
+	shutdownErr := srv.Shutdown(drainCtx)
+	if shutdownErr != nil {
+		_ = srv.Close()
+	}
+	return shutdownErr
 }
 
 // isLoopbackListener reports whether the listener's address is a
