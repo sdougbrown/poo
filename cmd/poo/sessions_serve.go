@@ -2,14 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	clicontract "github.com/sdougbrown/cli-contract"
@@ -99,12 +97,6 @@ func handleSessionsServe(parent context.Context, inv clicontract.Invocation, std
 		fmt.Fprintln(stderr, "poo sessions serve: --tls-cert and --tls-key must be set together")
 		return exit{usageExitCode}
 	}
-	if o.tlsCert != "" {
-		if _, err := tls.LoadX509KeyPair(o.tlsCert, o.tlsKey); err != nil {
-			fmt.Fprintf(stderr, "poo sessions serve: loading the TLS certificate: %v\n", err)
-			return exit{operationalExitCode}
-		}
-	}
 
 	overrides, err := o.overrides()
 	if err != nil {
@@ -115,6 +107,17 @@ func handleSessionsServe(parent context.Context, inv clicontract.Invocation, std
 	if err != nil {
 		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
 		return exit{usageExitCode}
+	}
+	ln, err := net.Listen("tcp", o.listen)
+	if err != nil {
+		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
+		return exit{operationalExitCode}
+	}
+	defer func() { _ = ln.Close() }()
+	serveConfig, err := remoteserve.PrepareServe(ln, o.tlsCert, o.tlsKey)
+	if err != nil {
+		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
+		return exit{operationalExitCode}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
@@ -131,42 +134,15 @@ func handleSessionsServe(parent context.Context, inv clicontract.Invocation, std
 		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
 		return exit{operationalExitCode}
 	}
-	ln, err := net.Listen("tcp", o.listen)
-	if err != nil {
-		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
-		return exit{operationalExitCode}
-	}
-	defer func() { _ = ln.Close() }()
-	if o.tlsCert == "" && !isLoopbackListener(ln) {
-		fmt.Fprintf(stderr, "poo sessions serve: plaintext HTTP is allowed on loopback only; configure --tls-cert and --tls-key for %s\n", ln.Addr())
-		return exit{operationalExitCode}
-	}
-	fmt.Fprintf(stderr, "listening on %s\n", ln.Addr())
 
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	restore := context.AfterFunc(ctx, stop)
 	defer restore()
-	if err := srv.Serve(ctx, ln, o.tlsCert, o.tlsKey); err != nil {
+	fmt.Fprintf(stderr, "listening on %s\n", ln.Addr())
+	if err := srv.ServePrepared(ctx, ln, serveConfig); err != nil {
 		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
 		return exit{operationalExitCode}
 	}
 	return exit{}
-}
-
-// isLoopbackListener reports whether the listener is bound to a loopback
-// address.
-func isLoopbackListener(ln net.Listener) bool {
-	if ln == nil || ln.Addr() == nil {
-		return false
-	}
-	host, _, err := net.SplitHostPort(ln.Addr().String())
-	if err != nil {
-		return false
-	}
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }

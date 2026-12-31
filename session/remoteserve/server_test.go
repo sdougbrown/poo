@@ -854,6 +854,51 @@ func writeTestCertificate(t *testing.T) (string, string, *x509.CertPool) {
 	return certPath, keyPath, roots
 }
 
+func TestServePreparedUsesTheMaterialPreparedBeforeServing(t *testing.T) {
+	srv := newTestServer(t, &countingBackend{})
+	certPath, keyPath, roots := writeTestCertificate(t)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	cfg, err := PrepareServe(ln, certPath, keyPath)
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("PrepareServe: %v", err)
+	}
+	if err := os.Remove(certPath); err != nil {
+		t.Fatalf("removing the prepared certificate: %v", err)
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatalf("removing the prepared key: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ServePrepared(ctx, ln, cfg) }()
+	client := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}},
+		Timeout:   5 * time.Second,
+	}
+	status, body := doRequest(t, client, http.MethodGet, "https://"+ln.Addr().String()+"/v1/sessions", nil, bearer())
+	env := decodeEnvelope(t, body)
+	if status != http.StatusOK || !env.OK {
+		t.Fatalf("HTTPS request returned status %d body %s, want a success", status, body)
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("ServePrepared returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServePrepared did not return after cancellation")
+	}
+}
+
 func TestTheServiceServesTLSWhenConfigured(t *testing.T) {
 	t.Run("plaintext fails and HTTPS succeeds", func(t *testing.T) {
 		backend := &countingBackend{}
