@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -60,6 +61,27 @@ func ChildEnv(base []string, scrub []string) []string {
 //
 // A nil base means the parent's own environment.
 func ScrubEnv(base []string, scrub Scrub) []string {
+	return scrubEnv(base, scrub, envNamesFold())
+}
+
+// envNamesFold reports whether environment variable names compare without
+// regard to case. Windows names are case-insensitive; elsewhere they are
+// exact.
+func envNamesFold() bool {
+	return runtime.GOOS == "windows"
+}
+
+// envNameKey returns the key a variable name compares under.
+func envNameKey(name string, fold bool) string {
+	if fold {
+		return strings.ToUpper(name)
+	}
+	return name
+}
+
+// scrubEnv builds a child environment from a base with the platform's
+// variable-name matching rule.
+func scrubEnv(base []string, scrub Scrub, foldNames bool) []string {
 	if base == nil {
 		base = os.Environ()
 	}
@@ -67,17 +89,24 @@ func ScrubEnv(base []string, scrub Scrub) []string {
 		return base
 	}
 
-	keep := passthroughSet(scrub.Passthrough)
+	keep := passthroughSet(scrub.Passthrough, foldNames)
+	var setKeys map[string]bool
+	if foldNames && len(scrub.Set) > 0 {
+		setKeys = make(map[string]bool, len(scrub.Set))
+		for name := range scrub.Set {
+			setKeys[envNameKey(name, true)] = true
+		}
+	}
 	out := make([]string, 0, len(base)+len(scrub.Set))
 	for _, kv := range base {
 		name, _, _ := strings.Cut(kv, "=")
-		if keep != nil && !keep[name] {
+		if keep != nil && !keep[envNameKey(name, foldNames)] {
 			continue
 		}
-		if scrubbed(name, scrub) {
+		if scrubbed(name, scrub, foldNames) {
 			continue
 		}
-		if _, set := scrub.Set[name]; set {
+		if _, set := scrub.Set[name]; set || (setKeys != nil && setKeys[envNameKey(name, true)]) {
 			continue
 		}
 		out = append(out, kv)
@@ -222,21 +251,21 @@ func ScopedResolver(sessionID string, values map[string]string) func(scope, name
 
 // passthroughSet returns the names a passthrough list holds, or nil
 // when the list is empty and everything is kept.
-func passthroughSet(names []string) map[string]bool {
+func passthroughSet(names []string, fold bool) map[string]bool {
 	if len(names) == 0 {
 		return nil
 	}
 	set := make(map[string]bool, len(names))
 	for _, name := range names {
-		set[name] = true
+		set[envNameKey(name, fold)] = true
 	}
 	return set
 }
 
 // scrubbed reports whether a variable name is scrubbed.
-func scrubbed(name string, scrub Scrub) bool {
+func scrubbed(name string, scrub Scrub, fold bool) bool {
 	for _, scrubbed := range scrub.Names {
-		if name == scrubbed {
+		if envNameKey(name, fold) == envNameKey(scrubbed, fold) {
 			return true
 		}
 	}

@@ -1,6 +1,8 @@
 package exec_test
 
 import (
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,6 +106,59 @@ func TestTheSetVariablesAreAdded(t *testing.T) {
 			t.Errorf("the environment is %v, want %v", got, want)
 			break
 		}
+	}
+}
+
+// TestTheScrubMatchesWindowsEnvironmentNameCase covers the platform's
+// environment-name rule. Windows names are case-insensitive, so a configured
+// name scrubs an inherited variable with different casing and a set entry
+// replaces one with different casing. Other platforms keep exact matching.
+func TestTheScrubMatchesWindowsEnvironmentNameCase(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"POO_TEST_STORE_TOKEN=configured-secret",
+		"Poo_Test_Store_Token=inherited-secret",
+		"Poo_Test_Keep=kept",
+		"Poo_Test_Plain=visible",
+		"Poo_Test_Set=old",
+	}
+	scrub := exec.Scrub{
+		Names: []string{"POO_TEST_STORE_TOKEN"},
+		Set:   map[string]string{"POO_TEST_SET": "value"},
+	}
+	wantFolded := []string{
+		"PATH=/usr/bin",
+		"Poo_Test_Keep=kept",
+		"Poo_Test_Plain=visible",
+		"POO_TEST_SET=value",
+	}
+	wantExact := []string{
+		"PATH=/usr/bin",
+		"Poo_Test_Store_Token=inherited-secret",
+		"Poo_Test_Keep=kept",
+		"Poo_Test_Plain=visible",
+		"Poo_Test_Set=old",
+		"POO_TEST_SET=value",
+	}
+	for _, tc := range []struct {
+		name string
+		got  []string
+		want []string
+	}{
+		{"folded", exec.ScrubEnvWithNameSemanticsForTest(base, scrub, true), wantFolded},
+		{"exact", exec.ScrubEnvWithNameSemanticsForTest(base, scrub, false), wantExact},
+	} {
+		if !slices.Equal(tc.got, tc.want) {
+			t.Errorf("the %s environment is %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+	got := exec.ScrubEnv(base, scrub)
+	want := wantExact
+	if runtime.GOOS == "windows" {
+		want = wantFolded
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the platform environment is %v, want %v", got, want)
 	}
 }
 
