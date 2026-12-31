@@ -165,6 +165,97 @@ func TestSessionsServeHostsTheSQLiteStoreOverHTTP(t *testing.T) {
 	if strings.Contains(stderr.String(), token) {
 		t.Errorf("the service printed the bearer token: %s", stderr.String())
 	}
+	if strings.Contains(stderr.String(), "plaintext HTTP exposes") {
+		t.Errorf("the loopback service printed the exposure warning: %s", stderr.String())
+	}
+}
+
+// TestSessionsServeWarnsOnPlaintextOutsideLoopback covers a wildcard
+// plaintext listener. The service warns once before the readiness line,
+// refuses an unauthenticated request, serves an authenticated one, and
+// exits cleanly when cancelled.
+func TestSessionsServeWarnsOnPlaintextOutsideLoopback(t *testing.T) {
+	const token = "serve-test-token-0b7d"
+	const envName = "POO_TEST_SERVE_PLAINTEXT_TOKEN"
+	t.Setenv(envName, token)
+	dir := t.TempDir()
+	inv := parseServeInvocation(t,
+		"--listen", "0.0.0.0:0",
+		"--token-env", envName,
+		"--session-dir", dir,
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stderr := newReadyWriter()
+	done := make(chan exit, 1)
+	go func() { done <- handleSessionsServe(ctx, inv, io.Discard, stderr) }()
+
+	var addr string
+	select {
+	case addr = <-stderr.Ready():
+	case got := <-done:
+		t.Fatalf("the service exited (%d) before readiness: %s", got.code, stderr.String())
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the service never reported readiness: %s", stderr.String())
+	}
+
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("splitting the listening address %q: %v", addr, err)
+	}
+	local := net.JoinHostPort("127.0.0.1", port)
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	unauthReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+local+"/v1/sessions", nil)
+	if err != nil {
+		t.Fatalf("building the unauthenticated request: %v", err)
+	}
+	resp, err := client.Do(unauthReq)
+	if err != nil {
+		t.Fatalf("sending the unauthenticated request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("unauthenticated status = %d, want 401", resp.StatusCode)
+	}
+
+	authReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+local+"/v1/sessions", nil)
+	if err != nil {
+		t.Fatalf("building the authenticated request: %v", err)
+	}
+	authReq.Header.Set(remotewire.AuthorizationHeader, remotewire.BearerPrefix+token)
+	resp, err = client.Do(authReq)
+	if err != nil {
+		t.Fatalf("sending the authenticated request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("authenticated status = %d, want 200", resp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case got := <-done:
+		if got.code != 0 {
+			t.Errorf("serve exit code = %d, want 0; stderr: %s", got.code, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the service did not return after cancellation: %s", stderr.String())
+	}
+
+	const warning = "poo sessions serve: warning: plaintext HTTP exposes the bearer token and session data on the network"
+	got := stderr.String()
+	if strings.Count(got, warning) != 1 {
+		t.Errorf("stderr = %q, want exactly one exposure warning", got)
+	}
+	want := warning + "\nlistening on " + addr + "\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("stderr = %q, want the warning followed by readiness %q", got, want)
+	}
+	if strings.Contains(got, token) {
+		t.Errorf("the service printed the bearer token: %s", got)
+	}
 }
 
 // TestSessionsServeRefusesToStartWithoutTheTokenEnvironment covers the
@@ -231,24 +322,6 @@ func TestSessionsServeRefusesToStartWithoutTheTokenEnvironment(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(dir, "sessions.db")); !os.IsNotExist(err) {
 			t.Errorf("the refused service opened its database: %v", err)
-		}
-	})
-
-	t.Run("non-loopback plaintext is refused", func(t *testing.T) {
-		const envName = "POO_TEST_SERVE_TOKEN_PLAINTEXT"
-		t.Setenv(envName, "serve-test-token")
-		dir := t.TempDir()
-		inv := parseServeInvocation(t, "--listen", "0.0.0.0:0", "--token-env", envName, "--session-dir", dir)
-		var stderr strings.Builder
-		got := handleSessionsServe(context.Background(), inv, io.Discard, &stderr)
-		if got.code != operationalExitCode {
-			t.Errorf("exit code = %d, want %d", got.code, operationalExitCode)
-		}
-		if !strings.Contains(stderr.String(), "loopback only") {
-			t.Errorf("stderr = %q, want it to name the loopback rule", stderr.String())
-		}
-		if strings.Contains(stderr.String(), "listening on") {
-			t.Errorf("the refused service reported readiness: %s", stderr.String())
 		}
 	})
 
@@ -351,6 +424,9 @@ func TestSessionsServeServesTLSWithTheMaterialPreparedBeforeReadiness(t *testing
 	}
 	if strings.Contains(stderr.String(), token) {
 		t.Errorf("the service printed the bearer token: %s", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "plaintext HTTP exposes") {
+		t.Errorf("the TLS service printed the exposure warning: %s", stderr.String())
 	}
 }
 

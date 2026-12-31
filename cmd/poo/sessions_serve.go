@@ -18,8 +18,7 @@ import (
 )
 
 // sessionsServeDefaultListen is the address `poo sessions serve` listens
-// on when --listen names none: loopback only, so development needs no
-// TLS.
+// on when --listen names none: loopback only.
 const sessionsServeDefaultListen = "127.0.0.1:8080"
 
 // sessionsServeOptions are the flags of `poo sessions serve`.
@@ -67,8 +66,9 @@ func sessionsServeCommand(stdout io.Writer) *clicontract.Command {
 // The service is backed by the SQLite store in the session directory.
 // The token is read from the environment variable the flags or settings
 // name. The service refuses to start when that variable is unset or
-// empty. Plaintext HTTP is allowed on a loopback listener only. Any
-// other listener requires both --tls-cert and --tls-key.
+// empty. The service serves HTTP on any listen address unless both
+// --tls-cert and --tls-key enable HTTPS, and it warns on stderr when it
+// listens outside loopback without TLS.
 func handleSessionsServe(parent context.Context, inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o sessionsServeOptions
 	o.bind(inv)
@@ -139,10 +139,27 @@ func handleSessionsServe(parent context.Context, inv clicontract.Invocation, std
 	defer stop()
 	restore := context.AfterFunc(ctx, stop)
 	defer restore()
+	if warning := plaintextExposureWarning(ln.Addr(), o.tlsCert != "" && o.tlsKey != ""); warning != "" {
+		fmt.Fprintln(stderr, warning)
+	}
 	fmt.Fprintf(stderr, "listening on %s\n", ln.Addr())
 	if err := srv.ServePrepared(ctx, ln, serveConfig); err != nil {
 		fmt.Fprintf(stderr, "poo sessions serve: %v\n", err)
 		return exit{operationalExitCode}
 	}
 	return exit{}
+}
+
+// plaintextExposureWarning returns the startup warning for a plaintext
+// listener bound outside loopback, or the empty string when TLS is
+// configured or the bound address is loopback. Exposure is judged from
+// the bound address, so a wildcard address warns.
+func plaintextExposureWarning(addr net.Addr, useTLS bool) string {
+	if useTLS {
+		return ""
+	}
+	if tcp, ok := addr.(*net.TCPAddr); ok && tcp.IP.IsLoopback() {
+		return ""
+	}
+	return "poo sessions serve: warning: plaintext HTTP exposes the bearer token and session data on the network"
 }

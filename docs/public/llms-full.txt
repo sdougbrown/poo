@@ -5280,7 +5280,7 @@ export POO_STORE_TOKEN=change-me
 poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
 ```
 
-The token environment is `--token-env`, falling back to `session.durable.remote.token_env`. The service refuses to start when the named variable is unset or empty. Both `--tls-cert` and `--tls-key` must be set together. Plaintext HTTP is allowed on a loopback listener only; any other listener requires TLS, and a non-loopback client URL must use `https`. The service reads the token from the environment at startup and never prints it.
+The token environment is `--token-env`, falling back to `session.durable.remote.token_env`. The service refuses to start when the named variable is unset or empty. Both `--tls-cert` and `--tls-key` must be set together. The service uses HTTP on any listen address unless you supply both flags to enable HTTPS. Set `session.durable.remote.url` to match the service's protocol. Plain HTTP sends the bearer token and session data without encryption. The service warns when it listens outside loopback without TLS. Use HTTPS on networks you do not trust. The service reads the token from the environment at startup and never prints it.
 
 ### Leases, Fencing and Retries
 
@@ -7377,7 +7377,7 @@ Host the remote session store over HTTP(S), backed by a SQLite database in the s
 | `--tls-cert` | string | — | TLS certificate file. Requires `--tls-key`. |
 | `--tls-key` | string | — | TLS key file. Requires `--tls-cert`. |
 
-The token environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. Plaintext HTTP is allowed on a loopback listener only; a non-loopback listener requires TLS. The token is never printed.
+The token environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. The service serves HTTP unless both flags enable HTTPS. It warns on stderr when it listens outside loopback without TLS. The token is never printed.
 
 ```bash
 export POO_STORE_TOKEN=change-me

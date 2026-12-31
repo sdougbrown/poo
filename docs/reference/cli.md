@@ -497,7 +497,7 @@ Host the remote session store over HTTP(S), backed by a SQLite database in the s
 | `--tls-cert` | string | — | TLS certificate file. Requires `--tls-key`. |
 | `--tls-key` | string | — | TLS key file. Requires `--tls-cert`. |
 
-The token environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. Plaintext HTTP is allowed on a loopback listener only; a non-loopback listener requires TLS. The token is never printed.
+The token environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. The service serves HTTP unless both flags enable HTTPS. It warns on stderr when it listens outside loopback without TLS. The token is never printed.
 
 ```bash
 export POO_STORE_TOKEN=change-me

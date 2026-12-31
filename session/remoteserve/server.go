@@ -108,9 +108,8 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
-// ServeConfig holds a listener's validated serving configuration.
-// PrepareServe builds it once, and ServePrepared serves the same listener
-// with it.
+// ServeConfig holds a prepared serving configuration. PrepareServe builds
+// it once, and ServePrepared serves the same listener with it.
 type ServeConfig struct {
 	prepared  bool
 	ln        net.Listener
@@ -211,8 +210,7 @@ func (s *Server) ServePrepared(ctx context.Context, ln net.Listener, cfg *ServeC
 	return s.servePrepared(ctx, cfg)
 }
 
-// servePrepared serves the listener held by a prepared configuration and
-// rechecks its transport policy.
+// servePrepared serves the listener held by a prepared configuration.
 func (s *Server) servePrepared(ctx context.Context, cfg *ServeConfig) error {
 	ln := cfg.ln
 	tlsConfig := cfg.tlsConfig
