@@ -680,6 +680,42 @@ func TestEveryOtherCommandBindsItsFlags(t *testing.T) {
 		}
 	})
 
+	t.Run("sessions serve", func(t *testing.T) {
+		inv, err := clicontract.Parse(pooApp(io.Discard), []string{
+			"sessions", "serve",
+			"--listen", "127.0.0.1:9090",
+			"--token-env", "STORE_TOKEN",
+			"--tls-cert", "cert.pem",
+			"--tls-key", "key.pem",
+			"--session-dir", "sessions",
+		})
+		if err != nil {
+			t.Fatalf("parsing the serve's flags: %v", err)
+		}
+		var o sessionsServeOptions
+		o.bind(inv)
+		want := sessionsServeOptions{
+			sharedFlags: sharedFlags{sessionDir: "sessions"},
+			listen:      "127.0.0.1:9090",
+			tokenEnv:    "STORE_TOKEN",
+			tlsCert:     "cert.pem",
+			tlsKey:      "key.pem",
+		}
+		if !reflect.DeepEqual(o, want) {
+			t.Errorf("the bound options are\n%+v\nwant\n%+v", o, want)
+		}
+
+		inv, err = clicontract.Parse(pooApp(io.Discard), []string{"sessions", "serve"})
+		if err != nil {
+			t.Fatalf("parsing the serve's defaults: %v", err)
+		}
+		var defaults sessionsServeOptions
+		defaults.bind(inv)
+		if defaults.listen != sessionsServeDefaultListen {
+			t.Errorf("the default listen address is %q, want %q", defaults.listen, sessionsServeDefaultListen)
+		}
+	})
+
 	t.Run("sessions list", func(t *testing.T) {
 		inv, err := clicontract.Parse(pooApp(io.Discard), []string{
 			"sessions", "list",
@@ -820,6 +856,7 @@ func TestEveryCommandWithItsOwnFlagsHasABindingTest(t *testing.T) {
 		"init":           "TestTheInitFlagsReachTheOptions",
 		"sessions list":  "TestEveryOtherCommandBindsItsFlags/sessions_list",
 		"sessions prune": "TestEveryOtherCommandBindsItsFlags/sessions_prune",
+		"sessions serve": "TestEveryOtherCommandBindsItsFlags/sessions_serve",
 		"mcp list":       "TestEveryOtherCommandBindsItsFlags/mcp_list",
 		"mcp add":        "TestEveryOtherCommandBindsItsFlags/mcp_add",
 		"mcp remove":     "TestEveryOtherCommandBindsItsFlags/mcp_remove",
