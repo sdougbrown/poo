@@ -651,6 +651,11 @@ type feedState struct {
 	// stop is under way, so the one stop is decided once however many
 	// inputs race it.
 	ending bool
+	// unsubscribing reports that this incarnation's feed.unsubscribed
+	// record is being written. It keeps a subscription transition visible
+	// to eligibility even after a racing cancel marked the instance
+	// cancelled. Protected by the session's lock.
+	unsubscribing bool
 	// valueRev counts the state values this instance has published to live
 	// state, from 1.
 	valueRev int64
@@ -658,7 +663,7 @@ type feedState struct {
 	// configured feed.
 	adHoc *adHocFeed
 	// wakeAt is the absolute instant a timer instance's next wake is
-	// armed, and zero when no wake is armed or the instance is not a
+	// armed. It is zero when no wake is armed or the instance is not a
 	// timer. Protected by the session's lock.
 	wakeAt time.Time
 }
@@ -801,8 +806,12 @@ func (s *Session) runFeed(f *feedState) {
 	// any report it queues.
 	defer func() {
 		s.mu.Lock()
-		defer s.mu.Unlock()
+		if f.done == done {
+			f.ending = false
+		}
 		s.noteWakeSourceLostLocked()
+		s.noteHibernateChangeLocked()
+		s.mu.Unlock()
 	}()
 	var wait time.Duration
 	for {
@@ -1610,16 +1619,23 @@ func (s *Session) cancelFeed(instanceID string) error {
 		// that races it still cancels, but writes nothing.
 		writeIt = !f.letGo
 		f.letGo = true
+		if writeIt {
+			f.unsubscribing = true
+			s.noteHibernateChangeLocked()
+		}
 		s.mu.Unlock()
 		break
 	}
 	if writeIt {
-		if err := s.writeFeedUnsubscribed(f); err != nil {
-			s.mu.Lock()
-			if !f.cancelled && f.status != feedStopped {
-				f.letGo = false
-			}
-			s.mu.Unlock()
+		err := s.writeFeedUnsubscribed(f)
+		s.mu.Lock()
+		f.unsubscribing = false
+		if err != nil && !f.cancelled && f.status != feedStopped {
+			f.letGo = false
+		}
+		s.noteHibernateChangeLocked()
+		s.mu.Unlock()
+		if err != nil {
 			// The log cannot say the instance let go, so the session does not
 			// stop it behind the record's back: a durable session would take
 			// it on again as if the unsubscribe never happened.
@@ -1977,6 +1993,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				f.done = make(chan struct{})
 				f.letGo = false
 				f.cancelled = false
+				f.unsubscribing = false
 				// The end condition is the instance's, but reaching it is not:
 				// the instance that stops again has not stopped yet.
 				f.ending = false
@@ -1989,6 +2006,9 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				stillbornErr = InvalidArgsf("%s: the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", FeedsToolName, f.end.untilJob)
 				writeUnsub = !f.letGo
 				f.letGo = true
+				if writeUnsub {
+					f.unsubscribing = true
+				}
 				f.cancelled = true
 				f.ending = true
 				f.status = feedStopped
@@ -2020,7 +2040,12 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 		}
 		if stillbornErr != nil {
 			if writeUnsub {
-				if err := s.writeFeedUnsubscribed(f); err != nil {
+				err := s.writeFeedUnsubscribed(f)
+				s.mu.Lock()
+				f.unsubscribing = false
+				s.noteHibernateChangeLocked()
+				s.mu.Unlock()
+				if err != nil {
 					s.logWarn("a feed instance that was stillborn could not be unsubscribed",
 						slog.String("feed", f.instance),
 						slog.String("error", err.Error()))

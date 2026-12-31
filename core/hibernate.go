@@ -38,7 +38,8 @@ const (
 	// BlockerJobCompleting means a finished job's completion chain is still
 	// recording its terminal state or its result.
 	BlockerJobCompleting = "job_completing"
-	// BlockerFeed means a non-timer feed instance is still live.
+	// BlockerFeed means a non-ad-hoc, non-timer feed instance is still
+	// live.
 	BlockerFeed = "feed"
 	// BlockerAdHocFeed means an ad-hoc feed instance exists, whether it is
 	// running, has ended, or was stopped by a budget.
@@ -75,8 +76,8 @@ const (
 	BlockerUnsettledDelivery = "unsettled_delivery"
 	// BlockerOutstandingWrite means a record write is still in flight.
 	BlockerOutstandingWrite = "outstanding_write"
-	// BlockerMutableSubscription means a feed subscription transition is in
-	// flight.
+	// BlockerMutableSubscription means a feed subscribe or unsubscribe is
+	// in flight.
 	BlockerMutableSubscription = "mutable_subscription"
 )
 
@@ -362,8 +363,16 @@ func (s *Session) hibernateStateLocked() HibernationState {
 		if f == nil {
 			continue
 		}
-		if f.starting != nil || (!f.cancelled && (f.ending || f.letGo)) {
+		if f.starting != nil || f.unsubscribing || (!f.cancelled && (f.ending || f.letGo)) {
 			add(blockerWithInstance(BlockerMutableSubscription, f.instance))
+		}
+		// Every ad-hoc instance blocks hibernation for the rest of the
+		// session: running, ended before its terminal work is noticed, or
+		// stopped by a budget. Only the built-in timer subscription carries
+		// across hibernation.
+		if f.adHoc != nil {
+			add(blockerWithInstance(BlockerAdHocFeed, f.instance))
+			continue
 		}
 		if f.name == TimerFeedName {
 			if f.status == feedStopped || f.status == feedFaulted {

@@ -2867,7 +2867,7 @@ func TestHibernateBlocksUnsubscribeInFlight(t *testing.T) {
 	})
 }
 
-// TestHibernateBlocksAdHocFeedStates covers the narrowed eligibility rule:
+// TestHibernateBlocksAdHocFeedStates covers the ad-hoc eligibility rule:
 // any ad-hoc feed instance blocks hibernation, whether it is running, has
 // ended (with its terminal work not yet noticed), or was stopped by the
 // session's delivery budget.
