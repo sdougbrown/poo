@@ -8565,7 +8565,7 @@ lock file with no log beside it is a harmless leftover.
 
 The store builds the log in a temporary file and renames it into place. An interrupted build leaves only the temporary file. Pruning removes it once it ages out.
 
-On load, the store truncates any incomplete final record. Bytes after the last newline do not form a record. Recovery appends records for unfinished work. Each outstanding tool call gets an `interrupted` result and its message. Each unanswered ask gets a denied `permission.answered`. An unsettled run gets `run.settled` with reason `interrupted`. Unfinished jobs and feed attempts get `job.ended` and `feed.ended` respectively, with outcome `interrupted`. If a `message` names an input in `input_id` but lacks a subsequent `input.delivered`, recovery adds that record. Inputs that never reached the model get `input.dropped` with reason `interrupted`. The recovery
+On load, an accepted session truncates any incomplete final record. Bytes after the last newline do not form a record. A load refused for a closed log happens before truncation, so the log and any incomplete tail stay unchanged. Recovery appends records for unfinished work in the current recovery generation. Each outstanding tool call gets an `interrupted` result and its message. Each unanswered ask gets a denied `permission.answered`. An unsettled run gets `run.settled` with reason `interrupted`. A waiting run preserved by a clean `session.hibernated` record is not settled until its restore. A run before a `session.reopened` record is abandoned history, not recovered. Unfinished jobs and feed attempts get `job.ended` and `feed.ended` respectively, with outcome `interrupted`. If a `message` names an input in `input_id` but lacks a subsequent `input.delivered`, recovery adds that record. Inputs that never reached the model get `input.dropped` with reason `interrupted`. The recovery
 appends only what is missing, so loading a session twice writes nothing
 twice.
 
@@ -8696,7 +8696,7 @@ so a consumer that measures a prompt reads both.
 
 The `endpoint` never carries credentials. The log omits userinfo from URLs that include a username and password.
 
-A fork copies the source's lifecycle records normalized. A copied `session.hibernated` or `session.closed` record becomes a schedule-free `session.restored` record with the same sequence number, timestamp and `at`. A copied `session.reopened` record stays a recovery-generation boundary. The source session itself is never changed.
+A fork copies the source's lifecycle records normalized. A copied `session.hibernated` or `session.closed` record becomes a schedule-free `session.restored` record with the same sequence number, timestamp and `at`. A copied timer `feed.subscribed` record becomes a `feed.unsubscribed` record with the same sequence number, timestamp and origin, so the source's timer is historical in the child. A copied `session.reopened` record stays a recovery-generation boundary. The source session itself is never changed.
 
 Each entry of `tools` holds:
 
@@ -9155,7 +9155,7 @@ A hibernated session was restored and activated again. The record follows `sessi
 
 ## `session.closed`
 
-Closes a session to automated and ordinary revival until an explicit reopen. A kill ends a hibernated session: it cancels the wake schedule and closes the log. An ordinary load of a log whose latest lifecycle record is `session.closed` is refused with `session_closed` before recovery or auto-resume. A fork of a closed session is allowed: the copied lifecycle records normalize to `session.restored`, and the source stays closed.
+Closes a session to automated and ordinary revival until an explicit reopen. A kill ends a hibernated session: it cancels the wake schedule and closes the log. An ordinary load of a log whose latest lifecycle record is `session.closed` is refused with `session_closed` before truncation, recovery or auto-resume. A fork of a closed session is allowed: the copied lifecycle records normalize to `session.restored`, and the source stays closed.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -9541,8 +9541,12 @@ A log written by an earlier core is still readable. Fields added after the first
 Older binaries reject a record name they do not know. The lifecycle records `session.hibernated`, `session.restored`, `session.closed` and `session.reopened` are written when a session hibernates, restores, closes or reopens. Hibernation is opt-in and off by default; an explicit reopen needs no hibernation setting.
 
 The order of the records is the order of the events. A `tool.call` is
-always followed by its `tool.result`, and a `run.started` is always
-followed by a `run.settled`. One feed instance's attempts never overlap, so
+always followed by its `tool.result`. A `run.started` is normally followed
+by a `run.settled` within its recovery generation. Two cases leave it
+without one: a waiting run preserved by a clean `session.hibernated`
+record, which settles only when its restore does, and a run abandoned by
+an explicit `session.reopened` record, which stays historical. One feed
+instance's attempts never overlap, so
 a `feed.started` is followed by its `feed.ended` before that instance's
 next `feed.started`. The core writes the settle record itself, so
 a run that was cancelled, or whose provider failed, still ends with one.

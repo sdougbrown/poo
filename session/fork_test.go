@@ -693,3 +693,95 @@ func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
 		t.Errorf("the source's listing is %+v, want hibernated with %+v", sourceListing, wakes)
 	}
 }
+
+// TestForkOfTimerSubscriptionDropsTheSourceSchedule covers the timer
+// normalization: a copied timer subscription becomes historical, so the
+// fork carries no recoverable source timer, while its own later timer
+// subscription and its non-timer subscriptions stay recoverable.
+func TestForkOfTimerSubscriptionDropsTheSourceSchedule(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	header := createdRecord("s1")
+	header.Mode = string(ModeDurable)
+	if _, err := store.Create(ctx, header); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	sourceTimer := feedSubscribed(core.TimerFeedName, "timer[schedule=5m]", "schedule=5m", "")
+	sourceInbox := feedSubscribed("inbox", "i1", "all", "")
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	// The source subscribes before its hibernation, and the cut includes
+	// both subscriptions and the hibernation record.
+	seqs := appendRecords(t, store, sourceTimer, sourceInbox, hibernatedRecord(testWakes()...))
+	hibernateSeq := seqs[len(seqs)-1]
+
+	fork, err := Fork(ctx, dir, "s1", hibernateSeq, testBuild)
+	if err != nil {
+		t.Fatalf("forking the hibernated source: %v", err)
+	}
+	forkStore, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the fork: %v", err)
+	}
+	t.Cleanup(func() { forkStore.Close() })
+	loaded, err := forkStore.Load(ctx, fork.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	if pending := PendingOf(fork.SessionID, loaded.Records); len(pending.Subscriptions) != 1 ||
+		pending.Subscriptions[0].Feed != "inbox" || pending.Subscriptions[0].Instance != "i1" {
+		t.Fatalf("the fork's recoverable subscriptions are %+v, want only the inbox instance", pending.Subscriptions)
+	}
+	for _, rec := range loaded.Records {
+		if timer, ok := rec.(*core.FeedSubscribedRecord); ok && timer.Feed == core.TimerFeedName {
+			t.Fatalf("the fork kept a recoverable timer subscription: %+v", timer)
+		}
+	}
+
+	// A later interrupted child run, with its own timer subscription,
+	// recovers only the child's timer and the non-timer subscriptions.
+	childTimer := feedSubscribed(core.TimerFeedName, "timer[schedule=1m]", "schedule=1m", "")
+	for _, rec := range []core.Record{childTimer, runStarted("r2")} {
+		if err := forkStore.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s to the fork: %v", rec.Meta().Record, err)
+		}
+	}
+	if err := forkStore.Close(); err != nil {
+		t.Fatalf("closing the fork store: %v", err)
+	}
+	reloaded, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening a store for the reload: %v", err)
+	}
+	t.Cleanup(func() { reloaded.Close() })
+	again, err := reloaded.Load(ctx, fork.SessionID)
+	if err != nil {
+		t.Fatalf("reloading the interrupted fork: %v", err)
+	}
+	if again.Continuation == nil {
+		t.Fatalf("the interrupted fork planned no continuation")
+	}
+	feeds := map[string]bool{}
+	for _, sub := range again.Continuation.Subscriptions {
+		feeds[sub.Feed+" "+sub.Instance] = true
+	}
+	if len(feeds) != 2 || !feeds["inbox i1"] || !feeds["timer timer[schedule=1m]"] {
+		t.Errorf("the continuation's subscriptions are %+v, want the inbox instance and the child's own timer", again.Continuation.Subscriptions)
+	}
+
+	// The source is untouched: it keeps its timer subscription and
+	// hibernated schedule.
+	var sourceTimerFound bool
+	for _, rec := range logRecords(t, filepath.Join(dir, "s1.jsonl")) {
+		if sub, ok := rec.(*core.FeedSubscribedRecord); ok && sub.Feed == core.TimerFeedName && sub.Instance == sourceTimer.Instance {
+			sourceTimerFound = true
+		}
+	}
+	if !sourceTimerFound {
+		t.Error("the fork changed the source's timer subscription")
+	}
+	if got := LifecycleOf(logRecords(t, filepath.Join(dir, "s1.jsonl"))); got != LifecycleHibernated {
+		t.Errorf("the source's lifecycle is %q after the fork, want hibernated", got)
+	}
+}

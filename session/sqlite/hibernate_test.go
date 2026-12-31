@@ -54,6 +54,59 @@ func closedRecord(source string) *core.SessionClosedRecord {
 	}
 }
 
+// jobStartedRecord returns a job's first record for a SQLite test.
+func jobStartedRecord(job, handle, tool, runID string) *core.JobStartedRecord {
+	return &core.JobStartedRecord{
+		RecordMeta: core.NewRecordMeta("job.started"),
+		SessionID:  "s1",
+		JobID:      job,
+		Handle:     handle,
+		Tool:       tool,
+		RunID:      runID,
+		StartedAt:  "2026-10-20T00:00:00Z",
+	}
+}
+
+// jobEndedRecord returns a job's last record for a SQLite test.
+func jobEndedRecord(job, handle, tool, runID, inputID, text string) *core.JobEndedRecord {
+	return &core.JobEndedRecord{
+		RecordMeta: core.NewRecordMeta("job.ended"),
+		SessionID:  "s1",
+		JobID:      job,
+		Handle:     handle,
+		Tool:       tool,
+		RunID:      runID,
+		Outcome:    core.OutcomeOK,
+		InputID:    inputID,
+		Text:       text,
+		EndedAt:    "2026-10-20T00:00:01Z",
+	}
+}
+
+// feedQueuedRecord returns a feed input's acceptance record for a SQLite
+// test.
+func feedQueuedRecord(inputID, text string) *core.InputQueuedRecord {
+	return &core.InputQueuedRecord{
+		RecordMeta: core.NewRecordMetaFrom("input.queued", core.FeedOrigin("inbox")),
+		SessionID:  "s1",
+		InputID:    inputID,
+		Mode:       core.InputModeFeed,
+		Text:       text,
+		QueuedAt:   "2026-10-20T00:00:02Z",
+	}
+}
+
+// feedSubscribedRecord returns a feed subscription record for a SQLite
+// test.
+func feedSubscribedRecord(feed, instance, scope string) *core.FeedSubscribedRecord {
+	return &core.FeedSubscribedRecord{
+		RecordMeta: core.NewRecordMetaFrom("feed.subscribed", core.FeedOrigin(feed)),
+		Feed:       feed,
+		Instance:   instance,
+		Scope:      scope,
+	}
+}
+
 // waitingRecord returns a run.waiting record.
 func waitingRecord(runID string, turn int, deadline string) *core.RunWaitingRecord {
 	return &core.RunWaitingRecord{
@@ -591,6 +644,162 @@ func TestForkOfHibernatedSourceDoesNotInheritSchedule(t *testing.T) {
 	}
 	if !found {
 		t.Error("the fork is missing from the listing")
+	}
+}
+
+// TestReopenBoundaryDropsPreClosePendingResults covers the recovery
+// generation boundary on SQLite: a pre-close feed input or job result is
+// history after session.reopened, while post-reopen results still recover.
+func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
+	ctx := context.Background()
+	path, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	appendRun(t, store, "r1")
+	records := []core.Record{
+		feedQueuedRecord("pre-feed", "before the close"),
+		jobEndedRecord("j-pre", "h-pre", "bash", "r1", "pre-job", "before the close"),
+		hibernatedRecord(testWakes()...),
+		closedRecord("kill"),
+		reopenedRecord(),
+		feedQueuedRecord("post-feed", "after the reopen"),
+		jobStartedRecord("j-post", "h-post", "bash", "r1"),
+		jobEndedRecord("j-post", "h-post", "bash", "r1", "post-job", "after the reopen"),
+	}
+	for _, rec := range records {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the store: %v", err)
+	}
+	reader := newTestStoreAt(t, path)
+	loaded, err := reader.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the reopened session: %v", err)
+	}
+	jobIDs := func(jobs []core.JobResult) []string {
+		out := make([]string, 0, len(jobs))
+		for _, job := range jobs {
+			out = append(out, job.InputID)
+		}
+		return out
+	}
+	if got := jobIDs(loaded.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+		t.Fatalf("the load queues %v, want only the post-reopen feed input and job result", got)
+	}
+	var keptPreFeed, keptPreEnded bool
+	for _, rec := range loaded.Records {
+		switch r := rec.(type) {
+		case *core.InputQueuedRecord:
+			if r.InputID == "pre-feed" {
+				keptPreFeed = true
+			}
+		case *core.JobEndedRecord:
+			if r.InputID == "pre-job" {
+				keptPreEnded = true
+			}
+		}
+	}
+	if !keptPreFeed || !keptPreEnded {
+		t.Error("the load dropped the historical pre-reopen records")
+	}
+	again, err := reader.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the reopened session again: %v", err)
+	}
+	if got := jobIDs(again.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+		t.Errorf("the second load queues %v, want the same post-reopen results", got)
+	}
+	if len(again.Records) != len(loaded.Records) {
+		t.Error("the second load appended recovery records to the reopened session")
+	}
+}
+
+// TestForkOfTimerSubscriptionDropsTheSourceSchedule covers timer
+// normalization on SQLite: a copied timer subscription becomes historical,
+// the fork carries no recoverable source timer, and a child's own later
+// timer and non-timer subscriptions stay recoverable.
+func TestForkOfTimerSubscriptionDropsTheSourceSchedule(t *testing.T) {
+	ctx := context.Background()
+	path, store := newTestStore(t)
+	header := createdRecord("s1")
+	header.Mode = string(session.ModeDurable)
+	if _, err := store.Create(ctx, header); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	appendRun(t, store, "r1")
+	sourceTimer := feedSubscribedRecord(core.TimerFeedName, "timer[schedule=5m]", "schedule=5m")
+	sourceInbox := feedSubscribedRecord("inbox", "i1", "all")
+	for _, rec := range []core.Record{sourceTimer, sourceInbox, hibernatedRecord(testWakes()...)} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	recs, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records: %v", err)
+	}
+	hibernateSeq := recs[len(recs)-1].Meta().Seq
+	fork, err := store.Fork(ctx, "s1", hibernateSeq, core.BuildInfo{Name: "fork-test"})
+	if err != nil {
+		t.Fatalf("forking the hibernated source: %v", err)
+	}
+	branch := newTestStoreAt(t, path)
+	loaded, err := branch.Load(ctx, fork.SessionID)
+	if err != nil {
+		t.Fatalf("loading the fork: %v", err)
+	}
+	if pending := session.PendingOf(fork.SessionID, loaded.Records); len(pending.Subscriptions) != 1 ||
+		pending.Subscriptions[0].Feed != "inbox" || pending.Subscriptions[0].Instance != "i1" {
+		t.Fatalf("the fork's recoverable subscriptions are %+v, want only the inbox instance", pending.Subscriptions)
+	}
+	for _, rec := range loaded.Records {
+		if timer, ok := rec.(*core.FeedSubscribedRecord); ok && timer.Feed == core.TimerFeedName {
+			t.Fatalf("the fork kept a recoverable timer subscription: %+v", timer)
+		}
+	}
+	childTimer := feedSubscribedRecord(core.TimerFeedName, "timer[schedule=1m]", "schedule=1m")
+	for _, rec := range []core.Record{childTimer, runStarted("r2")} {
+		if err := branch.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s to the fork: %v", rec.Meta().Record, err)
+		}
+	}
+	if err := branch.Close(); err != nil {
+		t.Fatalf("closing the fork store: %v", err)
+	}
+	reloaded := newTestStoreAt(t, path)
+	again, err := reloaded.Load(ctx, fork.SessionID)
+	if err != nil {
+		t.Fatalf("reloading the interrupted fork: %v", err)
+	}
+	if again.Continuation == nil {
+		t.Fatalf("the interrupted fork planned no continuation")
+	}
+	feeds := map[string]bool{}
+	for _, sub := range again.Continuation.Subscriptions {
+		feeds[sub.Feed+" "+sub.Instance] = true
+	}
+	if len(feeds) != 2 || !feeds["inbox i1"] || !feeds["timer timer[schedule=1m]"] {
+		t.Errorf("the continuation's subscriptions are %+v, want the inbox instance and the child's own timer", again.Continuation.Subscriptions)
+	}
+	sourceRecs, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the source records: %v", err)
+	}
+	var sourceTimerFound bool
+	for _, rec := range sourceRecs {
+		if sub, ok := rec.(*core.FeedSubscribedRecord); ok && sub.Feed == core.TimerFeedName && sub.Instance == sourceTimer.Instance {
+			sourceTimerFound = true
+		}
+	}
+	if !sourceTimerFound {
+		t.Error("the fork changed the source's timer subscription")
+	}
+	if got := session.LifecycleOf(sourceRecs); got != session.LifecycleHibernated {
+		t.Errorf("the source's lifecycle is %q after the fork, want hibernated", got)
 	}
 }
 

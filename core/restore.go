@@ -653,8 +653,11 @@ func PendingJobResults(records []Record) []JobResult {
 // A result is either a job's end or a feed's accepted input: a feed's
 // input has no terminal record of its own, because the input.queued
 // record is its acceptance and the delivered or dropped record is its
-// fate.
+// fate. Only the records after the latest session.reopened are read: an
+// explicit reopen abandons the work of the generation before it, so its
+// undelivered results are history like the rest of that generation.
 func pendingJobResults(records []Record) []jobResult {
+	records = afterLatestReopen(records)
 	delivered := map[string]bool{}
 	fated := map[string]bool{}
 	for _, rec := range records {
@@ -708,6 +711,18 @@ func pendingJobResults(records []Record) []jobResult {
 		}
 	}
 	return out
+}
+
+// afterLatestReopen returns the records of the current recovery generation:
+// the slice after the latest session.reopened record, or all records when
+// the log never reopened.
+func afterLatestReopen(records []Record) []Record {
+	for i := len(records) - 1; i >= 0; i-- {
+		if _, ok := records[i].(*SessionReopenedRecord); ok {
+			return records[i+1:]
+		}
+	}
+	return records
 }
 
 // publicJobResult turns an internal result into the public one.

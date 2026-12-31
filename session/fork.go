@@ -217,9 +217,12 @@ func forkCut(recs []core.Record, atSeq int64) (int, error) {
 // copied session.hibernated or session.closed record keeps its sequence
 // number, timestamp and at but becomes a schedule-free session.restored
 // record, so a fork inherits neither a dormant wake schedule nor a
-// terminal marker. A copied session.reopened record stays a recovery
-// generation boundary, so historical killed work never reappears as
-// pending in the child.
+// terminal marker. A copied timer feed subscription keeps its sequence
+// number, timestamp and origin but becomes a historical
+// feed.unsubscribed record, so the source's timer is not recoverable in
+// the child while the child's own later subscriptions are. A copied
+// session.reopened record stays a recovery generation boundary, so
+// historical killed work never reappears as pending in the child.
 func CopyPrefix(recs []core.Record, cut int) []core.Record {
 	out := make([]core.Record, 0, cut-1)
 	for i := 1; i < cut; i++ {
@@ -235,8 +238,20 @@ func normalizeForkRecord(rec core.Record) core.Record {
 		return restoredForkRecord(r.RecordMeta, r.At)
 	case *core.SessionClosedRecord:
 		return restoredForkRecord(r.RecordMeta, r.At)
+	case *core.FeedSubscribedRecord:
+		if r.Feed == core.TimerFeedName {
+			return historicalTimerSubscription(r.RecordMeta, r.Feed, r.Instance)
+		}
 	}
 	return rec
+}
+
+// historicalTimerSubscription replaces a copied timer subscription with
+// its historical endpoint: the fork copies that the source once subscribed
+// the timer, but the timer is not active in the child.
+func historicalTimerSubscription(meta core.RecordMeta, feed, instance string) *core.FeedUnsubscribedRecord {
+	meta.Record = "feed.unsubscribed"
+	return &core.FeedUnsubscribedRecord{RecordMeta: meta, Feed: feed, Instance: instance}
 }
 
 // restoredForkRecord replaces a copied lifecycle record with a

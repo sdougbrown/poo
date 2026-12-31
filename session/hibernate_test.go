@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -540,6 +541,87 @@ func TestPruneSkipsHibernatedLogsRechecksUnderAuthority(t *testing.T) {
 			t.Errorf("the listing is %+v, want one closed session", listings)
 		}
 	})
+}
+
+// TestReopenBoundaryDropsPreClosePendingResults covers the recovery
+// generation boundary for undelivered job results: a feed input or job
+// result recorded before the close and reopen is history, while work
+// recorded after the reopen still recovers.
+func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
+	ctx := context.Background()
+	dir, store := newTestStore(t)
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, rec := range oneRun("r1", "the question") {
+		appendRecords(t, store, rec)
+	}
+	preFeed := &core.InputQueuedRecord{
+		RecordMeta: core.NewRecordMetaFrom("input.queued", core.FeedOrigin("inbox")),
+		SessionID:  "s1",
+		InputID:    "pre-feed",
+		Mode:       core.InputModeFeed,
+		Text:       "before the close",
+		QueuedAt:   "2026-10-20T00:00:02Z",
+	}
+	preEnded := jobEnded("j-pre", "h-pre", "bash", "r1", "pre-job", "before the close")
+	postFeed := &core.InputQueuedRecord{
+		RecordMeta: core.NewRecordMetaFrom("input.queued", core.FeedOrigin("inbox")),
+		SessionID:  "s1",
+		InputID:    "post-feed",
+		Mode:       core.InputModeFeed,
+		Text:       "after the reopen",
+		QueuedAt:   "2026-10-20T00:00:03Z",
+	}
+	postStarted := jobStarted("j-post", "h-post", "bash", "r1")
+	postEnded := jobEnded("j-post", "h-post", "bash", "r1", "post-job", "after the reopen")
+	appendRecords(t, store,
+		preFeed, preEnded,
+		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord(),
+		postFeed, postStarted, postEnded,
+	)
+	loaded, err := store.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the reopened session: %v", err)
+	}
+	jobIDs := func(jobs []core.JobResult) []string {
+		out := make([]string, 0, len(jobs))
+		for _, job := range jobs {
+			out = append(out, job.InputID)
+		}
+		return out
+	}
+	if got := jobIDs(loaded.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+		t.Fatalf("the load queues %v, want only the post-reopen feed input and job result", got)
+	}
+	// The historical records are preserved even though they are not
+	// pending results.
+	var keptPreFeed, keptPreEnded bool
+	for _, rec := range loaded.Records {
+		switch r := rec.(type) {
+		case *core.InputQueuedRecord:
+			if r.InputID == "pre-feed" {
+				keptPreFeed = true
+			}
+		case *core.JobEndedRecord:
+			if r.InputID == "pre-job" {
+				keptPreEnded = true
+			}
+		}
+	}
+	if !keptPreFeed || !keptPreEnded {
+		t.Error("the load dropped the historical pre-reopen records")
+	}
+	again, err := store.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the reopened session again: %v", err)
+	}
+	if got := jobIDs(again.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+		t.Errorf("the second load queues %v, want the same post-reopen results", got)
+	}
+	if len(logRecords(t, filepath.Join(dir, "s1.jsonl"))) != len(again.Records) {
+		t.Error("the second load appended recovery records to the reopened session")
+	}
 }
 
 // TestReopenedSessionDoesNotRecoverKilledWaitingRun covers the recovery
