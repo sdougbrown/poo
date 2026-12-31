@@ -958,6 +958,59 @@ func TestLocalWritesFenceOnTheLeaseClock(t *testing.T) {
 	})
 }
 
+// TestLocalLivenessReadsTheLeaseClock covers listing, discard and prune
+// liveness: they read the lease authority's clock, the same clock
+// acquisition and writes read. Record timestamps and default retention
+// stay on the store clock.
+func TestLocalLivenessReadsTheLeaseClock(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	leaseClk := &testClock{t: start}
+	storeClk := &testClock{t: start}
+	path := filepath.Join(t.TempDir(), "test.db")
+	store, err := New(path,
+		WithClock(storeClk.Now),
+		WithLeaseOptions(LeaseOptions{TTL: 10 * time.Second, HeartbeatInterval: time.Hour, OwnerID: "owner1", Now: leaseClk.Now}))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	// The store clock moves a day ahead while the lease clock stays
+	// inside the live 10-second lease.
+	storeClk.Advance(24 * time.Hour)
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != "s1" || !list[0].Locked {
+		t.Errorf("list = %+v, want s1 locked", list)
+	}
+	if err := store.Discard(ctx, "s1"); !errors.Is(err, session.ErrSessionLocked) {
+		t.Errorf("discarding the live-leased session returned %v, want the session locked", err)
+	}
+	result, err := store.Prune(ctx, session.Policy{MaxAge: time.Hour})
+	if err != nil {
+		t.Fatalf("pruning: %v", err)
+	}
+	if len(result.Deleted) != 0 {
+		t.Errorf("prune deleted %+v, want none", result.Deleted)
+	}
+	if len(result.Skipped) != 1 || result.Skipped[0].ID != "s1" {
+		t.Errorf("prune skipped %+v, want s1", result.Skipped)
+	}
+	if err := store.Append(ctx, runStarted("r1")); err != nil {
+		t.Errorf("the subsequent append returned %v, want nil", err)
+	}
+	recs, err := store.ReadRecords(ctx)
+	if err != nil || len(recs) != 2 {
+		t.Errorf("records after the append = %d, %v; want the header and run.started", len(recs), err)
+	}
+}
+
 // TestAFencedOwnersAppendFailsWithLeaseLost covers the fencing: a write
 // through a store whose lease was taken over fails with ErrLeaseLost,
 // and it writes nothing.

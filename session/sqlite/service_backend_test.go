@@ -827,6 +827,74 @@ func TestAppendBatchIsIdempotentByBatchID(t *testing.T) {
 	}
 }
 
+// TestConcurrentIdenticalBatchSubmissionsCommitOnce races identical
+// first submissions of one batch on two service handles. Both must return
+// the same next sequence, and the database must hold one payload range and
+// one batch row.
+func TestConcurrentIdenticalBatchSubmissionsCommitOnce(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	clk := serviceClock()
+	codec := session.NewCodec()
+	svcA := newTestService(t, path, clk)
+	svcB := newTestService(t, path, clk)
+	at := clk.Now()
+
+	token, _, _, err := svcA.Create(ctx, serviceHeader(t, "s1", at), "ownerA", 1, "hostA", time.Hour)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	batch := [][]byte{
+		encodeLine(t, codec, runStarted("r1"), 2, at),
+		encodeLine(t, codec, runSettled("r1"), 3, at),
+	}
+
+	type outcome struct {
+		next int64
+		err  error
+	}
+	results := make(chan outcome, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, svc := range []*Service{svcA, svcB} {
+		wg.Add(1)
+		go func(svc *Service) {
+			defer wg.Done()
+			<-start
+			next, err := svc.AppendBatch(ctx, "s1", token, "same-batch", 2, batch)
+			results <- outcome{next, err}
+		}(svc)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	for r := range results {
+		if r.err != nil || r.next != 4 {
+			t.Errorf("concurrent identical submission = %d, %v; want 4, nil", r.next, r.err)
+		}
+	}
+	records, err := svcA.ReadRecordsFrom(ctx, "s1", 1)
+	if err != nil || len(records) != 3 {
+		t.Fatalf("records after the race = %d, %v; want the header and one payload range", len(records), err)
+	}
+	for i := range batch {
+		if !bytes.Equal(records[i+1], batch[i]) {
+			t.Errorf("record %d = %q, want %q", i+2, records[i+1], batch[i])
+		}
+	}
+	if got := sessionSeqs(t, svcA.db, "s1"); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+		t.Errorf("session_seq after the race = %v, want [1 2 3]", got)
+	}
+	var batches int
+	if err := svcA.db.QueryRow(`SELECT COUNT(*) FROM batches WHERE session_id = ? AND batch_id = ?`, "s1", "same-batch").Scan(&batches); err != nil {
+		t.Fatalf("counting batches: %v", err)
+	}
+	if batches != 1 {
+		t.Errorf("batch rows after the race = %d, want 1", batches)
+	}
+}
+
 // isStoreError reports whether err is a coded store failure that is not the
 // lost lease.
 func isStoreError(err error) bool {
@@ -937,6 +1005,140 @@ func TestServiceToleratesAnUnknownRecordInSessionReads(t *testing.T) {
 	}
 	if list, err := svc.List(ctx); err != nil || len(list) != 0 {
 		t.Errorf("list after prune = %+v, %v; want empty", list, err)
+	}
+}
+
+func TestServiceToleratesAnUnknownRecordWithAnOpaqueOrigin(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	clk := serviceClock()
+	svc := newTestService(t, path, clk)
+	at := clk.Now()
+
+	token, _, _, err := svc.Create(ctx, serviceHeader(t, "s1", at), "ownerA", 1, "hostA", time.Hour)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// An unknown record whose origin is an object, not the string this
+	// build reads in its own record header.
+	unknown := []byte(`{"record":"future.record","seq":2,"origin":{"kind":"x"}}`)
+	if next, err := svc.AppendBatch(ctx, "s1", token, "batch-unknown", 2, [][]byte{unknown}); err != nil || next != 3 {
+		t.Fatalf("append of an unknown record = %d, %v; want 3, nil", next, err)
+	}
+	records, err := svc.ReadRecordsFrom(ctx, "s1", 1)
+	if err != nil || len(records) != 2 {
+		t.Fatalf("records = %d, %v; want the header and the unknown record", len(records), err)
+	}
+	if !bytes.Equal(records[1], unknown) {
+		t.Errorf("stored unknown record = %q, want the bytes %q", records[1], unknown)
+	}
+
+	list, err := svc.List(ctx)
+	if err != nil || len(list) != 1 || list[0].ID != "s1" {
+		t.Errorf("list = %+v, %v; want s1", list, err)
+	}
+
+	fork, err := svc.Fork(ctx, "s1", 2, core.BuildInfo{Name: "forker"})
+	if err != nil {
+		t.Fatalf("fork at the unknown record: %v", err)
+	}
+	forkRecords, err := svc.ReadRecordsFrom(ctx, fork.SessionID, 1)
+	if err != nil || len(forkRecords) != 2 {
+		t.Fatalf("fork records = %d, %v; want the header and the copied record", len(forkRecords), err)
+	}
+	if !bytes.Equal(forkRecords[1], unknown) {
+		t.Errorf("forked unknown record = %q, want the bytes %q", forkRecords[1], unknown)
+	}
+	if got := sessionSeqs(t, svc.db, fork.SessionID); !reflect.DeepEqual(got, []int64{1, 2}) {
+		t.Errorf("fork session_seq = %v, want [1 2]", got)
+	}
+
+	if err := svc.Release(ctx, "s1", token); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	policy := session.Policy{MaxAge: time.Hour, DryRun: true, Now: at.Add(2 * time.Hour)}
+	dry, err := svc.Prune(ctx, policy)
+	if err != nil {
+		t.Fatalf("dry-run prune: %v", err)
+	}
+	found := false
+	for _, listing := range dry.Deleted {
+		if listing.ID == "s1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("dry-run prune marked %+v, want s1", dry.Deleted)
+	}
+	policy.DryRun = false
+	if _, err := svc.Prune(ctx, policy); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if list, err := svc.List(ctx); err != nil || len(list) != 0 {
+		t.Errorf("list after prune = %+v, %v; want empty", list, err)
+	}
+}
+
+// TestAnUnstampedAppendCountsAsActivity covers a record appended without
+// a timestamp. The listing's last activity reads the persisted row time,
+// so a prune does not treat the new record as a day old.
+func TestAnUnstampedAppendCountsAsActivity(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	clk := serviceClock()
+	svc := newTestService(t, path, clk)
+	old := clk.Now()
+
+	token, _, _, err := svc.Create(ctx, serviceHeader(t, "s1", old), "ownerA", 1, "hostA", time.Minute)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := svc.Release(ctx, "s1", token); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+
+	clk.Advance(24 * time.Hour)
+	at := clk.Now()
+	tokenB, _, _, err := svc.Acquire(ctx, "s1", "ownerB", 2, "hostB", time.Minute)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	// A known record line with no ts field.
+	line := []byte(fmt.Sprintf(`{"record":"run.started","seq":2,"run_id":"r1","started_at":%q,"model_id":"m","tools_mode":"native"}`, at.Format(time.RFC3339Nano)))
+	if next, err := svc.AppendBatch(ctx, "s1", tokenB, "batch-1", 2, [][]byte{line}); err != nil || next != 3 {
+		t.Fatalf("append of an unstamped record = %d, %v; want 3, nil", next, err)
+	}
+	if err := svc.Release(ctx, "s1", tokenB); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+
+	list, err := svc.List(ctx)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("list = %+v, want s1", list)
+	}
+	if !list[0].LastActivity.Equal(at) {
+		t.Errorf("last activity = %s, want the append's row time %s", list[0].LastActivity, at)
+	}
+
+	records, err := svc.ReadRecordsFrom(ctx, "s1", 1)
+	if err != nil || len(records) != 2 {
+		t.Fatalf("records = %d, %v; want the header and the append", len(records), err)
+	}
+	if !bytes.Equal(records[1], line) {
+		t.Errorf("stored unstamped record = %q, want the bytes %q", records[1], line)
+	}
+
+	// The session's latest activity is now, well inside the hour, so a
+	// real prune keeps it.
+	result, err := svc.Prune(ctx, session.Policy{MaxAge: time.Hour})
+	if err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if len(result.Deleted) != 0 || len(result.Skipped) != 0 {
+		t.Errorf("prune deleted %+v and skipped %+v, want the session kept", result.Deleted, result.Skipped)
 	}
 }
 

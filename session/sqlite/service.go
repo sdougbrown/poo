@@ -337,12 +337,7 @@ func (s *Service) AppendBatch(ctx context.Context, id, token, batchID string, fi
 	if int64(len(lines))-1 > math.MaxInt64-firstSeq {
 		return 0, &session.Error{Code: session.CodeStoreError, Message: "the append batch's sequence overflows"}
 	}
-	type lineMeta struct {
-		Seq    int64  `json:"seq"`
-		TS     string `json:"ts"`
-		Record string `json:"record"`
-	}
-	metas := make([]lineMeta, len(lines))
+	metas := make([]recordEnvelope, len(lines))
 	for i, line := range lines {
 		if err := json.Unmarshal(line, &metas[i]); err != nil {
 			return 0, &session.Error{Code: session.CodeStoreError, Message: "the batch holds a line that is not a record", Err: err}
@@ -494,7 +489,7 @@ func (s *Service) List(ctx context.Context) ([]session.Listing, error) {
 // recreated, or one that gained a record, after selection. There are no
 // temporary files in the database, so Removed stays nil.
 func (s *Service) Prune(ctx context.Context, policy session.Policy) (*session.PruneResult, error) {
-	return pruneSessions(ctx, s.db, s.codec, s.now, policy)
+	return pruneSessions(ctx, s.db, s.codec, s.now, s.now, policy)
 }
 
 // Fork copies a session's settled prefix into a new session.
