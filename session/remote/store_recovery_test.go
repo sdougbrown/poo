@@ -266,6 +266,52 @@ func decodedStoredRecords(t *testing.T, lines [][]byte) []core.Record {
 	return recs
 }
 
+// recoveryEvidence counts the recovery records one sequence holds for
+// call-1 and run r1.
+type recoveryEvidence struct {
+	results            int
+	interruptedResults int
+	answers            int
+	settles            int
+	interruptedSettles int
+}
+
+// recoveryEvidenceOf counts call-1's results and answers and r1's
+// settles in recs.
+func recoveryEvidenceOf(recs []core.Record) recoveryEvidence {
+	var e recoveryEvidence
+	for _, rec := range recs {
+		switch r := rec.(type) {
+		case *core.ToolResultRecord:
+			if r.CallID != "call-1" {
+				continue
+			}
+			e.results++
+			if r.Outcome == core.OutcomeInterrupted {
+				e.interruptedResults++
+			}
+		case *core.MessageRecord:
+			if r.Role != core.RoleTool {
+				continue
+			}
+			for _, block := range r.Content {
+				if block.Kind == core.ContentToolResult && block.ToolCallID == "call-1" {
+					e.answers++
+				}
+			}
+		case *core.RunSettledRecord:
+			if r.RunID != "r1" {
+				continue
+			}
+			e.settles++
+			if r.Reason == core.ReasonInterrupted {
+				e.interruptedSettles++
+			}
+		}
+	}
+	return e
+}
+
 func TestARemoteDurableLoadReplaysOnlyWhatIsSafe(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
@@ -314,10 +360,6 @@ func TestARemoteDurableLoadReplaysOnlyWhatIsSafe(t *testing.T) {
 	if loaded.Continuation == nil {
 		t.Fatal("the durable load returned no continuation")
 	}
-	replayed := make(map[string]session.PlannedCall, len(loaded.Continuation.ReplayCalls))
-	for _, call := range loaded.Continuation.ReplayCalls {
-		replayed[call.CallID] = call
-	}
 	want := map[string]struct {
 		reason string
 		class  core.ToolKind
@@ -325,6 +367,17 @@ func TestARemoteDurableLoadReplaysOnlyWhatIsSafe(t *testing.T) {
 		"call-1": {session.PlanReasonReadOnly, core.ClassReadOnly},
 		"call-2": {session.PlanReasonIdempotent, core.ClassSideEffecting},
 		"call-3": {session.PlanReasonNotStarted, core.ClassSideEffecting},
+	}
+	if got := len(loaded.Continuation.ReplayCalls); got != len(want) {
+		t.Fatalf("the plan replays %d calls (%+v), want exactly %d: calls %v", got, loaded.Continuation.ReplayCalls, len(want), want)
+	}
+	replayed := make(map[string]session.PlannedCall, len(loaded.Continuation.ReplayCalls))
+	for _, call := range loaded.Continuation.ReplayCalls {
+		if _, dup := replayed[call.CallID]; dup {
+			t.Errorf("the plan replays %s more than once", call.CallID)
+			continue
+		}
+		replayed[call.CallID] = call
 	}
 	if len(replayed) != len(want) {
 		t.Fatalf("the plan replays %+v, want only calls %v", loaded.Continuation.ReplayCalls, want)
@@ -343,23 +396,35 @@ func TestARemoteDurableLoadReplaysOnlyWhatIsSafe(t *testing.T) {
 		t.Error("the started side-effecting call call-4 is replayed, want it interrupted")
 	}
 
-	var interrupted int
-	for _, rec := range loaded.Records {
-		result, ok := rec.(*core.ToolResultRecord)
-		if !ok || result.CallID != "call-4" {
-			continue
-		}
-		interrupted++
-		if result.Outcome != core.OutcomeInterrupted {
-			t.Errorf("call-4's outcome is %q, want %q", result.Outcome, core.OutcomeInterrupted)
-		}
-	}
-	if interrupted != 1 {
-		t.Errorf("the loaded records hold %d interrupted results for call-4, want 1", interrupted)
-	}
 	stored := serviceRecords(t, env.svc, "s1")
 	if len(stored) != len(loaded.Records) {
 		t.Errorf("the service holds %d records, the load returned %d", len(stored), len(loaded.Records))
+	}
+	persisted := decodedStoredRecords(t, stored)
+	if got, want := recordNames(persisted), recordNames(loaded.Records); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("the service holds %v, the load returned %v", got, want)
+	}
+	for _, source := range []struct {
+		name string
+		recs []core.Record
+	}{
+		{name: "the loaded records", recs: loaded.Records},
+		{name: "the service records", recs: persisted},
+	} {
+		var interrupted int
+		for _, rec := range source.recs {
+			result, ok := rec.(*core.ToolResultRecord)
+			if !ok || result.CallID != "call-4" {
+				continue
+			}
+			interrupted++
+			if result.Outcome != core.OutcomeInterrupted {
+				t.Errorf("%s: call-4's outcome is %q, want %q", source.name, result.Outcome, core.OutcomeInterrupted)
+			}
+		}
+		if interrupted != 1 {
+			t.Errorf("%s hold %d interrupted results for call-4, want 1", source.name, interrupted)
+		}
 	}
 	if err := b.Append(ctx, note("after the plan")); err != nil {
 		t.Fatalf("Append after the durable load: %v", err)
@@ -453,32 +518,15 @@ func TestARecoveryThatFailsPartwayOverTheRemoteStoreIsFinishedByTheNextLoad(t *t
 			t.Fatalf("stored sequences = %v, want contiguous 1..%d", seqs, len(seqs))
 		}
 	}
-	var interrupted, answered, settled int
-	for _, rec := range loaded.Records {
-		switch r := rec.(type) {
-		case *core.ToolResultRecord:
-			if r.CallID == "call-1" {
-				interrupted++
-				if r.Outcome != core.OutcomeInterrupted {
-					t.Errorf("call-1's outcome is %q, want %q", r.Outcome, core.OutcomeInterrupted)
-				}
-			}
-		case *core.MessageRecord:
-			if r.Role != core.RoleTool {
-				continue
-			}
-			for _, block := range r.Content {
-				if block.Kind == core.ContentToolResult && block.ToolCallID == "call-1" {
-					answered++
-				}
-			}
-		case *core.RunSettledRecord:
-			if r.RunID == "r1" && r.Reason == core.ReasonInterrupted {
-				settled++
-			}
-		}
+	persisted := decodedStoredRecords(t, stored)
+	if got, want := recordNames(persisted), recordNames(loaded.Records); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("the service holds %v, the load returned %v", got, want)
 	}
-	if interrupted != 1 || answered != 1 || settled != 1 {
-		t.Errorf("the finished recovery holds %d results, %d answers and %d settles, want one of each", interrupted, answered, settled)
+	wantEvidence := recoveryEvidence{results: 1, interruptedResults: 1, answers: 1, settles: 1, interruptedSettles: 1}
+	if got := recoveryEvidenceOf(persisted); got != wantEvidence {
+		t.Errorf("the persisted recovery holds %+v, want %+v", got, wantEvidence)
+	}
+	if got := recoveryEvidenceOf(loaded.Records); got != wantEvidence {
+		t.Errorf("the loaded recovery holds %+v, want %+v", got, wantEvidence)
 	}
 }
