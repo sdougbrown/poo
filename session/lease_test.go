@@ -582,3 +582,64 @@ func TestLeaseReleaseWaitsForInFlightHeartbeat(t *testing.T) {
 		t.Fatal("Release did not return after the tick ended")
 	}
 }
+
+// TestLeaseAFileStoreLoadCarriesTheTakeoverWarning covers the warning
+// surface: a load that takes over an expired lease reports the takeover
+// warning in Loaded.Warnings, the way the SQLite and remote stores do,
+// and a load that takes a released lease warns nothing.
+func TestLeaseAFileStoreLoadCarriesTheTakeoverWarning(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	clk := &testClock{t: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)}
+	start := clk.Now()
+	first, err := NewStore(dir, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner1", Now: clk.Now}))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { first.Close() })
+	if _, err := first.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	owner, ok := first.open.owner.(*LeaseAuthority)
+	if !ok {
+		t.Fatalf("the store's owner is %T, want a lease authority", first.open.owner)
+	}
+	clk.expire(owner)
+
+	other, err := NewStore(dir, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner2", Now: clk.Now}))
+	if err != nil {
+		t.Fatalf("opening the other store: %v", err)
+	}
+	t.Cleanup(func() { other.Close() })
+	loaded, err := other.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("taking over the session: %v", err)
+	}
+	want := LeaseTakeoverWarning("owner1", start.Add(50*time.Millisecond))
+	found := false
+	for _, warning := range loaded.Warnings {
+		if warning == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("warnings = %q, want the takeover warning %q", loaded.Warnings, want)
+	}
+
+	// A clean load of the released lease carries no takeover warning.
+	if err := other.Close(); err != nil {
+		t.Fatalf("closing the other store: %v", err)
+	}
+	third, err := NewStore(dir, WithLeaseOptions(LeaseOptions{TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner3", Now: clk.Now}))
+	if err != nil {
+		t.Fatalf("opening the third store: %v", err)
+	}
+	t.Cleanup(func() { third.Close() })
+	clean, err := third.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the released session: %v", err)
+	}
+	if len(clean.Warnings) != 0 {
+		t.Errorf("a clean load warns %q, want nothing", clean.Warnings)
+	}
+}

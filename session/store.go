@@ -553,6 +553,12 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		log:   log,
 		tools: toolClasses(meta.Tools),
 	}
+	warnings := s.recovery.Warnings(meta)
+	if leased, ok := owner.(interface{ Warning() string }); ok {
+		if warning := leased.Warning(); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
 	return &Loaded{
 		ID:            id,
 		Metadata:      meta,
@@ -560,7 +566,7 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		RecoveredTail: torn,
 		Jobs:          core.PendingJobResults(recs),
 		Continuation:  continuation,
-		Warnings:      s.recovery.Warnings(meta),
+		Warnings:      warnings,
 	}, nil
 }
 

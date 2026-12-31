@@ -30,7 +30,7 @@ type Loaded struct {
 	// session with nothing to continue.
 	Continuation *ContinuationPlan
 	// Warnings report what changed since the session was written: a
-	// different build, or different settings. The records are still
-	// readable.
+	// different build, different settings, or a lease taken over from
+	// an earlier owner. The records are still readable.
 	Warnings []string
 }
