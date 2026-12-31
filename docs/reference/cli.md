@@ -493,16 +493,16 @@ Host the remote session store over HTTP(S), backed by a SQLite database in the s
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--listen` | string | `127.0.0.1:8080` | TCP address to listen on. |
-| `--token-env` | string | settings (`session.durable.remote.token_env`) | Environment variable holding the bearer token. |
+| `--credential-env` | string | settings (`session.durable.remote.credential_env`) | Environment variable holding the bearer token. |
 | `--tls-cert` | string | — | TLS certificate file. Requires `--tls-key`. |
 | `--tls-key` | string | — | TLS key file. Requires `--tls-cert`. |
 
-The token environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. The service serves HTTP unless both flags enable HTTPS. It warns on stderr when it listens outside loopback without TLS. The token is never printed.
+The credential environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. The service serves HTTP unless both flags enable HTTPS. It warns on stderr when it listens outside loopback without TLS. The token is never printed.
 
 ```bash
 export POO_STORE_TOKEN=change-me
-poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
-poo sessions serve --listen 0.0.0.0:8443 --token-env POO_STORE_TOKEN --tls-cert cert.pem --tls-key key.pem
+poo sessions serve --listen 127.0.0.1:8080 --credential-env POO_STORE_TOKEN
+poo sessions serve --listen 0.0.0.0:8443 --credential-env POO_STORE_TOKEN --tls-cert cert.pem --tls-key key.pem
 ```
 
 ---

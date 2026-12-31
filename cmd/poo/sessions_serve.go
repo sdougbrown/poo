@@ -26,9 +26,9 @@ type sessionsServeOptions struct {
 	sharedFlags
 	// listen is the TCP address the service listens on.
 	listen string
-	// tokenEnv names the environment variable holding the bearer token.
-	// It overrides session.durable.remote.token_env.
-	tokenEnv string
+	// credentialEnv names the environment variable holding the bearer token.
+	// It overrides session.durable.remote.credential_env.
+	credentialEnv string
 	// tlsCert and tlsKey are the TLS certificate and key files. Both must
 	// be set or neither.
 	tlsCert string
@@ -39,7 +39,7 @@ type sessionsServeOptions struct {
 func (o *sessionsServeOptions) bind(inv clicontract.Invocation) {
 	o.sharedFlags.bind(inv)
 	o.listen = inv.Flags["listen"]
-	o.tokenEnv = inv.Flags["token-env"]
+	o.credentialEnv = inv.Flags["credential-env"]
 	o.tlsCert = inv.Flags["tls-cert"]
 	o.tlsKey = inv.Flags["tls-key"]
 }
@@ -51,7 +51,7 @@ func sessionsServeCommand(stdout io.Writer) *clicontract.Command {
 		Short: "Host the remote session store over HTTP(S)",
 		Flags: []clicontract.Flag{
 			{Name: "listen", Kind: clicontract.String, Default: sessionsServeDefaultListen, Usage: "TCP address to listen on"},
-			{Name: "token-env", Kind: clicontract.String, Usage: "Environment variable holding the bearer token (overrides session.durable.remote.token_env)"},
+			{Name: "credential-env", Kind: clicontract.String, Usage: "Environment variable holding the bearer token (overrides session.durable.remote.credential_env)"},
 			{Name: "tls-cert", Kind: clicontract.String, Usage: "TLS certificate file; requires --tls-key"},
 			{Name: "tls-key", Kind: clicontract.String, Usage: "TLS key file; requires --tls-cert"},
 		},
@@ -80,17 +80,17 @@ func handleSessionsServe(parent context.Context, inv clicontract.Invocation, std
 	}
 	reportSettingsWarnings(stderr, "poo sessions serve", settings)
 
-	envName := o.tokenEnv
+	envName := o.credentialEnv
 	if envName == "" {
-		envName = settings.DurableSettings().RemoteTokenEnv
+		envName = settings.DurableSettings().RemoteCredentialEnv
 	}
 	if envName == "" {
-		fmt.Fprintln(stderr, "poo sessions serve: no token environment variable: give --token-env or set session.durable.remote.token_env")
+		fmt.Fprintln(stderr, "poo sessions serve: no credential environment variable: give --credential-env or set session.durable.remote.credential_env")
 		return exit{usageExitCode}
 	}
 	token := os.Getenv(envName)
 	if token == "" {
-		fmt.Fprintf(stderr, "poo sessions serve: the token environment variable %s is unset or empty\n", envName)
+		fmt.Fprintf(stderr, "poo sessions serve: the credential environment variable %s is unset or empty\n", envName)
 		return exit{usageExitCode}
 	}
 	if (o.tlsCert == "") != (o.tlsKey == "") {

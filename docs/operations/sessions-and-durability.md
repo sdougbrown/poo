@@ -61,10 +61,10 @@ session:
     store: remote
     remote:
       url: https://sessions.example.internal:8443
-      token_env: POO_STORE_TOKEN
+      credential_env: POO_STORE_TOKEN
 ```
 
-`session.durable.remote.url` is the service URL, and `session.durable.remote.token_env` names the environment variable holding the bearer token. The token itself never appears in settings or on a command line. A missing or unreachable store is a configuration or store error; poo never falls back to a local store.
+`session.durable.remote.url` is the service URL, and `session.durable.remote.credential_env` names the environment variable holding the bearer token. The token itself never appears in settings or on a command line. A missing or unreachable store is a configuration or store error; poo never falls back to a local store.
 
 ### Hosting the Service
 
@@ -72,10 +72,10 @@ session:
 
 ```bash
 export POO_STORE_TOKEN=change-me
-poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
+poo sessions serve --listen 127.0.0.1:8080 --credential-env POO_STORE_TOKEN
 ```
 
-The token environment is `--token-env`, falling back to `session.durable.remote.token_env`. The service refuses to start when the named variable is unset or empty. Both `--tls-cert` and `--tls-key` must be set together. The service uses HTTP on any listen address unless you supply both flags to enable HTTPS. Set `session.durable.remote.url` to match the service's protocol. Plain HTTP sends the bearer token and session data without encryption. The service warns when it listens outside loopback without TLS. Use HTTPS on networks you do not trust. The service reads the token from the environment at startup and never prints it.
+The credential environment is `--credential-env`, falling back to `session.durable.remote.credential_env`. The service refuses to start when the named variable is unset or empty. Both `--tls-cert` and `--tls-key` must be set together. The service uses HTTP on any listen address unless you supply both flags to enable HTTPS. Set `session.durable.remote.url` to match the service's protocol. Plain HTTP sends the bearer token and session data without encryption. The service warns when it listens outside loopback without TLS. Use HTTPS on networks you do not trust. The service reads the token from the environment at startup and never prints it.
 
 ### Leases, Fencing and Retries
 

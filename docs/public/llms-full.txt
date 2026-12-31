@@ -5266,10 +5266,10 @@ session:
     store: remote
     remote:
       url: https://sessions.example.internal:8443
-      token_env: POO_STORE_TOKEN
+      credential_env: POO_STORE_TOKEN
 ```
 
-`session.durable.remote.url` is the service URL, and `session.durable.remote.token_env` names the environment variable holding the bearer token. The token itself never appears in settings or on a command line. A missing or unreachable store is a configuration or store error; poo never falls back to a local store.
+`session.durable.remote.url` is the service URL, and `session.durable.remote.credential_env` names the environment variable holding the bearer token. The token itself never appears in settings or on a command line. A missing or unreachable store is a configuration or store error; poo never falls back to a local store.
 
 ### Hosting the Service
 
@@ -5277,10 +5277,10 @@ session:
 
 ```bash
 export POO_STORE_TOKEN=change-me
-poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
+poo sessions serve --listen 127.0.0.1:8080 --credential-env POO_STORE_TOKEN
 ```
 
-The token environment is `--token-env`, falling back to `session.durable.remote.token_env`. The service refuses to start when the named variable is unset or empty. Both `--tls-cert` and `--tls-key` must be set together. The service uses HTTP on any listen address unless you supply both flags to enable HTTPS. Set `session.durable.remote.url` to match the service's protocol. Plain HTTP sends the bearer token and session data without encryption. The service warns when it listens outside loopback without TLS. Use HTTPS on networks you do not trust. The service reads the token from the environment at startup and never prints it.
+The credential environment is `--credential-env`, falling back to `session.durable.remote.credential_env`. The service refuses to start when the named variable is unset or empty. Both `--tls-cert` and `--tls-key` must be set together. The service uses HTTP on any listen address unless you supply both flags to enable HTTPS. Set `session.durable.remote.url` to match the service's protocol. Plain HTTP sends the bearer token and session data without encryption. The service warns when it listens outside loopback without TLS. Use HTTPS on networks you do not trust. The service reads the token from the environment at startup and never prints it.
 
 ### Leases, Fencing and Retries
 
@@ -7373,16 +7373,16 @@ Host the remote session store over HTTP(S), backed by a SQLite database in the s
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--listen` | string | `127.0.0.1:8080` | TCP address to listen on. |
-| `--token-env` | string | settings (`session.durable.remote.token_env`) | Environment variable holding the bearer token. |
+| `--credential-env` | string | settings (`session.durable.remote.credential_env`) | Environment variable holding the bearer token. |
 | `--tls-cert` | string | — | TLS certificate file. Requires `--tls-key`. |
 | `--tls-key` | string | — | TLS key file. Requires `--tls-cert`. |
 
-The token environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. The service serves HTTP unless both flags enable HTTPS. It warns on stderr when it listens outside loopback without TLS. The token is never printed.
+The credential environment variable must hold a non-empty value, or the service exits `2` before listening. Both TLS flags must be set together, or the service exits `2`. The service serves HTTP unless both flags enable HTTPS. It warns on stderr when it listens outside loopback without TLS. The token is never printed.
 
 ```bash
 export POO_STORE_TOKEN=change-me
-poo sessions serve --listen 127.0.0.1:8080 --token-env POO_STORE_TOKEN
-poo sessions serve --listen 0.0.0.0:8443 --token-env POO_STORE_TOKEN --tls-cert cert.pem --tls-key key.pem
+poo sessions serve --listen 127.0.0.1:8080 --credential-env POO_STORE_TOKEN
+poo sessions serve --listen 0.0.0.0:8443 --credential-env POO_STORE_TOKEN --tls-cert cert.pem --tls-key key.pem
 ```
 
 ---
@@ -8071,7 +8071,7 @@ See [Sessions & Durability](/operations/sessions-and-durability).
 | `session.durable.auto_resume` | `bool` | `false` | Automatically resume an unsettled run when a durable session loads. |
 | `session.durable.store` | `string` | `file` | Durable storage backend: `file`, `sqlite` or `remote`. |
 | `session.durable.remote.url` | `string` | Empty | Remote store service URL. Required when `store` is `remote`; must be `http` or `https` with a host. |
-| `session.durable.remote.token_env` | `string` | Empty | Environment variable holding the remote store bearer token. Required when `store` is `remote`. |
+| `session.durable.remote.credential_env` | `string` | Empty | Environment variable holding the remote store bearer token. Required when `store` is `remote`. |
 
 ```yaml
 session:
@@ -8088,7 +8088,7 @@ session:
     auto_resume: false
 ```
 
-A session behind the remote store service uses its URL and the token variable's name, never the token value:
+A session behind the remote store service uses its URL and the credential variable's name, never the token value:
 
 ```yaml
 session:
@@ -8097,7 +8097,7 @@ session:
     store: remote
     remote:
       url: https://sessions.example.internal:8443
-      token_env: POO_STORE_TOKEN
+      credential_env: POO_STORE_TOKEN
 ```
 
 ---

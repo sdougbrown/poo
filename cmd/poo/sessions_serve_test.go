@@ -87,7 +87,7 @@ func TestSessionsServeHostsTheSQLiteStoreOverHTTP(t *testing.T) {
 	inv, err := clicontract.Parse(pooApp(io.Discard), []string{
 		"sessions", "serve",
 		"--listen", "127.0.0.1:0",
-		"--token-env", envName,
+		"--credential-env", envName,
 		"--session-dir", dir,
 	})
 	if err != nil {
@@ -181,7 +181,7 @@ func TestSessionsServeWarnsOnPlaintextOutsideLoopback(t *testing.T) {
 	dir := t.TempDir()
 	inv := parseServeInvocation(t,
 		"--listen", "0.0.0.0:0",
-		"--token-env", envName,
+		"--credential-env", envName,
 		"--session-dir", dir,
 	)
 
@@ -258,22 +258,24 @@ func TestSessionsServeWarnsOnPlaintextOutsideLoopback(t *testing.T) {
 	}
 }
 
-// TestSessionsServeRefusesToStartWithoutTheTokenEnvironment covers the
-// startup refusals. An unset or empty token environment and a partial TLS
-// certificate pair both exit with the usage code. Each refusal happens
-// before the service listens or opens its database.
-func TestSessionsServeRefusesToStartWithoutTheTokenEnvironment(t *testing.T) {
-	t.Run("token environment unset", func(t *testing.T) {
-		const envName = "POO_TEST_SERVE_TOKEN_UNSET"
-		t.Setenv(envName, "")
+// TestSessionsServeRefusesToStartWithoutTheCredentialEnvironment covers the
+// startup refusals. A missing, unset or empty credential environment and a
+// partial TLS certificate pair both exit with the usage code. Each refusal
+// happens before the service listens or opens its database.
+func TestSessionsServeRefusesToStartWithoutTheCredentialEnvironment(t *testing.T) {
+	t.Run("no credential environment given", func(t *testing.T) {
 		dir := t.TempDir()
-		inv := parseServeInvocation(t, "--listen", "127.0.0.1:0", "--token-env", envName, "--session-dir", dir)
+		settings := filepath.Join(dir, "settings.yaml")
+		if err := os.WriteFile(settings, []byte("version: 1\n"), 0o644); err != nil {
+			t.Fatalf("writing the settings: %v", err)
+		}
+		inv := parseServeInvocation(t, "--settings", settings, "--session-dir", dir)
 		var stderr strings.Builder
 		got := handleSessionsServe(context.Background(), inv, io.Discard, &stderr)
 		if got.code != usageExitCode {
 			t.Errorf("exit code = %d, want %d", got.code, usageExitCode)
 		}
-		want := "poo sessions serve: the token environment variable " + envName + " is unset or empty\n"
+		want := "poo sessions serve: no credential environment variable: give --credential-env or set session.durable.remote.credential_env\n"
 		if stderr.String() != want {
 			t.Errorf("stderr = %q, want %q", stderr.String(), want)
 		}
@@ -282,7 +284,26 @@ func TestSessionsServeRefusesToStartWithoutTheTokenEnvironment(t *testing.T) {
 		}
 	})
 
-	t.Run("token environment from settings unset", func(t *testing.T) {
+	t.Run("credential environment unset", func(t *testing.T) {
+		const envName = "POO_TEST_SERVE_TOKEN_UNSET"
+		t.Setenv(envName, "")
+		dir := t.TempDir()
+		inv := parseServeInvocation(t, "--listen", "127.0.0.1:0", "--credential-env", envName, "--session-dir", dir)
+		var stderr strings.Builder
+		got := handleSessionsServe(context.Background(), inv, io.Discard, &stderr)
+		if got.code != usageExitCode {
+			t.Errorf("exit code = %d, want %d", got.code, usageExitCode)
+		}
+		want := "poo sessions serve: the credential environment variable " + envName + " is unset or empty\n"
+		if stderr.String() != want {
+			t.Errorf("stderr = %q, want %q", stderr.String(), want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "sessions.db")); !os.IsNotExist(err) {
+			t.Errorf("the refused service opened its database: %v", err)
+		}
+	})
+
+	t.Run("credential environment from settings unset", func(t *testing.T) {
 		const envName = "POO_TEST_SERVE_SETTINGS_TOKEN"
 		t.Setenv(envName, "")
 		dir := t.TempDir()
@@ -305,7 +326,7 @@ func TestSessionsServeRefusesToStartWithoutTheTokenEnvironment(t *testing.T) {
 		const envName = "POO_TEST_SERVE_TOKEN_BADTLS"
 		t.Setenv(envName, "serve-test-token")
 		dir := t.TempDir()
-		inv := parseServeInvocation(t, "--listen", "127.0.0.1:0", "--token-env", envName,
+		inv := parseServeInvocation(t, "--listen", "127.0.0.1:0", "--credential-env", envName,
 			"--tls-cert", filepath.Join(dir, "missing-cert.pem"),
 			"--tls-key", filepath.Join(dir, "missing-key.pem"),
 			"--session-dir", dir)
@@ -337,7 +358,7 @@ func TestSessionsServeRefusesToStartWithoutTheTokenEnvironment(t *testing.T) {
 			const envName = "POO_TEST_SERVE_TOKEN_TLS"
 			t.Setenv(envName, "serve-test-token")
 			dir := t.TempDir()
-			inv := parseServeInvocation(t, "--listen", "127.0.0.1:0", "--token-env", envName, tc.flag, filepath.Join(dir, tc.path), "--session-dir", dir)
+			inv := parseServeInvocation(t, "--listen", "127.0.0.1:0", "--credential-env", envName, tc.flag, filepath.Join(dir, tc.path), "--session-dir", dir)
 			var stderr strings.Builder
 			got := handleSessionsServe(context.Background(), inv, io.Discard, &stderr)
 			if got.code != usageExitCode {
@@ -369,7 +390,7 @@ func TestSessionsServeServesTLSWithTheMaterialPreparedBeforeReadiness(t *testing
 	certPath, keyPath, roots := writeServeTestCertificate(t)
 	inv := parseServeInvocation(t,
 		"--listen", "127.0.0.1:0",
-		"--token-env", envName,
+		"--credential-env", envName,
 		"--tls-cert", certPath,
 		"--tls-key", keyPath,
 		"--session-dir", dir,

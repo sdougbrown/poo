@@ -684,7 +684,7 @@ func TestEveryOtherCommandBindsItsFlags(t *testing.T) {
 		inv, err := clicontract.Parse(pooApp(io.Discard), []string{
 			"sessions", "serve",
 			"--listen", "127.0.0.1:9090",
-			"--token-env", "STORE_TOKEN",
+			"--credential-env", "STORE_TOKEN",
 			"--tls-cert", "cert.pem",
 			"--tls-key", "key.pem",
 			"--session-dir", "sessions",
@@ -695,11 +695,11 @@ func TestEveryOtherCommandBindsItsFlags(t *testing.T) {
 		var o sessionsServeOptions
 		o.bind(inv)
 		want := sessionsServeOptions{
-			sharedFlags: sharedFlags{sessionDir: "sessions"},
-			listen:      "127.0.0.1:9090",
-			tokenEnv:    "STORE_TOKEN",
-			tlsCert:     "cert.pem",
-			tlsKey:      "key.pem",
+			sharedFlags:   sharedFlags{sessionDir: "sessions"},
+			listen:        "127.0.0.1:9090",
+			credentialEnv: "STORE_TOKEN",
+			tlsCert:       "cert.pem",
+			tlsKey:        "key.pem",
 		}
 		if !reflect.DeepEqual(o, want) {
 			t.Errorf("the bound options are\n%+v\nwant\n%+v", o, want)

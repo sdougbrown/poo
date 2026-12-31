@@ -624,7 +624,7 @@ See [Sessions & Durability](/operations/sessions-and-durability).
 | `session.durable.auto_resume` | `bool` | `false` | Automatically resume an unsettled run when a durable session loads. |
 | `session.durable.store` | `string` | `file` | Durable storage backend: `file`, `sqlite` or `remote`. |
 | `session.durable.remote.url` | `string` | Empty | Remote store service URL. Required when `store` is `remote`; must be `http` or `https` with a host. |
-| `session.durable.remote.token_env` | `string` | Empty | Environment variable holding the remote store bearer token. Required when `store` is `remote`. |
+| `session.durable.remote.credential_env` | `string` | Empty | Environment variable holding the remote store bearer token. Required when `store` is `remote`. |
 
 ```yaml
 session:
@@ -641,7 +641,7 @@ session:
     auto_resume: false
 ```
 
-A session behind the remote store service uses its URL and the token variable's name, never the token value:
+A session behind the remote store service uses its URL and the credential variable's name, never the token value:
 
 ```yaml
 session:
@@ -650,5 +650,5 @@ session:
     store: remote
     remote:
       url: https://sessions.example.internal:8443
-      token_env: POO_STORE_TOKEN
+      credential_env: POO_STORE_TOKEN
 ```
