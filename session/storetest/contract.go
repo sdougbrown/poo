@@ -218,6 +218,13 @@ func RunContract(t *testing.T, f Factory) {
 				t.Fatalf("appending %s: %v", rec.Meta().Record, err)
 			}
 		}
+		recs, err := a.ReadRecords(ctx)
+		if err != nil {
+			t.Fatalf("reading the records: %v", err)
+		}
+		if want := []string{"session.created", "run.started", "tool.call"}; strings.Join(recordNames(recs), ",") != strings.Join(want, ",") {
+			t.Errorf("the session holds %v, want %v", recordNames(recs), want)
+		}
 
 		probe := f.Open(t, "probe")
 		pend, err := probe.Pending(ctx, "s1")
@@ -709,6 +716,9 @@ func RunContract(t *testing.T, f Factory) {
 		}
 		if len(recs) != 5 {
 			t.Fatalf("the session holds %d records, want 5", len(recs))
+		}
+		if want := []string{"session.created", "run.started", "run.settled", "message", "run.started"}; strings.Join(recordNames(recs), ",") != strings.Join(want, ",") {
+			t.Errorf("the continued session holds %v, want %v", recordNames(recs), want)
 		}
 		for i, rec := range recs {
 			if want := int64(i + 1); rec.Meta().Seq != want {
