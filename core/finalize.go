@@ -1372,10 +1372,29 @@ func (s *Session) closeToolSessions() []error {
 	names = append(names, rest...)
 	for _, name := range names {
 		if closer, ok := s.opts.Tools[name].(SessionToolCloser); ok {
-			if err := closer.CloseSession(s.opts.SessionID); err != nil {
-				errs = append(errs, err)
-			}
+			closer := closer
+			errs = guardTeardown("closing tool "+name, errs, func() error {
+				return closer.CloseSession(s.opts.SessionID)
+			})
 		}
+	}
+	return errs
+}
+
+// guardTeardown runs one teardown step and turns a panic into an error, so
+// the remaining cleanup still runs and the close reports what failed.
+func guardTeardown(what string, errs []error, step func() error) []error {
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("poo: %s panicked while closing the session: %v", what, r)
+			}
+		}()
+		err = step()
+	}()
+	if err != nil {
+		errs = append(errs, err)
 	}
 	return errs
 }
@@ -1464,24 +1483,29 @@ func (s *Session) teardownTail(lost bool, errs []error) []error {
 	// The feeds stop before the jobs are held: an input a feed accepts on
 	// the way down is on the queue when the close holds it, so a later
 	// load delivers it.
-	s.closeFeeds()
+	errs = guardTeardown("stopping the feeds", errs, func() error {
+		s.closeFeeds()
+		return nil
+	})
 	// The jobs are stopped before the fence, so a job's own record is
 	// written while the store still takes it.
-	s.closeJobs()
+	errs = guardTeardown("stopping the jobs", errs, func() error {
+		s.closeJobs()
+		return nil
+	})
 	// The attached subsystems stop after the jobs, outside the
 	// session's lock: their processes are the session's own, and a
 	// closer that fails says so without holding anything up — the
 	// fence, the writes and the flush below still run.
 	if s.attachClose != nil {
-		if err := s.attachClose(); err != nil {
-			errs = append(errs, err)
-		}
+		errs = guardTeardown("closing the attach", errs, s.attachClose)
 	}
 	for _, tr := range []ChatTransport{s.opts.Transport, s.opts.SideTransport} {
 		if closer, ok := tr.(SessionTransportCloser); ok {
-			if err := closer.CloseSession(s.opts.SessionID); err != nil {
-				errs = append(errs, err)
-			}
+			closer := closer
+			errs = guardTeardown("closing the transport", errs, func() error {
+				return closer.CloseSession(s.opts.SessionID)
+			})
 		}
 	}
 	// Tools release their per-session resources after the jobs stop, and a
@@ -1489,36 +1513,48 @@ func (s *Session) teardownTail(lost bool, errs []error) []error {
 	errs = append(errs, s.closeToolSessions()...)
 	// The fence refuses every write that has not registered yet, and the
 	// wait covers the ones that have, so no record follows the flush.
-	s.mu.Lock()
-	s.fenced = true
-	s.mu.Unlock()
-	if err := s.awaitWrites(); err != nil {
-		errs = append(errs, err)
-	}
-	s.events.stop()
+	errs = guardTeardown("fencing the session", errs, func() error {
+		s.mu.Lock()
+		s.fenced = true
+		s.mu.Unlock()
+		return nil
+	})
+	errs = guardTeardown("waiting for the in-flight writes", errs, s.awaitWrites)
+	errs = guardTeardown("stopping the events", errs, func() error {
+		s.events.stop()
+		return nil
+	})
 	// A session whose lease was lost writes nothing more, and a flush of a
 	// log another owner now holds is not this session's to make. The store
 	// releases the lease itself, and a lease that was taken over is left to
 	// its new owner.
 	if s.opts.Sink != nil && !lost {
-		ctx, cancel := context.WithTimeout(context.Background(), s.recordBudget())
-		if err := s.flushBounded(ctx); err != nil {
+		errs = guardTeardown("flushing the session", errs, func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), s.recordBudget())
+			defer cancel()
+			err := s.flushBounded(ctx)
+			if err == nil {
+				return nil
+			}
 			// A lease lost during the teardown makes the flush refuse:
 			// the log is the new owner's to hold, and the close ends
 			// clean rather than write into it.
-			if !isLeaseLost(err) {
-				if errors.Is(err, errFlushStalled) {
-					err = fmt.Errorf("poo: closing the session: %w: %w", ErrCloseStalled, err)
-				}
-				errs = append(errs, err)
+			if isLeaseLost(err) {
+				return nil
 			}
-		}
-		cancel()
+			if errors.Is(err, errFlushStalled) {
+				err = fmt.Errorf("poo: closing the session: %w: %w", ErrCloseStalled, err)
+			}
+			return err
+		})
 	}
 	// The dispatcher ends without a wait: a handler that blocks is the
 	// consumer's, and it never holds the close up.
 	if s.logs != nil {
-		s.logs.stop()
+		errs = guardTeardown("stopping the log dispatcher", errs, func() error {
+			s.logs.stop()
+			return nil
+		})
 	}
 	return errs
 }

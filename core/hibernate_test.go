@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -864,7 +865,12 @@ func TestStalledDriverNeverReleasesEarly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sink := newLifecycleSink()
 		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
-		s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+		var closes atomic.Int32
+		attach := func(context.Context, *core.Attach) (func() error, error) {
+			return func() error { closes.Add(1); return nil }, nil
+		}
+		s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute),
+			core.WithOpening("logged"), core.WithSessionAttach(attach))
 		startWaitingRun(t, s)
 		driverEntered, driverRelease := make(chan struct{}), make(chan struct{})
 		var once sync.Once
@@ -879,14 +885,26 @@ func TestStalledDriverNeverReleasesEarly(t *testing.T) {
 		}()
 		<-driverEntered
 		synctest.Wait()
+		closed := make(chan error, 1)
+		go func() { closed <- s.WaitClosed(context.Background()) }()
+		// Let the hang budget expire in virtual time: the diagnostic is not
+		// permission to release before the driver actually stops.
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
 		select {
 		case err := <-done:
 			t.Fatalf("Hibernate returned %v while the driver was stalled", err)
 		default:
 		}
-		// Let the hang budget expire in virtual time: the unload must report
-		// the stalled driver rather than acknowledge a release.
-		time.Sleep(6 * time.Second)
+		select {
+		case err := <-closed:
+			t.Fatalf("WaitClosed returned %v while the driver was stalled", err)
+		default:
+		}
+		if got := closes.Load(); got != 0 {
+			t.Fatalf("the attach closer ran %d times before the driver stopped, want 0", got)
+		}
+		close(driverRelease)
 		err := awaitSignal(t, done, "Hibernate on a stalled driver")
 		if !errors.Is(err, core.ErrUnloadStalled) {
 			t.Fatalf("Hibernate = %v, want ErrUnloadStalled", err)
@@ -897,7 +915,82 @@ func TestStalledDriverNeverReleasesEarly(t *testing.T) {
 		if got := sink.count("run.settled"); got != 0 {
 			t.Fatalf("run.settled records = %d, want 0", got)
 		}
-		close(driverRelease)
+		if got := closes.Load(); got != 1 {
+			t.Fatalf("the attach closer ran %d times, want exactly once", got)
+		}
+		if err := awaitSignal(t, closed, "WaitClosed after the stalled driver stopped"); !errors.Is(err, core.ErrUnloadStalled) {
+			t.Fatalf("WaitClosed = %v, want ErrUnloadStalled", err)
+		}
+	})
+}
+
+// closerTool is a tool that counts its session close, so a teardown that
+// panics before it still proves the remaining cleanup ran.
+type closerTool struct {
+	*echoTool
+	closes   *atomic.Int32
+	closeErr error
+}
+
+func (t *closerTool) CloseSession(string) error {
+	t.closes.Add(1)
+	return t.closeErr
+}
+
+// closerTransport is a transport that counts its session close.
+type closerTransport struct {
+	*pootest.Transport
+	closes   *atomic.Int32
+	closeErr error
+}
+
+func (t *closerTransport) CloseSession(string) error {
+	t.closes.Add(1)
+	return t.closeErr
+}
+
+func TestCommittedTeardownPanicStillCompletesCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := newLifecycleSink()
+		var transportCloses, toolCloses atomic.Int32
+		tr := &closerTransport{Transport: scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}}), closes: &transportCloses}
+		opts := waitingOptions(t, tr, sink, 10*time.Minute)
+		opts.Tools["echo"] = &closerTool{echoTool: &echoTool{}, closes: &toolCloses}
+		attach := func(context.Context, *core.Attach) (func() error, error) {
+			return func() error { panic("attach closer boom") }, nil
+		}
+		s := newTestSession(t, opts, core.WithOpening("logged"), core.WithSessionAttach(attach))
+		startWaitingRun(t, s)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		closed := make(chan error, 1)
+		go func() { closed <- s.WaitClosed(ctx) }()
+		_, err := s.Hibernate(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "attach closer boom") {
+			t.Fatalf("Hibernate = %v, want the recovered attach closer panic", err)
+		}
+		if got := sink.count("session.hibernated"); got != 1 {
+			t.Fatalf("session.hibernated records = %d, want 1", got)
+		}
+		if got := sink.count("run.settled"); got != 0 {
+			t.Fatalf("run.settled records = %d, want 0", got)
+		}
+		if got := transportCloses.Load(); got != 1 {
+			t.Fatalf("the transport closer ran %d times after the panicking attach closer, want 1", got)
+		}
+		if got := toolCloses.Load(); got != 1 {
+			t.Fatalf("the tool closer ran %d times after the panicking attach closer, want 1", got)
+		}
+		closedErr := awaitSignal(t, closed, "WaitClosed after the panicking teardown")
+		if closedErr == nil || !strings.Contains(closedErr.Error(), "attach closer boom") {
+			t.Fatalf("WaitClosed = %v, want the recovered attach closer panic", closedErr)
+		}
+		if again := s.WaitClosed(context.Background()); again == nil || !strings.Contains(again.Error(), "attach closer boom") {
+			t.Fatalf("second WaitClosed = %v, want the published panic error", again)
+		}
+		if got := transportCloses.Load(); got != 1 {
+			t.Fatalf("the transport closer ran %d times on the second WaitClosed, want 1", got)
+		}
 	})
 }
 

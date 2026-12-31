@@ -544,15 +544,15 @@ func (s *Session) abandonUnload(run *runState, gate *writeGate) bool {
 // admission and the run, resolves waiters with ErrSessionUnloaded, joins the
 // driver, and runs the shared teardown. closeDone closes once after every
 // step, so a caller releases store authority only after quiescence.
-func (s *Session) finishUnload(errs []error, gate *writeGate) error {
+func (s *Session) finishUnload(errs []error, gate *writeGate) (err error) {
 	s.mu.Lock()
 	if gate != nil {
 		s.endWriteLocked(gate)
 	}
-	already := s.unloadCommitted
-	if already {
+	if s.unloadCommitted {
+		existing := s.closeErr
 		s.mu.Unlock()
-		return errors.Join(errs...)
+		return errors.Join(append([]error{existing}, errs...)...)
 	}
 	s.unloadCommitted = true
 	s.closed = true
@@ -571,6 +571,18 @@ func (s *Session) finishUnload(errs []error, gate *writeGate) error {
 	s.publishRunLocked()
 	s.noteHibernateChangeLocked()
 	s.mu.Unlock()
+
+	defer func() {
+		if r := recover(); r != nil {
+			errs = append(errs, fmt.Errorf("poo: unloading the session: %v", r))
+		}
+		joined := errors.Join(errs...)
+		s.mu.Lock()
+		s.closeErr = joined
+		close(s.closeDoneLocked())
+		s.mu.Unlock()
+		err = joined
+	}()
 
 	if decision != nil {
 		close(decision)
@@ -593,35 +605,28 @@ func (s *Session) finishUnload(errs []error, gate *writeGate) error {
 		}
 	}
 	errs = s.teardownTail(lost, errs)
-	err := errors.Join(errs...)
-	s.mu.Lock()
-	s.closeErr = err
-	close(s.closeDoneLocked())
-	s.mu.Unlock()
-	return err
+	return errors.Join(errs...)
 }
 
-// awaitRunDriver joins a run's driver goroutine within the hang budget.
+// awaitRunDriver joins a run's driver goroutine.
 //
-// A driver that outlives the budget is a diagnosis, never permission to
-// release the store authority early: the caller reports the error.
+// A driver that outlives the hang budget is a diagnosis, never permission to
+// release the store authority early: the wait continues until the driver
+// actually stops, and the returned error reports the budget it overran.
 func (s *Session) awaitRunDriver(run *runState) error {
 	if run == nil || run.driverDone == nil {
 		return nil
 	}
-	timer := time.NewTimer(s.recordBudget())
+	budget := s.recordBudget()
+	timer := time.NewTimer(budget)
 	defer timer.Stop()
 	select {
 	case <-run.driverDone:
 		return nil
 	case <-timer.C:
-		select {
-		case <-run.driverDone:
-			return nil
-		default:
-			return fmt.Errorf("%w: run %s did not stop", ErrUnloadStalled, run.id)
-		}
 	}
+	<-run.driverDone
+	return fmt.Errorf("%w: run %s did not stop within %s", ErrUnloadStalled, run.id, budget)
 }
 
 // RecordClosed appends session.closed through the session's owned sink write
