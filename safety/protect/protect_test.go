@@ -572,3 +572,63 @@ func TestCheckSeesTheGivenSpellingAndTheTarget(t *testing.T) {
 		})
 	}
 }
+
+// TestLexicalCheckSkipsSymlinksAndHome covers the shadow-workspace check: a
+// symlink target is not resolved, a home glob is left to the host, and the
+// local check is unchanged.
+func TestLexicalCheckSkipsSymlinksAndHome(t *testing.T) {
+	dir := tempDir(t)
+	secret := writeFile(t, dir, "secret.txt", "secret")
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+
+	resolved, protected, err := protect.CheckLexical([]string{secret}, link)
+	if err != nil {
+		t.Fatalf("CheckLexical: %v", err)
+	}
+	if resolved != link {
+		t.Errorf("resolved = %q, want the given spelling %q", resolved, link)
+	}
+	if protected {
+		t.Error("the lexical check followed the symlink to the protected target")
+	}
+	if _, protected, err := protect.CheckLexical([]string{link}, link); err != nil || !protected {
+		t.Errorf("CheckLexical naming the link = %v, %v; want protected", protected, err)
+	}
+	if _, protected, err := protect.Check([]string{secret}, link); err != nil || !protected {
+		t.Errorf("Check = %v, %v; want the resolved target protected", protected, err)
+	}
+	if got := protect.LexicalAbs(filepath.Join(dir, ".", "link.txt")); got != link {
+		t.Errorf("LexicalAbs = %q, want the cleaned spelling %q", got, link)
+	}
+
+	home := tempDir(t)
+	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", home)
+	}
+	target := filepath.Join(home, ".ssh", "id_rsa")
+	if _, protected, err := protect.CheckLexical([]string{"~/.ssh/**"}, target); err != nil || protected {
+		t.Errorf("CheckLexical home glob = %v, %v; want skipped without error", protected, err)
+	}
+
+	set, err := protect.Compile([]string{secret})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if _, protected := set.CheckLexical(link); protected {
+		t.Error("Set.CheckLexical followed the symlink to the protected target")
+	}
+	if _, protected := set.CheckLexical(secret); !protected {
+		t.Error("Set.CheckLexical missed the protected target spelling")
+	}
+
+	if _, _, err := protect.CheckLexical([]string{"secrets/**"}, secret); err == nil {
+		t.Error("CheckLexical accepted a relative glob")
+	}
+	if _, _, err := protect.CheckLexical([]string{filepath.Join(dir, "[a-")}, secret); err == nil {
+		t.Error("CheckLexical accepted a malformed glob")
+	}
+}

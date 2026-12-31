@@ -85,6 +85,10 @@ type PrepareEnv struct {
 	WorkspaceEnv map[string]string
 	// WorkingDir is the absolute directory the run works in.
 	WorkingDir string
+	// Remote reports that the call targets a remote workspace. WorkingDir
+	// is the host's effective root; path helpers judge paths against it
+	// lexically.
+	Remote bool
 	// ProtectedPaths are the paths the tool must not touch, already
 	// expanded.
 	ProtectedPaths []string

@@ -65,35 +65,70 @@ func Compile(globs []string) (*Set, error) {
 		if err != nil {
 			return nil, fmt.Errorf("protect: the glob %q needs a home directory: %w", glob, err)
 		}
-		expanded, segments := cleanPattern(expanded)
-		if !filepath.IsAbs(expanded) {
-			return nil, fmt.Errorf("protect: the glob %q must be absolute or start with ~", glob)
+		if err := s.addGlob(glob, expanded, true); err != nil {
+			return nil, err
 		}
-		hasWildcard := false
-		for _, segment := range segments {
-			if segment == "**" {
-				hasWildcard = true
-				continue
-			}
-			if _, err := path.Match(segment, ""); err != nil {
-				return nil, fmt.Errorf("protect: the glob %q is malformed: %w", glob, err)
-			}
-			if _, literal := literalSegment(segment); !literal {
-				hasWildcard = true
-			}
+	}
+	return s, nil
+}
+
+// addGlob adds one pattern to the set. When withAlias is set, the pattern's
+// fixed prefix is resolved against the live filesystem to match paths that
+// reach the same place through a symlink.
+func (s *Set) addGlob(glob, expanded string, withAlias bool) error {
+	expanded, segments := cleanPattern(expanded)
+	if !filepath.IsAbs(expanded) {
+		return fmt.Errorf("protect: the glob %q must be absolute or start with ~", glob)
+	}
+	hasWildcard := false
+	for _, segment := range segments {
+		if segment == "**" {
+			hasWildcard = true
+			continue
 		}
-		// A literal path protects what it names and everything under it,
-		// so "/etc" is the same setting as "/etc/**".
-		if !hasWildcard {
-			segments = append(segments, "**")
+		if _, err := path.Match(segment, ""); err != nil {
+			return fmt.Errorf("protect: the glob %q is malformed: %w", glob, err)
 		}
-		s.globs = append(s.globs, expanded)
-		s.patterns = append(s.patterns, segments)
+		if _, literal := literalSegment(segment); !literal {
+			hasWildcard = true
+		}
+	}
+	// A literal path protects what it names and everything under it,
+	// so "/etc" is the same setting as "/etc/**".
+	if !hasWildcard {
+		segments = append(segments, "**")
+	}
+	s.globs = append(s.globs, expanded)
+	s.patterns = append(s.patterns, segments)
+	if withAlias {
 		if alias := resolveAlias(segments); alias != nil {
 			s.aliases = append(s.aliases, alias)
 		}
 	}
+	return nil
+}
+
+// compileLexical builds a set from globs without reading the filesystem. A
+// glob that names a home directory is skipped: the host whose home it names
+// owns that check.
+func compileLexical(globs []string) (*Set, error) {
+	s := &Set{}
+	for _, glob := range globs {
+		trimmed := strings.TrimSpace(glob)
+		if trimmed == "" || isHomeGlob(trimmed) {
+			continue
+		}
+		if err := s.addGlob(glob, trimmed, false); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
+}
+
+// isHomeGlob reports whether a glob names the user's home directory, the
+// spelling ExpandHome expands.
+func isHomeGlob(p string) bool {
+	return p == "~" || strings.HasPrefix(p, "~/") || (filepath.Separator == '\\' && strings.HasPrefix(p, `~\`))
 }
 
 // ExpandHome replaces a leading "~", "~/" or (on Windows) "~\" with the
@@ -414,6 +449,36 @@ func within(dir, path string) bool {
 // decide what a path means before it creates the last element.
 func Resolve(path string) string {
 	return resolvePath(absPath(path))
+}
+
+// LexicalAbs returns path cleaned without reading the filesystem. An absolute
+// path is cleaned as written. A relative path is cleaned as it stands: there
+// is no local working directory to join a remote path to.
+func LexicalAbs(path string) string {
+	return filepath.Clean(path)
+}
+
+// CheckLexical is the shadow-workspace check. It reports whether the path as
+// a call reached it is protected, and returns the cleaned path, without
+// reading the local filesystem or resolving symlinks. A glob that names the
+// user's home directory is skipped; the host owns that check.
+func CheckLexical(globs []string, given string) (resolved string, protected bool, err error) {
+	set, err := compileLexical(globs)
+	if err != nil {
+		return LexicalAbs(given), false, err
+	}
+	resolved, protected = set.CheckLexical(given)
+	return resolved, protected, nil
+}
+
+// CheckLexical is Check on the path's own spelling, with no symlink
+// resolution and no local filesystem access.
+func (s *Set) CheckLexical(given string) (resolved string, protected bool) {
+	abs := LexicalAbs(given)
+	if s == nil || len(s.patterns) == 0 {
+		return abs, false
+	}
+	return abs, matchesAny(s.patterns, abs)
 }
 
 // Within reports whether a path is at or under a directory.
