@@ -169,6 +169,14 @@ type LifecycleHooks struct {
 	// BeforeLifecycleSync runs after a file lifecycle record is written and
 	// before the file is synced, while the fence is held.
 	BeforeLifecycleSync func()
+	// BeforeLifecycleWrite runs after the fence is held and before the file
+	// lifecycle record is written. A non-nil error refuses the append without
+	// writing any bytes.
+	BeforeLifecycleWrite func() error
+	// LifecycleSyncFault runs after a file lifecycle record is written and
+	// before the file is synced, while the fence is held. A non-nil error
+	// fails the sync after the record reached the file.
+	LifecycleSyncFault func() error
 	// BeforeLifecycleCommit runs after a SQLite lifecycle row is written and
 	// before the transaction commits, while the write lock is held.
 	BeforeLifecycleCommit func()
@@ -257,9 +265,24 @@ func (s *FileStore) withOwnerFence(owner sessionOwner, fn func() error) error {
 
 // appendLifecycleRecord writes rec to log and syncs it while the fence is
 // held.
+//
+// A failure before the record bytes are written is a proven noncommitment. A
+// failure inside the file write or during the sync may leave the record on
+// disk, so the error carries the ambiguous classification.
 func (s *FileStore) appendLifecycleRecord(ctx context.Context, log *Log, rec core.Record) error {
+	if s.lifecycleHooks != nil && s.lifecycleHooks.BeforeLifecycleWrite != nil {
+		if err := s.lifecycleHooks.BeforeLifecycleWrite(); err != nil {
+			return &LifecycleWriteError{
+				Err: &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err},
+			}
+		}
+	}
 	if err := log.Append(ctx, rec); err != nil {
-		return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
+		var writeErr *logWriteError
+		return &LifecycleWriteError{
+			Err:       &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err},
+			Ambiguous: errors.As(err, &writeErr),
+		}
 	}
 	return s.syncLifecycleLog(ctx, log, rec.Meta().Record)
 }
@@ -268,10 +291,24 @@ func (s *FileStore) appendLifecycleRecord(ctx context.Context, log *Log, rec cor
 func (s *FileStore) syncLifecycleLog(ctx context.Context, log *Log, name string) error {
 	s.lifecycleSyncHook()
 	if s.lifecycleSyncFault != nil {
-		return &Error{Code: CodeStoreError, Message: "syncing " + name, Err: s.lifecycleSyncFault}
+		return &LifecycleWriteError{
+			Err:       &Error{Code: CodeStoreError, Message: "syncing " + name, Err: s.lifecycleSyncFault},
+			Ambiguous: true,
+		}
+	}
+	if s.lifecycleHooks != nil && s.lifecycleHooks.LifecycleSyncFault != nil {
+		if err := s.lifecycleHooks.LifecycleSyncFault(); err != nil {
+			return &LifecycleWriteError{
+				Err:       &Error{Code: CodeStoreError, Message: "syncing " + name, Err: err},
+				Ambiguous: true,
+			}
+		}
 	}
 	if err := log.Sync(ctx); err != nil {
-		return &Error{Code: CodeStoreError, Message: "syncing " + name, Err: err}
+		return &LifecycleWriteError{
+			Err:       &Error{Code: CodeStoreError, Message: "syncing " + name, Err: err},
+			Ambiguous: true,
+		}
 	}
 	return nil
 }

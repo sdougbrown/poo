@@ -92,6 +92,33 @@ func TestRecordingTimestamps(t *testing.T) {
 	}
 }
 
+// TestRecordingSupportsLifecycleReportsWrappedStore covers the effective
+// capability probe through the wrapper and through nested recordings.
+func TestRecordingSupportsLifecycleReportsWrappedStore(t *testing.T) {
+	if (&session.Recording{Store: session.NewMemory()}).SupportsLifecycle() {
+		t.Fatal("a recording over an ephemeral store reported lifecycle support")
+	}
+	if (&session.Recording{}).SupportsLifecycle() {
+		t.Fatal("an empty recording reported lifecycle support")
+	}
+	nested := &session.Recording{Store: &session.Recording{Store: session.NewMemory()}}
+	if nested.SupportsLifecycle() {
+		t.Fatal("a nested recording over an ephemeral store reported lifecycle support")
+	}
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	defer store.Close()
+	rec := &session.Recording{Store: store}
+	if !rec.SupportsLifecycle() {
+		t.Fatal("a recording over a file store reported no lifecycle support")
+	}
+	if !(&session.Recording{Store: rec}).SupportsLifecycle() {
+		t.Fatal("a nested recording over a supported file store reported no lifecycle support")
+	}
+}
+
 // TestRecordingForwardsLifecycleCapabilities covers the wrapper. A recording
 // over a capable store forwards session ending and lifecycle writes. It keeps
 // the record it wrote. Over a store without the capability, it fails

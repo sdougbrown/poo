@@ -927,7 +927,7 @@ func (s *Store) lifecycleWriteTx(ctx context.Context, owner *LeaseAuthority, id 
 	}
 	if rec == nil {
 		if err := tx.Commit(); err != nil {
-			return 0, err
+			return 0, &session.LifecycleWriteError{Err: err, Ambiguous: true}
 		}
 		return 0, nil
 	}
@@ -949,10 +949,10 @@ func (s *Store) lifecycleWriteTx(ctx context.Context, owner *LeaseAuthority, id 
 		return 0, s.lifecycleCommitFault
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, &session.LifecycleWriteError{Err: err, Ambiguous: true}
 	}
 	if s.lifecycleAfterCommitFault != nil {
-		return seq, s.lifecycleAfterCommitFault
+		return seq, &session.LifecycleWriteError{Err: s.lifecycleAfterCommitFault, Ambiguous: true}
 	}
 	return seq, nil
 }

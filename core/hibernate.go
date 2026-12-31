@@ -126,6 +126,12 @@ var ErrSessionUnloaded = errors.New("poo: the session was unloaded")
 // stalled driver is diagnosed, never treated as quiescent.
 var ErrUnloadStalled = errors.New("poo: the session's run did not stop for hibernation")
 
+// ErrUnloadOutcomeUncertain is the failure Hibernate joins when the lifecycle
+// append failed after its record may have reached the log. Admission stays
+// frozen and the teardown completes; the caller must reconcile the durable
+// lifecycle before treating the session as live or dormant.
+var ErrUnloadOutcomeUncertain = errors.New("poo: the hibernation record's durable outcome is uncertain")
+
 // errRunUnloaded is the cancellation cause a preserved waiting run carries
 // when its session hibernates.
 var errRunUnloaded = errors.New("poo: the run was unloaded for hibernation")
@@ -137,6 +143,45 @@ var errRunUnloaded = errors.New("poo: the run was unloaded for hibernation")
 type LifecycleSink interface {
 	// AppendLifecycle appends one lifecycle record and makes it durable.
 	AppendLifecycle(ctx context.Context, rec Record) error
+}
+
+// LifecycleSupport is the optional capability probe a wrapped sink implements
+// to report whether a lifecycle append can succeed through its whole wrapper
+// chain. A recording forwards AppendLifecycle structurally over any store; the
+// probe reports whether the wrapped store actually supports it.
+type LifecycleSupport interface {
+	// SupportsLifecycle reports whether lifecycle records can be persisted.
+	SupportsLifecycle() bool
+}
+
+// LifecycleWriteAmbiguity is the optional classification a failed lifecycle
+// append error carries. A sink error that reports true failed after the
+// record's bytes may have reached the log; one that does not implement it, or
+// reports false, is a proven noncommitment.
+type LifecycleWriteAmbiguity interface {
+	error
+	// LifecycleWriteAmbiguous reports whether the record may have reached
+	// the log despite the failure.
+	LifecycleWriteAmbiguous() bool
+}
+
+// supportsLifecycle reports whether the sink can persist lifecycle records.
+func supportsLifecycle(sink RecordSink) bool {
+	if sink == nil {
+		return false
+	}
+	if probe, ok := sink.(LifecycleSupport); ok && !probe.SupportsLifecycle() {
+		return false
+	}
+	writer, ok := sink.(LifecycleSink)
+	return ok && writer != nil
+}
+
+// lifecycleWriteAmbiguous reports whether a failed lifecycle append may have
+// reached the log.
+func lifecycleWriteAmbiguous(err error) bool {
+	var ambiguous LifecycleWriteAmbiguity
+	return errors.As(err, &ambiguous) && ambiguous.LifecycleWriteAmbiguous()
 }
 
 // HibernateHooks are the seams an unload is tested at.
@@ -257,9 +302,7 @@ func (s *Session) hibernateStateLocked() HibernationState {
 	if mode := s.opts.openingMode; mode != hibernateModeLogged && mode != hibernateModeDurable {
 		add(BlockerEphemeralStore)
 	}
-	if s.opts.Sink == nil {
-		add(BlockerNoLifecyclePersistence)
-	} else if sink, ok := s.opts.Sink.(LifecycleSink); !ok || sink == nil {
+	if !supportsLifecycle(s.opts.Sink) {
 		add(BlockerNoLifecyclePersistence)
 	}
 	if s.limitWait != nil {
@@ -493,11 +536,20 @@ func (s *Session) Hibernate(ctx context.Context) (state HibernationState, err er
 	writeErr := s.writeLifecycle(writeCtx, rec, gate)
 	cancelWrite()
 	if writeErr != nil {
+		if lifecycleWriteAmbiguous(writeErr) {
+			// The record may have landed: reopening admission would leave a
+			// live session against a log whose latest lifecycle says
+			// hibernated. Keep admission frozen, complete the teardown and
+			// report the durable outcome as uncertain to the owner.
+			committed = true
+			return state, s.finishUnload([]error{writeErr, ErrUnloadOutcomeUncertain}, nil)
+		}
 		if s.abandonUnload(run, nil) {
 			return state, writeErr
 		}
 		// The session is already closed, broken or lost: complete the
 		// teardown so no waiter or driver is stranded.
+		committed = true
 		return state, s.finishUnload([]error{writeErr}, nil)
 	}
 
@@ -664,7 +716,7 @@ func (s *Session) writeLifecycle(ctx context.Context, rec Record, gate *writeGat
 		var ok bool
 		gate, ok = s.beginWrite(rec.Meta().Record)
 		if !ok {
-			return errWriteFenced
+			return ErrSessionClosed
 		}
 	}
 	defer s.endWrite(gate)

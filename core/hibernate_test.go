@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/safety/perm"
+	"github.com/sdougbrown/poo/session"
 )
 
 // lifecycleSink is a recording sink that implements the session's lifecycle
@@ -22,6 +23,7 @@ type lifecycleSink struct {
 	*recordingSink
 	mu         sync.Mutex
 	before     func(core.Record) error
+	afterWrite func(core.Record) error
 	flushFault error
 	lifecycle  []core.Record
 	flushes    int
@@ -37,9 +39,25 @@ func (s *lifecycleSink) setBefore(fn func(core.Record) error) {
 	s.before = fn
 }
 
+func (s *lifecycleSink) setAfterWrite(fn func(core.Record) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.afterWrite = fn
+}
+
 func (s *lifecycleSink) check(rec core.Record) error {
 	s.mu.Lock()
 	fn := s.before
+	s.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
+	return fn(rec)
+}
+
+func (s *lifecycleSink) checkAfterWrite(rec core.Record) error {
+	s.mu.Lock()
+	fn := s.afterWrite
 	s.mu.Unlock()
 	if fn == nil {
 		return nil
@@ -64,7 +82,7 @@ func (s *lifecycleSink) AppendLifecycle(ctx context.Context, rec core.Record) er
 	s.mu.Lock()
 	s.lifecycle = append(s.lifecycle, rec)
 	s.mu.Unlock()
-	return nil
+	return s.checkAfterWrite(rec)
 }
 
 func (s *lifecycleSink) Flush(ctx context.Context) error {
@@ -1119,6 +1137,287 @@ func TestUnloadRefusalLeavesLiveSessionUsable(t *testing.T) {
 			t.Fatalf("session.hibernated records = %d, want 1", got)
 		}
 	})
+}
+
+// startWaitingRunForStore prompts a session and waits for the run to enter
+// the waiting state without requiring a synctest bubble.
+func startWaitingRunForStore(t *testing.T, s *core.Session) string {
+	t.Helper()
+	changed := s.HibernateStateChanged()
+	runID, err := s.Prompt(context.Background(), "wait")
+	if err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	for s.State() != core.StateWaiting {
+		awaitSignal(t, changed, "the run to enter the waiting state")
+	}
+	return runID
+}
+
+// realStoreWaitingSession builds a waiting session over a real file store
+// with the session id the helper header uses.
+func realStoreWaitingSession(t *testing.T, tr core.ChatTransport, hooks *session.LifecycleHooks) (*session.FileStore, *core.Session) {
+	t.Helper()
+	store, err := session.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(context.Background(), header("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if hooks != nil {
+		t.Cleanup(store.SetLifecycleHooks(hooks))
+	}
+	opts := waitingOptions(t, tr, store, 10*time.Minute)
+	s := newTestSession(t, opts, core.WithOpening("logged"))
+	return store, s
+}
+
+func TestHibernateRefusesWrappedNonLifecycleStore(t *testing.T) {
+	t.Run("recording over a memory store", func(t *testing.T) {
+		rec := &session.Recording{Store: session.NewMemory()}
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, rec), core.WithOpening("logged"))
+		state := s.HibernateState()
+		if !hasBlocker(state, core.BlockerNoLifecyclePersistence) || hasBlocker(state, core.BlockerEphemeralStore) {
+			t.Fatalf("blockers = %v, want no_lifecycle_persistence", state.Blockers)
+		}
+		if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+			t.Fatalf("Hibernate = %v, want ErrNotHibernatable", err)
+		}
+		for _, rec := range rec.Records() {
+			if rec.Meta().Record == "session.hibernated" {
+				t.Fatal("the refused unload wrote a session.hibernated record")
+			}
+		}
+	})
+
+	t.Run("recording over a supported store", func(t *testing.T) {
+		store, err := session.NewStore(t.TempDir())
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		t.Cleanup(func() { store.Close() })
+		if _, err := store.Create(context.Background(), header("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		rec := &session.Recording{Store: store}
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+		s := newTestSession(t, waitingOptions(t, tr, rec, 10*time.Minute), core.WithOpening("logged"))
+		startWaitingRunForStore(t, s)
+		if state := s.HibernateState(); !state.Eligible {
+			t.Fatalf("blockers = %v, want eligible through the recording", state.Blockers)
+		}
+		if _, err := s.Hibernate(context.Background()); err != nil {
+			t.Fatalf("Hibernate through the recording: %v", err)
+		}
+		records, err := store.ReadRecords(context.Background())
+		if err != nil {
+			t.Fatalf("reading the stored records: %v", err)
+		}
+		if got := session.LifecycleOf(records); got != session.LifecycleHibernated {
+			t.Fatalf("stored lifecycle = %s, want hibernated", got)
+		}
+	})
+}
+
+func TestHibernateAmbiguousLifecycleWriteFailsClosed(t *testing.T) {
+	t.Run("sink reports ambiguity after the record lands", func(t *testing.T) {
+		writeErr := errors.New("hibernate sync refused")
+		sink := newLifecycleSink()
+		sink.setAfterWrite(func(rec core.Record) error {
+			if rec.Meta().Record == "session.hibernated" {
+				return &session.LifecycleWriteError{Err: writeErr, Ambiguous: true}
+			}
+			return nil
+		})
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+		s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+		startWaitingRunForStore(t, s)
+		_, err := s.Hibernate(context.Background())
+		if !errors.Is(err, writeErr) || !errors.Is(err, core.ErrUnloadOutcomeUncertain) {
+			t.Fatalf("Hibernate = %v, want the write failure and ErrUnloadOutcomeUncertain", err)
+		}
+		if got := sink.count("session.hibernated"); got != 1 {
+			t.Fatalf("session.hibernated records = %d, want 1", got)
+		}
+		if got := sink.count("run.settled"); got != 0 {
+			t.Fatalf("run.settled records = %d, want 0", got)
+		}
+		if _, err := s.Prompt(context.Background(), "again"); !errors.Is(err, core.ErrSessionClosed) {
+			t.Fatalf("Prompt after the ambiguous append = %v, want ErrSessionClosed", err)
+		}
+		if _, err := s.Send("again", core.Steer); !errors.Is(err, core.ErrSessionClosed) {
+			t.Fatalf("Send after the ambiguous append = %v, want ErrSessionClosed", err)
+		}
+		if state := s.HibernateState(); !hasBlocker(state, core.BlockerClosed) {
+			t.Fatalf("state after the ambiguous append = %+v, want the closed blocker", state)
+		}
+		if _, err := s.Wait(context.Background()); !errors.Is(err, core.ErrSessionUnloaded) {
+			t.Fatalf("Wait = %v, want ErrSessionUnloaded", err)
+		}
+		closedErr := s.WaitClosed(context.Background())
+		if !errors.Is(closedErr, writeErr) || !errors.Is(closedErr, core.ErrUnloadOutcomeUncertain) {
+			t.Fatalf("WaitClosed = %v, want the joined write failure and uncertain outcome", closedErr)
+		}
+	})
+
+	t.Run("real file store post-append sync failure", func(t *testing.T) {
+		syncErr := errors.New("file lifecycle sync refused")
+		var fail atomic.Bool
+		fail.Store(true)
+		hooks := &session.LifecycleHooks{LifecycleSyncFault: func() error {
+			if fail.Load() {
+				return syncErr
+			}
+			return nil
+		}}
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+		store, s := realStoreWaitingSession(t, tr, hooks)
+		startWaitingRunForStore(t, s)
+		_, err := s.Hibernate(context.Background())
+		if !errors.Is(err, syncErr) || !errors.Is(err, core.ErrUnloadOutcomeUncertain) {
+			t.Fatalf("Hibernate = %v, want the sync failure and ErrUnloadOutcomeUncertain", err)
+		}
+		if got := sinkCount(store, "run.settled"); got != 0 {
+			t.Fatalf("run.settled records = %d, want 0", got)
+		}
+		if _, err := s.Prompt(context.Background(), "again"); !errors.Is(err, core.ErrSessionClosed) {
+			t.Fatalf("Prompt after the ambiguous file sync failure = %v, want ErrSessionClosed", err)
+		}
+		if err := s.WaitClosed(context.Background()); !errors.Is(err, syncErr) || !errors.Is(err, core.ErrUnloadOutcomeUncertain) {
+			t.Fatalf("WaitClosed = %v, want the sync failure and uncertain outcome", err)
+		}
+		fail.Store(false)
+		records, err := store.ReadRecords(context.Background())
+		if err != nil {
+			t.Fatalf("reading the stored records: %v", err)
+		}
+		if got := session.LifecycleOf(records); got != session.LifecycleHibernated {
+			t.Fatalf("stored lifecycle after the failed sync = %s, want the record that landed", got)
+		}
+	})
+
+	t.Run("real file store zero-byte failure rolls back", func(t *testing.T) {
+		writeErr := errors.New("file lifecycle write refused")
+		var fail atomic.Bool
+		fail.Store(true)
+		hooks := &session.LifecycleHooks{BeforeLifecycleWrite: func() error {
+			if fail.Load() {
+				return writeErr
+			}
+			return nil
+		}}
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+		store, s := realStoreWaitingSession(t, tr, hooks)
+		startWaitingRunForStore(t, s)
+		_, err := s.Hibernate(context.Background())
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("Hibernate = %v, want the zero-byte write failure", err)
+		}
+		if errors.Is(err, core.ErrUnloadOutcomeUncertain) {
+			t.Fatalf("Hibernate = %v, a zero-byte failure must not report an uncertain outcome", err)
+		}
+		if state := s.HibernateState(); !state.Eligible {
+			t.Fatalf("after the zero-byte rollback blockers = %v, want eligible", state.Blockers)
+		}
+		fail.Store(false)
+		records, readErr := store.ReadRecords(context.Background())
+		if readErr != nil {
+			t.Fatalf("reading the stored records: %v", readErr)
+		}
+		if got := session.LifecycleOf(records); got != session.LifecycleOpen {
+			t.Fatalf("stored lifecycle after the zero-byte failure = %s, want open", got)
+		}
+		fail.Store(true)
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close after the rollback: %v", err)
+		}
+		fail.Store(false)
+		records, readErr = store.ReadRecords(context.Background())
+		if readErr != nil {
+			t.Fatalf("reading the settled records: %v", readErr)
+		}
+		settled := 0
+		for _, rec := range records {
+			if rec.Meta().Record == "run.settled" {
+				settled++
+			}
+		}
+		if settled != 1 {
+			t.Fatalf("run.settled records = %d, want 1 after ordinary close", settled)
+		}
+	})
+}
+
+func TestRecordClosedPaths(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		sink := newLifecycleSink()
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink), core.WithOpening("logged"))
+		core.SetNowForTest(s, func() time.Time { return now })
+		if err := s.RecordClosed(context.Background(), "kill"); err != nil {
+			t.Fatalf("RecordClosed: %v", err)
+		}
+		recs := sink.lifecycleRecords()
+		if len(recs) != 1 {
+			t.Fatalf("lifecycle records = %d, want 1", len(recs))
+		}
+		closed, ok := recs[0].(*core.SessionClosedRecord)
+		if !ok || closed.Source != "kill" || closed.At != now.Format(time.RFC3339Nano) {
+			t.Fatalf("record = %+v, want session.closed with source kill and at %s", recs[0], now.Format(time.RFC3339Nano))
+		}
+		if state := s.HibernateState(); !state.Eligible {
+			t.Fatalf("RecordClosed changed the session state: blockers = %v", state.Blockers)
+		}
+	})
+
+	t.Run("error", func(t *testing.T) {
+		writeErr := errors.New("record closed refused")
+		sink := newLifecycleSink()
+		sink.setBefore(func(rec core.Record) error {
+			if rec.Meta().Record == "session.closed" {
+				return writeErr
+			}
+			return nil
+		})
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink), core.WithOpening("logged"))
+		if err := s.RecordClosed(context.Background(), "kill"); !errors.Is(err, writeErr) {
+			t.Fatalf("RecordClosed = %v, want %v", err, writeErr)
+		}
+		if got := sink.count("session.closed"); got != 0 {
+			t.Fatalf("session.closed records = %d, want 0", got)
+		}
+	})
+
+	t.Run("fenced", func(t *testing.T) {
+		sink := newLifecycleSink()
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink), core.WithOpening("logged"))
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if err := s.RecordClosed(context.Background(), "kill"); !errors.Is(err, core.ErrSessionClosed) {
+			t.Fatalf("RecordClosed after Close = %v, want ErrSessionClosed", err)
+		}
+		if got := sink.count("session.closed"); got != 0 {
+			t.Fatalf("session.closed records = %d, want 0", got)
+		}
+	})
+}
+
+// sinkCount counts the records of one name in a real store's open log.
+func sinkCount(store *session.FileStore, name string) int {
+	records, err := store.ReadRecords(context.Background())
+	if err != nil {
+		return -1
+	}
+	n := 0
+	for _, rec := range records {
+		if rec.Meta().Record == name {
+			n++
+		}
+	}
+	return n
 }
 
 func TestHibernateStateChangeNotifiesBlockerClear(t *testing.T) {

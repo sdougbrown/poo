@@ -420,7 +420,22 @@ func (r *Recording) AppendLifecycle(ctx context.Context, rec core.Record) error 
 	return r.recordLifecycle(ctx, rec, before)
 }
 
-// EndSession closes a stored session through the wrapped store's SessionEnder.
+// SupportsLifecycle reports whether the wrapped store can append lifecycle
+// records. A recording implements AppendLifecycle structurally over any
+// store; this probe tells a caller whether a lifecycle write can actually
+// succeed through the wrapper chain.
+func (r *Recording) SupportsLifecycle() bool {
+	if r.Store == nil {
+		return false
+	}
+	if probe, ok := any(r.Store).(interface{ SupportsLifecycle() bool }); ok && !probe.SupportsLifecycle() {
+		return false
+	}
+	writer, ok := any(r.Store).(LifecycleWriter)
+	return ok && writer != nil
+}
+
+// EndSession ends a stored session through the wrapped store's SessionEnder.
 //
 // A store that does not implement SessionEnder does not support ending a
 // session: the call fails instead of acknowledging a session it did not

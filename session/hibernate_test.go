@@ -116,6 +116,60 @@ func (l *failingToolLookup) lookup(string) (core.ToolInfo, bool) {
 	return core.ToolInfo{}, false
 }
 
+// TestLifecycleWriteErrorClassification covers the store's classification of
+// a failed lifecycle append: a zero-byte write is a proven noncommitment, and
+// a failed sync after the record bytes reached the file is ambiguous.
+func TestLifecycleWriteErrorClassification(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+
+	// A genuine zero-byte failure: the log's write fails before any bytes
+	// reach the file.
+	store.open.log.writeFault = store.open.log.writes + 1
+	err = store.AppendLifecycle(ctx, hibernatedRecord())
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("the zero-byte append returned %v, want %v", err, errInjected)
+	}
+	var writeErr *LifecycleWriteError
+	if !errors.As(err, &writeErr) || writeErr.Ambiguous {
+		t.Fatalf("the zero-byte append error = %#v, want a proven noncommitment", err)
+	}
+	store.open.log.writeFault = 0
+	recs, readErr := store.ReadRecords(ctx)
+	if readErr != nil {
+		t.Fatalf("reading after the zero-byte failure: %v", readErr)
+	}
+	if got := LifecycleOf(recs); got != LifecycleOpen {
+		t.Fatalf("lifecycle after the zero-byte failure = %s, want open", got)
+	}
+
+	// A sync failure after the record bytes reached the file is ambiguous.
+	store.lifecycleSyncFault = errInjected
+	err = store.AppendLifecycle(ctx, hibernatedRecord())
+	if !errors.Is(err, errInjected) {
+		t.Fatalf("the sync-failed append returned %v, want %v", err, errInjected)
+	}
+	writeErr = nil
+	if !errors.As(err, &writeErr) || !writeErr.Ambiguous {
+		t.Fatalf("the sync-failed append error = %#v, want an ambiguous outcome", err)
+	}
+	store.lifecycleSyncFault = nil
+	recs, readErr = store.ReadRecords(ctx)
+	if readErr != nil {
+		t.Fatalf("reading after the sync failure: %v", readErr)
+	}
+	if got := LifecycleOf(recs); got != LifecycleHibernated {
+		t.Fatalf("lifecycle after the sync failure = %s, want the record that landed", got)
+	}
+}
+
 // TestHibernateRecordsRequireSync covers the lifecycle records' durability:
 // every one is synced, so a hibernation, a restore, a close and a reopen
 // survive a crash.
