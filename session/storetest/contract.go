@@ -707,6 +707,8 @@ func RunContract(t *testing.T, f Factory) {
 		if _, err := b.Load(ctx, "s1"); err != nil {
 			t.Fatalf("loading the session: %v", err)
 		}
+		f.Advance(10 * time.Millisecond)
+		appendedAt := f.Now().UTC().Format(time.RFC3339Nano)
 		if err := b.Append(ctx, runStarted("r2")); err != nil {
 			t.Fatalf("appending after the load: %v", err)
 		}
@@ -719,6 +721,12 @@ func RunContract(t *testing.T, f Factory) {
 		}
 		if want := []string{"session.created", "run.started", "run.settled", "message", "run.started"}; strings.Join(recordNames(recs), ",") != strings.Join(want, ",") {
 			t.Errorf("the continued session holds %v, want %v", recordNames(recs), want)
+		}
+		if got := recs[3].Meta().TS; got != at {
+			t.Errorf("the restored note's timestamp is %q, want its original store clock %q", got, at)
+		}
+		if got := recs[4].Meta().TS; got != appendedAt {
+			t.Errorf("the appended run's timestamp is %q, want the advanced store clock %q", got, appendedAt)
 		}
 		for i, rec := range recs {
 			if want := int64(i + 1); rec.Meta().Seq != want {
