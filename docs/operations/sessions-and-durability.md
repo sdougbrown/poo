@@ -85,7 +85,7 @@ A transient transport error does not lose the lease at once. The worker tolerate
 
 The client stamps each record's sequence and timestamp and sends an ordered batch with a stable `batch_id`. When a response is lost, the worker retries the same batch and the service deduplicates it. Records are neither duplicated nor dropped, and sequence numbers stay contiguous. A typed refusal is never retried. When the commit status is unknown after retries, the worker requires a fresh load to reconcile the session.
 
-`poo sessions list`, `poo sessions prune`, `session/fork` and the server's session lookup work against the remote store through the configured backend. Prune skips a session whose lease is live. Fork copies the source records in the service; a failed fork discards the copy and leaves the source untouched.
+`poo sessions list`, `poo sessions prune`, `session/fork` and the server's session lookup work against the remote store through the configured backend. Prune skips a session whose lease is live. Fork copies the source records in the service and leaves the source untouched. If loading the copy fails, the server attempts to discard a known copy. A lost response can leave a committed copy behind, because the service commits before it replies.
 
 The service uses one bearer token for all sessions and provides no multi-tenant access control. It does not move a session's workspace between hosts.
 
