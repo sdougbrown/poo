@@ -159,3 +159,104 @@ func TestRecordingCloseConfirmationAfterAmbiguousFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestRecordingLifecycleReadFailure covers failed reconciliation. An unreadable
+// confirmation reports the read failure and never records retry metadata. A
+// repeated stamped close stays one record.
+func TestRecordingLifecycleReadFailure(t *testing.T) {
+	ctx := context.Background()
+	entries := []struct {
+		name  string
+		write func(*Recording, context.Context, core.Record) error
+	}{
+		{
+			name:  "AppendLifecycle",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.AppendLifecycle(ctx, rec) },
+		},
+		{
+			name:  "Append",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.Append(ctx, rec) },
+		},
+	}
+
+	t.Run("confirmation after an ambiguous close", func(t *testing.T) {
+		for _, entry := range entries {
+			t.Run(entry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+					t.Fatalf("recording the hibernation: %v", err)
+				}
+				store.lifecycleSyncFault = errInjected
+				first := recordingClosed("2026-10-20T12:12:00Z", "kill")
+				if err := entry.write(rec, ctx, first); !errors.Is(err, errInjected) {
+					t.Fatalf("the ambiguous close returned %v, want the injected failure", err)
+				}
+				store.lifecycleSyncFault = nil
+
+				store.readFault = errInjected
+				second := recordingClosed("2026-10-20T13:00:00Z", "repeat")
+				if err := entry.write(rec, ctx, second); !errors.Is(err, errInjected) {
+					t.Fatalf("the unreadable confirmation returned %v, want the read failure", err)
+				}
+				if got := rec.Records(); len(got) != 1 {
+					t.Fatalf("the recording holds %d records, want only the hibernation", len(got))
+				}
+				store.readFault = nil
+				if err := entry.write(rec, ctx, second); err != nil {
+					t.Fatalf("the confirmation after the read recovered returned %v, want nil", err)
+				}
+				records := rec.Records()
+				if len(records) != 2 {
+					t.Fatalf("the recording holds %d records after the confirmation, want 2", len(records))
+				}
+				closed, ok := records[1].(*core.SessionClosedRecord)
+				if !ok {
+					t.Fatalf("the recording's last record is %T, want session.closed", records[1])
+				}
+				if closed.Meta().Seq != 3 || closed.Source != "kill" || closed.At != "2026-10-20T12:12:00Z" {
+					t.Errorf("the recording's tombstone is %+v, want the original sequence 3 and metadata", closed)
+				}
+				chain, err := store.ReadRecords(ctx)
+				if err != nil {
+					t.Fatalf("reading the authoritative chain: %v", err)
+				}
+				if closedCount(chain) != 1 {
+					t.Errorf("the store holds %d tombstones, want 1", closedCount(chain))
+				}
+			})
+		}
+	})
+
+	t.Run("repeated stamped close", func(t *testing.T) {
+		for _, entry := range entries {
+			t.Run(entry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+					t.Fatalf("recording the hibernation: %v", err)
+				}
+				first := recordingClosed("2026-10-20T12:12:00Z", "kill")
+				if err := entry.write(rec, ctx, first); err != nil {
+					t.Fatalf("the first close: %v", err)
+				}
+				if first.Meta().Seq != 3 {
+					t.Fatalf("the first tombstone has sequence %d, want 3", first.Meta().Seq)
+				}
+				store.readFault = errInjected
+				if err := entry.write(rec, ctx, first); err != nil {
+					t.Fatalf("the repeated stamped close returned %v, want nil", err)
+				}
+				records := rec.Records()
+				if len(records) != 2 {
+					t.Fatalf("the recording holds %d records after the repeated close, want 2", len(records))
+				}
+				closed, ok := records[1].(*core.SessionClosedRecord)
+				if !ok {
+					t.Fatalf("the recording's last record is %T, want session.closed", records[1])
+				}
+				if closed.Meta().Seq != 3 || closed.Source != "kill" || closed.At != "2026-10-20T12:12:00Z" {
+					t.Errorf("the recording's tombstone is %+v, want the original sequence 3 and metadata", closed)
+				}
+			})
+		}
+	})
+}

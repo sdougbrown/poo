@@ -191,6 +191,9 @@ type FileStore struct {
 	// lifecycleReleaseFault makes EndSession report a failed authority
 	// release after the cleanup ran. It is a test hook.
 	lifecycleReleaseFault error
+	// readFault makes ReadRecords report a read failure before it syncs the
+	// retained chain. It is a test hook.
+	readFault error
 }
 
 // openSession is a session the store has open.
@@ -1503,6 +1506,11 @@ func (s *FileStore) ReadRecords(ctx context.Context) ([]core.Record, error) {
 		return nil, &Error{Code: CodeStoreError, Message: "the store has no open session"}
 	}
 	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return nil, &Error{Code: CodeStoreError, Message: "reading the retained chain", Err: err}
+	}
+	if s.readFault != nil {
+		err := s.readFault
 		s.mu.Unlock()
 		return nil, &Error{Code: CodeStoreError, Message: "reading the retained chain", Err: err}
 	}

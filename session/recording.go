@@ -35,8 +35,7 @@ func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 			return err
 		}
 		if IsLifecycleRecord(rec) {
-			r.recordLifecycle(ctx, rec)
-			return nil
+			return r.recordLifecycle(ctx, rec)
 		}
 	}
 	r.record(rec)
@@ -65,37 +64,79 @@ func (r *Recording) recordLocked(rec core.Record) {
 }
 
 // recordLifecycle keeps the recording aligned with the lifecycle record the
-// wrapped store now holds.
+// wrapped store now holds and reports when it cannot.
 //
-// A store appends a lifecycle record. It confirms an existing complete
-// tombstone without appending it again. Reading the authoritative chain
-// tells the two apart: the stored record, with its sequence and original
-// metadata, is kept once. A confirmation after an append that wrote the
-// record but returned an error therefore keeps the one tombstone the store
-// holds. It does not keep a second, unstamped copy.
-func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record) {
+// A store appends a lifecycle record or confirms an existing complete
+// tombstone. Reading the authoritative chain tells the two apart and keeps the
+// stored record once with its sequence and original metadata. When the read
+// fails, a stamped record reconciles from what the store stamped: a record the
+// recording already holds is a duplicate, and an unseen stamped record is kept
+// once. A fresh record cannot name the store's tombstone, so the read failure
+// is returned instead of recording retry metadata as the original.
+func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record) error {
 	recs, err := r.Store.ReadRecords(ctx)
 	if err != nil {
-		if rec.Meta().Seq != 0 {
-			r.record(rec)
-		}
-		return
+		return r.reconcileLifecycleReadFailure(rec, err)
 	}
 	auth := latestLifecycleRecord(recs)
 	if auth == nil {
 		if rec.Meta().Seq != 0 {
-			r.record(rec)
+			r.keepStampedLifecycle(rec)
 		}
-		return
+		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, existing := range r.records {
-		if existing.Meta().Record == auth.Meta().Record && existing.Meta().Seq != 0 && existing.Meta().Seq == auth.Meta().Seq {
-			return
-		}
+	if r.hasLifecycleLocked(auth) {
+		return nil
 	}
 	r.recordLocked(auth)
+	return nil
+}
+
+// reconcileLifecycleReadFailure aligns the recording without the authoritative
+// read. It reports the read failure when the record cannot be matched.
+func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, readErr error) error {
+	if rec.Meta().Seq == 0 {
+		return readErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.hasLifecycleLocked(rec) {
+		return nil
+	}
+	if _, ok := rec.(*core.SessionClosedRecord); ok {
+		for _, existing := range r.records {
+			if _, closed := existing.(*core.SessionClosedRecord); closed {
+				return readErr
+			}
+		}
+	}
+	r.recordLocked(rec)
+	return nil
+}
+
+// keepStampedLifecycle keeps a stamped record the recording does not hold yet.
+func (r *Recording) keepStampedLifecycle(rec core.Record) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.hasLifecycleLocked(rec) {
+		return
+	}
+	r.recordLocked(rec)
+}
+
+// hasLifecycleLocked reports whether the recording already holds rec. The
+// caller holds the recording's mutex.
+func (r *Recording) hasLifecycleLocked(rec core.Record) bool {
+	for _, existing := range r.records {
+		if existing.Meta().Record == rec.Meta().Record &&
+			existing.Meta().Seq != 0 &&
+			existing.Meta().Seq == rec.Meta().Seq {
+			return true
+		}
+	}
+	return false
 }
 
 // latestLifecycleRecord returns the latest lifecycle record in recs, or nil
@@ -122,8 +163,7 @@ func (r *Recording) AppendLifecycle(ctx context.Context, rec core.Record) error 
 	if err := writer.AppendLifecycle(ctx, rec); err != nil {
 		return err
 	}
-	r.recordLifecycle(ctx, rec)
-	return nil
+	return r.recordLifecycle(ctx, rec)
 }
 
 // EndSession ends a stored session through the wrapped store's SessionEnder.
