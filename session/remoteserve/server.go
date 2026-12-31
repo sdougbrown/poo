@@ -1,0 +1,207 @@
+package remoteserve
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"reflect"
+	"strings"
+	"time"
+)
+
+// DefaultMaxBodyBytes is the default limit on one request body, in
+// bytes. The limit applies to the encoded JSON body, so base64 record
+// expansion counts against it.
+const DefaultMaxBodyBytes int64 = 8 << 20
+
+// ShutdownTimeout is how long a cancelled Serve drains in-flight
+// requests before it force-closes their connections.
+const ShutdownTimeout = 5 * time.Second
+
+const readHeaderTimeout = 10 * time.Second
+
+// Server is an authenticated remote session store service over one
+// Backend.
+type Server struct {
+	backend         Backend
+	token           string
+	tokenHash       [sha256.Size]byte
+	maxBodyBytes    int64
+	logger          *slog.Logger
+	shutdownTimeout time.Duration
+	handler         http.Handler
+}
+
+// Option configures a Server.
+type Option func(*Server)
+
+// WithMaxBodyBytes sets the limit on one request body, in bytes. The
+// default is DefaultMaxBodyBytes; a non-positive limit is ignored.
+func WithMaxBodyBytes(limit int64) Option {
+	return func(s *Server) {
+		if limit > 0 {
+			s.maxBodyBytes = limit
+		}
+	}
+}
+
+// WithLogger sets the logger internal failures are logged through. The
+// default discards log output, and no request header or token is ever
+// logged.
+func WithLogger(logger *slog.Logger) Option {
+	return func(s *Server) {
+		if logger != nil {
+			s.logger = logger
+		}
+	}
+}
+
+// New returns a service over backend that authenticates requests with
+// token.
+//
+// A nil backend, a typed-nil backend or an empty token is refused, so a
+// misconfigured service cannot start.
+func New(backend Backend, token string, opts ...Option) (*Server, error) {
+	if nilBackend(backend) {
+		return nil, errors.New("remoteserve: a backend is required")
+	}
+	if strings.TrimSpace(token) == "" {
+		return nil, errors.New("remoteserve: a bearer token is required")
+	}
+	s := &Server{
+		backend:         backend,
+		token:           token,
+		maxBodyBytes:    DefaultMaxBodyBytes,
+		logger:          slog.New(slog.DiscardHandler),
+		shutdownTimeout: ShutdownTimeout,
+	}
+	s.tokenHash = sha256.Sum256([]byte(token))
+	for _, opt := range opts {
+		opt(s)
+	}
+	s.handler = s.withAuth(s.guardPath(s.routes()))
+	return s, nil
+}
+
+// nilBackend reports whether backend is nil or a typed nil value.
+func nilBackend(backend Backend) bool {
+	if backend == nil {
+		return true
+	}
+	v := reflect.ValueOf(backend)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return v.IsNil()
+	}
+	return false
+}
+
+// Handler returns the service's HTTP handler.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// Serve serves the handler on ln until ctx is cancelled or serving
+// fails.
+//
+// HTTP is permitted on a loopback listener only; any other listener
+// requires both tlsCert and tlsKey. A partial certificate pair or
+// unreadable TLS material fails before any connection is served, and
+// the listener is closed on every startup failure. When ctx is
+// cancelled, active requests drain within ShutdownTimeout before their
+// connections are force-closed; Serve joins the serving goroutine before
+// it returns.
+func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey string) error {
+	if ln == nil {
+		return errors.New("remoteserve: a listener is required")
+	}
+	if (tlsCert == "") != (tlsKey == "") {
+		_ = ln.Close()
+		return errors.New("remoteserve: a TLS certificate and key must be set together")
+	}
+	useTLS := tlsCert != "" && tlsKey != ""
+	if !useTLS && !isLoopbackListener(ln) {
+		_ = ln.Close()
+		return fmt.Errorf("remoteserve: plaintext HTTP is allowed on loopback only; configure TLS for %s", ln.Addr())
+	}
+	var tlsConfig *tls.Config
+	if useTLS {
+		cert, err := tls.LoadX509KeyPair(tlsCert, tlsKey)
+		if err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("remoteserve: loading the TLS certificate: %w", err)
+		}
+		tlsConfig = &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{cert},
+		}
+	}
+
+	errorLog := log.New(io.Discard, "", 0)
+	if s.logger != nil {
+		errorLog = slog.NewLogLogger(s.logger.Handler(), slog.LevelError)
+	}
+	srv := &http.Server{
+		Handler:           s.handler,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ErrorLog:          errorLog,
+		TLSConfig:         tlsConfig,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		if useTLS {
+			errCh <- srv.ServeTLS(ln, "", "")
+			return
+		}
+		errCh <- srv.Serve(ln)
+	}()
+
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		drainCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
+		defer cancel()
+		shutdownErr := srv.Shutdown(drainCtx)
+		if shutdownErr != nil {
+			_ = srv.Close()
+		}
+		serveErr := <-errCh
+		if shutdownErr != nil {
+			return shutdownErr
+		}
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			return serveErr
+		}
+		return nil
+	}
+}
+
+// isLoopbackListener reports whether the listener's address is a
+// loopback TCP address.
+func isLoopbackListener(ln net.Listener) bool {
+	addr := ln.Addr()
+	if addr == nil {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

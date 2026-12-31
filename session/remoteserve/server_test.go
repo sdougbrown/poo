@@ -1,0 +1,752 @@
+package remoteserve
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/session/remotewire"
+	"github.com/sdougbrown/poo/session/sqlite"
+)
+
+const testBearerToken = "test-bearer-token-8f3c9a1e"
+
+// countingBackend wraps another Backend, counts every operation and
+// returns fail from every operation when it is set.
+type countingBackend struct {
+	Backend
+	mu    sync.Mutex
+	calls int
+	fail  error
+}
+
+func (b *countingBackend) record() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls++
+	return b.fail
+}
+
+func (b *countingBackend) Calls() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.calls
+}
+
+func (b *countingBackend) SetFail(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.fail = err
+}
+
+func (b *countingBackend) Create(ctx context.Context, header []byte, ownerID string, pid int, host string, ttl time.Duration) (string, time.Time, string, error) {
+	if err := b.record(); err != nil {
+		return "", time.Time{}, "", err
+	}
+	if b.Backend == nil {
+		return "", time.Time{}, "", nil
+	}
+	return b.Backend.Create(ctx, header, ownerID, pid, host, ttl)
+}
+
+func (b *countingBackend) Acquire(ctx context.Context, id, ownerID string, pid int, host string, ttl time.Duration) (string, time.Time, string, error) {
+	if err := b.record(); err != nil {
+		return "", time.Time{}, "", err
+	}
+	if b.Backend == nil {
+		return "", time.Time{}, "", nil
+	}
+	return b.Backend.Acquire(ctx, id, ownerID, pid, host, ttl)
+}
+
+func (b *countingBackend) Renew(ctx context.Context, id, token string, ttl time.Duration) (time.Time, error) {
+	if err := b.record(); err != nil {
+		return time.Time{}, err
+	}
+	if b.Backend == nil {
+		return time.Time{}, nil
+	}
+	return b.Backend.Renew(ctx, id, token, ttl)
+}
+
+func (b *countingBackend) Release(ctx context.Context, id, token string) error {
+	if err := b.record(); err != nil {
+		return err
+	}
+	if b.Backend == nil {
+		return nil
+	}
+	return b.Backend.Release(ctx, id, token)
+}
+
+func (b *countingBackend) AppendBatch(ctx context.Context, id, token, batchID string, firstSeq int64, lines [][]byte) (int64, error) {
+	if err := b.record(); err != nil {
+		return 0, err
+	}
+	if b.Backend == nil {
+		return 0, nil
+	}
+	return b.Backend.AppendBatch(ctx, id, token, batchID, firstSeq, lines)
+}
+
+func (b *countingBackend) ReadRecordsFrom(ctx context.Context, id string, fromSeq int64) ([][]byte, error) {
+	if err := b.record(); err != nil {
+		return nil, err
+	}
+	if b.Backend == nil {
+		return nil, nil
+	}
+	return b.Backend.ReadRecordsFrom(ctx, id, fromSeq)
+}
+
+func (b *countingBackend) Metadata(ctx context.Context, id string) (session.Metadata, error) {
+	if err := b.record(); err != nil {
+		return session.Metadata{}, err
+	}
+	if b.Backend == nil {
+		return session.Metadata{}, nil
+	}
+	return b.Backend.Metadata(ctx, id)
+}
+
+func (b *countingBackend) List(ctx context.Context) ([]session.Listing, error) {
+	if err := b.record(); err != nil {
+		return nil, err
+	}
+	if b.Backend == nil {
+		return nil, nil
+	}
+	return b.Backend.List(ctx)
+}
+
+func (b *countingBackend) Prune(ctx context.Context, policy session.Policy) (*session.PruneResult, error) {
+	if err := b.record(); err != nil {
+		return nil, err
+	}
+	if b.Backend == nil {
+		return nil, nil
+	}
+	return b.Backend.Prune(ctx, policy)
+}
+
+func (b *countingBackend) Fork(ctx context.Context, id string, atSeq int64, build core.BuildInfo) (session.Metadata, error) {
+	if err := b.record(); err != nil {
+		return session.Metadata{}, err
+	}
+	if b.Backend == nil {
+		return session.Metadata{}, nil
+	}
+	return b.Backend.Fork(ctx, id, atSeq, build)
+}
+
+func (b *countingBackend) Discard(ctx context.Context, id string) error {
+	if err := b.record(); err != nil {
+		return err
+	}
+	if b.Backend == nil {
+		return nil
+	}
+	return b.Backend.Discard(ctx, id)
+}
+
+func newTestServer(t *testing.T, backend Backend, opts ...Option) *Server {
+	t.Helper()
+	srv, err := New(backend, testBearerToken, opts...)
+	if err != nil {
+		t.Fatalf("building the service: %v", err)
+	}
+	return srv
+}
+
+func newSQLiteService(t *testing.T) *sqlite.Service {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	svc, err := sqlite.NewService(path)
+	if err != nil {
+		t.Fatalf("opening the SQLite service: %v", err)
+	}
+	t.Cleanup(func() { svc.Close() })
+	return svc
+}
+
+// headerLine returns an encoded session.created line for id.
+func headerLine(t *testing.T, id string) []byte {
+	t.Helper()
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:       core.FormatVersion,
+			SessionID:    id,
+			Mode:         string(session.ModeLogged),
+			CreatedAt:    "2026-12-31T00:00:00Z",
+			WorkingDir:   "/tmp",
+			Tools:        []core.ToolInfo{{Name: "bash", Class: core.ClassSideEffecting}},
+			Build:        core.BuildInfo{Name: "poo", Version: "test"},
+			Model:        core.SessionModel{ModelID: "m"},
+			ContextLimit: 32768,
+			ToolsMode:    "native",
+		},
+	}
+	core.Stamp(created, 1, time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC))
+	return encodeRecordLine(t, created)
+}
+
+// encodeRecordLine encodes rec after stamping its sequence and time.
+func encodeRecordLine(t *testing.T, rec core.Record) []byte {
+	t.Helper()
+	line, err := session.NewCodec().Encode(rec)
+	if err != nil {
+		t.Fatalf("encoding %s: %v", rec.Meta().Record, err)
+	}
+	return line
+}
+
+// namedLine returns an encoded session.named line at seq.
+func namedLine(t *testing.T, seq int64, name string) []byte {
+	t.Helper()
+	rec := &core.SessionNamedRecord{
+		RecordMeta: core.NewRecordMeta("session.named"),
+		Name:       name,
+		NamedAt:    "2026-12-31T00:00:01Z",
+	}
+	core.Stamp(rec, seq, time.Date(2026, 12, 31, 0, 0, 1, 0, time.UTC))
+	return encodeRecordLine(t, rec)
+}
+
+// doRequest sends one HTTP request and returns its status and body.
+func doRequest(t *testing.T, client *http.Client, method, url string, body []byte, authHeader string) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, url, reader)
+	if err != nil {
+		t.Fatalf("building %s %s: %v", method, url, err)
+	}
+	if authHeader != "" {
+		req.Header.Set(remotewire.AuthorizationHeader, authHeader)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("request %s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the response to %s %s: %v", method, url, err)
+	}
+	return resp.StatusCode, data
+}
+
+// bearer returns the configured authorization header value.
+func bearer() string {
+	return remotewire.BearerPrefix + testBearerToken
+}
+
+func decodeEnvelope(t *testing.T, body []byte) remotewire.Envelope {
+	t.Helper()
+	var env remotewire.Envelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("decoding envelope %s: %v", body, err)
+	}
+	return env
+}
+
+// callOK sends an authenticated request with a JSON body and decodes its
+// result.
+func callOK(t *testing.T, client *http.Client, method, url string, body, out any) {
+	t.Helper()
+	var payload []byte
+	if body != nil {
+		var err error
+		payload, err = json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshalling request body: %v", err)
+		}
+	}
+	status, respBody := doRequest(t, client, method, url, payload, bearer())
+	env := decodeEnvelope(t, respBody)
+	if status != http.StatusOK || !env.OK || env.Error != nil {
+		t.Fatalf("%s %s: status %d body %s", method, url, status, respBody)
+	}
+	if out != nil {
+		if err := json.Unmarshal(env.Result, out); err != nil {
+			t.Fatalf("decoding result of %s %s from %s: %v", method, url, env.Result, err)
+		}
+	}
+}
+
+// logCapture collects log lines for tests.
+type logCapture struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *logCapture) Enabled(context.Context, slog.Level) bool { return true }
+
+func (c *logCapture) Handle(_ context.Context, r slog.Record) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fmt.Fprintf(&c.buf, "%s %s", r.Level, r.Message)
+	r.Attrs(func(a slog.Attr) bool {
+		fmt.Fprintf(&c.buf, " %s=%v", a.Key, a.Value)
+		return true
+	})
+	fmt.Fprintln(&c.buf)
+	return nil
+}
+
+func (c *logCapture) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *logCapture) WithGroup(string) slog.Handler      { return c }
+
+func (c *logCapture) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
+// closeNotifyListener signals when the server closes its listener.
+type closeNotifyListener struct {
+	net.Listener
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *closeNotifyListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return l.Listener.Close()
+}
+
+// fakeListener is a non-loopback TCP listener that never accepts.
+type fakeListener struct {
+	addr    net.Addr
+	closed  chan struct{}
+	once    sync.Once
+	accepts atomic.Int32
+}
+
+func newFakeListener(addr net.Addr) *fakeListener {
+	return &fakeListener{addr: addr, closed: make(chan struct{})}
+}
+
+func (l *fakeListener) Accept() (net.Conn, error) {
+	l.accepts.Add(1)
+	return nil, errors.New("the fake listener does not accept")
+}
+
+func (l *fakeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *fakeListener) Addr() net.Addr { return l.addr }
+
+func TestNewRefusesAnUnusableConfiguration(t *testing.T) {
+	var typedNil *sqlite.Service
+	for _, tc := range []struct {
+		name    string
+		backend Backend
+		token   string
+	}{
+		{"nil backend", nil, testBearerToken},
+		{"typed nil backend", typedNil, testBearerToken},
+		{"empty token", &countingBackend{}, ""},
+		{"blank token", &countingBackend{}, "   "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, err := New(tc.backend, tc.token)
+			if err == nil || srv != nil {
+				t.Fatalf("New returned server %v and error %v, want a refusal", srv, err)
+			}
+		})
+	}
+}
+
+// writeTestCertificate writes a self-signed certificate for 127.0.0.1
+// and localhost.
+func writeTestCertificate(t *testing.T) (string, string, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generating a test key: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "remoteserve test"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames:              []string{"localhost"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("creating a test certificate: %v", err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshalling the test key: %v", err)
+	}
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
+		t.Fatalf("writing the test certificate: %v", err)
+	}
+	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+		t.Fatalf("writing the test key: %v", err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(certPEM) {
+		t.Fatal("the test certificate did not load into a root pool")
+	}
+	return certPath, keyPath, roots
+}
+
+func TestTheServiceServesTLSWhenConfigured(t *testing.T) {
+	t.Run("plaintext fails and HTTPS succeeds", func(t *testing.T) {
+		backend := &countingBackend{}
+		srv := newTestServer(t, backend)
+		certPath, keyPath, roots := writeTestCertificate(t)
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- srv.Serve(ctx, ln, certPath, keyPath) }()
+		addr := ln.Addr().String()
+
+		tlsClient := &http.Client{
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}},
+			Timeout:   5 * time.Second,
+		}
+		status, body := doRequest(t, tlsClient, http.MethodGet, "https://"+addr+"/v1/sessions", nil, bearer())
+		env := decodeEnvelope(t, body)
+		if status != http.StatusOK || !env.OK {
+			t.Fatalf("HTTPS request returned status %d body %s, want a success", status, body)
+		}
+
+		plainReq, err := http.NewRequest(http.MethodGet, "http://"+addr+"/v1/sessions", nil)
+		if err != nil {
+			t.Fatalf("building the plaintext request: %v", err)
+		}
+		plainReq.Header.Set(remotewire.AuthorizationHeader, bearer())
+		plainClient := &http.Client{Timeout: 5 * time.Second}
+		resp, err := plainClient.Do(plainReq)
+		if err == nil {
+			body, readErr := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if readErr == nil && (resp.StatusCode == http.StatusOK || strings.Contains(string(body), `"ok":true`)) {
+				t.Fatalf("plaintext request to a TLS service succeeded: %s", body)
+			}
+		}
+
+		cancel()
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatalf("Serve returned %v after cancellation, want nil", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve did not return after cancellation")
+		}
+	})
+
+	t.Run("failed TLS startup closes the listener", func(t *testing.T) {
+		srv := newTestServer(t, &countingBackend{})
+		certPath, keyPath, _ := writeTestCertificate(t)
+		badCert := filepath.Join(t.TempDir(), "bad.pem")
+		if err := os.WriteFile(badCert, []byte("not a certificate"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name      string
+			cert, key string
+		}{
+			{"malformed certificate", badCert, keyPath},
+			{"missing file", filepath.Join(t.TempDir(), "missing.pem"), keyPath},
+			{"partial pair with cert only", certPath, ""},
+			{"partial pair with key only", "", keyPath},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				raw, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatalf("listening: %v", err)
+				}
+				ln := &closeNotifyListener{Listener: raw, closed: make(chan struct{})}
+				err = srv.Serve(context.Background(), ln, tc.cert, tc.key)
+				if err == nil {
+					t.Fatal("Serve returned nil, want a startup failure")
+				}
+				select {
+				case <-ln.closed:
+				default:
+					t.Fatal("Serve did not close the listener on startup failure")
+				}
+			})
+		}
+	})
+}
+
+func TestTheServiceRefusesNonLoopbackPlaintext(t *testing.T) {
+	srv := newTestServer(t, &countingBackend{})
+
+	t.Run("non-loopback plaintext is refused", func(t *testing.T) {
+		ln := newFakeListener(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8443})
+		err := srv.Serve(context.Background(), ln, "", "")
+		if err == nil {
+			t.Fatal("Serve returned nil for a non-loopback plaintext listener")
+		}
+		if !strings.Contains(err.Error(), "loopback") {
+			t.Fatalf("Serve error = %q, want a loopback policy failure", err)
+		}
+		select {
+		case <-ln.closed:
+		default:
+			t.Fatal("Serve did not close the refused listener")
+		}
+		if got := ln.accepts.Load(); got != 0 {
+			t.Fatalf("the refused listener accepted %d connections, want 0", got)
+		}
+	})
+
+	t.Run("loopback plaintext is permitted", func(t *testing.T) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() { errCh <- srv.Serve(ctx, ln, "", "") }()
+		client := &http.Client{Timeout: 5 * time.Second}
+		status, body := doRequest(t, client, http.MethodGet, "http://"+ln.Addr().String()+"/v1/sessions", nil, bearer())
+		env := decodeEnvelope(t, body)
+		if status != http.StatusOK || !env.OK {
+			t.Fatalf("loopback HTTP returned status %d body %s, want a success", status, body)
+		}
+		cancel()
+		select {
+		case err := <-errCh:
+			if err != nil {
+				t.Fatalf("Serve returned %v after cancellation, want nil", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve did not return after cancellation")
+		}
+	})
+}
+
+// gatedAppendBackend commits a batch and then blocks until release.
+type gatedAppendBackend struct {
+	Backend
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *gatedAppendBackend) AppendBatch(ctx context.Context, id, token, batchID string, firstSeq int64, lines [][]byte) (int64, error) {
+	next, err := b.Backend.AppendBatch(ctx, id, token, batchID, firstSeq, lines)
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return next, err
+}
+
+func TestTheServiceDrainsInFlightRequestsOnCancel(t *testing.T) {
+	service := newSQLiteService(t)
+	gated := &gatedAppendBackend{Backend: service, entered: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gated.release) }) }
+	t.Cleanup(release)
+	srv := newTestServer(t, gated)
+	handlerServer := httptest.NewServer(srv.Handler())
+	t.Cleanup(handlerServer.Close)
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	var grant remotewire.LeaseGrant
+	callOK(t, client, http.MethodPost, handlerServer.URL+remotewire.SessionsPath, remotewire.CreateRequest{
+		LeaseFields: remotewire.LeaseFields{OwnerID: "owner", PID: 1, Host: "host", TTLMS: 60_000},
+		Header:      headerLine(t, "s1"),
+	}, &grant)
+
+	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	ln := &closeNotifyListener{Listener: rawLn, closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+	baseURL := "http://" + ln.Addr().String()
+
+	appendBody, err := json.Marshal(remotewire.AppendRequest{
+		Token:    grant.Token,
+		BatchID:  "batch-1",
+		FirstSeq: 2,
+		Records:  [][]byte{namedLine(t, 2, "demo")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		status int
+		body   []byte
+		err    error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		req, err := http.NewRequest(http.MethodPost, baseURL+remotewire.SessionPath("s1", remotewire.AppendSuffix), bytes.NewReader(appendBody))
+		if err != nil {
+			answered <- answer{err: err}
+			return
+		}
+		req.Header.Set(remotewire.AuthorizationHeader, bearer())
+		resp, err := client.Do(req)
+		if err != nil {
+			answered <- answer{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		body, readErr := io.ReadAll(resp.Body)
+		answered <- answer{status: resp.StatusCode, body: body, err: readErr}
+	}()
+
+	select {
+	case <-gated.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the append never reached the backend")
+	}
+	cancel()
+	select {
+	case <-ln.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancellation did not start shutdown")
+	}
+	select {
+	case err := <-serveDone:
+		t.Fatalf("Serve returned %v while a request was still in flight, want a drain", err)
+	default:
+	}
+	release()
+	got := <-answered
+	if got.err != nil {
+		t.Fatalf("the in-flight request failed during drain: %v", got.err)
+	}
+	if got.status != http.StatusOK {
+		t.Fatalf("the in-flight request returned status %d body %s, want 200", got.status, got.body)
+	}
+	env := decodeEnvelope(t, got.body)
+	if !env.OK {
+		t.Fatalf("the in-flight request returned failure envelope %s", got.body)
+	}
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve returned %v after the drain completed, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after the drain completed")
+	}
+	records, err := service.ReadRecordsFrom(context.Background(), "s1", 1)
+	if err != nil {
+		t.Fatalf("reading the committed records: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("the committed session has %d records, want 2", len(records))
+	}
+
+	t.Run("force closes after the teardown bound", func(t *testing.T) {
+		service := newSQLiteService(t)
+		gated := &gatedAppendBackend{Backend: service, entered: make(chan struct{}), release: make(chan struct{})}
+		var once sync.Once
+		release := func() { once.Do(func() { close(gated.release) }) }
+		t.Cleanup(release)
+		srv := newTestServer(t, gated)
+		srv.shutdownTimeout = 50 * time.Millisecond
+		ts := httptest.NewServer(srv.Handler())
+		t.Cleanup(ts.Close)
+		client := &http.Client{Timeout: 5 * time.Second}
+		var grant remotewire.LeaseGrant
+		callOK(t, client, http.MethodPost, ts.URL+remotewire.SessionsPath, remotewire.CreateRequest{
+			LeaseFields: remotewire.LeaseFields{OwnerID: "owner", PID: 1, Host: "host", TTLMS: 60_000},
+			Header:      headerLine(t, "s1"),
+		}, &grant)
+		rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ln := &closeNotifyListener{Listener: rawLn, closed: make(chan struct{})}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		serveDone := make(chan error, 1)
+		go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+		appendBody, err := json.Marshal(remotewire.AppendRequest{
+			Token:    grant.Token,
+			BatchID:  "batch-1",
+			FirstSeq: 2,
+			Records:  [][]byte{namedLine(t, 2, "demo")},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			req, err := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+remotewire.SessionPath("s1", remotewire.AppendSuffix), bytes.NewReader(appendBody))
+			if err != nil {
+				return
+			}
+			req.Header.Set(remotewire.AuthorizationHeader, bearer())
+			resp, err := client.Do(req)
+			if err == nil {
+				resp.Body.Close()
+			}
+		}()
+		select {
+		case <-gated.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the append never reached the backend")
+		}
+		cancel()
+		select {
+		case err := <-serveDone:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("Serve returned %v after the teardown bound, want the drain deadline", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Serve did not force-close after the teardown bound")
+		}
+	})
+}
