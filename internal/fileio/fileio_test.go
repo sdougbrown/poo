@@ -24,20 +24,31 @@ func TestResolveForRemoteSkipsLocalSymlinks(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 
-	root := filepath.Join(t.TempDir(), "missing", "host-root")
-	env := core.PrepareEnv{WorkingDir: root, Remote: true}
+	// The symlink lives under the selected remote root, and the call
+	// reaches it through an unclean absolute path. Neither the symlink
+	// nor the dot segments may be resolved against the client filesystem.
+	env := core.PrepareEnv{WorkingDir: dir, Remote: true}
 	got, err := fileio.ResolveFor(env, "link/file.txt")
 	if err != nil {
 		t.Fatalf("ResolveFor: %v", err)
 	}
-	if want := filepath.Join(root, "link", "file.txt"); got != want {
+	if want := filepath.Join(dir, "link", "file.txt"); got != want {
 		t.Errorf("remote ResolveFor = %q, want %q", got, want)
 	}
-	if got, err := fileio.ResolveFor(env, "~/note.txt"); err != nil || got != filepath.Join(root, "~", "note.txt") {
+	if got, err := fileio.ResolveFor(env, "~/note.txt"); err != nil || got != filepath.Join(dir, "~", "note.txt") {
 		t.Errorf("remote ResolveFor(~) = %q, %v; want the literal tilde under the host root", got, err)
 	}
-	if got, err := fileio.ResolveFor(env, filepath.Join(dir, ".", "link", "..", "a")); err != nil || got != filepath.Join(dir, "a") {
-		t.Errorf("remote ResolveFor absolute = %q, %v; want the cleaned absolute path", got, err)
+	unclean := dir + string(filepath.Separator) + "." + string(filepath.Separator) + "link" +
+		string(filepath.Separator) + ".." + string(filepath.Separator) + "a.txt"
+	if want := filepath.Join(dir, "a.txt"); unclean == want {
+		t.Fatalf("test input %q is already clean, want an unclean absolute path", unclean)
+	}
+	if got, err := fileio.ResolveFor(env, unclean); err != nil || got != filepath.Join(dir, "a.txt") {
+		t.Errorf("remote ResolveFor absolute = %q, %v; want the lexically cleaned absolute path", got, err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing", "host-root")
+	if got, err := fileio.ResolveFor(core.PrepareEnv{WorkingDir: missing, Remote: true}, "link/file.txt"); err != nil || got != filepath.Join(missing, "link", "file.txt") {
+		t.Errorf("remote ResolveFor on a missing root = %q, %v; want %q", got, err, filepath.Join(missing, "link", "file.txt"))
 	}
 	if _, err := fileio.ResolveFor(core.PrepareEnv{WorkingDir: "relative/root", Remote: true}, "a"); err == nil {
 		t.Error("ResolveFor accepted a relative remote working directory")
@@ -91,5 +102,40 @@ func TestReachableRemoteIsLexical(t *testing.T) {
 	}
 	if fileio.Reachable(local, resolved) {
 		t.Errorf("local Reachable(%q) = true, want the symlink target outside", resolved)
+	}
+}
+
+// TestReachableRemoteIgnoresNonAbsoluteReadRoots covers remote read roots:
+// only an absolute root can grant reachability. A relative, empty or
+// home-prefixed root has no remote meaning and must not acquire the
+// client's working directory.
+func TestReachableRemoteIgnoresNonAbsoluteReadRoots(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostRoot := filepath.Join(t.TempDir(), "missing", "host-root")
+	shared := t.TempDir()
+	abs := filepath.Join(shared, "a.txt")
+	for _, root := range []string{"", ".", "sub", "~/share"} {
+		env := core.PrepareEnv{WorkingDir: hostRoot, Remote: true, ReadRoots: []string{root}}
+		if fileio.Reachable(env, abs) {
+			t.Errorf("remote Reachable accepted %q under non-absolute read root %q", abs, root)
+		}
+		clientPath := filepath.Join(wd, root, "a.txt")
+		if fileio.Reachable(env, clientPath) {
+			t.Errorf("remote Reachable matched client working-directory path %q via non-absolute read root %q", clientPath, root)
+		}
+	}
+
+	valid := core.PrepareEnv{WorkingDir: hostRoot, Remote: true, ReadRoots: []string{shared}}
+	if !fileio.Reachable(valid, abs) {
+		t.Error("remote Reachable refused a path under an absolute read root")
+	}
+	if fileio.Reachable(valid, filepath.Join(t.TempDir(), "outside.txt")) {
+		t.Error("remote Reachable accepted a path outside the absolute read root")
+	}
+	if fileio.WorkingDirReachable(core.PrepareEnv{WorkingDir: ".", Remote: true}, filepath.Join(wd, "a.txt")) {
+		t.Error("remote WorkingDirReachable matched a relative working directory against the client CWD")
 	}
 }

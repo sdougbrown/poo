@@ -1,6 +1,8 @@
 package fileio
 
 import (
+	"path/filepath"
+
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/safety/protect"
 )
@@ -19,9 +21,19 @@ func workingDirReachable(env core.PrepareEnv, abs string) bool {
 		return true
 	}
 	if env.Remote {
-		return protect.Within(protect.LexicalAbs(env.WorkingDir), protect.LexicalAbs(abs))
+		return lexicalWithin(env.WorkingDir, abs)
 	}
 	return protect.Within(protect.Resolve(env.WorkingDir), abs)
+}
+
+// lexicalWithin reports whether path is at or under dir, comparing both
+// lexically. A remote comparison has no local working directory to make a
+// relative path absolute against, so a non-absolute side matches nothing.
+func lexicalWithin(dir, path string) bool {
+	if !filepath.IsAbs(dir) || !filepath.IsAbs(path) {
+		return false
+	}
+	return protect.Within(dir, path)
 }
 
 // Reachable reports whether the resolved path is one the session may open:
@@ -36,7 +48,7 @@ func Reachable(env core.PrepareEnv, abs string) bool {
 	}
 	for _, root := range env.ReadRoots {
 		if env.Remote {
-			if protect.Within(protect.LexicalAbs(root), protect.LexicalAbs(abs)) {
+			if lexicalWithin(root, abs) {
 				return true
 			}
 			continue
