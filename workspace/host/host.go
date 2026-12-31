@@ -50,6 +50,7 @@ type Host struct {
 	credentialHash [sha256.Size]byte
 	socketPath     string
 	socketInfo     os.FileInfo
+	closeTimeout   time.Duration
 
 	closeMu   sync.Mutex
 	closing   bool
@@ -97,9 +98,10 @@ func New(cfg Config) (*Host, error) {
 		return nil, fmt.Errorf("workspace host: credential environment variable %q is unset or empty", cfg.CredentialEnv)
 	}
 	h := &Host{
-		root:   resolvedRoot,
-		tools:  make([]string, 0, len(cfg.Tools)),
-		linked: make(map[string]struct{}, len(cfg.Tools)),
+		root:         resolvedRoot,
+		tools:        make([]string, 0, len(cfg.Tools)),
+		linked:       make(map[string]struct{}, len(cfg.Tools)),
+		closeTimeout: defaultCloseTimeout,
 	}
 	h.credentialHash = sha256.Sum256([]byte(credential))
 	for name := range cfg.Tools {
@@ -209,6 +211,15 @@ func (h *Host) Close(ctx context.Context) error {
 }
 
 func (h *Host) shutdown(ctx context.Context) error {
+	if _, ok := ctx.Deadline(); !ok {
+		timeout := h.closeTimeout
+		if timeout <= 0 {
+			timeout = defaultCloseTimeout
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	shutdownErr := h.server.Shutdown(ctx)
 	if shutdownErr != nil {
 		_ = h.server.Close()

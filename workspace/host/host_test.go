@@ -1,9 +1,11 @@
 package host_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -593,6 +595,84 @@ func TestUnauthenticatedCancelRejected(t *testing.T) {
 	}
 	if tool.called.Load() != 0 {
 		t.Fatal("cancel ran a tool")
+	}
+}
+
+func TestCloseForcesStalledBodyOnFallbackDeadline(t *testing.T) {
+	h, addr := startHost(t, host.Config{
+		CredentialEnv: "TOKEN",
+		LookupEnv:     envLookup(map[string]string{"TOKEN": testCredential}),
+	})
+	parsed, err := protocol.ParseAddress(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.SetCloseTimeoutForTest(h, 200*time.Millisecond)
+	conn, err := net.DialTimeout("unix", parsed.Target, 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial socket: %v", err)
+	}
+	defer conn.Close()
+	request := "GET " + protocol.RouteInfo + " HTTP/1.1\r\n" +
+		"Host: workspace\r\n" +
+		"Authorization: " + validAuth() + "\r\n" +
+		"Content-Type: " + protocol.ContentTypeJSON + "\r\n" +
+		"Content-Length: 100\r\n" +
+		"Expect: 100-continue\r\n\r\n"
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatalf("write stalled request: %v", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading interim response: %v", err)
+		}
+		if strings.Contains(line, "100") {
+			for {
+				line, err = reader.ReadString('\n')
+				if err != nil {
+					t.Fatalf("reading interim headers: %v", err)
+				}
+				if line == "\r\n" {
+					break
+				}
+			}
+			break
+		}
+	}
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- h.Close(context.Background()) }()
+	var closeErr error
+	select {
+	case closeErr = <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close(context.Background()) did not return after the fallback deadline")
+	}
+	if !errors.Is(closeErr, context.DeadlineExceeded) {
+		t.Fatalf("Close error = %v, want DeadlineExceeded after force close", closeErr)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Close took %v", elapsed)
+	}
+	if _, err := os.Lstat(parsed.Target); !os.IsNotExist(err) {
+		t.Fatalf("socket still exists after forced close: %v", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(1 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 1)
+	if _, err := reader.Read(buf); err == nil {
+		t.Fatal("stalled connection still open after Close")
+	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		t.Fatal("stalled connection still open after Close (read timed out)")
 	}
 }
 
