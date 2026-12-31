@@ -1,6 +1,8 @@
 package session_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -73,5 +75,91 @@ func TestRecordingTimestamps(t *testing.T) {
 	}
 	if c, l := fresh.TimestampsWith("", ""); c != createdTS || l != createdTS {
 		t.Fatalf("fresh-only = (%q, %q), want (%q, %q)", c, l, createdTS, createdTS)
+	}
+}
+
+// TestRecordingForwardsLifecycleCapabilities covers the wrapper. A recording
+// over a capable store forwards session ending and lifecycle writes. It keeps
+// the record it wrote. Over a store without the capability, it fails
+// explicitly.
+func TestRecordingForwardsLifecycleCapabilities(t *testing.T) {
+	ctx := context.Background()
+	header := func(id string) *core.SessionCreatedRecord {
+		return &core.SessionCreatedRecord{
+			RecordMeta: core.NewRecordMeta("session.created"),
+			SessionMetadata: core.SessionMetadata{
+				Format:       core.FormatVersion,
+				SessionID:    id,
+				Mode:         string(session.ModeLogged),
+				CreatedAt:    "2026-10-20T00:00:00Z",
+				WorkingDir:   "/tmp",
+				Build:        core.BuildInfo{Name: "poo", Version: "0.1.0"},
+				Model:        core.SessionModel{ModelID: "m"},
+				ContextLimit: 32768,
+				ToolsMode:    "native",
+			},
+		}
+	}
+	hibernate := &core.SessionHibernatedRecord{
+		RecordMeta: core.NewRecordMeta("session.hibernated"),
+		At:         "2026-10-20T12:00:00Z",
+	}
+	closed := &core.SessionClosedRecord{
+		RecordMeta: core.NewRecordMeta("session.closed"),
+		At:         "2026-10-20T12:01:00Z",
+		Source:     "kill",
+	}
+
+	dir := t.TempDir()
+	store, err := session.NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	if _, err := store.Create(ctx, header("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	rec := &session.Recording{Store: store}
+	if _, ok := any(rec).(session.LifecycleWriter); !ok {
+		t.Fatal("the recording hides the store's LifecycleWriter")
+	}
+	if _, ok := any(rec).(session.SessionEnder); !ok {
+		t.Fatal("the recording hides the store's SessionEnder")
+	}
+	if err := rec.Append(ctx, hibernate); err != nil {
+		t.Fatalf("recording the hibernation: %v", err)
+	}
+	if err := rec.AppendLifecycle(ctx, closed); err != nil {
+		t.Fatalf("appending the wake or close through the recording: %v", err)
+	}
+	records := rec.Records()
+	if len(records) != 2 {
+		t.Fatalf("the recording holds %d records, want 2", len(records))
+	}
+	if _, ok := records[1].(*core.SessionClosedRecord); !ok {
+		t.Errorf("the recording's last record is %T, want session.closed", records[1])
+	}
+	store.Close()
+
+	// A recording over a store with no open session forwards EndSession.
+	other, err := session.NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the other store: %v", err)
+	}
+	defer other.Close()
+	ender := &session.Recording{Store: other}
+	if err := ender.EndSession(ctx, "s1", "kill"); err != nil {
+		t.Fatalf("ending through the recording: %v", err)
+	}
+	if _, err := other.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionClosed) {
+		t.Errorf("the load after the recorded kill returned %v, want the closed session", err)
+	}
+
+	// A store without the capabilities refuses instead of acknowledging.
+	bare := &session.Recording{Store: session.NewMemory()}
+	if err := bare.EndSession(ctx, "s1", "kill"); err == nil {
+		t.Error("the recording acknowledged an end over a store that cannot end")
+	}
+	if err := bare.AppendLifecycle(ctx, closed); err == nil {
+		t.Error("the recording acknowledged a lifecycle write over a store that cannot write one")
 	}
 }
