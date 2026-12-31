@@ -1,6 +1,10 @@
 package core
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -127,5 +131,75 @@ func TestTheTimerFeedValidatesItsScheduleScope(t *testing.T) {
 		if err := feed.ValidateScope(map[string]string{"schedule": schedule}); err == nil {
 			t.Errorf("the schedule %q was accepted, want a refusal", schedule)
 		}
+	}
+}
+
+func TestTimerNextFireAgreesWithTheSchedule(t *testing.T) {
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	next, _, err := timerNextFire(map[string]string{"schedule": "5m"}, at)
+	if err != nil || !next.Equal(at.Add(5*time.Minute)) {
+		t.Fatalf("timerNextFire 5m = %v, %v; want %v", next, err, at.Add(5*time.Minute))
+	}
+	if _, _, err := timerNextFire(map[string]string{"schedule": ""}, at); err == nil {
+		t.Fatal("timerNextFire accepted an empty schedule")
+	}
+}
+
+func TestTimerFeedPublishesItsArmedWake(t *testing.T) {
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := at
+	waits := make(chan time.Duration, 4)
+	ticks := make(chan time.Time, 1)
+	after := func(d time.Duration) (<-chan time.Time, func()) {
+		waits <- d
+		return ticks, func() {}
+	}
+	armed := make(chan time.Time, 8)
+	emitted := make(chan string, 2)
+	feed := timerFeed(func() time.Time { return now }, after)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- feed.Run(ctx, FeedIO{
+			Scope:     map[string]string{"schedule": "5m"},
+			ArmedWake: func(a time.Time) { armed <- a },
+			Emit: func(_, text string, _ *FeedImage, _ json.RawMessage) error {
+				emitted <- text
+				return nil
+			},
+		})
+	}()
+
+	if d := <-waits; d != 5*time.Minute {
+		t.Fatalf("first wait = %s, want 5m", d)
+	}
+	if got := <-armed; !got.Equal(at.Add(5 * time.Minute)) {
+		t.Fatalf("first armed wake = %v, want %v", got, at.Add(5*time.Minute))
+	}
+
+	// A tick clears the armed wake before the emit and advances to the next
+	// absolute instant.
+	now = at.Add(5 * time.Minute)
+	ticks <- now
+	if got := <-armed; !got.IsZero() {
+		t.Fatalf("in-flight armed wake = %v, want zero", got)
+	}
+	if text := <-emitted; !strings.Contains(text, "12:05:00") {
+		t.Fatalf("tick text = %q, want the fired time", text)
+	}
+	if d := <-waits; d != 5*time.Minute {
+		t.Fatalf("second wait = %s, want 5m", d)
+	}
+	if got := <-armed; !got.Equal(now.Add(5 * time.Minute)) {
+		t.Fatalf("next armed wake = %v, want %v", got, now.Add(5*time.Minute))
+	}
+
+	// Stopping clears the armed wake.
+	cancel()
+	if got := <-armed; !got.IsZero() {
+		t.Fatalf("stopped armed wake = %v, want zero", got)
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v, want context.Canceled", err)
 	}
 }

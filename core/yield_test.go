@@ -581,6 +581,45 @@ func TestResumeWaitingHonorsPersistedDeadline(t *testing.T) {
 	})
 }
 
+func TestHibernateSnapshotSeesAResumedWaitDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		deadline := time.Now().Add(5 * time.Minute).UTC()
+		sink := newLifecycleSink()
+		opts := restoreOptions(t, scripted(nil), sink)
+		opts.SessionID = "s1"
+		plan := &core.ContinuationPlan{
+			SessionID:    "s1",
+			RunID:        "r1",
+			Turn:         1,
+			Phase:        core.StateWaiting,
+			WaitDeadline: deadline,
+			WaitDuration: "5m0s",
+		}
+		s, _, err := core.Restore(opts, []core.Record{header("s1")}, core.WithContinuation(plan))
+		if err != nil {
+			t.Fatalf("Restore: %v", err)
+		}
+		t.Cleanup(func() { s.Close() })
+		if _, err := s.ResumeRun(context.Background()); err != nil {
+			t.Fatalf("ResumeRun: %v", err)
+		}
+		synctest.Wait()
+		if s.State() != core.StateWaiting {
+			t.Fatalf("state = %s, want waiting", s.State())
+		}
+		wakes := s.HibernateState().Wakes
+		if len(wakes) != 1 || wakes[0].Kind != core.WakeKindWait || wakes[0].At != deadline.Format(time.RFC3339Nano) {
+			t.Fatalf("wakes = %+v, want the resumed wait deadline %s", wakes, deadline.Format(time.RFC3339Nano))
+		}
+		if _, err := s.Hibernate(context.Background()); err != nil {
+			t.Fatalf("Hibernate: %v", err)
+		}
+		if got := sink.count("run.settled"); got != 0 {
+			t.Fatalf("run.settled records = %d, want 0", got)
+		}
+	})
+}
+
 func waitSettled(t *testing.T, s *core.Session) core.Result {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
