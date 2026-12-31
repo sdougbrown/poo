@@ -104,6 +104,17 @@
 //     cli-registry schema package: it renders a schema's findings for
 //     the model, for the core's own schema check and for the registered
 //     tools' check alike
+//   - the workspace/protocol package may import the standard library
+//     only, for it holds the vocabulary a workspace host and its client
+//     speak, and a reader names it without linking either side
+//   - the workspace/remote package may import the standard library, the
+//     core package and the workspace protocol, for it is the optional
+//     client a binary links only through the standard composition
+//   - the workspace/host package may import the standard library, the
+//     core package, the workspace protocol, the executor and protect
+//     packages and the workspace-dependent tools it serves, for it is
+//     the optional serving side a binary links only through the standard
+//     composition
 //
 // The import graph comes from "go list -e -deps -json", and the toolchain
 // decides what counts as the standard library. The rules cover each checked
@@ -282,6 +293,21 @@ func (c Checker) rules() []rule {
 		// standard library alone, so a reader of the tools names them
 		// without linking the client that speaks the protocol.
 		{path: m + "/ext/mcp/wire"},
+		// The workspace protocol vocabulary: the standard library alone,
+		// so a reader of the messages names them without linking the host
+		// that serves them or the client that calls them.
+		{path: m + "/workspace/protocol"},
+		// The optional workspace client: the core contracts and the
+		// protocol vocabulary, and no tool, executor or UI package.
+		{path: m + "/workspace/remote", allowed: []string{m + "/core", m + "/workspace/protocol"}},
+		// The optional workspace host: the core contracts, the protocol
+		// vocabulary, the executor and protected-path packages, and the
+		// workspace-dependent tools it serves.
+		{path: m + "/workspace/host", allowed: []string{
+			m + "/core", m + "/workspace/protocol", m + "/safety/exec", m + "/safety/protect",
+			m + "/tool/bash", m + "/tool/read", m + "/tool/write", m + "/tool/edit",
+			m + "/tool/grep", m + "/tool/patch", m + "/tool/codegraph",
+		}, external: true},
 		// The client itself: it launches the declared servers with the
 		// environment the exec package's rules scrub, and it wraps the
 		// SDK alone, so no other package may reach the SDK through it.
@@ -451,6 +477,7 @@ func (c Checker) rules() []rule {
 				m + "/safety/perm",
 				m + "/safety/perm/decide",
 				m + "/safety/protect",
+				m + "/workspace/remote",
 				m + "/server",
 				m + "/session",
 				m + "/tool/bash",
