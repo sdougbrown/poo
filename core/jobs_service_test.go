@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 const privateReceipt = "private PID 42 /log"
@@ -138,6 +142,136 @@ func TestServiceJobSettlesWithoutReleasingCapacity(t *testing.T) {
 		if !tool.killed.Load() {
 			t.Fatal("close did not stop service")
 		}
+	}
+}
+
+// noDetachBashExecutor starts contained services and ordinary commands but
+// reports no detach capability.
+type noDetachBashExecutor struct{}
+
+func (noDetachBashExecutor) Name() string { return "no-detach-bash" }
+
+func (noDetachBashExecutor) Capabilities() exec.Capabilities { return exec.Capabilities{} }
+
+func (noDetachBashExecutor) Start(ctx context.Context, _ exec.Command, _ io.Writer) (exec.Process, error) {
+	return &blockingBashProcess{ctx: ctx, stopped: make(chan struct{})}, nil
+}
+
+func (noDetachBashExecutor) StartService(ctx context.Context, _ exec.Command, _ exec.ServiceOptions) (exec.ServiceProcess, error) {
+	return &blockingBashProcess{ctx: ctx, stopped: make(chan struct{})}, nil
+}
+
+// blockingBashProcess stays running until it is killed or its context ends.
+type blockingBashProcess struct {
+	ctx     context.Context
+	stopped chan struct{}
+	once    sync.Once
+}
+
+func (p *blockingBashProcess) Wait() (int, error) {
+	select {
+	case <-p.stopped:
+		return -1, nil
+	case <-p.ctx.Done():
+		p.Kill()
+		return -1, nil
+	}
+}
+
+func (p *blockingBashProcess) Kill() { p.once.Do(func() { close(p.stopped) }) }
+
+func (p *blockingBashProcess) Stopped() bool {
+	select {
+	case <-p.stopped:
+		return true
+	default:
+		return false
+	}
+}
+
+func (*blockingBashProcess) Detach(func(string) error) (string, error) {
+	return "", errors.New("detach is not supported")
+}
+
+func (*blockingBashProcess) DetachedReceipt() string { return "" }
+
+// TestMixedToolDetachRefusesUnsupportedTargetService covers a session whose
+// jobs schema advertises detach because one tool supports it: a running bash
+// service whose executor denies detach gets the executor-capability refusal
+// on the model-facing path, while a capable tool's service detaches.
+func TestMixedToolDetachRefusesUnsupportedTargetService(t *testing.T) {
+	const want = "detach isn't supported by this workspace's executor"
+	bashTool := bash.New(bash.WithExecutor(noDetachBashExecutor{}))
+	capable := newServiceTool()
+	serviceArgs, err := json.Marshal(map[string]string{"command": `nohup sleep 30 >./srv.log 2>&1 &`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{{CallID: "start-bash-service", Name: "bash", Arguments: serviceArgs}}},
+		{calls: []core.ToolCall{{CallID: "start-bash-job", Name: "bash", Arguments: json.RawMessage(`{"command":"sleep 30","background":true}`)}}},
+		{calls: []core.ToolCall{jobCall("service", true)}},
+		{calls: []core.ToolCall{
+			{CallID: "detach-bash-service", Name: "jobs", Arguments: []byte(`{"action":"detach","job":"j1"}`)},
+			{CallID: "detach-capable-service", Name: "jobs", Arguments: []byte(`{"action":"detach","job":"j3"}`)},
+			{CallID: "detach-ordinary-job", Name: "jobs", Arguments: []byte(`{"action":"detach","job":"j2"}`)},
+			{CallID: "cancel-ordinary-job", Name: "jobs", Arguments: []byte(`{"action":"cancel","job":"j2"}`)},
+			{CallID: "detach-unknown", Name: "jobs", Arguments: []byte(`{"action":"detach","job":"j9"}`)},
+		}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := jobOptions(t, tr, capable, sink)
+	opts.Tools = map[string]core.Tool{"bash": bashTool, "job": capable}
+	opts.ToolOrder = []string{"bash", "job"}
+	opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
+	s := newTestSession(t, opts)
+	if res := runSession(t, s, "start"); res.Reason != core.ReasonEndTurn {
+		t.Fatalf("settle: %+v", res)
+	}
+	results := map[string]*core.ToolResultRecord{}
+	for _, rec := range sink.Records() {
+		if r, ok := rec.(*core.ToolResultRecord); ok {
+			results[r.CallID] = r
+		}
+	}
+	if r := results["start-bash-service"]; r == nil || r.Outcome != core.OutcomeStarted || strings.Contains(r.Text, `jobs(action="detach"`) {
+		t.Fatalf("bash service receipt = %+v", r)
+	}
+	if r := results["call_service"]; r == nil || r.Outcome != core.OutcomeStarted || !strings.Contains(r.Text, `jobs(action="detach"`) {
+		t.Fatalf("capable service receipt = %+v", r)
+	}
+	checkError := func(callID, wantText string) {
+		t.Helper()
+		r := results[callID]
+		if r == nil || !r.IsError {
+			t.Fatalf("%s result = %+v, want error %q", callID, r, wantText)
+		}
+		_, text, ok := strings.Cut(r.Text, "\n")
+		if !ok || text != wantText {
+			t.Errorf("%s text = %q, want exact %q", callID, r.Text, wantText)
+		}
+	}
+	checkError("detach-bash-service", want)
+	checkError("detach-ordinary-job", core.ErrJobNotDetachable.Error())
+	checkError("detach-unknown", core.ErrUnknownJob.Error())
+	if r := results["detach-capable-service"]; r == nil || r.IsError || !strings.Contains(r.Text, privateReceipt) {
+		t.Fatalf("capable detach result = %+v", r)
+	}
+	offered := false
+	for _, spec := range opts.Transport.(*pootest.Transport).Requests()[0].Tools {
+		if spec.Name == core.JobsToolName {
+			offered = true
+			if !strings.Contains(string(spec.Schema), `"detach"`) {
+				t.Errorf("jobs schema omits detach while a capable tool is registered: %s", spec.Schema)
+			}
+		}
+	}
+	if !offered {
+		t.Fatal("jobs tool was not offered")
+	}
+	if _, err := s.DetachJob(t.Context(), "j1"); !errors.Is(err, core.ErrJobNotDetachable) {
+		t.Errorf("Session.DetachJob on unsupported service: %v, want ErrJobNotDetachable", err)
 	}
 }
 

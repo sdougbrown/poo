@@ -3244,7 +3244,7 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		}
 		return ToolResult{Text: fmt.Sprintf("The job %s was cancelled.", p.job)}, nil
 	case "detach":
-		receipt, err := t.session.detachJob(ctx, p.job)
+		receipt, err := t.session.detachJobTool(ctx, p.job)
 		return ToolResult{Text: receipt}, err
 	}
 	var refusal error
