@@ -533,20 +533,27 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if strings.TrimSpace(a.Command) == "" {
 		return nil, core.InvalidArgsf("bash: command must not be empty")
 	}
+	shorthand := ""
+	if !env.DisableBackgroundShorthand {
+		if _, name, _ := backgroundStatement(a.Command); name != "" {
+			shorthand = name
+		}
+	}
+	if shorthand == "setsid" && !t.detachSupported() {
+		return nil, core.InvalidArgsf("%s", core.ErrDetachUnsupported)
+	}
 	if err := checkSleepWait(a.Command, env.RunningJobs, env.SleepWaitThreshold); err != nil {
 		return nil, err
 	}
-	if !env.DisableBackgroundShorthand {
-		if _, name, _ := backgroundStatement(a.Command); name != "" {
-			if name == "setsid" && env.Background {
-				return nil, core.InvalidArgsf(setsidBackgroundError)
-			}
-			if a.Input != nil {
-				return nil, core.InvalidArgsf("bash: services do not accept stdin input")
-			}
-			if name == "nohup" {
-				return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
-			}
+	if shorthand != "" {
+		if shorthand == "setsid" && env.Background {
+			return nil, core.InvalidArgsf(setsidBackgroundError)
+		}
+		if a.Input != nil {
+			return nil, core.InvalidArgsf("bash: services do not accept stdin input")
+		}
+		if shorthand == "nohup" {
+			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
 		}
 	}
 	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
@@ -639,10 +646,14 @@ func (t *Tool) executor() exec.Executor {
 	return t.Executor
 }
 
+// detachSupported reports whether the executor permits detaching a service.
+func (t *Tool) detachSupported() bool {
+	return exec.CapabilitiesOf(t.executor()).Detach
+}
+
 // CanDetachService reports whether the executor can release a contained service.
 func (t *Tool) CanDetachService() bool {
-	_, ok := t.executor().(exec.ServiceStarter)
-	return ok
+	return t.detachSupported()
 }
 
 // Call runs the command.

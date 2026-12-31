@@ -112,12 +112,15 @@ func waitForLog(t *testing.T, path, want string) {
 	}
 }
 
-func TestDetachedLaunchRequiresLocalExecutor(t *testing.T) {
+func TestDetachedLaunchRequiresDetachCapability(t *testing.T) {
+	const want = "detach isn't supported by this workspace's executor"
 	tool := bash.New(bash.WithExecutor(instantExecutor{}))
-	command := "setsid true &"
-	res := call(t, tool, command, core.ToolEnv{})
-	if !res.IsError || !strings.Contains(res.Text, "local") || !strings.Contains(res.Text, "./name.log") {
-		t.Errorf("%q: want recoverable local-only error, got %s", command, res.Text)
+	raw, err := json.Marshal(map[string]string{"command": "setsid true &"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool.Prepare(raw, core.PrepareEnv{}); err == nil || err.Error() != want {
+		t.Errorf("setsid launch: error = %v, want %q", err, want)
 	}
 }
 

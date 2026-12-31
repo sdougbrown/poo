@@ -29,6 +29,9 @@ func (t *Tool) ClassifyBackground(raw json.RawMessage) (core.BackgroundIntent, e
 	}
 	switch name {
 	case "setsid":
+		if !t.detachSupported() {
+			return intent, core.InvalidArgsf("%s", core.ErrDetachUnsupported)
+		}
 		if string(args[core.BackgroundArgName]) == "true" {
 			return intent, core.InvalidArgsf(setsidBackgroundError)
 		}
