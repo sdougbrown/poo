@@ -52,7 +52,7 @@ type Dialer struct {
 	HandshakeTimeout time.Duration
 	// Client supplies non-transport HTTP client options. Its transport and
 	// redirect policy are always replaced by the dedicated dialect routing.
-	Client *http.Client
+	Client        *http.Client
 	testTransport http.RoundTripper
 }
 
