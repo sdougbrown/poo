@@ -899,6 +899,94 @@ func TestServePreparedUsesTheMaterialPreparedBeforeServing(t *testing.T) {
 	}
 }
 
+func TestServePreparedRefusesAListenerItDidNotPrepare(t *testing.T) {
+	t.Run("plaintext configuration is refused on a different listener", func(t *testing.T) {
+		srv := newTestServer(t, &countingBackend{})
+		prepared, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		t.Cleanup(func() { _ = prepared.Close() })
+		cfg, err := PrepareServe(prepared, "", "")
+		if err != nil {
+			t.Fatalf("PrepareServe: %v", err)
+		}
+		other := newFakeListener(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8443})
+		err = srv.ServePrepared(context.Background(), other, cfg)
+		if err == nil {
+			t.Fatal("ServePrepared returned nil for a listener PrepareServe did not validate")
+		}
+		if !strings.Contains(err.Error(), "different listener") {
+			t.Fatalf("ServePrepared error = %q, want a mismatched-listener refusal", err)
+		}
+		if got := other.accepts.Load(); got != 0 {
+			t.Fatalf("the mismatched listener accepted %d connections before the refusal, want 0", got)
+		}
+		select {
+		case <-other.closed:
+		default:
+			t.Fatal("ServePrepared did not close the refused listener")
+		}
+	})
+
+	t.Run("TLS configuration is refused on a different listener", func(t *testing.T) {
+		srv := newTestServer(t, &countingBackend{})
+		certPath, keyPath, _ := writeTestCertificate(t)
+		prepared, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		t.Cleanup(func() { _ = prepared.Close() })
+		cfg, err := PrepareServe(prepared, certPath, keyPath)
+		if err != nil {
+			t.Fatalf("PrepareServe: %v", err)
+		}
+		other := newFakeListener(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443})
+		err = srv.ServePrepared(context.Background(), other, cfg)
+		if err == nil {
+			t.Fatal("ServePrepared returned nil for a listener PrepareServe did not validate")
+		}
+		if !strings.Contains(err.Error(), "different listener") {
+			t.Fatalf("ServePrepared error = %q, want a mismatched-listener refusal", err)
+		}
+		if got := other.accepts.Load(); got != 0 {
+			t.Fatalf("the mismatched listener accepted %d connections before the refusal, want 0", got)
+		}
+		select {
+		case <-other.closed:
+		default:
+			t.Fatal("ServePrepared did not close the refused listener")
+		}
+	})
+}
+
+func TestPrepareServePermitsNonLoopbackPlaintext(t *testing.T) {
+	srv := newTestServer(t, &countingBackend{})
+	ln := newFakeListener(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8443})
+	cfg, err := PrepareServe(ln, "", "")
+	if err != nil {
+		t.Fatalf("PrepareServe: %v", err)
+	}
+	if cfg == nil {
+		t.Fatal("PrepareServe returned no configuration")
+	}
+	err = srv.ServePrepared(context.Background(), ln, cfg)
+	if err == nil {
+		t.Fatal("ServePrepared returned nil, want the listener failure")
+	}
+	if strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("ServePrepared error = %q, want the listener failure, not a transport policy failure", err)
+	}
+	if got := ln.accepts.Load(); got == 0 {
+		t.Fatal("ServePrepared did not reach Accept on the prepared non-loopback plaintext listener")
+	}
+	select {
+	case <-ln.closed:
+	default:
+		t.Fatal("ServePrepared did not close the failed listener")
+	}
+}
+
 func TestTheServiceServesTLSWhenConfigured(t *testing.T) {
 	t.Run("plaintext fails and HTTPS succeeds", func(t *testing.T) {
 		backend := &countingBackend{}
