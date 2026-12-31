@@ -48,18 +48,19 @@ type ConfigureResult struct {
 // everything that applied (or none if nothing changed).
 //
 // Steps run in legacy prefix order (prompt edits, chat model, decider,
-// reasoning). When a chat switch lands, Configure releases s.mu to write the
-// session.models_changed record before taking s.mu again: if the write fails,
-// Configure publishes the applied prefix (prompt edits and chat switch) as its
-// one revision and returns the write error without applying decider or
-// reasoning; if it succeeds, Configure applies decider and reasoning and
-// publishes everything in that single revision. EventModelsChanged is emitted
-// after that revision, so a client that reads live state on the event sees the
-// new model. While the record write runs, live state still shows the previous
-// model. A failing step stops the remaining steps while keeping every earlier
-// step applied. Competing Configure and SetModel calls are serialized;
-// unrelated operations such as Prompt or Close publish their own revisions
-// while the record write runs outside s.mu.
+// reasoning). A chat switch registers its models_changed write under s.mu
+// with the switch. Configure then releases s.mu to submit that write before
+// taking s.mu again. If the write fails, Configure publishes the applied
+// prefix as its one revision: prompt edits and chat switch. It returns the
+// write error without applying decider or reasoning. If it succeeds,
+// Configure applies decider and reasoning and publishes everything in that
+// single revision. EventModelsChanged is emitted after that revision, so a
+// client that reads live state on the event sees the new model. While the
+// record write runs, live state still shows the previous model. A failing
+// step stops the remaining steps while keeping every earlier step applied.
+// Competing Configure and SetModel calls are serialized. Unrelated operations
+// such as Prompt or Close publish their own revisions while the record write
+// runs outside s.mu.
 func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 	s.configureMu <- struct{}{}
 	defer func() { <-s.configureMu }()
@@ -90,6 +91,7 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 		// on I/O, and wait for the write result before applying decider or
 		// reasoning so a write failure matches the legacy setter chain.
 		s.mu.Unlock()
+		s.modelSwitchHook("before-record-write")
 		writeErr := s.writeModelsChangedRecord(*modelChanged)
 
 		s.mu.Lock()

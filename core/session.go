@@ -173,6 +173,8 @@ type Session struct {
 	hibernateSig    string
 	// hibernateHooks are the seams an unload is tested at.
 	hibernateHooks *HibernateHooks
+	// modelSwitchHooks are the seams a model switch is tested at.
+	modelSwitchHooks *ModelSwitchHooks
 	// configureMu serializes competing Configure and SetModel calls across
 	// their lock holds and models_changed record writes. It is a one-slot
 	// channel rather than a sync.Mutex because a goroutine blocked on a
