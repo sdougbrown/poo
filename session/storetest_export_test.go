@@ -5,7 +5,7 @@ package session
 //
 // It is the test-only control the store contract suite in this package's
 // external tests uses to make a fenced store observe its taken-over
-// lease: a file store learns of a takeover from its own renewal.
+// lease. A file store learns of a takeover from its own renewal.
 func ObserveLeaseRenewal(store *FileStore) {
 	store.mu.Lock()
 	open := store.open

@@ -64,8 +64,8 @@ func (m *fileContractMedium) Open(t *testing.T, ownerID string, opts ...storetes
 }
 
 // ObserveLoss renews the fenced store's lease once and waits for its
-// loss notification: the file store's lease is checked by the renewal,
-// so the renewal is what marks the takeover.
+// loss notification. The file store's lease is checked by the renewal,
+// so the renewal marks the takeover.
 func (m *fileContractMedium) ObserveLoss(t *testing.T, store session.Store) {
 	t.Helper()
 	s, ok := store.(*session.FileStore)

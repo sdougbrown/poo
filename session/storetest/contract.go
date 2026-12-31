@@ -1,16 +1,17 @@
 // Package storetest holds the store contract every session store backend
 // runs.
 //
-// The contract is the behavior a caller of session.Store relies on: a
-// session round-trips, metadata reads take no authority, a live lease
-// refuses a second worker, an expired lease is taken over with a warning
-// and fences its former owner, listings and prunes follow the shared
-// projection and policy, and warnings reach Loaded.Warnings. Every case
-// runs against the file store, the SQLite store and the remote store
-// with an in-process service, so the three backends cannot drift.
+// The contract is the behavior a caller of session.Store relies on. A
+// session round-trips, and metadata reads take no authority. A live
+// lease refuses a second worker. An expired lease is taken over with a
+// warning and fences its former owner. Listings and prunes follow the
+// shared projection and policy, and warnings reach Loaded.Warnings.
+// Every case runs against the file store, the SQLite store and the
+// remote store with an in-process service, so the three backends cannot
+// drift.
 //
 // The package imports only the standard library, the core package and
-// the session package: the backends' own tests supply the factories, so
+// the session package. The backends' own tests supply the factories, so
 // this package never links a store implementation or the network.
 package storetest
 
@@ -31,7 +32,7 @@ const (
 	// LeaseTTL is the lease TTL every contract store opens with.
 	LeaseTTL = 50 * time.Millisecond
 	// HeartbeatInterval is long enough that no heartbeat ticks during a
-	// test: a lease expires only when the shared clock advances, and a
+	// test. A lease expires only when the shared clock advances, and a
 	// fenced store observes its loss through ObserveLoss.
 	HeartbeatInterval = time.Hour
 )
@@ -431,9 +432,9 @@ func RunContract(t *testing.T, f Factory) {
 		}
 
 		// The former owner's write is refused. A backend whose lease
-		// only learns of the takeover from its own renewal needs the
-		// renewal first; one whose stale token is refused immediately
-		// proves the refusal without a renewal.
+		// learns of the takeover from its own renewal needs the renewal
+		// first. One whose stale token is refused immediately proves the
+		// refusal without a renewal.
 		var fenced error
 		if f.ImmediateStaleRejection() {
 			fenced = a.Append(ctx, note("late"))

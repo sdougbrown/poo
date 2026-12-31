@@ -69,9 +69,9 @@ func (m *remoteContractMedium) Open(t *testing.T, ownerID string, opts ...storet
 	)
 }
 
-// ObserveLoss waits for the fenced store's lease-loss notification and
-// proves it arrived without a renewal request: the remote client refuses
-// a stale token immediately rather than waiting for a heartbeat tick.
+// ObserveLoss waits for the fenced store's lease-loss notification. It
+// proves the loss arrived without a renewal request: the remote client
+// refuses a stale token immediately, before any heartbeat tick.
 func (m *remoteContractMedium) ObserveLoss(t *testing.T, store session.Store) {
 	t.Helper()
 	if n := m.transport.CountSuffix(remotewire.RenewSuffix); n != 0 {

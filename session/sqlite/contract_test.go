@@ -64,8 +64,8 @@ func (m *sqliteContractMedium) Open(t *testing.T, ownerID string, opts ...storet
 }
 
 // ObserveLoss renews the fenced store's lease once and waits for its
-// loss notification: the lease is checked by the renewal, so the renewal
-// is what marks the takeover.
+// loss notification. The lease is checked by the renewal, so the renewal
+// marks the takeover.
 func (m *sqliteContractMedium) ObserveLoss(t *testing.T, store session.Store) {
 	t.Helper()
 	s, ok := store.(*Store)
