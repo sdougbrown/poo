@@ -246,12 +246,24 @@ func (*serviceReporterExecutor) StartService(ctx context.Context, _ exec.Command
 	return &fakeService{ctx: ctx, stopped: make(chan struct{}), detached: make(chan struct{})}, nil
 }
 
+// launchOnlyExecutor keeps detached launches without ServiceStarter.
+// Ordinary commands run as a process that stays alive until it is killed
+// or its context ends, so an unsupported service does not settle the run
+// while the call is still open.
+type launchOnlyExecutor struct {
+	detachedExecutor
+}
+
+func (*launchOnlyExecutor) Start(ctx context.Context, _ exec.Command, _ io.Writer) (exec.Process, error) {
+	return &fakeService{ctx: ctx, stopped: make(chan struct{}), detached: make(chan struct{})}, nil
+}
+
 // TestLaunchOnlyDetacherDoesNotAdvertiseServicePromotion pins the service
 // promotion contract: a Detacher without ServiceStarter keeps immediate
 // detached launches but offers neither the jobs detach action nor service
 // receipt promotion.
 func TestLaunchOnlyDetacherDoesNotAdvertiseServicePromotion(t *testing.T) {
-	executor := &detachedExecutor{}
+	executor := &launchOnlyExecutor{}
 	tool := bash.New(bash.WithExecutor(executor))
 	if tool.CanDetachService() {
 		t.Error("launch-only detacher advertises service detachment")
