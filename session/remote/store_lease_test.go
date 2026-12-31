@@ -109,6 +109,86 @@ func TestAFencedOwnerCannotAppendOrReleaseTheNewLease(t *testing.T) {
 	}
 }
 
+// TestAStaleTokenAppendReachesTheServiceAndIsRefused runs the service and
+// the former owner's lease on independent clocks. The service lease
+// expires and another worker takes it over while the former owner's
+// local validity window is still open. Its append then reaches the
+// service with a stale token. The service refuses it once with
+// ErrLeaseLost, and the owner sends no renewal or release. Its loss
+// notification closes, and the new owner's records and authority stay
+// intact.
+func TestAStaleTokenAppendReachesTheServiceAndIsRefused(t *testing.T) {
+	serviceClock := newTestClock()
+	leaseClock := newTestClock()
+	svc := newTestService(t, serviceClock)
+	transport := newFaultTransport()
+	ctx := context.Background()
+
+	a := openStore(t, svc.url, leaseClock,
+		WithClock(leaseClock.Now),
+		WithHTTPClient(&http.Client{Transport: transport}),
+		WithRetryPolicy(RetryPolicy{Attempts: 2, Delay: 0}),
+		WithLeaseOptions(leaseOptions("owner-a", 50*time.Millisecond, time.Hour, leaseClock)),
+	)
+	if _, err := a.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// Only the service clock advances: the service lease expires while
+	// the former owner's local validity window stays open.
+	serviceClock.Advance(60 * time.Millisecond)
+	b := openStore(t, svc.url, leaseClock,
+		WithClock(leaseClock.Now),
+		WithRetryPolicy(RetryPolicy{Attempts: 2, Delay: 0}),
+		WithLeaseOptions(leaseOptions("owner-b", 50*time.Millisecond, time.Hour, leaseClock)),
+	)
+	if _, err := b.Load(ctx, "s1"); err != nil {
+		t.Fatalf("takeover Load: %v", err)
+	}
+	if err := b.Append(ctx, runStarted("r1")); err != nil {
+		t.Fatalf("the new owner's Append: %v", err)
+	}
+	before := serviceRecords(t, svc, "s1")
+
+	select {
+	case <-a.LeaseLost():
+		t.Fatal("the former owner lost its lease before its append reached the service")
+	default:
+	}
+	requireLeaseLost(t, a.Append(ctx, note("late")))
+	if got := transport.CountSuffix(remotewire.AppendSuffix); got != 1 {
+		t.Errorf("the stale owner sent %d append requests, want exactly 1", got)
+	}
+	if got := transport.CountSuffix(remotewire.RenewSuffix); got != 0 {
+		t.Errorf("the stale owner sent %d lease renewals, want none", got)
+	}
+	waitClosed(t, a.LeaseLost(), "the service refusal's lease loss")
+	if after := serviceRecords(t, svc, "s1"); len(after) != len(before) {
+		t.Errorf("the stale owner wrote %d records, want none", len(after)-len(before))
+	}
+
+	if err := a.Close(); err != nil {
+		t.Fatalf("Close of the fenced owner: %v", err)
+	}
+	if got := transport.CountSuffix(remotewire.ReleaseSuffix); got != 0 {
+		t.Errorf("the fenced owner sent %d release requests, want none", got)
+	}
+	if err := b.Append(ctx, note("still held")); err != nil {
+		t.Fatalf("the new owner's Append after the stale close: %v", err)
+	}
+	if got, want := len(serviceRecords(t, svc, "s1")), len(before)+1; got != want {
+		t.Errorf("the service holds %d records after the new owner's append, want %d", got, want)
+	}
+	c := openStore(t, svc.url, leaseClock,
+		WithClock(leaseClock.Now),
+		WithRetryPolicy(RetryPolicy{Attempts: 2, Delay: 0}),
+		WithLeaseOptions(leaseOptions("owner-c", 50*time.Millisecond, time.Hour, leaseClock)),
+	)
+	if _, err := c.Load(ctx, "s1"); !errors.Is(err, session.ErrSessionLocked) {
+		t.Errorf("Load error = %v, want the new owner's lease still live", err)
+	}
+}
+
 func TestTheRemoteLeaseHeartbeatRenewsBeforeExpiry(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
