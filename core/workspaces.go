@@ -5,28 +5,68 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"github.com/sdougbrown/poo/core/prompt"
 	"maps"
+	"net"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 )
 
 const WorkspacesToolName = "workspaces"
 
-// WorkspaceOptions lets a profile opt into local folders and specific environment keys.
+// WorkspaceOptions lets a profile opt into local folders, remote bindings
+// and specific environment keys.
 type WorkspaceOptions struct {
-	Enabled bool                         `json:"enabled"`
+	Enabled bool                         `json:"enabled,omitempty"`
 	Presets map[string]map[string]string `json:"presets,omitempty"`
+	// Remotes maps a workspace name to a settings-owned remote binding.
+	Remotes map[string]RemoteWorkspace `json:"remotes,omitempty"`
+	// Default names the workspace a call uses when it omits workspace.
+	Default string `json:"default,omitempty"`
+}
+
+// Active reports whether the session offers workspace selection at all. A
+// remote binding enables it even when Enabled is false.
+func (o *WorkspaceOptions) Active() bool {
+	return o != nil && (o.Enabled || len(o.Remotes) > 0)
 }
 
 // Workspace describes a local directory, not a permission grant.
 type Workspace struct {
+	Name        string `json:"name"`
+	Path        string `json:"path,omitempty"`
+	Preset      string `json:"preset,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// RemoteWorkspace is a settings-owned binding to a remote workspace host.
+// Connection metadata stays here and in the dial path; the tool-facing
+// projection carries only the sanitized name, effective path, preset and
+// description.
+type RemoteWorkspace struct {
+	// Name is optional and, when set, must equal the map key.
+	Name          string `json:"name,omitempty"`
+	Address       string `json:"address"`
+	CredentialEnv string `json:"credential_env"`
+	// Path is an optional directory below the host root.
+	Path        string `json:"path,omitempty"`
+	Preset      string `json:"preset,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// WorkspaceProjection is the sanitized tool-facing view of a resolved
+// workspace: its name, effective path, preset and description. It never
+// carries connection metadata such as a host address or credential variable
+// name.
+type WorkspaceProjection struct {
 	Name        string `json:"name"`
 	Path        string `json:"path,omitempty"`
 	Preset      string `json:"preset,omitempty"`
@@ -58,7 +98,7 @@ type workspaceCall struct {
 }
 
 func (t workspaceTool) Spec() ToolSpec {
-	return ToolSpec{Name: WorkspacesToolName, Class: ClassSideEffecting, Description: "Save, list, inspect or remove local workspace names.", Schema: json.RawMessage(`{"type":"object","properties":{
+	return ToolSpec{Name: WorkspacesToolName, Class: ClassSideEffecting, Description: "Save, list, inspect or remove local workspace names and inspect settings-bound remote workspaces.", Schema: json.RawMessage(`{"type":"object","properties":{
  "action":{"type":"string","enum":["save","list","inspect","remove"]},
  "name":{"type":"string"},"path":{"type":"string","description":"Absolute local directory on save."},
  "description":{"type":"string","maxLength":160},
@@ -89,33 +129,164 @@ func (w Workspace) summary() string {
 	return text
 }
 
+func workspaceLine(w Workspace, isDefault bool) string {
+	text := w.summary()
+	if isDefault {
+		text += " (default)"
+	}
+	return text
+}
+
+func remoteWorkspaceSummary(name string, r RemoteWorkspace, isDefault bool) string {
+	text := name + " → remote"
+	if r.Path != "" {
+		text += " " + fmt.Sprintf("%q", r.Path)
+	}
+	var flags []string
+	if isDefault {
+		flags = append(flags, "default")
+	}
+	if r.Preset != "" {
+		flags = append(flags, "preset: "+r.Preset)
+	}
+	if len(flags) > 0 {
+		text += " (" + strings.Join(flags, ", ") + ")"
+	}
+	if r.Description != "" {
+		text += " — " + r.Description
+	}
+	return text
+}
+
 var workspaceKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z_0-9]*$`)
 
-func (w Workspace) validate(options *WorkspaceOptions) error {
+// ValidWorkspaceName reports whether name is a legal workspace name.
+func ValidWorkspaceName(name string) bool {
+	return len(name) <= MaxScriptNameLen && scriptNamePattern.MatchString(name)
+}
+
+// Validate checks a local workspace binding.
+func (w Workspace) Validate(options *WorkspaceOptions) error {
 	if !filepath.IsAbs(w.Path) || strings.ContainsAny(w.Path, "\x00\n\r") {
 		return InvalidArgsf("workspaces: use an absolute local path")
 	}
-	if utf8.RuneCountInString(w.Description) > 160 || strings.IndexFunc(w.Description, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+	if err := validateWorkspaceDescription(w.Description); err != nil {
+		return err
+	}
+	return validateWorkspacePreset(w.Preset, options)
+}
+
+// Validate checks a remote workspace binding. It requires an address the
+// workspace host accepts, a credential environment variable name and a
+// valid optional preset and description.
+func (r RemoteWorkspace) Validate(options *WorkspaceOptions) error {
+	if r.Name != "" && !ValidWorkspaceName(r.Name) {
+		return InvalidArgsf("workspaces: invalid workspace name")
+	}
+	if strings.TrimSpace(r.Address) == "" {
+		return InvalidArgsf("workspaces: remote workspace needs an address")
+	}
+	if err := validateRemoteAddress(r.Address); err != nil {
+		return InvalidArgsf("workspaces: %v", err)
+	}
+	if !workspaceKey.MatchString(r.CredentialEnv) {
+		return InvalidArgsf("workspaces: remote workspace needs a credential environment variable name")
+	}
+	if strings.ContainsAny(r.Path, "\x00\n\r") {
+		return InvalidArgsf("workspaces: remote workspace path must not contain control characters")
+	}
+	if err := validateWorkspaceDescription(r.Description); err != nil {
+		return err
+	}
+	return validateWorkspacePreset(r.Preset, options)
+}
+
+func validateWorkspaceDescription(description string) error {
+	if utf8.RuneCountInString(description) > 160 || strings.IndexFunc(description, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 		return InvalidArgsf("workspaces: use a short one-line description")
 	}
-	if w.Preset != "" {
-		if _, ok := options.Presets[w.Preset]; !ok {
-			return InvalidArgsf("unknown workspace preset %q", w.Preset)
-		}
+	return nil
+}
+
+func validateWorkspacePreset(preset string, options *WorkspaceOptions) error {
+	if preset == "" {
+		return nil
 	}
-	for k, v := range options.Presets[w.Preset] {
+	if options == nil {
+		return InvalidArgsf("unknown workspace preset %q", preset)
+	}
+	if _, ok := options.Presets[preset]; !ok {
+		return InvalidArgsf("unknown workspace preset %q", preset)
+	}
+	for k, v := range options.Presets[preset] {
 		if !workspaceKey.MatchString(k) || strings.IndexByte(v, 0) >= 0 {
 			return InvalidArgsf("workspaces: invalid or disallowed environment key %q", k)
 		}
 	}
 	return nil
 }
+
+// validateRemoteAddress mirrors workspace/protocol.ParseAddress, which core
+// cannot import without breaking its stdlib-only dependency boundary.
+func validateRemoteAddress(raw string) error {
+	if hasControlChars(raw) {
+		return fmt.Errorf("workspace address: contains control characters")
+	}
+	if strings.ContainsAny(raw, "?#") {
+		return fmt.Errorf("workspace address: takes no query or fragment")
+	}
+	switch {
+	case strings.HasPrefix(raw, "unix://"):
+		u, err := url.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("workspace address: malformed unix address")
+		}
+		if u.User != nil || u.Host != "" || u.Opaque != "" {
+			return fmt.Errorf("workspace address: unix address takes no host, query or fragment")
+		}
+		if hasControlChars(u.Path) {
+			return fmt.Errorf("workspace address: contains control characters")
+		}
+		if u.Path == "" || !strings.HasPrefix(u.Path, "/") {
+			return fmt.Errorf("workspace address: unix address needs an absolute path")
+		}
+		return nil
+	case strings.HasPrefix(raw, "tcp://"):
+		u, err := url.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("workspace address: malformed tcp address")
+		}
+		if u.User != nil || u.Path != "" || u.Opaque != "" {
+			return fmt.Errorf("workspace address: tcp address takes no user, path, query or fragment")
+		}
+		host, port, err := net.SplitHostPort(u.Host)
+		if err != nil || host == "" || strings.TrimSpace(host) != host || hasControlChars(host) || hasControlChars(port) {
+			return fmt.Errorf("workspace address: tcp address needs host:port")
+		}
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 0 || number > 65535 {
+			return fmt.Errorf("workspace address: tcp address has an invalid port")
+		}
+		return nil
+	default:
+		return fmt.Errorf("workspace address: scheme must be unix or tcp")
+	}
+}
+
+func hasControlChars(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
 func (t workspaceTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, error) {
 	var c workspaceCall
 	if err := jsonutil.DecodeStrict(raw, &c); err != nil {
 		return nil, InvalidArgsf("workspaces: %v", err)
 	}
-	if c.Action != "list" && (len(c.Name) > MaxScriptNameLen || !scriptNamePattern.MatchString(c.Name)) {
+	if c.Action != "list" && !ValidWorkspaceName(c.Name) {
 		return nil, InvalidArgsf("workspaces: invalid workspace name")
 	}
 	if c.Action != "save" && (c.Path != "" || c.Preset != "" || c.Description != "") {
@@ -123,34 +294,90 @@ func (t workspaceTool) Prepare(raw json.RawMessage, _ PrepareEnv) (Prepared, err
 	}
 	switch c.Action {
 	case "save":
-		if err := c.validate(t.session.opts.Workspaces); err != nil {
+		if t.session.workspaceBound(c.Name) {
+			return nil, InvalidArgsf("workspaces: %q is bound by settings and cannot be changed here", c.Name)
+		}
+		if err := c.Workspace.Validate(t.session.opts.Workspaces); err != nil {
 			return nil, err
 		}
-	case "list", "inspect", "remove":
+	case "remove":
+		if t.session.workspaceBound(c.Name) {
+			return nil, InvalidArgsf("workspaces: %q is bound by settings and cannot be changed here", c.Name)
+		}
+	case "list", "inspect":
 	default:
 		return nil, InvalidArgsf("workspaces: unknown action")
 	}
 	return c, nil
 }
+
+func (s *Session) remoteWorkspace(name string) (RemoteWorkspace, bool) {
+	if s.opts.Workspaces == nil {
+		return RemoteWorkspace{}, false
+	}
+	r, ok := s.opts.Workspaces.Remotes[name]
+	return r, ok
+}
+
+func (s *Session) workspaceBound(name string) bool {
+	_, ok := s.remoteWorkspace(name)
+	return ok
+}
+
+func (s *Session) workspaceDefault() string {
+	if s.opts.Workspaces == nil {
+		return ""
+	}
+	return s.opts.Workspaces.Default
+}
+
+func (s *Session) workspaceNamesLocked() []string {
+	names := map[string]struct{}{}
+	if s.opts.Workspaces != nil {
+		for name := range s.opts.Workspaces.Remotes {
+			names[name] = struct{}{}
+		}
+	}
+	for name := range s.workspaces {
+		if _, bound := s.remoteWorkspace(name); bound {
+			continue
+		}
+		names[name] = struct{}{}
+	}
+	return slices.Sorted(maps.Keys(names))
+}
+
+func (s *Session) workspaceCountLocked() bool {
+	return len(s.workspaceNamesLocked()) > 0
+}
+
 func (s *Session) workspaceListLocked() string {
 	var b strings.Builder
-	if len(s.workspaces) == 0 {
+	names := s.workspaceNamesLocked()
+	if len(names) == 0 {
 		b.WriteString("No saved workspaces.")
 	} else {
 		b.WriteString("Saved workspaces:")
 	}
-	for _, name := range slices.Sorted(maps.Keys(s.workspaces)) {
-		b.WriteString("\n- " + s.workspaces[name].summary())
+	for _, name := range names {
+		if remote, ok := s.remoteWorkspace(name); ok {
+			b.WriteString("\n- " + remoteWorkspaceSummary(name, remote, s.workspaceDefault() == name))
+			continue
+		}
+		b.WriteString("\n- " + workspaceLine(s.workspaces[name], s.workspaceDefault() == name))
 	}
-	if presets := s.opts.Workspaces.Presets; len(presets) > 0 {
-		b.WriteString("\nPresets: " + strings.Join(slices.Sorted(maps.Keys(presets)), ", "))
+	if s.opts.Workspaces != nil {
+		if presets := s.opts.Workspaces.Presets; len(presets) > 0 {
+			b.WriteString("\nPresets: " + strings.Join(slices.Sorted(maps.Keys(presets)), ", "))
+		}
 	}
 	return b.String()
 }
+
 func (s *Session) applyWorkspace(record Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.opts.Workspaces == nil || !s.opts.Workspaces.Enabled {
+	if !s.opts.Workspaces.Active() {
 		return
 	}
 	if s.workspaces == nil {
@@ -164,6 +391,7 @@ func (s *Session) applyWorkspace(record Record) {
 	}
 	s.workspaceNotice = true
 }
+
 func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolResult, error) {
 	c, ok := in.(workspaceCall)
 	if !ok {
@@ -175,6 +403,11 @@ func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolRe
 		defer s.mu.Unlock()
 		return ToolResult{Text: s.workspaceListLocked()}, nil
 	}
+	if c.Action == "save" || c.Action == "remove" {
+		if s.workspaceBound(c.Name) {
+			return ToolResult{}, InvalidArgsf("workspaces: %q is bound by settings and cannot be changed here", c.Name)
+		}
+	}
 	// Serialize mutations with their records, as for saved scripts.
 	if c.Action != "inspect" {
 		select {
@@ -184,15 +417,24 @@ func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolRe
 			return ToolResult{}, ctx.Err()
 		}
 	}
-	if c.Action != "save" {
+	if c.Action == "inspect" {
+		if remote, ok := s.remoteWorkspace(c.Name); ok {
+			return ToolResult{Text: remoteWorkspaceSummary(c.Name, remote, s.workspaceDefault() == c.Name)}, nil
+		}
 		s.mu.Lock()
 		w, ok := s.workspaces[c.Name]
 		s.mu.Unlock()
 		if !ok {
 			return ToolResult{Text: "Unknown workspace: " + c.Name, IsError: true}, nil
 		}
-		if c.Action == "inspect" {
-			return ToolResult{Text: w.summary()}, nil
+		return ToolResult{Text: workspaceLine(w, s.workspaceDefault() == c.Name)}, nil
+	}
+	if c.Action != "save" {
+		s.mu.Lock()
+		_, ok := s.workspaces[c.Name]
+		s.mu.Unlock()
+		if !ok {
+			return ToolResult{Text: "Unknown workspace: " + c.Name, IsError: true}, nil
 		}
 	}
 	var rec Record = &WorkspaceSavedRecord{RecordMeta: NewRecordMeta("workspace.saved"), Workspace: c.Workspace}
@@ -206,12 +448,29 @@ func (t workspaceTool) Call(ctx context.Context, in Prepared, _ ToolEnv) (ToolRe
 	return ToolResult{Text: rec.Meta().Record + ": " + c.summary()}, nil
 }
 
+type workspaceTargetKind string
+
+const (
+	workspaceTargetBash  workspaceTargetKind = "bash"
+	workspaceTargetPath  workspaceTargetKind = "path"
+	workspaceTargetPatch workspaceTargetKind = "patch"
+)
+
 type workspaceTarget struct {
+	kind        workspaceTargetKind
 	pathKey     string
 	defaultRoot bool
 }
 
-var workspaceTargets = map[string]workspaceTarget{"bash": {}, "read": {pathKey: "path"}, "edit": {pathKey: "path"}, "write": {pathKey: "path"}, "grep": {pathKey: "path", defaultRoot: true}}
+var workspaceTargets = map[string]workspaceTarget{
+	"bash":      {kind: workspaceTargetBash},
+	"read":      {kind: workspaceTargetPath, pathKey: "path"},
+	"edit":      {kind: workspaceTargetPath, pathKey: "path"},
+	"write":     {kind: workspaceTargetPath, pathKey: "path"},
+	"grep":      {kind: workspaceTargetPath, pathKey: "path", defaultRoot: true},
+	"codegraph": {kind: workspaceTargetPath, pathKey: "path", defaultRoot: true},
+	"patch":     {kind: workspaceTargetPatch},
+}
 
 func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 	var schema map[string]any
@@ -222,69 +481,146 @@ func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 	if !ok {
 		return raw
 	}
-	description := "Saved workspace for this call only."
-	if target.pathKey == "" {
+	description := "Saved or remote workspace for this call only."
+	switch target.kind {
+	case workspaceTargetBash:
 		description = "Start Bash in this workspace with its environment preset for this call only."
-	} else if path, ok := props[target.pathKey].(map[string]any); ok {
-		base, _ := path["description"].(string)
-		if target.defaultRoot {
-			path["description"] = base + " With a workspace, use a relative path or omit it to search the workspace root."
-		} else {
-			path["description"] = base + " With a workspace, use a path relative to its root."
+	case workspaceTargetPatch:
+		description = "Apply the patch in this workspace for this call only."
+	case workspaceTargetPath:
+		if path, ok := props[target.pathKey].(map[string]any); ok {
+			base, _ := path["description"].(string)
+			if target.defaultRoot {
+				path["description"] = base + " With a workspace, use a relative path or omit it to search the workspace root."
+			} else {
+				path["description"] = base + " With a workspace, use a path relative to its root."
+			}
 		}
 	}
 	props["workspace"] = map[string]any{"type": "string", "description": description}
 	data, _ := json.Marshal(schema)
 	return data
 }
-func (s *Session) workspaceArgs(tool string, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, error) {
+
+func (s *Session) workspaceArgs(ctx context.Context, tool string, raw json.RawMessage, env *PrepareEnv) (json.RawMessage, *remoteCall, error) {
 	target, enabled := workspaceTargets[tool]
 	if !enabled || !s.workspaceEnabled() {
-		return raw, nil
+		return raw, nil, nil
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return raw, nil
+		return raw, nil, nil
 	}
+	name := ""
 	value, ok := fields["workspace"]
-	if !ok {
-		return raw, nil
+	switch {
+	case ok:
+		if json.Unmarshal(value, &name) != nil || name == "" {
+			return nil, nil, InvalidArgsf("%s: expected a workspace name", tool)
+		}
+	case s.workspaceDefault() != "":
+		name = s.workspaceDefault()
+	default:
+		return raw, nil, nil
 	}
-	var name string
-	if json.Unmarshal(value, &name) != nil || name == "" {
-		return nil, InvalidArgsf("%s: expected a workspace name", tool)
+	if binding, remote := s.remoteWorkspace(name); remote {
+		if binding.Name != "" && binding.Name != name {
+			return nil, nil, InvalidArgsf("%s: remote workspace %q has a mismatched name %q", tool, name, binding.Name)
+		}
+		if err := binding.Validate(s.opts.Workspaces); err != nil {
+			return nil, nil, err
+		}
+		targetValue := WorkspaceTarget{
+			Name: name, Address: binding.Address, CredentialEnv: binding.CredentialEnv,
+			Path: binding.Path, Preset: binding.Preset, Description: binding.Description,
+		}
+		client, err := s.workspaceClientFor(ctx, targetValue)
+		if err != nil {
+			return nil, nil, err
+		}
+		root := client.Info().Root
+		if root == "" || !filepath.IsAbs(root) {
+			return nil, nil, fmt.Errorf("remote workspace %q: host returned an invalid workspace root", name)
+		}
+		delete(fields, "workspace")
+		if fields == nil {
+			fields = map[string]json.RawMessage{}
+		}
+		preset := maps.Clone(s.opts.Workspaces.Presets[binding.Preset])
+		env.Remote = true
+		env.WorkingDir = root
+		env.Workspace = nil
+		env.WorkspaceProjection = &WorkspaceProjection{Name: name, Path: root, Preset: binding.Preset, Description: binding.Description}
+		switch target.kind {
+		case workspaceTargetBash:
+			env.WorkspaceEnv = maps.Clone(preset)
+		case workspaceTargetPath:
+			path := ""
+			if target.defaultRoot {
+				path = "."
+			}
+			if p, ok := fields[target.pathKey]; ok {
+				if json.Unmarshal(p, &path) != nil {
+					return nil, nil, InvalidArgsf("%s: invalid workspace path", tool)
+				}
+			} else if target.defaultRoot {
+				encoded, _ := json.Marshal(path)
+				fields[target.pathKey] = encoded
+			}
+			if !filepath.IsLocal(path) {
+				return nil, nil, InvalidArgsf("%s: use a relative path within the workspace", tool)
+			}
+		case workspaceTargetPatch:
+		}
+		encoded, err := json.Marshal(fields)
+		if err != nil {
+			return nil, nil, err
+		}
+		return encoded, &remoteCall{Workspace: name, BindingPath: binding.Path, Root: root, Preset: preset, Client: client}, nil
 	}
 	s.mu.Lock()
 	w, found := s.workspaces[name]
 	s.mu.Unlock()
 	if !found {
-		return nil, InvalidArgsf("%s: unknown workspace %q", tool, name)
+		return nil, nil, InvalidArgsf("%s: unknown workspace %q", tool, name)
 	}
-	if err := w.validate(s.opts.Workspaces); err != nil {
-		return nil, err
+	if err := w.Validate(s.opts.Workspaces); err != nil {
+		return nil, nil, err
 	}
 	delete(fields, "workspace")
-	if target.pathKey == "" {
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
+	}
+	switch target.kind {
+	case workspaceTargetBash:
 		env.Workspace = &w
 		if w.Preset != "" {
 			env.WorkspaceEnv = maps.Clone(s.opts.Workspaces.Presets[w.Preset])
 		}
-	} else {
+	case workspaceTargetPath:
 		path := ""
 		if target.defaultRoot {
 			path = "."
 		}
 		if p, ok := fields[target.pathKey]; ok && json.Unmarshal(p, &path) != nil {
-			return nil, InvalidArgsf("%s: invalid workspace path", tool)
+			return nil, nil, InvalidArgsf("%s: invalid workspace path", tool)
 		}
 		if !filepath.IsLocal(path) {
-			return nil, InvalidArgsf("%s: use a relative path within the workspace", tool)
+			return nil, nil, InvalidArgsf("%s: use a relative path within the workspace", tool)
 		}
 		// Keep the original working directory for every permission and root check.
-		fields[target.pathKey], _ = json.Marshal(filepath.Join(w.Path, path))
+		encoded, _ := json.Marshal(filepath.Join(w.Path, path))
+		fields[target.pathKey] = encoded
+	case workspaceTargetPatch:
+		return nil, nil, InvalidArgsf("patch: a workspace selection is only supported for a remote workspace")
 	}
-	return json.Marshal(fields)
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return nil, nil, err
+	}
+	return encoded, nil, nil
 }
+
 func (s *Session) workspaceEnabled() bool {
-	return s.opts.Workspaces != nil && s.opts.Workspaces.Enabled
+	return s.opts.Workspaces.Active()
 }

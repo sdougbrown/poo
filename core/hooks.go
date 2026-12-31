@@ -338,6 +338,13 @@ type ToolCallInfo struct {
 	// judges a path against the working directory reads it here, not
 	// from a build-time setting: a session may name its own directory.
 	WorkingDir string
+	// Remote reports that the call targets a remote workspace. WorkingDir
+	// is then the host's effective root, and the call's paths are judged
+	// lexically.
+	Remote bool
+	// workspace is the resolved remote workspace name for the call, when
+	// it targets one. It is call-plan metadata for probe inheritance.
+	workspace string
 	// Job is the identifier of the job the call runs as, e.g. "j3". It is
 	// empty when the call runs in the turn.
 	JobID string

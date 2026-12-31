@@ -464,7 +464,7 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 			if path == "" {
 				continue
 			}
-			outside, err := isOutsideDir(path, dir)
+			outside, err := outsideDirFor(info, path, dir)
 			if err != nil || outside {
 				return true
 			}
@@ -474,10 +474,19 @@ func (p *Policy) asksOutside(info core.ToolCallInfo) bool {
 	// A call that names no paths of its own is judged by the
 	// configured path argument.
 	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
-		outside, err := isOutsideDir(value, dir)
+		outside, err := outsideDirFor(info, value, dir)
 		return err != nil || outside
 	}
 	return false
+}
+
+// outsideDirFor reports whether path lies outside dir, using lexical
+// comparison for a remote call and local resolution otherwise.
+func outsideDirFor(info core.ToolCallInfo, path, dir string) (bool, error) {
+	if info.Remote {
+		return isOutsideDirLexical(path, dir)
+	}
+	return isOutsideDir(path, dir)
 }
 
 // isOutsideDir reports whether path resolves outside dir through fileio.Resolve.

@@ -349,6 +349,9 @@ type jobState struct {
 	// prepared is the validated call the job runs, so a completion the
 	// close owns can still name the call to its hooks.
 	prepared Prepared
+	// remote is the resolved remote workspace call, when the job targets
+	// one.
+	remote *remoteCall
 	// arguments are the call's raw arguments, kept as a fallback when
 	// stripped is empty so the completion hook still sees the call's
 	// inputs.
@@ -606,6 +609,9 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 	// argument, so a call that asks for the background and one that
 	// need not ask are the same job to the tool.
 	dupKey := exactKeyOf(tool, prepared, stripped)
+	if plan.remote != nil {
+		dupKey = "remote:" + plan.remote.Workspace + ":" + dupKey
+	}
 	if dup := s.duplicateJobLocked(dupKey); dup != "" {
 		refusal = fmt.Sprintf(DuplicateJobText, tool, dup)
 		if job := s.jobs[dup]; job.service {
@@ -676,6 +682,7 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 		cancel:     cancel,
 		done:       make(chan struct{}),
 		prepared:   prepared,
+		remote:     plan.remote,
 		arguments:  cloneArguments(raw),
 		stripped:   cloneArguments(stripped),
 		background: background,
@@ -947,7 +954,7 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 	}
 
 	env := s.jobToolEnv(job)
-	result, err := tool.Call(ctx, prepared, env)
+	result, err := callPrepared(ctx, tool, job.tool, job.stripped, prepared, env, job.remote)
 	s.completeJobCall(job, ctx, result, err)
 }
 
@@ -1065,7 +1072,7 @@ func (s *Session) completeJob(job *jobState, result ToolResult, outcome Outcome,
 		result.Text = closedJobText(result.Text)
 	}
 
-	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, stripped: job.stripped, background: job.background, shorthand: job.shorthand, script: job.script})
+	info := s.toolCallInfo(0, job.handle, job.tool, prepared, callPlan{call: ToolCall{Name: job.tool, Arguments: job.arguments}, stripped: job.stripped, background: job.background, shorthand: job.shorthand, script: job.script, remote: job.remote})
 	info.JobID = job.id
 	chain, hookErr := s.runAfterTool(completionCtx, job.runID, job.id, 0, info, result)
 

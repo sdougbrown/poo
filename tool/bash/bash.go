@@ -328,10 +328,13 @@ type args struct {
 type prepared struct {
 	workspace    *core.Workspace
 	workspaceEnv map[string]string
-	command      string
-	argData      []string
-	input        *string
-	script       *core.ScriptRef
+	// projection is the sanitized remote workspace metadata; it carries no
+	// connection configuration.
+	projection *core.WorkspaceProjection
+	command    string
+	argData    []string
+	input      *string
+	script     *core.ScriptRef
 	// description is the model's summary of the call, when it supplied
 	// one.
 	description string
@@ -357,10 +360,14 @@ func (p *prepared) ResolvedArguments() json.RawMessage {
 // absent, empty or blank description falls back to the command.
 func (p *prepared) Summary() string { return p.location() + p.commandSummary() }
 func (p *prepared) location() string {
-	if p.workspace == nil {
+	switch {
+	case p.workspace != nil:
+		return fmt.Sprintf("[%s: %q preset %q] ", p.workspace.Name, p.workspace.Path, p.workspace.Preset)
+	case p.projection != nil:
+		return fmt.Sprintf("[%s: %q preset %q] ", p.projection.Name, p.projection.Path, p.projection.Preset)
+	default:
 		return ""
 	}
-	return fmt.Sprintf("[%s: %q preset %q] ", p.workspace.Name, p.workspace.Path, p.workspace.Preset)
 }
 func (p *prepared) commandSummary() string {
 	if strings.TrimSpace(p.description) != "" {
@@ -409,6 +416,15 @@ func askValue(value string) string {
 
 // CanonicalKey returns the call's prepared input.
 func (p *prepared) CanonicalKey() json.RawMessage {
+	if p.projection != nil {
+		key, _ := json.Marshal(struct {
+			Command   string                    `json:"command"`
+			Args      []string                  `json:"args,omitempty"`
+			Input     *string                   `json:"input,omitempty"`
+			Workspace *core.WorkspaceProjection `json:"workspace,omitempty"`
+		}{p.command, p.argData, p.input, p.projection})
+		return key
+	}
 	key, _ := json.Marshal(struct {
 		Command   string          `json:"command"`
 		Args      []string        `json:"args,omitempty"`
@@ -556,7 +572,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
 		}
 	}
-	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
+	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, projection: env.WorkspaceProjection, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
 }
 
 // requestedTimeout turns a call's `timeout`, in milliseconds, into the

@@ -179,13 +179,13 @@ func (s *Session) checkAdHocSubscription(ctx context.Context, sub feedSubscripti
 	// Plan as a nested call so background shorthand cannot rewrite the
 	// command the feed runner will execute.
 	call := ToolCall{Name: ScriptEngineBash, Arguments: arguments}
-	plan := s.planOneCall("", 0, call, false, true, nil)
+	plan := s.planOneCall(ctx, "", 0, call, false, true, nil)
 	if plan.prepareErr != nil {
 		return plan.prepareErr
 	}
 	info := s.toolCallInfo(0, "", call.Name, plan.prepared, plan)
 	if policy := s.opts.Policy; policy != nil {
-		hctx := s.hookContext(ctx, 0, false)
+		hctx := s.hookContextForCall(ctx, "", "", 0, false, info.workspace)
 		decision, err := policy.BeforeTool(hctx, info)
 		if err != nil {
 			return err
@@ -204,7 +204,7 @@ func (s *Session) checkAdHocSubscription(ctx context.Context, sub feedSubscripti
 	for _, h := range s.opts.BeforeTool {
 		hookInfo := info
 		hookInfo.Arguments = cloneArguments(info.Arguments)
-		decision, err := h.BeforeTool(s.hookContext(ctx, 0, false), hookInfo)
+		decision, err := h.BeforeTool(s.hookContextForCall(ctx, "", "", 0, false, info.workspace), hookInfo)
 		if err != nil {
 			return fmt.Errorf("the %s hook: %w", hookName(h), err)
 		}

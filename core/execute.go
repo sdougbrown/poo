@@ -58,6 +58,9 @@ type callPlan struct {
 	invalid bool
 	// prepared is the validated call, when it validated.
 	prepared Prepared
+	// remote is the resolved remote workspace call, when the call targets
+	// one. Local calls leave it nil.
+	remote *remoteCall
 	// class is the effective class, including for calls that fail preparation.
 	class ToolKind
 	// prepareErr is the failure the validation produced, when it
@@ -126,7 +129,7 @@ type batchOutcome struct {
 // other than skipped: truncated) and whether a yield or auto-wait settled
 // the turn into waiting.
 func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, truncated bool) batchOutcome {
-	plans := s.planCalls(&run.callOwner, turn, calls, truncated, false)
+	plans := s.planCalls(run.callOwner.ctx, &run.callOwner, turn, calls, truncated, false)
 	if len(plans) == 0 {
 		return batchOutcome{}
 	}
@@ -286,6 +289,10 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	} else if keyer, ok := p.prepared.(interface{ NearKey() json.RawMessage }); ok {
 		near = "prepared:" + p.call.Name + ":" + canonicalJSON(keyer.NearKey())
 	}
+	if p.remote != nil {
+		exact = "remote:" + p.remote.Workspace + ":" + exact
+		near = "remote:" + p.remote.Workspace + ":" + near
+	}
 	s.mu.Lock()
 	if owner.sealed || owner.committed {
 		s.mu.Unlock()
@@ -385,7 +392,7 @@ func (s *Session) nextHandle() string {
 // The plan validates every call, so a call that failed its validation
 // is known before its repeat counts are taken, and is counted toward
 // the near key.
-func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, truncated, nested bool) []callPlan {
+func (s *Session) planCalls(ctx context.Context, owner *callOwner, turn int, calls []ToolCall, truncated, nested bool) []callPlan {
 	// The environment's job list is the run's own: the jobs an earlier
 	// run started never hold a run open, so they do not arm the tools
 	// that read the list either. The list is read once for the batch.
@@ -396,7 +403,7 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 	var plans []callPlan
 	lone := !nested && len(calls) == 1
 	for i, call := range calls {
-		plan := s.planOneCall(s.nextHandle(), i, call, truncated, nested, runningJobs)
+		plan := s.planOneCall(ctx, s.nextHandle(), i, call, truncated, nested, runningJobs)
 		plan.loneCall = lone
 		if _, isYield := plan.prepared.(YieldResult); isYield && len(calls) > 1 {
 			plan.invalid = true
@@ -418,7 +425,7 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 // session's next one, and a call a continuation replays keeps the handle
 // its records carry, so its result pairs with the record the crashed run
 // wrote.
-func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated, nested bool, runningJobs []string) (plan callPlan) {
+func (s *Session) planOneCall(ctx context.Context, handle string, index int, call ToolCall, truncated, nested bool, runningJobs []string) (plan callPlan) {
 	plan = callPlan{handle: handle, call: call, index: index, complete: true}
 	defer func() { plan.class = callClass(s.opts.Tools[call.Name], plan.prepared) }()
 	if truncated && !isCompleteJSONObject(call.Arguments) {
@@ -525,7 +532,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		return plan
 	}
 	prepEnv := s.prepareEnv()
-	resolved, err := s.workspaceArgs(call.Name, plan.stripped, &prepEnv)
+	resolved, remote, err := s.workspaceArgs(ctx, call.Name, plan.stripped, &prepEnv)
 	if err != nil {
 		plan.invalid = true
 		plan.prepareErr = err
@@ -533,6 +540,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		return plan
 	}
 	plan.stripped = resolved
+	plan.remote = remote
 	prepEnv.Background = plan.background
 	if !nested {
 		prepEnv.RunningJobs = runningJobs
@@ -588,7 +596,7 @@ func (s *Session) resumeExecuting(run *runState, plan *ContinuationPlan) []candi
 // is the turn the log's last record belongs to: a batch that stopped partway
 // held the turn open.
 func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcome {
-	plans := s.replayPlans(run.id, plan.ReplayCalls, plan.LiveAsks)
+	plans := s.replayPlans(run.callOwner.ctx, run.id, plan.ReplayCalls, plan.LiveAsks)
 	if len(plans) == 0 {
 		return batchOutcome{}
 	}
@@ -629,14 +637,14 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcom
 // runID scopes the environment's job list the way planCalls scopes it:
 // the replayed batch belongs to the run that resumes, so only that run's
 // jobs arm the tools that read the list.
-func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedAsk) []callPlan {
+func (s *Session) replayPlans(ctx context.Context, runID string, calls []PlannedCall, asks []PlannedAsk) []callPlan {
 	runningJobs := s.blockingJobsRunningFor(runID)
 	plans := make([]callPlan, 0, len(calls)+len(asks))
 	for _, call := range calls {
 		if call.Handle == "" {
 			continue
 		}
-		plans = append(plans, s.planReplay(call, "", len(plans), runningJobs))
+		plans = append(plans, s.planReplay(ctx, call, "", len(plans), runningJobs))
 	}
 	// An ask is re-run as the call it asked about, and a log that holds
 	// more than one unanswered ask for one call (a crash during the re-ask)
@@ -647,7 +655,7 @@ func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedA
 			continue
 		}
 		asked[ask.Handle] = true
-		plan := s.planReplay(PlannedCall{
+		plan := s.planReplay(ctx, PlannedCall{
 			Handle: ask.Handle, CallID: ask.CallID, Tool: ask.Tool, Arguments: ask.Arguments, Class: ask.Class,
 		}, ask.MessageOnlyClass, len(plans), runningJobs)
 		plan.resumedAskID = ask.AskID
@@ -1122,10 +1130,10 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				}
 			}()
 		}
-		if owner.run != nil && s.backgroundableCall(call.Name, plan.parent) {
+		if owner.run != nil && plan.remote == nil && s.backgroundableCall(call.Name, plan.parent) {
 			result, err, moved = s.runLiveCall(owner, turn, plan, tool, env, callCtx)
 		} else {
-			result, err = tool.Call(callCtx, prepared, env)
+			result, err = callPrepared(callCtx, tool, call.Name, plan.stripped, prepared, env, plan.remote)
 		}
 	}()
 	if moved {
@@ -1240,8 +1248,9 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 
 	// The call's writes landed, and now the focus reads the paths it
 	// touched. A call the policy denied never reaches here, and a write
-	// that failed says nothing about where the session works.
-	if outcome == OutcomeOK {
+	// that failed says nothing about where the session works. A remote
+	// call has no local paths to focus on.
+	if outcome == OutcomeOK && plan.remote == nil {
 		s.noteFocus(owner, plan)
 	}
 
@@ -2200,6 +2209,53 @@ func (s *Session) primaryArgOf(name string) string {
 		return ""
 	}
 	return tool.Spec().PrimaryArg
+}
+
+// callPrepared runs a prepared call on its local tool or on a remote
+// workspace client. A local call takes the tool's own Call unchanged; a
+// remote call sends one WorkspaceRequest with the effective arguments, the
+// final permitted child environment and the sanitized policy snapshot.
+func callPrepared(ctx context.Context, tool Tool, name string, args json.RawMessage, prepared Prepared, env ToolEnv, remote *remoteCall) (ToolResult, error) {
+	if remote == nil {
+		return tool.Call(ctx, prepared, env)
+	}
+	if r, ok := prepared.(RemoteArgumenter); ok {
+		args = r.RemoteArguments(args)
+	}
+	childEnv := []string{}
+	if ce, ok := tool.(ChildEnver); ok {
+		base := env.Env
+		if base == nil {
+			base = []string{}
+		}
+		childEnv = ce.WorkspaceChildEnv(base, remote.Preset)
+		if childEnv == nil {
+			childEnv = []string{}
+		}
+	}
+	policy := env.PrepareEnv
+	policy.WorkingDir = remote.Root
+	policy.Remote = false
+	policy.Workspace = nil
+	policy.WorkspaceEnv = nil
+	policy.WorkspaceProjection = nil
+	req := WorkspaceRequest{
+		Workspace:   remote.Workspace,
+		BindingPath: remote.BindingPath,
+		Root:        remote.Root,
+		Tool:        name,
+		Arguments:   args,
+		Env:         childEnv,
+		Policy:      policy,
+		Settings:    env.Settings,
+		SessionID:   env.SessionID,
+		RunID:       env.RunID,
+		Handle:      env.Handle,
+		JobID:       env.JobID,
+		Service:     env.Service,
+		Inputs:      modalityStrings(env.Model.Inputs),
+	}
+	return remote.Client.Call(ctx, req)
 }
 
 // exactKeyOf returns the exact repeat key of a call.

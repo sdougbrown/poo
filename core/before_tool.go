@@ -43,7 +43,7 @@ func (s *Session) runBeforeTool(owner *callOwner, turn int, handle, tool string,
 		hookInfo := info
 		hookInfo.Arguments = cloneArguments(info.Arguments)
 		out, err := s.callHook(ctx, h, func(hctx context.Context) (any, error) {
-			return h.BeforeTool(s.hookContext(hctx, turn, false), hookInfo)
+			return h.BeforeTool(s.hookContextForCall(hctx, "", "", turn, false, info.workspace), hookInfo)
 		})
 		if out.interrupted {
 			// The hook's decision is discarded, and that is not a
@@ -84,7 +84,7 @@ func (s *Session) callPolicy(ctx context.Context, owner *callOwner, h PolicyHook
 	// The slot gets the permission seam, so it can report the asks it
 	// made and clear the counters of a loop it allowed. An interrupt is
 	// its own provenance, so the slot can tell it from a cancelled run.
-	hctx := s.hookContext(ctx, turn, false)
+	hctx := s.hookContextForCall(ctx, "", "", turn, false, info.workspace)
 	hctx.Permissions = &permissionReporter{session: s, owner: owner}
 	hctx.Interrupted = errors.Is(context.Cause(ctx), errInterrupted)
 	decision, err := h.BeforeTool(hctx, info)
@@ -134,13 +134,23 @@ func (s *Session) toolCallInfo(turn int, handle, tool string, prepared Prepared,
 	// Keep the advertised schema, including the reserved background argument.
 	spec := s.toolSpecFor(tool)
 	spec.Class = callClass(s.opts.Tools[tool], prepared)
+	workingDir := s.opts.WorkingDir
+	remote := false
+	workspace := ""
+	if plan.remote != nil {
+		workingDir = plan.remote.Root
+		remote = true
+		workspace = plan.remote.Workspace
+	}
 	return ToolCallInfo{
 		Spec:            spec,
 		ToolAction:      callAction(prepared),
 		Prepared:        prepared,
 		Arguments:       cloneArguments(args),
 		Handle:          handle,
-		WorkingDir:      s.opts.WorkingDir,
+		WorkingDir:      workingDir,
+		Remote:          remote,
+		workspace:       workspace,
 		RepeatCount:     counts.exact,
 		NearRepeatCount: counts.near,
 		BatchIndex:      plan.index,

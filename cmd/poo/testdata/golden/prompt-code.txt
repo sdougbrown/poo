@@ -175,9 +175,9 @@ Codegraph:
 - The search skips .git, node_modules, and vendor, and reads source files up to 1 MiB. Pass path to narrow to one file or directory; the header reports files that failed to parse.
 
 Workspaces:
-- Use `workspaces` to name a local folder for this session. Save with `action: "save"`, `name` and an absolute `path`. Use the name on a later turn.
-- Pass `workspace` on each `bash`, `read`, `grep`, `edit` or `write` call that needs it. Use relative file paths. Other calls keep their original directory.
-- `list` shows names and available presets. Use `inspect` or `remove` with a name. Saving again replaces the binding for future calls.
+- Use `workspaces` to name a local folder for this session. Save with `action: "save"`, `name` and an absolute `path`. Use the name on a later turn. Remote workspace bindings come from settings; `list` shows them and `save`/`remove` refuse their names.
+- Pass `workspace` on each `bash`, `read`, `grep`, `edit`, `write`, `patch` or `codegraph` call that needs it. Use relative file paths. Other calls keep their original directory.
+- When a default workspace is configured, a call that omits `workspace` uses it. `list` shows names, remote bindings, the default marker and available presets. Use `inspect` or `remove` with a name. Saving again replaces a local binding for future calls.
 - A `preset` names a configured Bash environment. Never supply secret values. Workspaces grant no permissions.
 </tools>
 
