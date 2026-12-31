@@ -664,6 +664,163 @@ func TestASharedNonDurableServerRefusesADurableRemoteProject(t *testing.T) {
 	})
 }
 
+// createLocalDurableSession writes a durable JSONL session into dir the way
+// the file store keeps one, with a settled turn so a fork can cut it.
+func createLocalDurableSession(t *testing.T, dir, id, name, workingDir string) {
+	t.Helper()
+	store, err := session.NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the local store: %v", err)
+	}
+	model := core.ModelInfo{Name: name, ModelID: name, ContextLimit: 32768}
+	if _, err := store.Create(context.Background(), &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:       core.FormatVersion,
+			SessionID:    id,
+			Mode:         string(session.ModeDurable),
+			WorkingDir:   workingDir,
+			Profile:      search.Name,
+			Roles:        core.ModelRoles{Chat: &model},
+			Model:        core.SessionModel{ModelID: name},
+			ContextLimit: 32768,
+			ToolsMode:    "native",
+		},
+	}); err != nil {
+		_ = store.Close()
+		t.Fatalf("creating the local durable session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started"), RunID: "r1", ModelID: name, ToolsMode: "native"},
+		&core.RunSettledRecord{RecordMeta: core.NewRecordMeta("run.settled"), RunID: "r1", Reason: core.ReasonFinished, Turns: 1},
+	} {
+		if err := store.Append(context.Background(), rec); err != nil {
+			_ = store.Close()
+			t.Fatalf("appending the local durable turn: %v", err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the local store: %v", err)
+	}
+}
+
+// localSessionDirState reads a session directory as sorted name-and-content
+// entries, so a test can compare the local sessions before and after.
+func localSessionDirState(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("reading the local session directory %s: %v", dir, err)
+	}
+	state := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			state = append(state, entry.Name()+"/")
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatalf("reading the local session file %s: %v", entry.Name(), err)
+		}
+		state = append(state, entry.Name()+"\x00"+string(data))
+	}
+	return state
+}
+
+// TestASharedLoggedServerRefusesLocalDurableSessionsOverRemoteBackend covers
+// a shared server whose own session mode is logged while its durable store
+// is a dir-less remote backend. Discovery opens a local file store for a
+// recorded directory, so a pre-existing durable JSONL session is found
+// locally. A project whose durable remote identity matches the server must
+// not reopen that id remotely on Load or copy it locally on Fork: both
+// refuse at session.mode before any remote request and leave the local
+// session unchanged. A local durable file backend on a logged base stays
+// served.
+func TestASharedLoggedServerRefusesLocalDurableSessionsOverRemoteBackend(t *testing.T) {
+	registerServerRemoteBackend(t, "remote")
+	const envName = "POO_TEST_SHARED_LOGGED_LOCAL_DURABLE_TOKEN"
+	t.Setenv(envName, serverRemoteToken)
+	ctx := context.Background()
+	logged := "logged"
+	for _, tc := range []struct {
+		name string
+		mode *string
+	}{
+		{"explicit logged base", &logged},
+		{"default logged base", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newServerRemoteService(t)
+			opts := sharedRemoteOptions(t, svc.url, envName)
+			opts.Settings.Session.Mode = tc.mode
+			s := startShared(t, opts)
+			beta := remoteProject(t, "beta", svc.url, envName)
+			localDir := t.TempDir()
+			const id = "local-durable"
+			createLocalDurableSession(t, localDir, id, "beta", beta)
+			before := localSessionDirState(t, localDir)
+			requestsBefore := svc.requests.Load()
+
+			_, _, err := s.Load(ctx, protocol.LoadParams{SessionID: id, SessionDir: localDir}, wire.FactoryEnv{})
+			var ce *config.Error
+			if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.mode" {
+				t.Fatalf("load error = %v, want unsupported at session.mode", err)
+			}
+			if got := svc.requests.Load() - requestsBefore; got != 0 {
+				t.Errorf("the refused load sent %d remote requests, want 0", got)
+			}
+
+			_, _, err = s.Fork(ctx, protocol.ForkParams{SessionID: id, SessionDir: localDir}, wire.FactoryEnv{})
+			ce = nil
+			if !errors.As(err, &ce) || ce.Code != config.CodeUnsupported || ce.Field != "session.mode" {
+				t.Fatalf("fork error = %v, want unsupported at session.mode", err)
+			}
+			if got := svc.requests.Load() - requestsBefore; got != 0 {
+				t.Errorf("the refused fork sent %d remote requests, want 0", got)
+			}
+
+			after := localSessionDirState(t, localDir)
+			if !slices.Equal(after, before) {
+				t.Errorf("the refused operations changed the local sessions\nbefore: %q\nafter:  %q", before, after)
+			}
+			remote, err := svc.svc.List(ctx)
+			if err != nil {
+				t.Fatalf("listing the remote service: %v", err)
+			}
+			if len(remote) != 0 {
+				t.Errorf("the refused operations changed the remote service: %v", listingIDs(remote))
+			}
+		})
+	}
+	t.Run("local durable file project on a logged base stays served", func(t *testing.T) {
+		s := startShared(t, sharedOptions(t))
+		dir := repo(t, "beta")
+		writeDurableFileProjectSettings(t, dir, "beta")
+		localDir := filepath.Join(dir, "sessions")
+		if err := os.MkdirAll(localDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		const id = "local-durable-file"
+		createLocalDurableSession(t, localDir, id, "beta", dir)
+		loaded, lInfo, err := s.Load(ctx, protocol.LoadParams{SessionID: id, SessionDir: localDir}, wire.FactoryEnv{})
+		if err != nil {
+			t.Fatalf("loading the durable file session: %v", err)
+		}
+		if loaded.ID() != id || lInfo.Mode != string(session.ModeDurable) {
+			t.Errorf("the loaded session = %q with mode %q, want %q and durable", loaded.ID(), lInfo.Mode, id)
+		}
+		releaseOpening(t, loaded, lInfo)
+		fork, fInfo, err := s.Fork(ctx, protocol.ForkParams{SessionID: id, SessionDir: localDir}, wire.FactoryEnv{})
+		if err != nil {
+			t.Fatalf("forking the durable file session: %v", err)
+		}
+		if fork.ID() == id {
+			t.Error("the fork reused the source id")
+		}
+		releaseOpening(t, fork, fInfo)
+	})
+}
+
 // TestASharedServerIdentityMismatchOmitsRemoteURLSecrets covers the shared
 // server's remote identity mismatch error when credentials are embedded in
 // the URLs. Config accepts such URLs, and the remote client rejects them

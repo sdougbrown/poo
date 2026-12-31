@@ -535,10 +535,10 @@ func (f *Server) refuseDirlessSessionMode(mode string) error {
 	}
 }
 
-// refuseUndiscoverableDirlessProject refuses a shared project whose durable
-// store keeps no directory when this server serves another mode. Lookup and
-// listing search the configured store in the server's own mode, so a session
-// created in such a project cannot be found again.
+// refuseUndiscoverableDirlessProject refuses a durable session on a shared
+// server whose configured durable store keeps no directory while the server
+// serves another mode. Lookup and listing search the configured store in the
+// server's own mode, so a session cannot be discovered or reached there.
 func (f *Server) refuseUndiscoverableDirlessProject(runtime *config.Runtime, mode string) error {
 	if f.roots == nil || mode != string(session.ModeDurable) || f.runtime.SessionMode == string(session.ModeDurable) {
 		return nil
@@ -1257,6 +1257,10 @@ func (f *Server) sessionStore(ctx context.Context, id, explicit string) (session
 			_ = found.Close()
 			return nil, session.Metadata{}, "", err
 		}
+	}
+	if err := f.refuseUndiscoverableDirlessProject(f.runtime, string(meta.Mode)); err != nil {
+		_ = found.Close()
+		return nil, session.Metadata{}, "", err
 	}
 	return found, meta, dir, nil
 }
