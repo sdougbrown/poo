@@ -284,7 +284,7 @@ func New(rawURL, token string, opts ...Option) (*Store, error) {
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, &session.Error{Code: session.CodeStoreError, Message: "the remote store URL is not valid", Err: err}
+		return nil, &session.Error{Code: session.CodeStoreError, Message: "the remote store URL is not valid"}
 	}
 	if err := validateURL(u); err != nil {
 		return nil, err
@@ -346,6 +346,39 @@ func isLoopbackHost(host string) bool {
 // now returns the store's clock.
 func (s *Store) now() time.Time { return s.recovery.Now() }
 
+// leaseNow returns the lease clock's current time: LeaseOptions.Now when
+// it is set, otherwise the store clock.
+func (s *Store) leaseNow() time.Time {
+	if s.lease.Now != nil {
+		return s.lease.Now()
+	}
+	return s.now()
+}
+
+// validateGrant checks a create or acquire lease grant and returns its
+// effective TTL. A grant without a token, or with an effective TTL that
+// is not positive or exceeds the service maximum, is refused.
+func validateGrant(grant remotewire.LeaseGrant) (time.Duration, error) {
+	if grant.Token == "" {
+		return 0, &session.Error{Code: session.CodeStoreError, Message: "the remote store granted no lease token"}
+	}
+	ttl := grant.TTL()
+	if !validEffectiveTTL(ttl) {
+		return 0, &session.Error{Code: session.CodeStoreError, Message: "the remote store granted an invalid lease TTL"}
+	}
+	return ttl, nil
+}
+
+// releaseGrant releases a lease token the store refuses to adopt.
+func (s *Store) releaseGrant(id, token string) {
+	if token == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), s.releaseTimeout)
+	defer cancel()
+	_ = s.releaseLease(ctx, id, token)
+}
+
 // leaseFields returns the owner and requested TTL a create or acquire
 // request carries.
 func (s *Store) leaseFields() remotewire.LeaseFields {
@@ -363,13 +396,22 @@ func (s *Store) leaseFields() remotewire.LeaseFields {
 	return fields
 }
 
-// lockAppend takes the append semaphore, honoring ctx.
+// lockAppend takes the append semaphore, honoring ctx. A cancellation is
+// checked before waiting and again after the semaphore is won, so a
+// canceled caller never starts a lifecycle change.
 func (s *Store) lockAppend(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	select {
 	case s.appendSem <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-s.appendSem
+			return err
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -423,10 +465,10 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 		return "", err
 	}
 	defer s.unlockAppend()
-	if err := s.closeOpen(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := ctx.Err(); err != nil {
+	if err := s.closeOpen(); err != nil {
 		return "", err
 	}
 	core.Stamp(created, 1, nowT)
@@ -435,7 +477,7 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 		return "", err
 	}
 	req := remotewire.CreateRequest{LeaseFields: s.leaseFields(), Header: line}
-	start := s.now()
+	start := s.leaseNow()
 	reqCtx, cancel := s.requestContext(ctx, nil)
 	var grant remotewire.LeaseGrant
 	err = s.call(reqCtx, remotewire.MethodCreate, remotewire.SessionsPath, nil, req, &grant)
@@ -443,10 +485,16 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 	if err != nil {
 		return "", err
 	}
-	if grant.Token == "" {
-		return "", &session.Error{Code: session.CodeStoreError, Message: "the remote store granted no lease token"}
+	ttl, err := validateGrant(grant)
+	if err != nil {
+		s.releaseGrant(id, grant.Token)
+		return "", err
 	}
-	lease := newRemoteLease(s, id, grant.Token, grant.Warning, start, grant.TTL(), s.lease)
+	lease := newRemoteLease(s, id, grant.Token, grant.Warning, start, ttl, s.lease)
+	if err := lease.CheckHeld(); err != nil {
+		_ = lease.abandon()
+		return "", err
+	}
 	s.mu.Lock()
 	s.open = &openSession{
 		id:      id,
@@ -488,7 +536,7 @@ func (s *Store) takeAuthority(ctx context.Context, id string) (*authority, error
 		return nil, err
 	}
 	req := remotewire.AcquireRequest{LeaseFields: s.leaseFields()}
-	start := s.now()
+	start := s.leaseNow()
 	reqCtx, cancel := s.requestContext(ctx, nil)
 	var grant remotewire.LeaseGrant
 	err := s.call(reqCtx, remotewire.MethodAcquire, remotewire.SessionPath(id, remotewire.LeaseSuffix), nil, req, &grant)
@@ -496,13 +544,15 @@ func (s *Store) takeAuthority(ctx context.Context, id string) (*authority, error
 	if err != nil {
 		return nil, err
 	}
-	if grant.Token == "" {
-		return nil, &session.Error{Code: session.CodeStoreError, Message: "the remote store granted no lease token"}
+	ttl, err := validateGrant(grant)
+	if err != nil {
+		s.releaseGrant(id, grant.Token)
+		return nil, err
 	}
 	return &authority{
 		store: s,
 		id:    id,
-		lease: newRemoteLease(s, id, grant.Token, grant.Warning, start, grant.TTL(), s.lease),
+		lease: newRemoteLease(s, id, grant.Token, grant.Warning, start, ttl, s.lease),
 	}, nil
 }
 
@@ -517,10 +567,16 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
 	if err := session.ValidateID(id); err != nil {
 		return nil, err
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := s.lockAppend(ctx); err != nil {
 		return nil, err
 	}
 	defer s.unlockAppend()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := s.closeOpen(); err != nil {
 		return nil, err
 	}
@@ -681,10 +737,11 @@ func (s *Store) Append(ctx context.Context, rec core.Record) error {
 			s.mu.Lock()
 			open.unresolved = se
 			s.mu.Unlock()
-			// The commit status is unknown: stop renewing and give the
-			// lease up conditionally with its own bounded context. A
-			// fresh load can then reconcile the records.
-			_ = lease.Release()
+			// The commit status is unknown: notify the lease's watchers
+			// that the authority is fenced, stop renewing and release the
+			// lease conditionally with its own bounded context. A fresh
+			// load can then reconcile the records.
+			_ = lease.abandon()
 			return se
 		}
 		return err
@@ -749,6 +806,7 @@ func (s *Store) appendBatch(ctx context.Context, id string, lease *remoteLease, 
 		attempts = defaultRetryAttempts
 	}
 	var last error
+	ambiguous := false
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if attempt > 1 {
 			if err := s.waitRetry(ctx, lease, attempt-1); err != nil {
@@ -771,29 +829,41 @@ func (s *Store) appendBatch(ctx context.Context, id string, lease *remoteLease, 
 		var resp remotewire.AppendResponse
 		attemptErr := s.do(reqCtx, remotewire.MethodAppend, path, nil, body, &resp)
 		cancel()
-		if attemptErr == nil {
+		switch {
+		case attemptErr == nil:
 			if lease.isLost() {
 				return 0, session.ErrLeaseLost
 			}
 			if resp.NextSeq != firstSeq+1 {
 				last = &ambiguousError{err: fmt.Errorf("the remote store answered next_seq %d for a record at %d", resp.NextSeq, firstSeq)}
+				ambiguous = true
 			} else if err := lease.CheckHeld(); err != nil {
 				return 0, err
 			} else {
 				return resp.NextSeq, nil
 			}
-		} else {
-			var typed *session.Error
-			if errors.As(attemptErr, &typed) {
-				if errors.Is(typed, session.ErrLeaseLost) {
-					lease.markLost()
-				}
-				return 0, typed
-			}
+		case isAmbiguous(attemptErr):
 			if err := lease.CheckHeld(); err != nil {
 				return 0, err
 			}
 			last = attemptErr
+			ambiguous = true
+		default:
+			var typed *session.Error
+			if errors.As(attemptErr, &typed) {
+				if errors.Is(typed, session.ErrLeaseLost) {
+					lease.markLost()
+					return 0, typed
+				}
+				if ambiguous {
+					// An earlier attempt may have committed; a later
+					// refusal cannot resolve it, so the batch stays
+					// unresolved.
+					return 0, &unresolvedCommit{err: typed}
+				}
+				return 0, typed
+			}
+			return 0, attemptErr
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return 0, &unresolvedCommit{err: ctxErr}
@@ -855,10 +925,16 @@ func (s *Store) retryDelay(attempt int) time.Duration {
 // nothing buffered to push. Flush returns the lost lease, the unresolved
 // commit error, or the context's error; it takes no network action.
 func (s *Store) Flush(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := s.lockAppend(ctx); err != nil {
 		return err
 	}
 	defer s.unlockAppend()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {

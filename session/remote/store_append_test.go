@@ -18,11 +18,14 @@ func TestALostAppendResponseRetriesWithoutDuplicating(t *testing.T) {
 	transport := newFaultTransport()
 	var mu sync.Mutex
 	appends := 0
+	var bodies [][]byte
 	transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 		if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+			body := requestBody(t, req)
 			mu.Lock()
 			appends++
 			n := appends
+			bodies = append(bodies, body)
 			mu.Unlock()
 			resp, err := next(req)
 			if err != nil {
@@ -47,6 +50,9 @@ func TestALostAppendResponseRetriesWithoutDuplicating(t *testing.T) {
 	}
 	if appends != 2 {
 		t.Fatalf("append attempts = %d, want 2", appends)
+	}
+	if len(bodies) != 2 || string(bodies[0]) != string(bodies[1]) {
+		t.Fatalf("append retry bodies = %q, want the identical batch body", bodies)
 	}
 	lines := serviceRecords(t, env.svc, "s1")
 	if got := recordSeqs(t, lines); len(got) != 2 || got[0] != 1 || got[1] != 2 {
@@ -327,4 +333,212 @@ func TestAnAmbiguousAppendRequiresAFreshLoad(t *testing.T) {
 			t.Fatalf("stored sequences = %v, want [1 2]", got)
 		}
 	})
+}
+
+func TestAMalformedSuccessResponseIsAmbiguous(t *testing.T) {
+	cases := []struct {
+		name    string
+		malform func(*http.Request) *http.Response
+	}{
+		{
+			name: "malformed JSON with clean EOF",
+			malform: func(req *http.Request) *http.Response {
+				return response(req, http.StatusOK, `{"ok":true,"result":`)
+			},
+		},
+		{
+			name: "empty envelope",
+			malform: func(req *http.Request) *http.Response {
+				return response(req, http.StatusOK, `{}`)
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" is retried after commit", func(t *testing.T) {
+			env := newTestEnv(t)
+			ctx := context.Background()
+			transport := newFaultTransport()
+			var mu sync.Mutex
+			appends := 0
+			transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+					mu.Lock()
+					appends++
+					n := appends
+					mu.Unlock()
+					if n == 1 {
+						resp, err := next(req)
+						if err != nil {
+							return nil, err
+						}
+						resp.Body.Close()
+						return tc.malform(req), nil
+					}
+				}
+				return next(req)
+			})
+			a := env.newStore(t,
+				WithHTTPClient(&http.Client{Transport: transport}),
+				WithRetryPolicy(RetryPolicy{Attempts: 3, Delay: 0}),
+			)
+			createSession(t, a, "s1")
+			if err := a.Append(ctx, note("r1")); err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+			if appends != 2 {
+				t.Fatalf("append attempts = %d, want 2", appends)
+			}
+			if got := recordSeqs(t, serviceRecords(t, env.svc, "s1")); len(got) != 2 || got[1] != 2 {
+				t.Fatalf("stored sequences = %v, want [1 2] stored once", got)
+			}
+			if err := a.Append(ctx, note("r2")); err != nil {
+				t.Fatalf("Append after the retry: %v", err)
+			}
+			if got := recordSeqs(t, serviceRecords(t, env.svc, "s1")); len(got) != 3 || got[2] != 3 {
+				t.Fatalf("stored sequences after the next append = %v, want 1..3", got)
+			}
+		})
+
+		t.Run(tc.name+" fences on exhaustion", func(t *testing.T) {
+			env := newTestEnv(t)
+			ctx := context.Background()
+			transport := newFaultTransport()
+			transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+				if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+					resp, err := next(req)
+					if err != nil {
+						return nil, err
+					}
+					resp.Body.Close()
+					return tc.malform(req), nil
+				}
+				return next(req)
+			})
+			a := env.newStore(t,
+				WithHTTPClient(&http.Client{Transport: transport}),
+				WithRetryPolicy(RetryPolicy{Attempts: 3, Delay: 0}),
+			)
+			createSession(t, a, "s1")
+			err := a.Append(ctx, note("r1"))
+			requireCode(t, err, session.CodeStoreError)
+			if attempts := transport.CountSuffix(remotewire.AppendSuffix); attempts != 3 {
+				t.Fatalf("append attempts = %d, want 3", attempts)
+			}
+			if flushErr := a.Flush(ctx); flushErr == nil || flushErr.Error() != err.Error() {
+				t.Fatalf("Flush after the unresolved commit = %v, want %v", flushErr, err)
+			}
+			if err2 := a.Append(ctx, note("r2")); err2 == nil || err2.Error() != err.Error() {
+				t.Fatalf("Append after the unresolved commit = %v, want %v", err2, err)
+			}
+			if attempts := transport.CountSuffix(remotewire.AppendSuffix); attempts != 3 {
+				t.Fatalf("append attempts after the unresolved commit = %d, want 3", attempts)
+			}
+			b := env.newStore(t)
+			loaded, err := b.Load(ctx, "s1")
+			if err != nil {
+				t.Fatalf("fresh Load: %v", err)
+			}
+			if len(loaded.Records) != 2 || loaded.Records[1].Meta().Seq != 2 {
+				t.Fatalf("fresh Load records = %v, want the header and one copy of the batch", recordNames(loaded.Records))
+			}
+		})
+	}
+}
+
+func TestATypedRefusalAfterAnAmbiguousAttemptRequiresReconciliation(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	transport := newFaultTransport()
+	var mu sync.Mutex
+	appends := 0
+	transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+			mu.Lock()
+			appends++
+			n := appends
+			mu.Unlock()
+			if n == 1 {
+				resp, err := next(req)
+				if err != nil {
+					return nil, err
+				}
+				resp.Body.Close()
+				return nil, errTransport
+			}
+			return response(req, http.StatusForbidden, `{"ok":false,"error":{"code":"unauthorized","message":"the bearer token was refused"}}`), nil
+		}
+		return next(req)
+	})
+	a := env.newStore(t,
+		WithHTTPClient(&http.Client{Transport: transport}),
+		WithRetryPolicy(RetryPolicy{Attempts: 4, Delay: 0}),
+	)
+	createSession(t, a, "s1")
+	err := a.Append(ctx, note("r1"))
+	requireCode(t, err, session.CodeStoreError)
+	if appends != 2 {
+		t.Fatalf("append attempts = %d, want the retry to stop at the refusal", appends)
+	}
+	if flushErr := a.Flush(ctx); flushErr == nil || flushErr.Error() != err.Error() {
+		t.Fatalf("Flush after the ambiguous commit and refusal = %v, want %v", flushErr, err)
+	}
+	if err2 := a.Append(ctx, note("r2")); err2 == nil || err2.Error() != err.Error() {
+		t.Fatalf("Append after the ambiguous commit and refusal = %v, want %v", err2, err)
+	}
+	if attempts := transport.CountSuffix(remotewire.AppendSuffix); attempts != 2 {
+		t.Fatalf("append attempts after the refusal = %d, want 2", attempts)
+	}
+	b := env.newStore(t)
+	loaded, err := b.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("fresh Load: %v", err)
+	}
+	if len(loaded.Records) != 2 || loaded.Records[1].Meta().Seq != 2 {
+		t.Fatalf("fresh Load records = %v, want the committed append reconciled", recordNames(loaded.Records))
+	}
+	if err := b.Append(ctx, note("r2")); err != nil {
+		t.Fatalf("Append after the fresh Load: %v", err)
+	}
+	if got := recordSeqs(t, serviceRecords(t, env.svc, "s1")); len(got) != 3 || got[2] != 3 {
+		t.Fatalf("stored sequences after the reconcile = %v, want 1..3", got)
+	}
+}
+
+func TestALaterLeaseLostRefusalAfterAnAmbiguousAttemptEstablishesLeaseLoss(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	transport := newFaultTransport()
+	var mu sync.Mutex
+	appends := 0
+	transport.SetHandler(func(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.EscapedPath(), remotewire.AppendSuffix) {
+			mu.Lock()
+			appends++
+			n := appends
+			mu.Unlock()
+			if n == 1 {
+				resp, err := next(req)
+				if err != nil {
+					return nil, err
+				}
+				resp.Body.Close()
+				return nil, errTransport
+			}
+			return response(req, http.StatusConflict, `{"ok":false,"error":{"code":"lease_lost","message":"the lease was lost"}}`), nil
+		}
+		return next(req)
+	})
+	a := env.newStore(t,
+		WithHTTPClient(&http.Client{Transport: transport}),
+		WithRetryPolicy(RetryPolicy{Attempts: 4, Delay: 0}),
+	)
+	createSession(t, a, "s1")
+	lost := a.LeaseLost()
+	requireLeaseLost(t, a.Append(ctx, note("r1")))
+	if appends != 2 {
+		t.Fatalf("append attempts = %d, want 2", appends)
+	}
+	waitClosed(t, lost, "the refused lease's loss")
+	requireLeaseLost(t, a.Append(ctx, note("r2")))
+	requireLeaseLost(t, a.Flush(ctx))
 }

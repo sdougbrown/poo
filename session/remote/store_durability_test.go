@@ -34,6 +34,7 @@ func TestASyncRecordIsDurableBeforeAppendReturns(t *testing.T) {
 	createSession(t, a, "s1")
 	records := []core.Record{
 		runStarted("r1"),
+		toolCall("r1", 1, "h1", "bash"),
 		toolStarted("r1", 1, "h1", "call-1", "bash"),
 		toolResult("r1", 1, "h1", "bash", core.OutcomeOK),
 		note("r1"),

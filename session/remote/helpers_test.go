@@ -28,10 +28,11 @@ const testToken = "test-secret-token"
 // and timers leases read: Tick delivers a heartbeat tick, and Advance
 // fires a timer once the clock reaches its deadline.
 type testClock struct {
-	mu      sync.Mutex
-	t       time.Time
-	tickers []*manualTicker
-	timers  []*manualTimer
+	mu              sync.Mutex
+	t               time.Time
+	tickers         []*manualTicker
+	timers          []*manualTimer
+	tickerDurations []time.Duration
 }
 
 // newTestClock returns a clock starting at a fixed time.
@@ -71,12 +72,20 @@ func (c *testClock) Tick() {
 }
 
 // NewTicker returns a ticker the test drives with Tick.
-func (c *testClock) NewTicker(time.Duration) leaseTicker {
+func (c *testClock) NewTicker(d time.Duration) leaseTicker {
 	ticker := &manualTicker{c: make(chan time.Time, 1)}
 	c.mu.Lock()
 	c.tickers = append(c.tickers, ticker)
+	c.tickerDurations = append(c.tickerDurations, d)
 	c.mu.Unlock()
 	return ticker
+}
+
+// TickerDurations returns the interval of every ticker created.
+func (c *testClock) TickerDurations() []time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]time.Duration(nil), c.tickerDurations...)
 }
 
 // ArmTimer returns a timer for an absolute deadline. Arming is atomic

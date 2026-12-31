@@ -89,9 +89,11 @@ func (s *Store) endpoint(escapedPath string, query url.Values) *url.URL {
 // do performs one request and decodes the envelope.
 //
 // A decodable failure envelope is authoritative: it returns the mapped
-// *session.Error and is never retried. A transport failure, a response
-// that does not decode, a success envelope whose result does not decode
-// or an untyped 5xx is ambiguous. Any other refusal is a store error.
+// *session.Error and is never retried. A transport failure is ambiguous.
+// A response that does not decode is ambiguous too, as is a success
+// envelope whose result does not decode. A success-status envelope
+// without a valid success or coded refusal, and an untyped 5xx, are
+// ambiguous. Any other refusal is a store error.
 func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Values, body []byte, out any) error {
 	if err := ctx.Err(); err != nil {
 		return &ambiguousError{err: fmt.Errorf("the request was canceled before it was sent: %w", err)}
@@ -120,8 +122,8 @@ func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Va
 	}
 	var env remotewire.Envelope
 	if err := json.Unmarshal(payload, &env); err != nil {
-		if resp.StatusCode >= http.StatusInternalServerError {
-			return &ambiguousError{err: fmt.Errorf("the remote store answered %d without an envelope", resp.StatusCode)}
+		if isSuccessStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError {
+			return &ambiguousError{err: fmt.Errorf("the remote store answered %d without a readable envelope: %w", resp.StatusCode, err)}
 		}
 		return &session.Error{Code: session.CodeStoreError, Message: fmt.Sprintf("the remote store answered %d", resp.StatusCode)}
 	}
@@ -129,8 +131,8 @@ func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Va
 		if env.Error != nil && env.Error.Code != "" {
 			return envelopeError(env.Error)
 		}
-		if resp.StatusCode >= http.StatusInternalServerError {
-			return &ambiguousError{err: fmt.Errorf("the remote store answered %d without an error code", resp.StatusCode)}
+		if isSuccessStatus(resp.StatusCode) || resp.StatusCode >= http.StatusInternalServerError {
+			return &ambiguousError{err: fmt.Errorf("the remote store answered %d without a usable envelope", resp.StatusCode)}
 		}
 		return &session.Error{Code: session.CodeStoreError, Message: "the remote store refused the request"}
 	}
@@ -143,6 +145,11 @@ func (s *Store) do(ctx context.Context, method, escapedPath string, query url.Va
 		}
 	}
 	return nil
+}
+
+// isSuccessStatus reports whether status is an HTTP success status.
+func isSuccessStatus(status int) bool {
+	return status >= http.StatusOK && status < http.StatusMultipleChoices
 }
 
 // call performs one request whose failure is a store error. An

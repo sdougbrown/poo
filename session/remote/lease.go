@@ -44,6 +44,22 @@ func (t realTimer) C() <-chan time.Time { return t.Timer.C }
 // defaultTicker returns a real ticker.
 func defaultTicker(d time.Duration) leaseTicker { return realTicker{time.NewTicker(d)} }
 
+// heartbeatInterval returns the default heartbeat cadence for an
+// effective TTL: a third of it, at least a millisecond.
+func heartbeatInterval(effectiveTTL time.Duration) time.Duration {
+	interval := effectiveTTL / 3
+	if interval <= 0 {
+		interval = time.Millisecond
+	}
+	return interval
+}
+
+// validEffectiveTTL reports whether a service-granted TTL is positive
+// and within the service maximum.
+func validEffectiveTTL(ttl time.Duration) bool {
+	return ttl > 0 && ttl <= remotewire.MaxServiceLeaseTTL
+}
+
 // defaultArmTimer arms a real timer that fires when the lease clock
 // reaches deadline.
 func defaultArmTimer(now func() time.Time, deadline time.Time) leaseTimer {
@@ -63,21 +79,23 @@ func defaultArmTimer(now func() time.Time, deadline time.Time) leaseTimer {
 // outstanding requests and closes LeaseLost once. A late success never
 // revives a lost authority.
 type remoteLease struct {
-	store     *Store
-	id        string
-	token     string
-	ttl       time.Duration
-	interval  time.Duration
-	now       func() time.Time
-	warning   string
-	lost      chan struct{}
-	stop      chan struct{}
-	done      chan struct{}
-	lostOnce  sync.Once
-	stopOnce  sync.Once
-	mu        sync.Mutex
-	releaseMu sync.Mutex
-	released  bool
+	store           *Store
+	id              string
+	token           string
+	ttl             time.Duration
+	interval        time.Duration
+	derivedInterval bool
+	now             func() time.Time
+	warning         string
+	lost            chan struct{}
+	stop            chan struct{}
+	done            chan struct{}
+	lostOnce        sync.Once
+	stopOnce        sync.Once
+	mu              sync.Mutex
+	releaseMu       sync.Mutex
+	released        bool
+	abandoned       bool
 	// deadline is the local monotonic time the confirmed validity window
 	// ends.
 	deadline time.Time
@@ -99,19 +117,14 @@ type remoteLease struct {
 }
 
 // newRemoteLease builds a lease from a create or acquire grant and starts
-// its heartbeat and deadline watcher. start is the local time the grant
-// request was sent; the confirmed validity window ends at start plus the
-// effective TTL.
+// its heartbeat and deadline watcher. start is the local lease-clock time
+// the grant request was sent; the confirmed validity window ends at start
+// plus the grant's validated effective TTL.
 func newRemoteLease(store *Store, id, token, warning string, start time.Time, effectiveTTL time.Duration, opts session.LeaseOptions) *remoteLease {
-	if effectiveTTL <= 0 {
-		effectiveTTL = remotewire.ClampLeaseTTL(opts.TTL)
-	}
+	derived := opts.HeartbeatInterval <= 0
 	interval := opts.HeartbeatInterval
-	if interval <= 0 {
-		interval = effectiveTTL / 3
-	}
-	if interval <= 0 {
-		interval = time.Millisecond
+	if derived {
+		interval = heartbeatInterval(effectiveTTL)
 	}
 	now := opts.Now
 	if now == nil {
@@ -124,6 +137,7 @@ func newRemoteLease(store *Store, id, token, warning string, start time.Time, ef
 		token:           token,
 		ttl:             effectiveTTL,
 		interval:        interval,
+		derivedInterval: derived,
 		now:             now,
 		warning:         warning,
 		lost:            make(chan struct{}),
@@ -211,7 +225,7 @@ func (l *remoteLease) Release() error {
 		l.mu.Unlock()
 		return nil
 	}
-	if l.isLost() {
+	if l.isLost() && !l.abandoned {
 		l.released = true
 		l.mu.Unlock()
 		return nil
@@ -239,10 +253,29 @@ func (l *remoteLease) Release() error {
 // Close gives the authority up. It is the release.
 func (l *remoteLease) Close() error { return l.Release() }
 
+// abandon fences the authority for its watchers and releases the
+// service-side lease token-conditionally. A lease lost by a refusal or
+// expiry is never released. An abandoned authority can still be held at
+// the service, so releasing it lets another worker acquire promptly.
+func (l *remoteLease) abandon() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	l.abandoned = true
+	l.mu.Unlock()
+	l.markLost()
+	return l.Release()
+}
+
 // heartbeat renews the lease at the heartbeat interval until the
 // authority is released or lost.
 func (l *remoteLease) heartbeat() {
-	defer l.ticker.Stop()
+	defer func() {
+		if l.ticker != nil {
+			l.ticker.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-l.stop:
@@ -252,6 +285,16 @@ func (l *remoteLease) heartbeat() {
 		case <-l.ticker.C():
 			l.heartbeatTick()
 		}
+	}
+}
+
+// swapTicker replaces the heartbeat ticker with one at interval. It runs
+// on the heartbeat goroutine, the only owner of the ticker after start.
+func (l *remoteLease) swapTicker(interval time.Duration) {
+	old := l.ticker
+	l.ticker = l.store.newTicker(interval)
+	if old != nil {
+		old.Stop()
 	}
 }
 
@@ -309,13 +352,23 @@ func (l *remoteLease) heartbeatTick() {
 		return
 	}
 	effective := resp.TTL()
-	if effective <= 0 {
-		effective = ttl
+	if !validEffectiveTTL(effective) {
+		// A malformed renewal never extends the confirmed window.
+		return
 	}
 	l.mu.Lock()
 	l.ttl = effective
 	l.deadline = start.Add(effective)
+	oldInterval := l.interval
+	newInterval := oldInterval
+	if l.derivedInterval {
+		newInterval = heartbeatInterval(effective)
+		l.interval = newInterval
+	}
 	l.mu.Unlock()
+	if newInterval != oldInterval {
+		l.swapTicker(newInterval)
+	}
 	select {
 	case l.deadlineChanged <- struct{}{}:
 	default:
