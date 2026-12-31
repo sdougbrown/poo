@@ -34,6 +34,10 @@ func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 		if err := r.Store.Append(ctx, rec); err != nil {
 			return err
 		}
+		if IsLifecycleRecord(rec) {
+			r.recordLifecycle(ctx, rec)
+			return nil
+		}
 	}
 	r.record(rec)
 	return nil
@@ -42,6 +46,13 @@ func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 // record keeps a record the wrapped store accepted.
 func (r *Recording) record(rec core.Record) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.recordLocked(rec)
+}
+
+// recordLocked keeps a record the wrapped store accepted. The caller holds the
+// recording's mutex.
+func (r *Recording) recordLocked(rec core.Record) {
 	r.records = append(r.records, rec)
 	if r.createdAt == "" {
 		if header, ok := rec.(*core.SessionCreatedRecord); ok && header.CreatedAt != "" {
@@ -51,11 +62,55 @@ func (r *Recording) record(rec core.Record) {
 	if ts := rec.Meta().TS; ts != "" {
 		r.lastActivity = ts
 	}
-	r.mu.Unlock()
+}
+
+// recordLifecycle keeps the recording aligned with the lifecycle record the
+// wrapped store now holds.
+//
+// A store appends a lifecycle record. It confirms an existing complete
+// tombstone without appending it again. Reading the authoritative chain
+// tells the two apart: the stored record, with its sequence and original
+// metadata, is kept once. A confirmation after an append that wrote the
+// record but returned an error therefore keeps the one tombstone the store
+// holds. It does not keep a second, unstamped copy.
+func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record) {
+	recs, err := r.Store.ReadRecords(ctx)
+	if err != nil {
+		if rec.Meta().Seq != 0 {
+			r.record(rec)
+		}
+		return
+	}
+	auth := latestLifecycleRecord(recs)
+	if auth == nil {
+		if rec.Meta().Seq != 0 {
+			r.record(rec)
+		}
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, existing := range r.records {
+		if existing.Meta().Record == auth.Meta().Record && existing.Meta().Seq != 0 && existing.Meta().Seq == auth.Meta().Seq {
+			return
+		}
+	}
+	r.recordLocked(auth)
+}
+
+// latestLifecycleRecord returns the latest lifecycle record in recs, or nil
+// when there is none.
+func latestLifecycleRecord(recs []core.Record) core.Record {
+	for i := len(recs) - 1; i >= 0; i-- {
+		if IsLifecycleRecord(recs[i]) {
+			return recs[i]
+		}
+	}
+	return nil
 }
 
 // AppendLifecycle appends a lifecycle record through the wrapped store's
-// retained-authority writer and keeps it.
+// retained-authority writer and keeps the authoritative record.
 //
 // A store that does not implement LifecycleWriter does not support lifecycle
 // writes: the call fails instead of acknowledging a record it did not store.
@@ -67,7 +122,7 @@ func (r *Recording) AppendLifecycle(ctx context.Context, rec core.Record) error 
 	if err := writer.AppendLifecycle(ctx, rec); err != nil {
 		return err
 	}
-	r.record(rec)
+	r.recordLifecycle(ctx, rec)
 	return nil
 }
 
