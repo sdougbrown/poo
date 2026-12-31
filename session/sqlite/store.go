@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
@@ -249,21 +250,28 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 		owner.Release()
 		return "", &session.Error{Code: session.CodeSessionExists, Message: "the session already exists: " + id}
 	}
+	runWriteHook()
 	tx, err := s.db.Begin()
 	if err != nil {
 		owner.Release()
 		return "", err
 	}
 	defer tx.Rollback()
-	if err := s.insertHeader(ctx, tx, created); err != nil {
+	if err := owner.checkLive(ctx, tx, s.now()); err != nil {
 		tx.Rollback()
 		owner.Release()
 		return "", err
 	}
-	// The header is the session's first record, so the count the session's
-	// numbering continues from is the one this transaction wrote.
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE session_id = ?`, id).Scan(&count); err != nil {
+	if err := insertHeader(ctx, tx, s.codec, s.now, created); err != nil {
+		tx.Rollback()
+		owner.Release()
+		return "", err
+	}
+	// The header is the session's first record, so the numbering the
+	// session continues from is the session_seq high water this
+	// transaction wrote.
+	var next int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(session_seq), 0) + 1 FROM records WHERE session_id = ?`, id).Scan(&next); err != nil {
 		tx.Rollback()
 		owner.Release()
 		return "", err
@@ -276,21 +284,23 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 		id:    id,
 		owner: owner,
 		tools: toolClasses(created.Tools),
-		seq:   int64(count) + 1,
+		seq:   next,
 	}
 	return id, nil
 }
 
-func (s *Store) insertHeader(ctx context.Context, tx *sql.Tx, created *core.SessionCreatedRecord) error {
+// insertHeader writes a session's row and its first record, stamped
+// sequence 1, in the transaction's own connection.
+func insertHeader(ctx context.Context, tx *sql.Tx, codec session.Codec, now func() time.Time, created *core.SessionCreatedRecord) error {
 	id := created.SessionID
 	meta := session.MetadataOfRecord(created)
 	metadataJSON, err := json.Marshal(meta)
 	if err != nil {
 		return err
 	}
-	nowT := s.now()
+	nowT := now()
 	core.Stamp(created, 1, nowT)
-	line, err := s.codec.Encode(created)
+	line, err := codec.Encode(created)
 	if err != nil {
 		return err
 	}
@@ -298,7 +308,7 @@ func (s *Store) insertHeader(ctx context.Context, tx *sql.Tx, created *core.Sess
 		id, created.Format, created.Mode, created.CreatedAt, nowT.Format(time.RFC3339Nano), string(metadataJSON)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at, session_seq) VALUES (?, ?, ?, ?, 1)`,
 		id, created.Meta().Record, string(line), nowT.Format(time.RFC3339Nano)); err != nil {
 		return err
 	}
@@ -310,64 +320,14 @@ func (s *Store) insertHeader(ctx context.Context, tx *sql.Tx, created *core.Sess
 func (s *Store) Fork(ctx context.Context, id string, atSeq int64, build core.BuildInfo) (session.Metadata, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := session.ValidateID(id); err != nil {
-		return session.Metadata{}, err
-	}
-	// One SELECT gives us a WAL snapshot without reserving the writer
-	// while we decode the history and fold the pending state.
-	var seqs []int64
-	recs, _, err := s.readRecords(ctx, id, &seqs)
-	if err != nil {
-		return session.Metadata{}, err
-	}
-	if len(recs) == 0 {
-		return session.Metadata{}, session.ErrSessionNotFound
-	}
-	header, cut, err := session.PrepareFork(id, recs, atSeq, build)
-	if err != nil {
-		return session.Metadata{}, err
-	}
-	if err := session.CheckMode(session.Mode(header.Mode)); err != nil {
-		return session.Metadata{}, err
-	}
-	header.CreatedAt = s.now().UTC().Format(time.RFC3339Nano)
-	first, last := seqs[0], seqs[cut-1]
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return session.Metadata{}, err
-	}
-	defer tx.Rollback()
-	// Rows are append-only and seq is never reused, even if the same
-	// session ID is recreated. Later appends fall outside this range.
-	var count int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM records JOIN sessions ON sessions.id = records.session_id
- WHERE session_id = ? AND seq BETWEEN ? AND ?`, id, first, last).Scan(&count); err != nil {
-		return session.Metadata{}, err
-	}
-	if count != cut {
-		return session.Metadata{}, session.ErrSessionNotFound
-	}
-	if err := s.insertHeader(ctx, tx, header); err != nil {
-		return session.Metadata{}, err
-	}
-	// The table's seq orders rows across all sessions. The session's own
-	// sequence number and timestamp travel unchanged in the payload.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at)
- SELECT ?, type, payload, created_at FROM records
- WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq`, header.SessionID, id, first, last); err != nil {
-		return session.Metadata{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return session.Metadata{}, err
-	}
-	return session.MetadataOfRecord(header), nil
+	return forkSession(ctx, s.db, s.codec, s.now, id, atSeq, build)
 }
 
 // Discard removes a failed fork unless another opener holds its lease.
 func (s *Store) Discard(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.deleteSession(ctx, id, true)
+	return discardSession(ctx, s.db, s.now, id)
 }
 
 // Metadata returns the header of a session the store has not opened.
@@ -376,22 +336,7 @@ func (s *Store) Discard(ctx context.Context, id string) error {
 // wrote and does not open the session. A session the store does not hold
 // is its not-found failure.
 func (s *Store) Metadata(ctx context.Context, id string) (session.Metadata, error) {
-	if err := session.ValidateID(id); err != nil {
-		return session.Metadata{}, err
-	}
-	var metadataJSON string
-	err := s.db.QueryRowContext(ctx, `SELECT metadata_json FROM sessions WHERE id = ?`, id).Scan(&metadataJSON)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return session.Metadata{}, session.ErrSessionNotFound
-		}
-		return session.Metadata{}, &session.Error{Code: session.CodeStoreError, Message: "reading the session's header: " + id, Err: err}
-	}
-	var meta session.Metadata
-	if err := json.Unmarshal([]byte(metadataJSON), &meta); err != nil {
-		return session.Metadata{}, &session.Error{Code: session.CodeStoreError, Message: "reading the session's header: " + id, Err: err}
-	}
-	return meta, nil
+	return metadataOf(ctx, s.db, id)
 }
 
 // takeOwner takes the owner on a session: its lease. Every open session
@@ -449,29 +394,21 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
 //
 // The owner is the caller's: a failure gives it up.
 func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority) (*session.Loaded, error) {
-	var metadataJSON string
-	err := s.db.QueryRowContext(ctx, `SELECT metadata_json FROM sessions WHERE id = ?`, id).Scan(&metadataJSON)
+	meta, err := metadataOf(ctx, s.db, id)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, session.ErrSessionNotFound
-		}
-		return nil, err
-	}
-	var meta session.Metadata
-	if err := json.Unmarshal([]byte(metadataJSON), &meta); err != nil {
 		return nil, err
 	}
 	if err := session.CheckMode(meta.Mode); err != nil {
 		return nil, err
 	}
-	recs, _, err := s.recordsFor(ctx, id)
+	recs, _, err := readRecordsFor(ctx, s.db, s.codec, id, nil)
 	if err != nil {
 		return nil, err
 	}
 	if len(recs) == 0 {
 		return nil, &session.Error{Code: session.CodeCorruptLog, Message: "the log holds no session"}
 	}
-	sink, err := s.makeSink(ctx, id)
+	sink, err := s.makeSink(ctx, id, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -486,21 +423,25 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 	}
 	// The records the session holds are the ones in the table, recovery
 	// included.
-	final, _, err := s.recordsFor(ctx, id)
+	final, _, err := readRecordsFor(ctx, s.db, s.codec, id, nil)
 	if err != nil {
 		return nil, err
 	}
-	// The count is the number the session's records continue from: the
+	// The high water is the number the session's records continue from: the
 	// recovery records the load wrote are included.
-	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE session_id = ?`, id).Scan(&count); err != nil {
+	var next int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(session_seq), 0) + 1 FROM records WHERE session_id = ?`, id).Scan(&next); err != nil {
 		return nil, err
 	}
 	s.open = &openSession{
 		id:    id,
 		owner: owner,
 		tools: toolClasses(meta.Tools),
-		seq:   int64(count) + 1,
+		seq:   next,
+	}
+	warnings := s.recovery.Warnings(meta)
+	if w := owner.Warning(); w != "" {
+		warnings = append(warnings, w)
 	}
 	return &session.Loaded{
 		ID:           id,
@@ -508,15 +449,16 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 		Records:      final,
 		Jobs:         core.PendingJobResults(final),
 		Continuation: continuation,
-		Warnings:     s.recovery.Warnings(meta),
+		Warnings:     warnings,
 	}, nil
 }
 
 // makeSink returns a sink that writes a session's recovery records to the
-// records table, continuing its numbering at the session's current count.
-func (s *Store) makeSink(ctx context.Context, id string) (core.RecordSink, error) {
-	var count int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE session_id = ?`, id).Scan(&count); err != nil {
+// records table under the owner's lease. It continues the numbering at the
+// session's current session_seq high water.
+func (s *Store) makeSink(ctx context.Context, id string, owner *LeaseAuthority) (core.RecordSink, error) {
+	var high int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(session_seq), 0) FROM records WHERE session_id = ?`, id).Scan(&high); err != nil {
 		return nil, err
 	}
 	return &recordSink{
@@ -524,7 +466,8 @@ func (s *Store) makeSink(ctx context.Context, id string) (core.RecordSink, error
 		id:    id,
 		codec: s.codec,
 		now:   s.now,
-		seq:   int64(count),
+		owner: owner,
+		seq:   high,
 	}, nil
 }
 
@@ -534,28 +477,40 @@ type recordSink struct {
 	id    string
 	codec session.Codec
 	now   func() time.Time
-	seq   int64
+	owner *LeaseAuthority
+	// seq is the session_seq of the last record the sink wrote, and of
+	// the session's high water before the first write. It advances only
+	// after a commit.
+	seq int64
 }
 
 // Append writes one record.
 func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
+	if err := r.owner.CheckHeld(); err != nil {
+		return err
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	r.seq++
+	nextSeq := r.seq + 1
 	at := r.now()
-	core.Stamp(rec, r.seq, at)
+	core.Stamp(rec, nextSeq, at)
 	line, err := r.codec.Encode(rec)
 	if err != nil {
 		return err
 	}
+	runWriteHook()
 	tx, err := r.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
-		r.id, rec.Meta().Record, string(line), at.Format(time.RFC3339Nano)); err != nil {
+	if err := checkAppendAuthority(ctx, tx, r.owner, r.id, nextSeq, r.now()); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at, session_seq) VALUES (?, ?, ?, ?, ?)`,
+		r.id, rec.Meta().Record, string(line), at.Format(time.RFC3339Nano), nextSeq); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -563,7 +518,11 @@ func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 		tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.seq = nextSeq
+	return nil
 }
 
 // Flush pushes the records out.
@@ -575,9 +534,11 @@ func (r *recordSink) Flush(ctx context.Context) error {
 
 // Append writes one record to the open session.
 //
-// The record is written as one transaction. A run's boundaries, a run's
-// resumption, and a side-effecting tool's start and result are synced
-// before the append returns: those are the records a crash must not lose.
+// The record is written as one transaction after the transaction rechecks
+// that the session's lease still carries this owner's token and has not
+// expired. A run's boundaries, a run's resumption, and a side-effecting
+// tool's start and result are synced before the append returns. Those are
+// the records a crash must not lose.
 func (s *Store) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -597,13 +558,18 @@ func (s *Store) Append(ctx context.Context, rec core.Record) error {
 	if err != nil {
 		return err
 	}
+	runWriteHook()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
-		s.open.id, rec.Meta().Record, string(line), at.Format(time.RFC3339Nano)); err != nil {
+	if err := checkAppendAuthority(ctx, tx, s.open.owner, s.open.id, nextSeq, s.now()); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at, session_seq) VALUES (?, ?, ?, ?, ?)`,
+		s.open.id, rec.Meta().Record, string(line), at.Format(time.RFC3339Nano), nextSeq); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -694,7 +660,7 @@ func (s *Store) Pending(ctx context.Context, id string) (*session.Pending, error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	recs, _, err := s.recordsFor(ctx, id)
+	recs, _, err := readRecordsFor(ctx, s.db, s.codec, id, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -710,123 +676,21 @@ func (s *Store) Pending(ctx context.Context, id string) (*session.Pending, error
 func (s *Store) List(ctx context.Context) ([]session.Listing, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.listLocked(ctx)
-}
-
-// listLocked lists the sessions in the store.
-//
-// The caller holds the lock.
-func (s *Store) listLocked(ctx context.Context) ([]session.Listing, error) {
-	var out []session.Listing
-	rows, err := s.db.QueryContext(ctx, `SELECT id, metadata_json FROM sessions ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, metadataJSON string
-		if err := rows.Scan(&id, &metadataJSON); err != nil {
-			return nil, err
-		}
-		var meta session.Metadata
-		if err := json.Unmarshal([]byte(metadataJSON), &meta); err != nil {
-			return nil, err
-		}
-		recs, size, err := s.recordsFor(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		sum := session.Projection{}.Summarize(meta, recs)
-		sum.Size = size
-		locked, err := LeaseLocked(s.db, id, s.now())
-		if err != nil {
-			return nil, err
-		}
-		sum.Locked = locked
-		out = append(out, sum)
-	}
-	return out, nil
+	return listSessions(ctx, s.db, s.codec, s.now)
 }
 
 // Prune deletes the sessions a policy marks.
 //
-// A live-leased session is never pruned: the lease holds it. A
-// session that is loaded while the prune runs is either loaded whole or
-// is gone: the store's lock keeps the two apart.
+// A live-leased session is never pruned: the lease holds it. A session
+// that is acquired while the prune runs is rechecked inside the
+// transaction that deletes it, so it is skipped rather than deleted.
 //
 // Nothing is deleted without a policy: a prune with neither an age nor
 // a count fails with ErrNoPolicy.
 func (s *Store) Prune(ctx context.Context, policy session.Policy) (*session.PruneResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if policy.MaxAge <= 0 && policy.Keep <= 0 {
-		return nil, session.ErrNoPolicy
-	}
-	now := policy.Now
-	if now.IsZero() {
-		now = s.now()
-	}
-	summaries, err := s.listLocked(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byActivity, marked := session.MarkedBy(policy, summaries, now)
-
-	result := &session.PruneResult{}
-	for _, sum := range byActivity {
-		if !marked(sum) {
-			continue
-		}
-		// A live-leased session is never pruned: the lease holds it.
-		leased, err := LeaseLocked(s.db, sum.ID, now)
-		if err != nil {
-			return nil, err
-		}
-		if leased {
-			result.Skipped = append(result.Skipped, sum)
-			continue
-		}
-		if !policy.DryRun {
-			if err := s.deleteSession(ctx, sum.ID, false); err != nil {
-				return nil, err
-			}
-		}
-		result.Deleted = append(result.Deleted, sum)
-	}
-	return result, nil
-}
-
-// deleteSession deletes a session's rows: its records, its lease, and its
-// summary, in one transaction.
-func (s *Store) deleteSession(ctx context.Context, id string, checkLease bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if checkLease {
-		locked, err := leaseLocked(tx, id, s.now())
-		if err != nil {
-			return err
-		}
-		if locked {
-			return session.ErrSessionLocked
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM records WHERE session_id = ?`, id); err != nil {
-		tx.Rollback()
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM leases WHERE session_id = ?`, id); err != nil {
-		tx.Rollback()
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id); err != nil {
-		tx.Rollback()
-		return err
-	}
-	return tx.Commit()
+	return pruneSessions(ctx, s.db, s.codec, s.now, policy)
 }
 
 // ReadRecords reads the open session's records back, oldest first.
@@ -844,18 +708,104 @@ func (s *Store) ReadRecords(ctx context.Context) ([]core.Record, error) {
 		s.mu.Unlock()
 		return nil, &session.Error{Code: session.CodeStoreError, Message: "reading the retained chain", Err: err}
 	}
-	recs, _, err := s.recordsFor(ctx, s.open.id)
+	recs, _, err := readRecordsFor(ctx, s.db, s.codec, s.open.id, nil)
 	s.mu.Unlock()
 	return recs, err
 }
 
-// recordsFor returns a session's records, in order, and their size.
-func (s *Store) recordsFor(ctx context.Context, id string) ([]core.Record, int64, error) {
-	return s.readRecords(ctx, id, nil)
+// beforeWriteTransaction is called before the immediate write transaction
+// that checks live authority. It is nil in production: a test sets it to
+// pause a writer after its preliminary check. That is how a takeover
+// that lands between the check and the write is exercised. The package's
+// tests are not parallel.
+var beforeWriteTransaction func()
+
+// beforePruneDelete is called after a prune selects a candidate and
+// before the transaction that deletes it. It is a test hook: nil in
+// production.
+var beforePruneDelete func(id string)
+
+// runWriteHook calls the write test hook when one is installed.
+func runWriteHook() {
+	if beforeWriteTransaction != nil {
+		beforeWriteTransaction()
+	}
 }
 
-func (s *Store) readRecords(ctx context.Context, id string, seqs *[]int64) ([]core.Record, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT seq,payload FROM records WHERE session_id = ? ORDER BY seq`, id)
+// Inside the append's write transaction, checkAppendAuthority verifies
+// that the owner's lease still carries its token and is live at now.
+// It also requires nextSeq to continue the session's session_seq high
+// water. A lease that fails marks the owner lost.
+func checkAppendAuthority(ctx context.Context, tx *sql.Tx, owner *LeaseAuthority, id string, nextSeq int64, now time.Time) error {
+	high, err := checkWriteAuthority(ctx, tx, id, owner.token, now)
+	if err != nil {
+		if errors.Is(err, session.ErrLeaseLost) {
+			owner.markLost()
+		}
+		return err
+	}
+	if high+1 != nextSeq {
+		return &session.Error{Code: session.CodeStoreError, Message: fmt.Sprintf("the record sequence %d does not continue the session at %d", nextSeq, high+1)}
+	}
+	return nil
+}
+
+// checkWriteAuthority verifies, inside the write transaction that depends
+// on it, that the lease still carries token and is live at now. It also
+// requires the session to exist and returns its session_seq high water.
+// It is the transaction-aware lease-and-sequence check the service batch
+// append, the SQLite store's append and the recovery sink share.
+func checkWriteAuthority(ctx context.Context, tx *sql.Tx, id, token string, now time.Time) (int64, error) {
+	live, err := leaseAuthorityInTx(ctx, tx, id, token, now)
+	if err != nil {
+		return 0, err
+	}
+	if !live {
+		return 0, session.ErrLeaseLost
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ?`, id).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if exists == 0 {
+		return 0, session.ErrSessionNotFound
+	}
+	return sessionHighWater(ctx, tx, id)
+}
+
+// sessionHighWater returns a session's highest session_seq in the
+// caller's transaction.
+func sessionHighWater(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
+	var high int64
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(session_seq), 0) FROM records WHERE session_id = ?`, id).Scan(&high)
+	return high, err
+}
+
+// metadataOf returns a session's header without taking authority.
+func metadataOf(ctx context.Context, db *sql.DB, id string) (session.Metadata, error) {
+	if err := session.ValidateID(id); err != nil {
+		return session.Metadata{}, err
+	}
+	var metadataJSON string
+	err := db.QueryRowContext(ctx, `SELECT metadata_json FROM sessions WHERE id = ?`, id).Scan(&metadataJSON)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return session.Metadata{}, session.ErrSessionNotFound
+		}
+		return session.Metadata{}, &session.Error{Code: session.CodeStoreError, Message: "reading the session's header: " + id, Err: err}
+	}
+	var meta session.Metadata
+	if err := json.Unmarshal([]byte(metadataJSON), &meta); err != nil {
+		return session.Metadata{}, &session.Error{Code: session.CodeStoreError, Message: "reading the session's header: " + id, Err: err}
+	}
+	return meta, nil
+}
+
+// readRecordsFor returns a session's records in global row order and their
+// payload size. When seqs is not nil it also collects the rows' global seq
+// numbers, which Fork uses to bound its copy.
+func readRecordsFor(ctx context.Context, db *sql.DB, codec session.Codec, id string, seqs *[]int64) ([]core.Record, int64, error) {
+	rows, err := db.QueryContext(ctx, `SELECT seq,payload FROM records WHERE session_id = ? ORDER BY seq`, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -872,13 +822,232 @@ func (s *Store) readRecords(ctx context.Context, id string, seqs *[]int64) ([]co
 			*seqs = append(*seqs, seq)
 		}
 		size += int64(len(payload))
-		rec, err := s.codec.Decode([]byte(payload))
+		rec, err := codec.Decode([]byte(payload))
 		if err != nil {
 			return nil, 0, err
 		}
 		recs = append(recs, rec)
 	}
 	return recs, size, rows.Err()
+}
+
+// listSessions summarizes every session in the database. now is the clock
+// the lease liveness reads, never a caller-selected retention clock.
+func listSessions(ctx context.Context, db *sql.DB, codec session.Codec, now func() time.Time) ([]session.Listing, error) {
+	type sessionRow struct {
+		id           string
+		metadataJSON string
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id, metadata_json FROM sessions ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	var sessions []sessionRow
+	for rows.Next() {
+		var row sessionRow
+		if err := rows.Scan(&row.id, &row.metadataJSON); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		sessions = append(sessions, row)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	var out []session.Listing
+	for _, row := range sessions {
+		var meta session.Metadata
+		if err := json.Unmarshal([]byte(row.metadataJSON), &meta); err != nil {
+			return nil, err
+		}
+		recs, size, err := readRecordsFor(ctx, db, codec, row.id, nil)
+		if err != nil {
+			return nil, err
+		}
+		sum := session.Projection{}.Summarize(meta, recs)
+		sum.Size = size
+		locked, err := LeaseLocked(db, row.id, now())
+		if err != nil {
+			return nil, err
+		}
+		sum.Locked = locked
+		out = append(out, sum)
+	}
+	return out, nil
+}
+
+// pruneSessions deletes the sessions a policy marks, rechecking and
+// deleting each candidate's rows in one immediate transaction.
+func pruneSessions(ctx context.Context, db *sql.DB, codec session.Codec, now func() time.Time, policy session.Policy) (*session.PruneResult, error) {
+	if policy.MaxAge <= 0 && policy.Keep <= 0 {
+		return nil, session.ErrNoPolicy
+	}
+	retentionNow := policy.Now
+	if retentionNow.IsZero() {
+		retentionNow = now()
+	}
+	summaries, err := listSessions(ctx, db, codec, now)
+	if err != nil {
+		return nil, err
+	}
+	byActivity, marked := session.MarkedBy(policy, summaries, retentionNow)
+	result := &session.PruneResult{}
+	for _, sum := range byActivity {
+		if !marked(sum) {
+			continue
+		}
+		// A live-leased session is never pruned: the lease holds it.
+		leased, err := LeaseLocked(db, sum.ID, now())
+		if err != nil {
+			return nil, err
+		}
+		if leased {
+			result.Skipped = append(result.Skipped, sum)
+			continue
+		}
+		if policy.DryRun {
+			result.Deleted = append(result.Deleted, sum)
+			continue
+		}
+		if beforePruneDelete != nil {
+			beforePruneDelete(sum.ID)
+		}
+		deleted, err := deletePrunedSession(ctx, db, sum.ID, now)
+		if err != nil {
+			return nil, err
+		}
+		if !deleted {
+			result.Skipped = append(result.Skipped, sum)
+			continue
+		}
+		result.Deleted = append(result.Deleted, sum)
+	}
+	return result, nil
+}
+
+// deletePrunedSession deletes one pruning candidate unless its lease is
+// live at the clock sampled inside the deleting transaction.
+func deletePrunedSession(ctx context.Context, db *sql.DB, id string, now func() time.Time) (bool, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	locked, err := leaseLocked(tx, id, now())
+	if err != nil {
+		return false, err
+	}
+	if locked {
+		tx.Rollback()
+		return false, nil
+	}
+	if err := deleteSessionRows(ctx, tx, id); err != nil {
+		tx.Rollback()
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// deleteSessionRows deletes a session's append batches, records, lease and
+// summary row through the caller's transaction.
+func deleteSessionRows(ctx context.Context, tx *sql.Tx, id string) error {
+	for _, stmt := range []string{
+		`DELETE FROM batches WHERE session_id = ?`,
+		`DELETE FROM records WHERE session_id = ?`,
+		`DELETE FROM leases WHERE session_id = ?`,
+		`DELETE FROM sessions WHERE id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// discardSession deletes a session unless another opener holds its lease,
+// in one immediate transaction.
+func discardSession(ctx context.Context, db *sql.DB, now func() time.Time, id string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	locked, err := leaseLocked(tx, id, now())
+	if err != nil {
+		return err
+	}
+	if locked {
+		return session.ErrSessionLocked
+	}
+	if err := deleteSessionRows(ctx, tx, id); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+// forkSession copies a settled prefix of a session into a new session
+// without taking the source's lease.
+func forkSession(ctx context.Context, db *sql.DB, codec session.Codec, now func() time.Time, id string, atSeq int64, build core.BuildInfo) (session.Metadata, error) {
+	if err := session.ValidateID(id); err != nil {
+		return session.Metadata{}, err
+	}
+	// One SELECT gives us a WAL snapshot without reserving the writer
+	// while we decode the history and fold the pending state.
+	var seqs []int64
+	recs, _, err := readRecordsFor(ctx, db, codec, id, &seqs)
+	if err != nil {
+		return session.Metadata{}, err
+	}
+	if len(recs) == 0 {
+		return session.Metadata{}, session.ErrSessionNotFound
+	}
+	header, cut, err := session.PrepareFork(id, recs, atSeq, build)
+	if err != nil {
+		return session.Metadata{}, err
+	}
+	if err := session.CheckMode(session.Mode(header.Mode)); err != nil {
+		return session.Metadata{}, err
+	}
+	header.CreatedAt = now().UTC().Format(time.RFC3339Nano)
+	first, last := seqs[0], seqs[cut-1]
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return session.Metadata{}, err
+	}
+	defer tx.Rollback()
+	// Rows are append-only and seq is never reused, even if the same
+	// session ID is recreated. Later appends fall outside this range.
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM records JOIN sessions ON sessions.id = records.session_id
+ WHERE session_id = ? AND seq BETWEEN ? AND ?`, id, first, last).Scan(&count); err != nil {
+		return session.Metadata{}, err
+	}
+	if count != cut {
+		return session.Metadata{}, session.ErrSessionNotFound
+	}
+	if err := insertHeader(ctx, tx, codec, now, header); err != nil {
+		return session.Metadata{}, err
+	}
+	// The table's seq orders rows across all sessions. The session's own
+	// sequence number and timestamp travel unchanged in the payload; the
+	// copied rows keep the source's session_seq values.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at, session_seq)
+ SELECT ?, type, payload, created_at, session_seq FROM records
+ WHERE session_id = ? AND seq > ? AND seq <= ? ORDER BY seq`, header.SessionID, id, first, last); err != nil {
+		return session.Metadata{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return session.Metadata{}, err
+	}
+	return session.MetadataOfRecord(header), nil
 }
 
 // toolClasses returns the tool classes of a session, by name.

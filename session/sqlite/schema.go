@@ -13,7 +13,9 @@ package sqlite
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -26,7 +28,13 @@ import (
 
 // The schema's version. A migration is applied when the database's
 // recorded version is older than this one.
-const schemaVersion = 1
+const schemaVersion = 2
+
+// backfillPageSize is how many records the v2 migration reads before it
+// writes their session_seq values. A bounded page keeps the migration's
+// memory flat on a large database and closes one cursor before the next
+// query.
+const backfillPageSize = 512
 
 // The busy timeout, in milliseconds. A write that finds the database
 // locked waits this long before it fails, so a brief reader does not
@@ -178,10 +186,10 @@ func ensurePrivate(path string) error {
 
 // migrate runs the schema migrations the database has not had.
 //
-// The version is read and the migration applied inside one immediate
-// transaction, so a concurrent open serializes on the write lock: the
-// second reader sees the version the first wrote and applies nothing. A
-// failure leaves the schema whole: either the database is at the new
+// The version is read and the migrations applied inside one immediate
+// transaction, so a concurrent open serializes on the write lock.
+// The second reader sees the version the first wrote and applies nothing.
+// A failure leaves the schema whole: either the database is at the new
 // version, or it is at the old one, never half.
 func migrate(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)`); err != nil {
@@ -201,8 +209,15 @@ func migrate(db *sql.DB) error {
 	if current >= schemaVersion {
 		return tx.Commit()
 	}
-	if err := applyV1(tx); err != nil {
-		return err
+	if current < 1 {
+		if err := applyV1(tx); err != nil {
+			return err
+		}
+	}
+	if current < 2 {
+		if err := applyV2(tx); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(`INSERT INTO schema_migrations (version) VALUES (?)`, schemaVersion); err != nil {
 		// A version row that landed another way is not a failure: the
@@ -254,6 +269,111 @@ func applyV1(tx *sql.Tx) error {
 	for _, stmt := range stmts {
 		if _, err := tx.Exec(stmt); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// applyV2 adds the session-local sequence, the append-batch table, and
+// the guards that keep older writers out of the v2 rows.
+//
+// The backfill reads the records in global row order in bounded pages.
+// It validates each payload's sequence per session: a session's first
+// record is sequence 1, and every later record continues its previous
+// sequence. A missing, zero, duplicate, out-of-order or gapped sequence
+// fails the migration as ErrSchema. The transaction's rollback leaves the
+// database at version 1.
+//
+// The triggers refuse records written without the session_seq column.
+// A writer that predates the column fails its insert instead of leaving a
+// row outside the session's sequence.
+func applyV2(tx *sql.Tx) error {
+	if _, err := tx.Exec(`ALTER TABLE records ADD COLUMN session_seq INTEGER`); err != nil {
+		return fmt.Errorf("%w: %w", ErrSchema, err)
+	}
+	lastBySession := map[string]int64{}
+	cursor := int64(0)
+	for {
+		rows, err := tx.Query(`SELECT seq, session_id, payload FROM records WHERE seq > ? ORDER BY seq LIMIT ?`, cursor, backfillPageSize)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrSchema, err)
+		}
+		type backfillRow struct {
+			seq        int64
+			sessionID  string
+			payload    string
+			sessionSeq int64
+		}
+		var page []backfillRow
+		for rows.Next() {
+			var r backfillRow
+			if err := rows.Scan(&r.seq, &r.sessionID, &r.payload); err != nil {
+				rows.Close()
+				return fmt.Errorf("%w: %w", ErrSchema, err)
+			}
+			page = append(page, r)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("%w: %w", ErrSchema, err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("%w: %w", ErrSchema, err)
+		}
+		if len(page) == 0 {
+			break
+		}
+		for i := range page {
+			r := &page[i]
+			var envelope struct {
+				Seq int64 `json:"seq"`
+			}
+			if err := json.Unmarshal([]byte(r.payload), &envelope); err != nil {
+				return fmt.Errorf("%w: record %d: %w", ErrSchema, r.seq, err)
+			}
+			if envelope.Seq <= 0 {
+				return fmt.Errorf("%w: %w", ErrSchema, fmt.Errorf("record %d carries no positive sequence", r.seq))
+			}
+			want := lastBySession[r.sessionID] + 1
+			if envelope.Seq != want {
+				return fmt.Errorf("%w: %w", ErrSchema, fmt.Errorf("record %d of session %s carries sequence %d, want %d", r.seq, r.sessionID, envelope.Seq, want))
+			}
+			lastBySession[r.sessionID] = envelope.Seq
+			r.sessionSeq = envelope.Seq
+			cursor = r.seq
+		}
+		for _, r := range page {
+			if _, err := tx.Exec(`UPDATE records SET session_seq = ? WHERE seq = ?`, r.sessionSeq, r.seq); err != nil {
+				return fmt.Errorf("%w: %w", ErrSchema, err)
+			}
+		}
+	}
+	stmts := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_records_session_session_seq ON records (session_id, session_seq)`,
+		`CREATE TABLE IF NOT EXISTS batches (
+			session_id TEXT NOT NULL,
+			batch_id TEXT NOT NULL,
+			first_seq INTEGER NOT NULL,
+			last_seq INTEGER NOT NULL,
+			created_at TEXT NOT NULL,
+			PRIMARY KEY (session_id, batch_id)
+		)`,
+		`CREATE TRIGGER IF NOT EXISTS records_session_seq_insert
+		 BEFORE INSERT ON records
+		 WHEN NEW.session_seq IS NULL OR NEW.session_seq <= 0
+		 BEGIN
+			SELECT RAISE(ABORT, 'records.session_seq must be a positive integer');
+		 END`,
+		`CREATE TRIGGER IF NOT EXISTS records_session_seq_update
+		 BEFORE UPDATE OF session_seq ON records
+		 WHEN NEW.session_seq IS NULL OR NEW.session_seq <= 0
+		 BEGIN
+			SELECT RAISE(ABORT, 'records.session_seq must be a positive integer');
+		 END`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("%w: %w", ErrSchema, err)
 		}
 	}
 	return nil

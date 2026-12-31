@@ -430,7 +430,7 @@ func TestAListingNamesTheSession(t *testing.T) {
 // TestAPruneDeletesAMarkedSession covers the prune: a session that is
 // old enough is deleted, and a prune with no policy fails.
 func TestAPruneDeletesAMarkedSession(t *testing.T) {
-	_, store := newTestStore(t)
+	path, store := newTestStore(t)
 	ctx := context.Background()
 
 	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
@@ -440,9 +440,15 @@ func TestAPruneDeletesAMarkedSession(t *testing.T) {
 	if _, err := store.Prune(ctx, session.Policy{}); !errors.Is(err, session.ErrNoPolicy) {
 		t.Errorf("the prune returned %v, want no policy", err)
 	}
+	// The lease is held by the open store, and a live lease is never
+	// pruned: release it before the age rule can delete the session.
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the store: %v", err)
+	}
+	pruner := newTestStoreAt(t, path)
 	// A session that is old enough is deleted: the prune's now is far
 	// past the session's last record, and the age rule marks it.
-	result, err := store.Prune(ctx, session.Policy{MaxAge: time.Hour, Now: time.Now().Add(2 * time.Hour)})
+	result, err := pruner.Prune(ctx, session.Policy{MaxAge: time.Hour, Now: time.Now().Add(2 * time.Hour)})
 	if err != nil {
 		t.Fatalf("pruning: %v", err)
 	}
