@@ -358,6 +358,17 @@ func (a *LeaseAuthority) isLost() bool {
 	}
 }
 
+// leaseNow returns the time the authority checks its lease against.
+//
+// The lease runs on LeaseOptions.Now when set, which can differ from the
+// store clock that record timestamps use.
+func (a *LeaseAuthority) leaseNow() time.Time {
+	if a == nil || a.now == nil {
+		return time.Now()
+	}
+	return a.now()
+}
+
 // LeaseLocked reports whether a session's lease is live.
 //
 // A lease is live when it exists and has not expired: now is before the
@@ -387,15 +398,16 @@ func leaseLocked(db interface {
 }
 
 // checkLive verifies inside a write transaction that the lease row still
-// carries this authority's token and has not expired at now.
+// carries this authority's token and has not expired on the authority's
+// clock.
 //
 // A missing lease, a replaced token, or an expired lease marks the
 // authority lost. It returns session.ErrLeaseLost, so a stale writer is
 // fenced before it changes any row.
 func (a *LeaseAuthority) checkLive(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, now time.Time) error {
-	live, err := leaseAuthorityInTx(ctx, q, a.sessionID, a.token, now)
+}) error {
+	live, err := leaseAuthorityInTx(ctx, q, a.sessionID, a.token, a.leaseNow())
 	if err != nil {
 		return err
 	}

@@ -286,6 +286,44 @@ func TestAV1DatabaseMigratesToV2(t *testing.T) {
 		})
 	}
 
+	for _, tc := range []struct {
+		name   string
+		rowSeq int64
+	}{
+		{"zero row sequence", 0},
+		{"negative row sequence", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			header := string(encodeLine(t, codec, createdRecord("s1"), 1, at))
+			writeV1DB(t, path, nil, []v1Record{{"s1", "session.created", header, at.Format(time.RFC3339Nano)}})
+			db := rawDB(t, path)
+			if _, err := db.Exec(`UPDATE records SET seq = ? WHERE session_id = ?`, tc.rowSeq, "s1"); err != nil {
+				t.Fatalf("setting the record row sequence to %d: %v", tc.rowSeq, err)
+			}
+			if _, err := Open(path); !errors.Is(err, ErrSchema) {
+				t.Fatalf("opening the v1 database with a record row at seq %d returned %v, want ErrSchema", tc.rowSeq, err)
+			}
+			var version int
+			if err := db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&version); err != nil {
+				t.Fatalf("reading the schema version: %v", err)
+			}
+			if version != 1 {
+				t.Errorf("schema version after the failed migration = %d, want 1", version)
+			}
+			if hasColumn(t, db, "records", "session_seq") {
+				t.Error("a failed migration left the session_seq column behind")
+			}
+			var stored int64
+			if err := db.QueryRow(`SELECT seq FROM records WHERE session_id = ?`, "s1").Scan(&stored); err != nil {
+				t.Fatalf("reading the record row sequence: %v", err)
+			}
+			if stored != tc.rowSeq {
+				t.Errorf("the record row sequence after the failed migration = %d, want %d", stored, tc.rowSeq)
+			}
+		})
+	}
+
 	t.Run("legacy insert omitting the column is refused", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "sessions.db")
 		validV1Session(t, path, "s1")
