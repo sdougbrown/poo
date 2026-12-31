@@ -92,28 +92,28 @@ The service uses one bearer token for all sessions and provides no multi-tenant 
 ## Forking a Session
 
 `session/fork` branches a stored session into a new one. The fork copies the
-source's records up to a cut, and the new session runs on its own from there:
-a later run in either session leaves the other's records alone.
+source's records up to a cut. The new session runs on its own from there. A
+later run in either session leaves the other's records alone.
 
 - **The cut** is a record's sequence number (`at_seq`), and it defaults to the
   last settled turn. It must fall on a turn boundary: a cut inside a run, or at
   a pending ask, is refused with `fork_cut`. A cut that would leave a job, a
-  feed attempt or an input open is refused the same way, because the fork would
+  feed attempt or an input open is refused the same way. The fork would
   otherwise have to repair what the source was in the middle of.
 - **The source is only read.** The fork takes no lock on it, so a session
-  another process has open can be forked, and the source's log is never
-  truncated or written.
+  another process has open can be forked. The source's log is never truncated
+  or written.
 - **The copy is exact.** Every copied record keeps its sequence number and
-  timestamp, so the fork's history is the source's, and its run ids and
-  message ids continue the ones it copied.
+  timestamp, so the fork's history is the source's. Its run ids and message
+  ids continue the ones it copied.
 - **The lineage is recorded.** The fork's header names the source session and
-  the cut in `lineage`, which `session/get` and `session/load` report, so a fork
+  the cut in `lineage`. `session/get` and `session/load` report it, so a fork
   stays traceable after it is reloaded.
 
-The fork lives where the source lives: beside it in the source's directory for
-a file-backed store, and in the same database for a SQLite-backed store. The
-copy's rows are new, so the database orders them; the records keep the
-sequence numbers and timestamps of the source in their payloads.
+The fork lives where the source lives. A file-backed store puts it beside the
+source in the source's directory. A SQLite-backed store puts it in the same
+database. The copy's rows are new, so the database orders them. The records
+keep the sequence numbers and timestamps of the source in their payloads.
 
 ## Crash Recovery and Resumption
 
