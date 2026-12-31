@@ -226,6 +226,109 @@ func TestDetachUnsupportedJobsDetachReturnsExactError(t *testing.T) {
 	t.Fatal("jobs tool was not offered")
 }
 
+// serviceReporterExecutor reports detach capability explicitly and runs
+// services through ServiceStarter, without the legacy Detacher contract.
+type serviceReporterExecutor struct {
+	detach bool
+}
+
+func (*serviceReporterExecutor) Name() string { return "service-reporter" }
+
+func (e *serviceReporterExecutor) Capabilities() exec.Capabilities {
+	return exec.Capabilities{Detach: e.detach}
+}
+
+func (*serviceReporterExecutor) Start(context.Context, exec.Command, io.Writer) (exec.Process, error) {
+	return stubProcess{}, nil
+}
+
+func (*serviceReporterExecutor) StartService(ctx context.Context, _ exec.Command, _ exec.ServiceOptions) (exec.ServiceProcess, error) {
+	return &fakeService{ctx: ctx, stopped: make(chan struct{}), detached: make(chan struct{})}, nil
+}
+
+// TestLaunchOnlyDetacherDoesNotAdvertiseServicePromotion pins the service
+// promotion contract: a Detacher without ServiceStarter keeps immediate
+// detached launches but offers neither the jobs detach action nor service
+// receipt promotion.
+func TestLaunchOnlyDetacherDoesNotAdvertiseServicePromotion(t *testing.T) {
+	executor := &detachedExecutor{}
+	tool := bash.New(bash.WithExecutor(executor))
+	if tool.CanDetachService() {
+		t.Error("launch-only detacher advertises service detachment")
+	}
+	dir := t.TempDir()
+	_, sink, opts := serviceSession(t, dir, tool, `nohup sleep 30 >./srv.log 2>&1 &`, false)
+	var receipt string
+	for _, rec := range sink.Records() {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.CallID == "c1" {
+			receipt = r.Text
+		}
+	}
+	if !strings.Contains(receipt, "Started service j1") {
+		t.Fatalf("service receipt = %q", receipt)
+	}
+	if strings.Contains(receipt, `jobs(action="detach"`) {
+		t.Errorf("service receipt advertises detach without ServiceStarter: %q", receipt)
+	}
+	offered := false
+	for _, spec := range opts.Transport.(*pootest.Transport).Requests()[0].Tools {
+		if spec.Name == core.JobsToolName {
+			offered = true
+			if strings.Contains(string(spec.Schema), "detach") {
+				t.Errorf("jobs schema offers detach without ServiceStarter: %s", spec.Schema)
+			}
+		}
+	}
+	if !offered {
+		t.Fatal("jobs tool was not offered")
+	}
+	res := call(t, tool, "setsid true &", core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
+	if res.IsError || !strings.Contains(res.Text, "Detached PID 4242") || len(executor.commands) != 1 {
+		t.Fatalf("launch-only detached launch: %+v, launches=%d", res, len(executor.commands))
+	}
+}
+
+// TestCapabilityReporterServiceExecutorDetaches pins the positive control:
+// an executor that reports detach capability and implements ServiceStarter
+// advertises and performs service detachment.
+func TestCapabilityReporterServiceExecutorDetaches(t *testing.T) {
+	tool := bash.New(bash.WithExecutor(&serviceReporterExecutor{detach: true}))
+	if !tool.CanDetachService() {
+		t.Fatal("capability-reporting service executor does not advertise detach")
+	}
+	dir := t.TempDir()
+	_, sink, opts := serviceSession(t, dir, tool, `nohup sleep 30 >./srv.log 2>&1 &`, true)
+	var startReceipt, detachText string
+	for _, rec := range sink.Records() {
+		if r, ok := rec.(*core.ToolResultRecord); ok {
+			switch r.CallID {
+			case "c1":
+				startReceipt = r.Text
+			case "c2":
+				detachText = r.Text
+			}
+		}
+	}
+	if !strings.Contains(startReceipt, `jobs(action="detach"`) {
+		t.Errorf("service receipt omits detach promotion: %q", startReceipt)
+	}
+	if !strings.Contains(detachText, "Detached PID 4242") {
+		t.Fatalf("jobs detach result = %q", detachText)
+	}
+	offered := false
+	for _, spec := range opts.Transport.(*pootest.Transport).Requests()[0].Tools {
+		if spec.Name == core.JobsToolName {
+			offered = true
+			if !strings.Contains(string(spec.Schema), `"detach"`) {
+				t.Errorf("jobs schema omits detach with capable service executor: %s", spec.Schema)
+			}
+		}
+	}
+	if !offered {
+		t.Fatal("jobs tool was not offered")
+	}
+}
+
 // TestRemoteShadowPrepareUsesCapabilityNotRemote pins the capability report
 // as the refusal rule instead of the remote marker.
 func TestRemoteShadowPrepareUsesCapabilityNotRemote(t *testing.T) {

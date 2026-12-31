@@ -651,9 +651,16 @@ func (t *Tool) detachSupported() bool {
 	return exec.CapabilitiesOf(t.executor()).Detach
 }
 
-// CanDetachService reports whether the executor can release a contained service.
+// CanDetachService reports whether the executor can release a contained
+// service. Service promotion needs both detach capability and the
+// ServiceStarter contract that runs the service; a launch-only Detacher
+// keeps its detached launches without advertising service promotion.
 func (t *Tool) CanDetachService() bool {
-	return t.detachSupported()
+	if !t.detachSupported() {
+		return false
+	}
+	_, ok := t.executor().(exec.ServiceStarter)
+	return ok
 }
 
 // Call runs the command.
