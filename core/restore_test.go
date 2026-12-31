@@ -700,6 +700,151 @@ func TestTheRestoreRequeuesAnUndeliveredJobResult(t *testing.T) {
 	}
 }
 
+// TestTheRestoreStopsPendingResultsAtTheLatestReopen covers the reopen
+// generation boundary for undelivered job results: a feed input or job
+// result from before session.reopened is history, and the restore queues
+// only the results of the reopened generation.
+func TestTheRestoreStopsPendingResultsAtTheLatestReopen(t *testing.T) {
+	queued := func(id, text string, origin core.Origin) *core.InputQueuedRecord {
+		return &core.InputQueuedRecord{
+			RecordMeta: core.NewRecordMetaFrom("input.queued", origin),
+			SessionID:  "s1",
+			InputID:    id,
+			Mode:       core.InputModeFeed,
+			Text:       text,
+			QueuedAt:   "2026-10-20T00:00:00Z",
+		}
+	}
+	ended := func(job, id, text string) *core.JobEndedRecord {
+		return &core.JobEndedRecord{
+			RecordMeta: core.NewRecordMeta("job.ended"),
+			SessionID:  "s1",
+			JobID:      job,
+			Handle:     "h-" + job,
+			Tool:       "echo",
+			RunID:      "run-1",
+			Outcome:    core.OutcomeOK,
+			InputID:    id,
+			Text:       text,
+			EndedAt:    "2026-10-20T00:00:01Z",
+		}
+	}
+	records := []core.Record{
+		header("s1"),
+		queued("pre-feed", "before the close", core.FeedOrigin("inbox")),
+		ended("j-pre", "pre-job", "before the close"),
+		&core.SessionReopenedRecord{RecordMeta: core.NewRecordMeta("session.reopened"), At: "2026-10-20T00:00:02Z"},
+		queued("post-feed", "after the reopen", core.FeedOrigin("inbox")),
+		ended("j-post", "post-job", "after the reopen"),
+	}
+	ids := func(results []core.JobResult) []string {
+		out := make([]string, 0, len(results))
+		for _, result := range results {
+			out = append(out, result.InputID)
+		}
+		return out
+	}
+	pending := core.PendingJobResults(records)
+	if got := ids(pending); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+		t.Fatalf("the records hold pending results %v, want only the reopened generation's", got)
+	}
+
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	s, restored, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatalf("restoring the session: %v", err)
+	}
+	defer s.Close()
+	if got := ids(restored.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+		t.Errorf("the restore queued %v, want only the reopened generation's results", got)
+	}
+}
+
+// TestTheRestoreTreatsDroppedJobResultsAsHistorical covers the dropped
+// disposition a fork writes for a killed generation's undelivered
+// results: a feed input or job result with input.dropped is history, and
+// only later undelivered results queue again in order.
+func TestTheRestoreTreatsDroppedJobResultsAsHistorical(t *testing.T) {
+	queued := func(id, text string, origin core.Origin) *core.InputQueuedRecord {
+		return &core.InputQueuedRecord{
+			RecordMeta: core.NewRecordMetaFrom("input.queued", origin),
+			SessionID:  "s1",
+			InputID:    id,
+			Mode:       core.InputModeFeed,
+			Text:       text,
+			QueuedAt:   "2026-10-20T00:00:00Z",
+		}
+	}
+	started := func(job, id string) *core.JobStartedRecord {
+		return &core.JobStartedRecord{
+			RecordMeta: core.NewRecordMeta("job.started"),
+			SessionID:  "s1",
+			JobID:      job,
+			Handle:     "h-" + job,
+			Tool:       "echo",
+			RunID:      "run-1",
+			StartedAt:  "2026-10-20T00:00:00Z",
+		}
+	}
+	ended := func(job, id, text string) *core.JobEndedRecord {
+		return &core.JobEndedRecord{
+			RecordMeta: core.NewRecordMeta("job.ended"),
+			SessionID:  "s1",
+			JobID:      job,
+			Handle:     "h-" + job,
+			Tool:       "echo",
+			RunID:      "run-1",
+			Outcome:    core.OutcomeOK,
+			InputID:    id,
+			Text:       text,
+			EndedAt:    "2026-10-20T00:00:01Z",
+		}
+	}
+	dropped := func(id string, mode core.InputMode) *core.InputDroppedRecord {
+		return &core.InputDroppedRecord{
+			RecordMeta: core.NewRecordMeta("input.dropped"),
+			SessionID:  "s1",
+			InputID:    id,
+			Mode:       mode,
+			Reason:     core.ReasonInterrupted,
+			DroppedAt:  "2026-10-20T00:00:03Z",
+		}
+	}
+	records := []core.Record{
+		header("s1"),
+		queued("dropped-feed", "before the fork", core.FeedOrigin("inbox")),
+		started("j-dropped", "dropped-job"),
+		ended("j-dropped", "dropped-job", "before the fork"),
+		dropped("dropped-feed", core.InputModeFeed),
+		dropped("dropped-job", core.InputModeJob),
+		queued("live-feed", "after the fork", core.FeedOrigin("inbox")),
+		started("j-live", "live-job"),
+		ended("j-live", "live-job", "after the fork"),
+	}
+	ids := func(results []core.JobResult) []string {
+		out := make([]string, 0, len(results))
+		for _, result := range results {
+			out = append(out, result.InputID)
+		}
+		return out
+	}
+	want := []string{"live-feed", "live-job"}
+	pending := core.PendingJobResults(records)
+	if got := ids(pending); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("the records hold pending results %v, want only the undropped %v", got, want)
+	}
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
+	s, restored, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatalf("restoring the session: %v", err)
+	}
+	defer s.Close()
+	if got := ids(restored.Jobs); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("the restore queued %v, want only the undropped %v", got, want)
+	}
+}
+
 // appendBeforeRun is a before-run hook that appends a message.
 type appendBeforeRun struct{}
 

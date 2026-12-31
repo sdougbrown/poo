@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -27,6 +28,7 @@ func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
 			ResumptionAttempt: 1,
 			FromPhase:         core.StateExecuting,
 			Turn:              2,
+			Planned:           true,
 		},
 		&core.RunWaitingRecord{
 			RecordMeta: core.NewRecordMetaFrom("run.waiting", core.OriginSystem),
@@ -72,6 +74,27 @@ func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
 			Set:        map[string]json.RawMessage{"cursor": json.RawMessage(`3`)},
 			Delete:     []string{"old"},
 		},
+		&core.SessionHibernatedRecord{
+			RecordMeta: core.NewRecordMeta("session.hibernated"),
+			At:         "2026-10-20T12:00:00Z",
+			Wakes: []core.WakeDeadline{
+				{Kind: core.WakeKindWait, At: "2026-10-20T12:10:00.000000001Z"},
+				{Kind: core.WakeKindTimer, Instance: "watch", At: "2026-10-20T12:05:00Z", Schedule: "@every 5m"},
+			},
+		},
+		&core.SessionRestoredRecord{
+			RecordMeta: core.NewRecordMeta("session.restored"),
+			At:         "2026-10-20T12:11:00Z",
+		},
+		&core.SessionClosedRecord{
+			RecordMeta: core.NewRecordMeta("session.closed"),
+			At:         "2026-10-20T12:12:00Z",
+			Source:     "kill",
+		},
+		&core.SessionReopenedRecord{
+			RecordMeta: core.NewRecordMeta("session.reopened"),
+			At:         "2026-10-20T12:13:00.000000001Z",
+		},
 	}
 	for _, want := range records {
 		line, err := JSONLCodec{}.Encode(want)
@@ -84,6 +107,70 @@ func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
 		}
 		if !reflect.DeepEqual(want, got) {
 			t.Errorf("the %s record did not round-trip:\nwant %+v\ngot  %+v", want.Meta().Record, want, got)
+		}
+	}
+}
+
+// TestCodecOmitsEmptyLifecycleFields covers the optional fields of the
+// lifecycle records: an empty wake list, source and planned flag are not
+// written, as an older log omits optional fields.
+func TestCodecOmitsEmptyLifecycleFields(t *testing.T) {
+	records := []struct {
+		name   string
+		rec    core.Record
+		absent []string
+	}{
+		{
+			name: "hibernated without wakes",
+			rec: &core.SessionHibernatedRecord{
+				RecordMeta: core.NewRecordMeta("session.hibernated"),
+				At:         "2026-10-20T12:00:00Z",
+			},
+			absent: []string{`"wakes"`},
+		},
+		{
+			name: "restored",
+			rec: &core.SessionRestoredRecord{
+				RecordMeta: core.NewRecordMeta("session.restored"),
+				At:         "2026-10-20T12:00:00Z",
+			},
+		},
+		{
+			name: "reopened",
+			rec: &core.SessionReopenedRecord{
+				RecordMeta: core.NewRecordMeta("session.reopened"),
+				At:         "2026-10-20T12:00:00Z",
+			},
+		},
+		{
+			name: "closed without source",
+			rec: &core.SessionClosedRecord{
+				RecordMeta: core.NewRecordMeta("session.closed"),
+				At:         "2026-10-20T12:00:00Z",
+			},
+			absent: []string{`"source"`},
+		},
+		{
+			name: "run resumed without planned",
+			rec: &core.RunResumedRecord{
+				RecordMeta:        core.NewRecordMeta("run.resumed"),
+				RunID:             "r1",
+				ResumptionAttempt: 1,
+				FromPhase:         core.StateWaiting,
+				Turn:              1,
+			},
+			absent: []string{`"planned"`},
+		},
+	}
+	for _, tc := range records {
+		line, err := JSONLCodec{}.Encode(tc.rec)
+		if err != nil {
+			t.Fatalf("encoding %s: %v", tc.name, err)
+		}
+		for _, field := range tc.absent {
+			if strings.Contains(string(line), field) {
+				t.Errorf("the %s record carries %s: %s", tc.name, field, line)
+			}
 		}
 	}
 }

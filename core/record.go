@@ -459,6 +459,9 @@ type RunResumedRecord struct {
 	FromPhase State `json:"from_phase"`
 	// Turn is the turn the run was in when it stopped.
 	Turn int `json:"turn"`
+	// Planned reports that the resumption is a planned wake of a
+	// hibernated run, not a crash resumption.
+	Planned bool `json:"planned,omitempty"`
 }
 
 // RunWaitingRecord records that a run entered the waiting state with a
@@ -833,6 +836,74 @@ type SessionNamedRecord struct {
 	Name string `json:"name"`
 	// NamedAt is the RFC 3339 time the name was set, in UTC.
 	NamedAt string `json:"named_at"`
+}
+
+// WakeKind says what a persisted wake deadline waits for.
+type WakeKind string
+
+const (
+	// WakeKindWait is a run's wall-clock waiting deadline.
+	WakeKindWait WakeKind = "wait"
+	// WakeKindTimer is a built-in timer instance's next fire.
+	WakeKindTimer WakeKind = "timer"
+)
+
+// WakeDeadline is one absolute wake deadline a hibernated session keeps.
+//
+// The time is the exact instant the wake is due, recorded when the
+// session hibernated: a restore arms it as recorded and does not
+// recompute it.
+type WakeDeadline struct {
+	// Kind says what the deadline waits for: a waiting run or a timer.
+	Kind WakeKind `json:"kind"`
+	// Instance names the timer instance. It is empty for a wait.
+	Instance string `json:"instance,omitempty"`
+	// At is the RFC 3339 (nano) UTC time the wake is due.
+	At string `json:"at"`
+	// Schedule is the timer instance's schedule. It is empty for a wait.
+	Schedule string `json:"schedule,omitempty"`
+}
+
+// SessionHibernatedRecord records that a hosted session unloaded, with
+// the absolute wake deadlines a host restores it at.
+//
+// The latest lifecycle record wins: a log whose latest lifecycle record is
+// session.hibernated is dormant.
+type SessionHibernatedRecord struct {
+	RecordMeta
+	// At is the RFC 3339 (nano) UTC time the session hibernated.
+	At string `json:"at"`
+	// Wakes are the absolute wake deadlines the session kept. Absent when
+	// the session has none.
+	Wakes []WakeDeadline `json:"wakes,omitempty"`
+}
+
+// SessionRestoredRecord records that a hibernated session was restored and
+// activated again.
+type SessionRestoredRecord struct {
+	RecordMeta
+	// At is the RFC 3339 (nano) UTC time the session was restored.
+	At string `json:"at"`
+}
+
+// SessionClosedRecord records that a session was closed to automated and
+// ordinary revival until an explicit reopen: an ordinary load refuses it.
+type SessionClosedRecord struct {
+	RecordMeta
+	// At is the RFC 3339 (nano) UTC time the session closed.
+	At string `json:"at"`
+	// Source says what closed it: "kill" for an operator kill. Absent when
+	// the closer names none.
+	Source string `json:"source,omitempty"`
+}
+
+// SessionReopenedRecord records that a closed session was explicitly
+// reopened. The record starts a new recovery generation: killed work from
+// before it is history, not work to resume.
+type SessionReopenedRecord struct {
+	RecordMeta
+	// At is the RFC 3339 (nano) UTC time the session reopened.
+	At string `json:"at"`
 }
 
 // ModelsChangedRecord records that the session switched models.

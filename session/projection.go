@@ -120,7 +120,46 @@ type Listing struct {
 	Locked bool
 	// LastActivity is when the session's last record was written.
 	LastActivity time.Time
+	// State is the session's public lifecycle state: active, hibernated
+	// or closed. An ordinary stored log without a lifecycle record is
+	// active.
+	State string `json:"state"`
+	// Wakes are the absolute wake deadlines the latest session.hibernated
+	// record carries. It is empty unless State is StateHibernated.
+	Wakes []core.WakeDeadline
 }
+
+// The public lifecycle states a listing reports.
+const (
+	// StateActive is a session that is neither hibernated nor closed.
+	// It need be neither live nor open: an ordinary stored log is active.
+	StateActive = "active"
+	// StateHibernated is a session whose latest lifecycle record is
+	// session.hibernated: dormant with its wake schedule.
+	StateHibernated = "hibernated"
+	// StateClosed is a session whose latest lifecycle record is
+	// session.closed: waiting for an explicit reopen.
+	StateClosed = "closed"
+)
+
+// stateOf maps a lifecycle classification to the public listing state.
+//
+// Open, restored and reopened all report active: the public state
+// collapses every non-dormant, non-closed generation.
+func stateOf(lifecycle Lifecycle) string {
+	switch lifecycle {
+	case LifecycleHibernated:
+		return StateHibernated
+	case LifecycleClosed:
+		return StateClosed
+	default:
+		return StateActive
+	}
+}
+
+// Closed reports whether the session's latest lifecycle record is
+// session.closed: an ordinary load refuses it until an explicit reopen.
+func (l Listing) Closed() bool { return l.State == StateClosed }
 
 // Projection computes the summaries of sessions.
 //
@@ -131,7 +170,7 @@ type Projection struct{}
 // Summarize computes the summary of a session from its header and its
 // records.
 func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
-	scan := &scanned{}
+	scan := newScanned()
 	for _, rec := range recs {
 		line := summaryLine{Record: rec.Meta().Record, TS: rec.Meta().TS}
 		switch r := rec.(type) {
@@ -145,6 +184,8 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 			line.Build = r.Build
 		case *core.SessionNamedRecord:
 			line.Name = r.Name
+		case *core.SessionHibernatedRecord:
+			line.Wakes = r.Wakes
 		}
 		scan.add(line)
 	}
@@ -161,6 +202,8 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 		LastRunID:     scan.lastRunID,
 		LastSettledAt: scan.lastSettledAt,
 		LastActivity:  scan.lastActivity,
+		State:         stateOf(scan.lifecycle),
+		Wakes:         scan.wakes,
 	}
 	return sum
 }
@@ -190,7 +233,14 @@ type summaryLine struct {
 	// Name is the name a session.named record set. The latest record
 	// wins, so a reader folds them in order.
 	Name string `json:"name"`
+	// Wakes are the absolute wake deadlines a session.hibernated record
+	// carries.
+	Wakes []core.WakeDeadline `json:"wakes"`
 }
+
+// newScanned starts a scan at the open lifecycle: a log with no lifecycle
+// record is an ordinary open session.
+func newScanned() *scanned { return &scanned{lifecycle: LifecycleOpen} }
 
 // scanned is what a summary is built from.
 type scanned struct {
@@ -215,6 +265,11 @@ type scanned struct {
 	lastSettledAt time.Time
 	// lastActivity is when the session's last record was written.
 	lastActivity time.Time
+	// lifecycle is the latest lifecycle record's state.
+	lifecycle Lifecycle
+	// wakes are the wake deadlines of the latest session.hibernated
+	// record.
+	wakes []core.WakeDeadline
 }
 
 // add reads one record into the scan.
@@ -241,6 +296,18 @@ func (s *scanned) add(line summaryLine) {
 	case "session.named":
 		// The latest record wins, and an empty name clears it.
 		s.name = line.Name
+	case "session.hibernated":
+		s.lifecycle = LifecycleHibernated
+		s.wakes = line.Wakes
+	case "session.restored":
+		s.lifecycle = LifecycleRestored
+		s.wakes = nil
+	case "session.closed":
+		s.lifecycle = LifecycleClosed
+		s.wakes = nil
+	case "session.reopened":
+		s.lifecycle = LifecycleReopened
+		s.wakes = nil
 	}
 	if ts := parseTime(line.TS); ts.After(s.lastActivity) {
 		s.lastActivity = ts

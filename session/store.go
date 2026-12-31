@@ -134,6 +134,9 @@ type FileStore struct {
 	// appendFault is the number of appends to the open session that
 	// succeed before an append fails. It is a test hook.
 	appendFault int
+	// pruneAfterList runs after a prune reads the listing and before it
+	// takes a candidate's authority. It is a test hook.
+	pruneAfterList func()
 }
 
 // openSession is a session the store has open.
@@ -490,35 +493,21 @@ func (s *FileStore) Load(ctx context.Context, id string) (*Loaded, error) {
 // The owner is the caller's: a failure gives it up.
 func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwner) (*Loaded, error) {
 	path := s.path(id)
-	lines, torn, err := s.readLog(path, true)
+	_, recs, torn, meta, err := s.inspectLog(path)
 	if err != nil {
 		return nil, err
 	}
-	if len(lines) == 0 {
-		return nil, &Error{Code: CodeCorruptLog, Message: "the log holds no session"}
+	if LifecycleOf(recs) == LifecycleClosed {
+		return nil, ErrSessionClosed
 	}
-	// The format is in the log's first line. A log in another format
-	// is migrated before it is read.
-	lines, err = migratedLines(s.codec, lines)
-	if err != nil {
-		return nil, err
+	// A torn tail is recovered only by an accepted, non-closed load: the
+	// bytes before the refusal stay as they were.
+	if torn {
+		if _, _, err := s.readLog(path, true); err != nil {
+			return nil, err
+		}
 	}
-	recs, err := s.decodeRecords(lines)
-	if err != nil {
-		return nil, err
-	}
-	created, ok := recs[0].(*core.SessionCreatedRecord)
-	if !ok {
-		return nil, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session"}
-	}
-	if err := CheckMode(Mode(created.Mode)); err != nil {
-		return nil, err
-	}
-	meta, err := metadataOf(lines[0])
-	if err != nil {
-		return nil, err
-	}
-
+	created := recs[0].(*core.SessionCreatedRecord)
 	log, err := openLog(path, int64(len(recs)), s.now)
 	if err != nil {
 		return nil, &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
@@ -562,6 +551,45 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		Continuation:  continuation,
 		Warnings:      s.recovery.Warnings(meta),
 	}, nil
+}
+
+// inspectLog reads a session's complete records without changing the log.
+//
+// It reads complete lines without truncating a torn tail, migrates the
+// format in memory, decodes the records and validates the header and the
+// mode. A load inspects the lifecycle before it truncates a torn tail,
+// opens the log for writing, computes pending work or runs recovery, so a
+// refused load leaves the file as it was.
+func (s *FileStore) inspectLog(path string) (lines [][]byte, recs []core.Record, torn bool, meta Metadata, err error) {
+	lines, torn, err = s.readLog(path, false)
+	if err != nil {
+		return nil, nil, false, Metadata{}, err
+	}
+	if len(lines) == 0 {
+		return nil, nil, false, Metadata{}, &Error{Code: CodeCorruptLog, Message: "the log holds no session"}
+	}
+	// The format is in the log's first line. A log in another format is
+	// migrated before it is read.
+	lines, err = migratedLines(s.codec, lines)
+	if err != nil {
+		return nil, nil, false, Metadata{}, err
+	}
+	recs, err = s.decodeRecords(lines)
+	if err != nil {
+		return nil, nil, false, Metadata{}, err
+	}
+	created, ok := recs[0].(*core.SessionCreatedRecord)
+	if !ok {
+		return nil, nil, false, Metadata{}, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session"}
+	}
+	if err := CheckMode(Mode(created.Mode)); err != nil {
+		return nil, nil, false, Metadata{}, err
+	}
+	meta, err = metadataOf(lines[0])
+	if err != nil {
+		return nil, nil, false, Metadata{}, err
+	}
+	return lines, recs, torn, meta, nil
 }
 
 // recover resolves a session's pending operations and puts them on disk.
@@ -710,13 +738,60 @@ func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) erro
 	return nil
 }
 
+// Lifecycle is the latest lifecycle state a session log records.
+//
+// The lifecycle records are session.hibernated, session.restored,
+// session.closed and session.reopened. The latest one wins; a log with
+// none is open.
+type Lifecycle string
+
+const (
+	// LifecycleOpen is a session with no lifecycle record: live or
+	// inactive in the ordinary way.
+	LifecycleOpen Lifecycle = "open"
+	// LifecycleHibernated is a session whose latest lifecycle record is
+	// session.hibernated: dormant with its wake schedule.
+	LifecycleHibernated Lifecycle = "hibernated"
+	// LifecycleRestored is a session whose latest lifecycle record is
+	// session.restored: restored from hibernation and active again.
+	LifecycleRestored Lifecycle = "restored"
+	// LifecycleClosed is a session whose latest lifecycle record is
+	// session.closed: an ordinary load refuses it until an explicit
+	// reopen.
+	LifecycleClosed Lifecycle = "closed"
+	// LifecycleReopened is a session whose latest lifecycle record is
+	// session.reopened: explicitly reopened and active again.
+	LifecycleReopened Lifecycle = "reopened"
+)
+
+// LifecycleOf returns the latest lifecycle state of a session's records.
+//
+// The latest lifecycle record wins and every other record is ignored.
+func LifecycleOf(recs []core.Record) Lifecycle {
+	lifecycle := LifecycleOpen
+	for _, rec := range recs {
+		switch rec.(type) {
+		case *core.SessionHibernatedRecord:
+			lifecycle = LifecycleHibernated
+		case *core.SessionRestoredRecord:
+			lifecycle = LifecycleRestored
+		case *core.SessionClosedRecord:
+			lifecycle = LifecycleClosed
+		case *core.SessionReopenedRecord:
+			lifecycle = LifecycleReopened
+		}
+	}
+	return lifecycle
+}
+
 // NeedsSync reports whether a record must be on disk before the session
 // carries on.
 //
 // A run's boundaries, a run's resumption, a tool's start and a
 // side-effecting tool's result are the records a crash must not lose: the
 // run's outcome, where a resumed run picked up, and the effect that may
-// have happened.
+// have happened. A session's lifecycle records are synced too: a
+// hibernation, a restore, a close and a reopen must survive a crash.
 //
 // The session header supplies the class for results written without one.
 func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
@@ -728,6 +803,8 @@ func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
 		// disk before the effect it marks may happen. A resumption's
 		// record says where the run picked up, and a waiting record
 		// persists a timed yield's wake deadline before the run waits.
+		return true
+	case *core.SessionHibernatedRecord, *core.SessionRestoredRecord, *core.SessionClosedRecord, *core.SessionReopenedRecord:
 		return true
 	case *core.JobEndedRecord:
 		return r.Cause == core.CauseDetached
@@ -879,6 +956,8 @@ func (s *FileStore) summarize(id string) (Listing, error) {
 	sum.LastRunID = scan.lastRunID
 	sum.LastSettledAt = scan.lastSettledAt
 	sum.LastActivity = scan.lastActivity
+	sum.State = stateOf(scan.lifecycle)
+	sum.Wakes = scan.wakes
 	locked, err := Locked(LockPath(s.dir, id))
 	if err != nil {
 		return Listing{}, err
@@ -921,12 +1000,15 @@ func (s *FileStore) Prune(ctx context.Context, policy Policy) (*PruneResult, err
 	if err != nil {
 		return nil, err
 	}
+	if s.pruneAfterList != nil {
+		s.pruneAfterList()
+	}
 	byActivity, marked := MarkedBy(policy, summaries, now)
 
 	result := &PruneResult{}
 	deleted := false
 	for _, sum := range byActivity {
-		if !marked(sum) {
+		if sum.State == StateHibernated || !marked(sum) {
 			continue
 		}
 		lock, err := Acquire(LockPath(s.dir, sum.ID))
@@ -949,8 +1031,9 @@ func (s *FileStore) Prune(ctx context.Context, policy Policy) (*PruneResult, err
 			result.Skipped = append(result.Skipped, sum)
 			continue
 		}
-		// The session's activity may have moved since the listing, so
-		// the rules are checked again under the lock.
+		// The session's activity and lifecycle may have moved since the
+		// listing, so the rules are checked again under the lock. A
+		// hibernated session is never pruned.
 		fresh, err := s.summarize(sum.ID)
 		if err != nil {
 			lock.Release()
@@ -963,7 +1046,7 @@ func (s *FileStore) Prune(ctx context.Context, policy Policy) (*PruneResult, err
 		// The prune holds the lock, so the session is not locked by
 		// another process.
 		fresh.Locked = false
-		if !marked(fresh) {
+		if fresh.State == StateHibernated || !marked(fresh) {
 			lock.Release()
 			continue
 		}
@@ -1103,7 +1186,7 @@ func scanSummary(path string) (*scanned, error) {
 		return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
 	}
 	defer f.Close()
-	out := &scanned{}
+	out := newScanned()
 	reader := bufio.NewReaderSize(f, summaryScanBuffer)
 	for {
 		line, err := readLine(reader)

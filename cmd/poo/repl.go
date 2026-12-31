@@ -452,6 +452,7 @@ func pickContinue(listings []session.Listing, dir string) (session.Listing, bool
 			WorkingDir:  listing.WorkingDir,
 			Activity:    listing.LastActivity,
 			Unavailable: listing.Locked,
+			Closed:      listing.Closed(),
 		}
 	}
 	id, ok := commands.PickContinue(candidates, dir)

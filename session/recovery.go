@@ -549,28 +549,13 @@ func pendingOf(id string, recs []core.Record) *Pending {
 // own, in another package, computes a session's pending operations
 // through it, the way the file store does.
 func PendingOf(id string, recs []core.Record) *Pending {
-	state := &pendingState{
-		runs:       map[string]*PendingRun{},
-		settled:    map[string]bool{},
-		calls:      map[string]*PendingCall{},
-		results:    map[string]*core.ToolResultRecord{},
-		messages:   map[string]bool{},
-		asks:       map[string]*PendingAsk{},
-		answered:   map[string]bool{},
-		inputs:     map[string]core.InputQueuedRecord{},
-		fate:       map[string]bool{},
-		messaged:   map[string]bool{},
-		callIDs:    core.CallIDs(recs),
-		feedStarts: map[string][]int{},
-		facts:      map[string]*runFacts{},
-		lastCalls:  map[string]callRef{},
-		hooks:      map[string]core.TurnHookRecord{},
-		hookEnded:  map[string]bool{},
-		subs:       map[string]core.FeedSubscribedRecord{},
-		subActive:  map[string]bool{},
-	}
+	state := newPendingState(recs)
 	for _, rec := range recs {
 		switch r := rec.(type) {
+		case *core.SessionReopenedRecord:
+			// A reopen starts a new recovery generation: the killed
+			// work before it is history, not pending work to resume.
+			state.resetWork()
 		case *core.RunStartedRecord:
 			state.run(r.RunID)
 		case *core.RunResumedRecord:
@@ -587,6 +572,7 @@ func PendingOf(id string, recs []core.Record) *Pending {
 			state.settled[r.RunID] = true
 		case *core.ToolCallRecord:
 			state.run(r.RunID)
+			state.noteHandle(r.Handle)
 			id := r.CallID
 			if id == "" {
 				id = state.callIDs[r.Handle]
@@ -605,6 +591,7 @@ func PendingOf(id string, recs []core.Record) *Pending {
 			state.factsOf(r.RunID).ran(r.Turn)
 		case *core.ToolStartedRecord:
 			state.run(r.RunID)
+			state.noteHandle(r.Handle)
 			id := r.CallID
 			if id == "" {
 				id = state.callIDs[r.Handle]
@@ -624,6 +611,7 @@ func PendingOf(id string, recs []core.Record) *Pending {
 			state.factsOf(r.RunID).ran(r.Turn)
 		case *core.ToolResultRecord:
 			state.run(r.RunID)
+			state.noteHandle(r.Handle)
 			id := r.CallID
 			if id == "" {
 				id = state.callIDs[r.Handle]
@@ -768,13 +756,7 @@ func PendingOf(id string, recs []core.Record) *Pending {
 	// A call the model saw but whose record was never written has no
 	// handle. It gets the next one, so its result record is placed like
 	// any other.
-	next := 0
-	for _, call := range state.calls {
-		next = max(next, handleNumber(call.Handle))
-	}
-	for _, result := range state.results {
-		next = max(next, handleNumber(result.Handle))
-	}
+	next := state.handleMax
 	for _, key := range state.callOrder {
 		call := state.calls[key]
 		if call.Handle != "" {
@@ -997,6 +979,51 @@ type pendingState struct {
 	subs      map[string]core.FeedSubscribedRecord
 	subOrder  []string
 	subActive map[string]bool
+	// handleMax is the highest call handle number the log has seen,
+	// across every recovery generation, so a message-only call after a
+	// reopen gets a fresh handle.
+	handleMax int
+}
+
+// newPendingState starts a pending scan with the log's call-id table.
+func newPendingState(recs []core.Record) *pendingState {
+	return &pendingState{
+		runs:       map[string]*PendingRun{},
+		settled:    map[string]bool{},
+		calls:      map[string]*PendingCall{},
+		results:    map[string]*core.ToolResultRecord{},
+		messages:   map[string]bool{},
+		asks:       map[string]*PendingAsk{},
+		answered:   map[string]bool{},
+		inputs:     map[string]core.InputQueuedRecord{},
+		fate:       map[string]bool{},
+		messaged:   map[string]bool{},
+		callIDs:    core.CallIDs(recs),
+		feedStarts: map[string][]int{},
+		facts:      map[string]*runFacts{},
+		lastCalls:  map[string]callRef{},
+		hooks:      map[string]core.TurnHookRecord{},
+		hookEnded:  map[string]bool{},
+		subs:       map[string]core.FeedSubscribedRecord{},
+		subActive:  map[string]bool{},
+	}
+}
+
+// resetWork clears the work state a reopened session no longer owns.
+//
+// A session.reopened record starts a new recovery generation: the killed
+// runs, calls, asks, jobs, feeds, inputs, hooks and subscriptions before
+// it are history. The call-id table and the handle high-water mark stay,
+// because identities continue across generations.
+func (s *pendingState) resetWork() {
+	callIDs, handleMax := s.callIDs, s.handleMax
+	*s = *newPendingState(nil)
+	s.callIDs, s.handleMax = callIDs, handleMax
+}
+
+// noteHandle records a call handle's number for the next fresh handle.
+func (s *pendingState) noteHandle(handle string) {
+	s.handleMax = max(s.handleMax, handleNumber(handle))
 }
 
 // run returns a run's state, creating it when it is new.

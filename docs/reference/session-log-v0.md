@@ -14,7 +14,7 @@ lock file with no log beside it is a harmless leftover.
 
 The store builds the log in a temporary file and renames it into place. An interrupted build leaves only the temporary file. Pruning removes it once it ages out.
 
-On load, the store truncates any incomplete final record. Bytes after the last newline do not form a record. Recovery appends records for unfinished work. Each outstanding tool call gets an `interrupted` result and its message. Each unanswered ask gets a denied `permission.answered`. An unsettled run gets `run.settled` with reason `interrupted`. Unfinished jobs and feed attempts get `job.ended` and `feed.ended` respectively, with outcome `interrupted`. If a `message` names an input in `input_id` but lacks a subsequent `input.delivered`, recovery adds that record. Inputs that never reached the model get `input.dropped` with reason `interrupted`. The recovery
+On load, an accepted session truncates any incomplete final record. Bytes after the last newline do not form a record. A load refused for a closed log happens before truncation, so the log and any incomplete tail stay unchanged. Recovery appends records for unfinished work in the current recovery generation. Each outstanding tool call gets an `interrupted` result and its message. Each unanswered ask gets a denied `permission.answered`. An unsettled run gets `run.settled` with reason `interrupted`. A waiting run preserved by a clean `session.hibernated` record is not settled until its restore. A run before a `session.reopened` record is abandoned history, not recovered. Unfinished jobs and feed attempts get `job.ended` and `feed.ended` respectively, with outcome `interrupted`. If a `message` names an input in `input_id` but lacks a subsequent `input.delivered`, recovery adds that record. Inputs that never reached the model get `input.dropped` with reason `interrupted`. The recovery
 appends only what is missing, so loading a session twice writes nothing
 twice.
 
@@ -79,6 +79,10 @@ A record that someone produced also carries an `origin`:
 | `compaction` | Once per compaction a compactor produced. |
 | `session.models_changed` | Once per model switch, between the runs. |
 | `session.named` | Once per name set or cleared. The latest record wins. |
+| `session.hibernated` | Once per hibernation, when an idle hosted session unloads with its absolute wake deadlines. The latest lifecycle record wins. |
+| `session.restored` | Once per restore, when a hibernated session is restored and activates again. The latest lifecycle record wins. |
+| `session.closed` | Once per close, when a kill closes a hibernated session to automated and ordinary revival. The latest lifecycle record wins. |
+| `session.reopened` | Once per explicit reopen of a closed session. The latest lifecycle record wins. |
 | `model.output_limit` | Once per learned output cap, when an endpoint rejects a request's `max_tokens`. |
 | `decision` | Once per decision call, failures included. |
 | `permission.asked` | Once per permission ask, when the run starts waiting for an answer. |
@@ -140,6 +144,8 @@ so a consumer that measures a prompt reads both.
 | `max_output` | integer | The model's output-token limit. Absent when unknown. |
 
 The `endpoint` never carries credentials. The log omits userinfo from URLs that include a username and password.
+
+A fork copies the source's lifecycle records normalized. A copied `session.hibernated` or `session.closed` record becomes a schedule-free `session.restored` record with the same sequence number, timestamp and `at`. A copied timer `feed.subscribed` record becomes a `feed.unsubscribed` record with the same sequence number, timestamp and origin, so the source's timer is historical in the child. A copied `session.reopened` record stays a recovery-generation boundary. When the original accepted prefix's latest lifecycle record is `session.closed`, its undelivered feed inputs and ended job results become `input.dropped` records after the copied records, at the next dense sequence numbers with the cut's timestamp, so the child keeps the killed generation's results as history and neither a load nor a restore queues them. Any other accepted prefix keeps its undelivered results live, so a load and a restore still queue them; results recorded later in the child recover normally in both cases. The source session itself is never changed.
 
 Each entry of `tools` holds:
 
@@ -377,8 +383,9 @@ writes the missing record from the message.
 ## `input.dropped`
 
 An input that never reached the model. The reason is the run's final
-settle reason, or `backlog` when the feed's backlog cap dropped the
-input with no run involved.
+settle reason, `backlog` when the feed's backlog cap dropped the input
+with no run involved, or `interrupted` when a fork records a killed
+generation's undelivered result as history.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -516,6 +523,7 @@ in, so a reader of the log sees where the run picked up.
 | `resumption_attempt` | integer | The resumption's number, counting from 1. |
 | `from_phase` | string | The phase the run was in when it stopped: one of the session's states, e.g. `"executing"`. |
 | `turn` | integer | The turn the run was in when it stopped. |
+| `planned` | boolean | `true` when the resumption is a planned wake of a hibernated run, not a crash resumption. **Absent** for a crash resumption. |
 
 ## `run.waiting`
 
@@ -568,6 +576,49 @@ A feed instance unsubscribed. The record marks an unsubscribe. Durable sessions 
 |---|---|---|
 | `feed` | string | The feed's name, e.g. `"inbox"`. |
 | `instance` | string | The instance's identifier. |
+
+## `session.hibernated`
+
+A hosted session unloaded after staying idle with nothing to lose. The record carries the absolute wake deadlines a host restores it at. A restore arms the recorded instants and does not recompute them. A log whose latest lifecycle record is `session.hibernated` is dormant: a host may wake it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session hibernated. |
+| `wakes` | array of objects | The absolute wake deadlines the session kept. **Absent** when it has none. |
+
+Each `wakes` entry holds:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `kind` | string | What the deadline waits for: `"wait"` for a run's timed wait, or `"timer"` for a built-in timer instance. |
+| `instance` | string | The timer instance's identifier. **Absent** for a `"wait"` deadline. |
+| `at` | string | RFC 3339 with nanosecond precision, UTC: the exact instant the wake is due. |
+| `schedule` | string | The timer instance's schedule. **Absent** for a `"wait"` deadline. |
+
+## `session.restored`
+
+A hibernated session was restored and activated again. The record follows `session.hibernated` and makes the session active with no wake schedule.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session was restored. |
+
+## `session.closed`
+
+Closes a session to automated and ordinary revival until an explicit reopen. A kill ends a hibernated session: it cancels the wake schedule and closes the log. An ordinary load of a log whose latest lifecycle record is `session.closed` is refused with `session_closed` before truncation, recovery or auto-resume. A fork of a closed session is allowed: the copied lifecycle records normalize to `session.restored`, and the source stays closed.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session closed. |
+| `source` | string | What closed it: `"kill"` for an operator kill. **Absent** when the closer names none. |
+
+## `session.reopened`
+
+Explicitly reopens a closed session. An authorized reopen writes the record under the store's authority and makes the session active again. The record starts a new recovery generation: killed work from before it is history, not work to resume. Reopening an already active session loads it without another record.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `at` | string | RFC 3339, UTC: when the session reopened. |
 
 ## Workspace records
 
@@ -937,9 +988,15 @@ object. It keys off `record` and must tolerate unknown fields. Newer logs can ad
 
 A log written by an earlier core is still readable. Fields added after the first version are optional. Older logs omit `message_id`, `input_id`, `delivery_note` and `trigger`. Treat absent values as unknown.
 
+Older binaries reject a record name they do not know. The lifecycle records `session.hibernated`, `session.restored`, `session.closed` and `session.reopened` are written when a session hibernates, restores, closes or reopens. Hibernation is opt-in and off by default; an explicit reopen needs no hibernation setting.
+
 The order of the records is the order of the events. A `tool.call` is
-always followed by its `tool.result`, and a `run.started` is always
-followed by a `run.settled`. One feed instance's attempts never overlap, so
+always followed by its `tool.result`. A `run.started` is normally followed
+by a `run.settled` within its recovery generation. Two cases leave it
+without one: a waiting run preserved by a clean `session.hibernated`
+record, which settles only when its restore does, and a run abandoned by
+an explicit `session.reopened` record, which stays historical. One feed
+instance's attempts never overlap, so
 a `feed.started` is followed by its `feed.ended` before that instance's
 next `feed.started`. The core writes the settle record itself, so
 a run that was cancelled, or whose provider failed, still ends with one.
