@@ -311,6 +311,10 @@ func TestAServedDurableRemoteSessionIsForked(t *testing.T) {
 	t.Run("failed load discards the copy", func(t *testing.T) {
 		const ghostID = "remote-ghost"
 		createRemoteGhostSession(t, svc.url, serverRemoteToken, ghostID)
+		ghostBefore, err := svc.svc.ReadRecordsFrom(ctx, ghostID, 1)
+		if err != nil {
+			t.Fatalf("reading the failed fork's source records: %v", err)
+		}
 		before, err := svc.svc.List(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -326,9 +330,9 @@ func TestAServedDurableRemoteSessionIsForked(t *testing.T) {
 		if got := listingIDs(after); !slices.Equal(got, beforeIDs) {
 			t.Errorf("sessions after failed fork = %v, want unchanged %v", got, beforeIDs)
 		}
-		sourceAfter, err := svc.svc.ReadRecordsFrom(ctx, id, 1)
-		if err != nil || !sameRecordLines(source, sourceAfter) {
-			t.Errorf("the failed fork changed the source records: %v", err)
+		ghostAfter, err := svc.svc.ReadRecordsFrom(ctx, ghostID, 1)
+		if err != nil || !sameRecordLines(ghostBefore, ghostAfter) {
+			t.Errorf("the failed fork changed its source records: %v", err)
 		}
 	})
 }
