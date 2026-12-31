@@ -199,7 +199,7 @@ func TestTheWireRoundTripsEveryDocument(t *testing.T) {
 	if gotForkReq.AtSeq != 4 || gotForkReq.Build.Name != "poo" || gotForkReq.Build.Version != "1.0" {
 		t.Fatalf("fork request changed: %+v", gotForkReq)
 	}
-	forkResp := remotewire.ForkResponse{Metadata: meta.Metadata}
+	forkResp := remotewire.ForkResponse(meta)
 	var gotForkResp remotewire.ForkResponse
 	roundTrip(t, forkResp, &gotForkResp)
 	if gotForkResp.Metadata.SessionID != "s1" {
