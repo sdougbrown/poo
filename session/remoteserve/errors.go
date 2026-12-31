@@ -181,22 +181,18 @@ func (s *Server) decodeBody(w http.ResponseWriter, r *http.Request, dst any) boo
 	return true
 }
 
-// decodeEmptyBody bounds an operation whose body is optional and empty:
-// an empty or JSON null body is accepted and anything malformed is
-// refused.
+// decodeEmptyBody restricts an operation with an optional body to an
+// empty body, JSON whitespace or JSON null. Arbitrary JSON values and
+// malformed bodies, including non-JSON whitespace, are refused.
 func (s *Server) decodeEmptyBody(w http.ResponseWriter, r *http.Request) bool {
 	body, ok := s.readBody(w, r)
 	if !ok {
 		return false
 	}
-	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) == 0 {
+	trimmed := bytes.Trim(body, " \t\r\n")
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return true
 	}
-	var ignored struct{}
-	if err := json.Unmarshal(trimmed, &ignored); err != nil {
-		writeError(w, remotewire.CodeInvalidRequest, "the request body is not valid JSON")
-		return false
-	}
-	return true
+	writeError(w, remotewire.CodeInvalidRequest, "the request body must be empty or null")
+	return false
 }

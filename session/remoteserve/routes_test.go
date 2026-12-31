@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -531,6 +532,86 @@ func TestPruneRejectsAnUnrepresentableRetentionPolicy(t *testing.T) {
 	}
 	if got := backend.Calls(); got != 1 {
 		t.Fatalf("the accepted prune request made %d backend calls, want 1", got)
+	}
+}
+
+func TestDiscardRejectsUnsupportedBodiesAndKeepsTheSession(t *testing.T) {
+	service := newSQLiteService(t)
+	backend := &countingBackend{Backend: service}
+	srv := newTestServer(t, backend)
+	handler := srv.Handler()
+
+	create := func(id string) {
+		t.Helper()
+		token, _, _, err := service.Create(context.Background(), headerLine(t, id), "owner", 1, "host", time.Minute)
+		if err != nil {
+			t.Fatalf("creating session %s: %v", id, err)
+		}
+		if err := service.Release(context.Background(), id, token); err != nil {
+			t.Fatalf("releasing session %s: %v", id, err)
+		}
+	}
+	create("s1")
+
+	before := backend.Calls()
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"arbitrary object", `{"dry_run":true}`},
+		{"empty object", `{}`},
+		{"JSON scalar", `true`},
+		{"non-JSON whitespace", "\u00a0"},
+		{"non-JSON whitespace before null", "\u00a0null"},
+		{"null with trailing value", `null null`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := sendDirectBody(t, handler, http.MethodPost, "/v1/sessions/s1/discard", tc.body, false)
+			expectEnvelopeError(t, rec, http.StatusBadRequest, remotewire.CodeInvalidRequest)
+		})
+	}
+	if got := backend.Calls() - before; got != 0 {
+		t.Fatalf("rejected discard requests made %d backend calls, want 0", got)
+	}
+
+	rec := sendDirect(t, handler, http.MethodGet, "/v1/sessions/s1", bearer())
+	env := decodeEnvelope(t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || !env.OK {
+		t.Fatalf("metadata after rejected discards returned status %d body %s, want 200", rec.Code, rec.Body.String())
+	}
+	rec = sendDirect(t, handler, http.MethodGet, "/v1/sessions/s1/records", bearer())
+	env = decodeEnvelope(t, rec.Body.Bytes())
+	if rec.Code != http.StatusOK || !env.OK {
+		t.Fatalf("records after rejected discards returned status %d body %s, want 200", rec.Code, rec.Body.String())
+	}
+	var records remotewire.RecordsResponse
+	if err := json.Unmarshal(env.Result, &records); err != nil {
+		t.Fatalf("decoding records: %v", err)
+	}
+	if len(records.Records) != 1 {
+		t.Fatalf("the surviving session has %d records, want 1", len(records.Records))
+	}
+
+	for i, tc := range []struct {
+		name string
+		body string
+	}{
+		{"empty body", ``},
+		{"JSON whitespace", " \t\r\n"},
+		{"JSON null", ` null `},
+	} {
+		t.Run("accepts "+tc.name, func(t *testing.T) {
+			id := fmt.Sprintf("accepted-%d", i)
+			create(id)
+			rec := sendDirectBody(t, handler, http.MethodPost, "/v1/sessions/"+id+"/discard", tc.body, false)
+			env := decodeEnvelope(t, rec.Body.Bytes())
+			if rec.Code != http.StatusOK || !env.OK {
+				t.Fatalf("discard with %s returned status %d body %s, want 200", tc.name, rec.Code, rec.Body.String())
+			}
+			if _, err := service.Metadata(context.Background(), id); !errors.Is(err, session.ErrSessionNotFound) {
+				t.Fatalf("metadata after discard returned %v, want session not found", err)
+			}
+		})
 	}
 }
 
