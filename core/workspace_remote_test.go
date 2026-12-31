@@ -401,6 +401,9 @@ func TestMissingCredentialHandshakeSanitizesModelVisibleError(t *testing.T) {
 	if !strings.Contains(got[0].Text, `remote workspace "api"`) {
 		t.Errorf("model-visible error = %q, want the workspace name", got[0].Text)
 	}
+	if !strings.Contains(got[0].Text, "credential environment variable is unset") {
+		t.Errorf("model-visible error = %q, want the safe missing-credential cause", got[0].Text)
+	}
 	for _, leaked := range []string{credEnv, address, "poo-stage1"} {
 		if strings.Contains(got[0].Text, leaked) {
 			t.Errorf("model-visible error %q leaks %q", got[0].Text, leaked)
