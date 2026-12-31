@@ -92,13 +92,14 @@ type WorkspaceFailure interface {
 }
 
 // remoteCall carries a resolved remote workspace call: the workspace name,
-// the binding path, the expected effective root, the preset and the cached
-// client.
+// the binding path, the expected effective root, the preset, the sanitized
+// projection and the cached client.
 type remoteCall struct {
 	Workspace   string
 	BindingPath string
 	Root        string
 	Preset      map[string]string
+	Projection  WorkspaceProjection
 	Client      WorkspaceClient
 }
 

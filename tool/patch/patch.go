@@ -79,7 +79,8 @@ type prepared struct {
 	sections []section
 	// resolved maps each path in Paths to the resolved absolute target
 	// validated during Prepare.
-	resolved map[string]string
+	resolved  map[string]string
+	workspace *core.WorkspaceProjection
 }
 
 // Summary describes the call for a human reader.
@@ -98,7 +99,7 @@ func (p *prepared) Summary() string {
 			fmt.Fprintf(&b, "update %s", s.path)
 		}
 	}
-	return b.String()
+	return p.workspace.Location() + b.String()
 }
 
 // CanonicalKey returns the call's prepared input.
@@ -115,8 +116,9 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 // EvidenceArguments returns the arguments a decision model can see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
-		Patch string `json:"patch"`
-	}{p.patch})
+		Patch     string                    `json:"patch"`
+		Workspace *core.WorkspaceProjection `json:"workspace,omitempty"`
+	}{p.patch, p.workspace})
 	return args
 }
 
@@ -165,7 +167,7 @@ func (p *prepared) AskSummary() string {
 			fmt.Fprintf(&b, "patch %d of %d: update %s (+%d −%d)", i+1, len(p.sections), target, added, removed)
 		}
 	}
-	return b.String()
+	return p.workspace.Location() + b.String()
 }
 
 // hunkCounts sums the added and removed lines across an update's hunks.
@@ -402,7 +404,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		}
 		resolved[path] = abs
 	}
-	return &prepared{patch: a.Patch, sections: sections, resolved: resolved}, nil
+	return &prepared{patch: a.Patch, sections: sections, resolved: resolved, workspace: env.WorkspaceProjection}, nil
 }
 
 // Targets returns the paths the patch writes to, resolved.

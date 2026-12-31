@@ -124,7 +124,8 @@ type prepared struct {
 	file string
 	// spelling is the root as the call reached it, before symlinks were
 	// resolved; the protected globs match it as well as the target.
-	spelling string
+	spelling  string
+	workspace *core.WorkspaceProjection
 }
 
 func (p prepared) Summary() string {
@@ -133,9 +134,9 @@ func (p prepared) Summary() string {
 		where = "."
 	}
 	if p.symbol == "" {
-		return Name + " " + p.verb + " in " + where
+		return p.workspace.Location() + Name + " " + p.verb + " in " + where
 	}
-	return Name + " " + p.verb + " " + p.symbol + " in " + where
+	return p.workspace.Location() + Name + " " + p.verb + " " + p.symbol + " in " + where
 }
 
 func (p prepared) CanonicalKey() json.RawMessage {
@@ -159,10 +160,11 @@ func (p prepared) canonicalPath() string {
 
 func (p prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
-		Verb   string `json:"verb"`
-		Symbol string `json:"symbol"`
-		Path   string `json:"path"`
-	}{p.verb, p.symbol, p.path})
+		Verb      string                    `json:"verb"`
+		Symbol    string                    `json:"symbol"`
+		Path      string                    `json:"path"`
+		Workspace *core.WorkspaceProjection `json:"workspace,omitempty"`
+	}{p.verb, p.symbol, p.path, p.workspace})
 	return args
 }
 
@@ -209,7 +211,7 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 		}
 		// File-or-directory classification and the real display path
 		// belong to the host's own Prepare.
-		return prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs, spelling: root}, nil
+		return prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs, spelling: root, workspace: env.WorkspaceProjection}, nil
 	}
 	root := env.WorkingDir
 	if a.Path != "" {
@@ -235,7 +237,7 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 	if err != nil {
 		return prepared{}, core.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
 	}
-	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs, spelling: root}
+	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs, spelling: root, workspace: env.WorkspaceProjection}
 	if !info.IsDir() {
 		// A single-file search reads only this file.
 		p.file = abs

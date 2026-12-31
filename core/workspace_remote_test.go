@@ -1129,6 +1129,253 @@ func TestPatchRefusesLocalWorkspaceSelection(t *testing.T) {
 	}
 }
 
+func TestRemoteFileMutationPermissionIdentity(t *testing.T) {
+	local := t.TempDir()
+	asker := &captureAsker{decision: perm.DecisionAllow}
+	policy, err := perm.New(perm.Options{WorkingDir: local, Askers: []perm.Asker{asker}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		root     = "/srv/shared"
+		credA    = "POO_F2_CRED_ENV_A"
+		credB    = "POO_F2_CRED_ENV_B"
+		addrA    = "unix:///tmp/poo-f2-address-a-sentinel.sock"
+		addrB    = "unix:///tmp/poo-f2-address-b-sentinel.sock"
+		patchDoc = "*** Begin Patch\n*** Update File: f.txt\n@@\n-x\n+y\n*** End Patch\n"
+	)
+	d := &fakeRemoteDialer{roots: map[string]string{"a": root, "b": root}}
+	ws := &core.WorkspaceOptions{
+		Remotes: map[string]core.RemoteWorkspace{
+			"a": {Address: addrA, CredentialEnv: credA, Preset: "dev", Description: "a tree"},
+			"b": {Address: addrB, CredentialEnv: credB, Preset: "dev", Description: "b tree"},
+		},
+		Default: "a",
+		Presets: map[string]map[string]string{"dev": {"POO_F2": "1"}},
+	}
+	calls := []core.ToolCall{
+		{CallID: "1", Name: "write", Arguments: remoteArgs(t, map[string]any{"workspace": "a", "path": "f.txt", "content": "x\n"})},
+		{CallID: "2", Name: "write", Arguments: remoteArgs(t, map[string]any{"workspace": "b", "path": "f.txt", "content": "x\n"})},
+		{CallID: "3", Name: "write", Arguments: remoteArgs(t, map[string]any{"path": "f.txt", "content": "x\n"})},
+		{CallID: "4", Name: "edit", Arguments: remoteArgs(t, map[string]any{"workspace": "a", "path": "f.txt", "old": "x", "new": "y"})},
+		{CallID: "5", Name: "edit", Arguments: remoteArgs(t, map[string]any{"workspace": "b", "path": "f.txt", "old": "x", "new": "y"})},
+		{CallID: "6", Name: "patch", Arguments: remoteArgs(t, map[string]any{"workspace": "a", "patch": patchDoc})},
+		{CallID: "7", Name: "patch", Arguments: remoteArgs(t, map[string]any{"workspace": "b", "patch": patchDoc})},
+	}
+	hook := &directoryHook{}
+	tr := scripted(callSteps(calls...))
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.WorkingDir = local
+	opts.WorkspaceDialer = d.Dial
+	opts.Workspaces = ws
+	opts.Policy = policy
+	opts.BeforeTool = []core.BeforeToolHook{hook}
+	opts.Tools = map[string]core.Tool{
+		"write": write.New(), "edit": edit.New(), "patch": patch.New(),
+	}
+	opts.ToolOrder = []string{"write", "edit", "patch"}
+	s := newTestSession(t, opts)
+	runSession(t, s, "mutations")
+
+	for _, tool := range []string{"write", "edit", "patch"} {
+		got := toolResults(sink, tool)
+		if len(got) == 0 {
+			t.Fatalf("%s produced no result", tool)
+		}
+		for _, r := range got {
+			if r.IsError {
+				t.Fatalf("%s failed: %s", tool, r.Text)
+			}
+		}
+	}
+	names := []string{"a", "b", "a", "a", "b", "a", "b"}
+	descriptions := []string{"a tree", "b tree", "a tree", "a tree", "b tree", "a tree", "b tree"}
+	asker.mu.Lock()
+	asks := append([]perm.Ask(nil), asker.asks...)
+	asker.mu.Unlock()
+	if len(asks) != len(calls) {
+		t.Fatalf("asks = %d, want %d", len(asks), len(calls))
+	}
+	hook.mu.Lock()
+	infos := append([]core.ToolCallInfo(nil), hook.infos...)
+	hook.mu.Unlock()
+	if len(infos) != len(calls) {
+		t.Fatalf("hook infos = %d, want %d", len(infos), len(calls))
+	}
+	for i, info := range infos {
+		name, desc := names[i], descriptions[i]
+		wantPrefix := fmt.Sprintf(`[%s: %q preset %q] `, name, root, "dev")
+		if !info.Remote || info.WorkingDir != root {
+			t.Errorf("call %d hook info = remote %v dir %q, want remote root %q", i, info.Remote, info.WorkingDir, root)
+		}
+		if hasWorkspaceArg(t, info.Arguments) {
+			t.Errorf("call %d hook arguments carry workspace: %s", i, info.Arguments)
+		}
+		summary := info.Prepared.Summary()
+		if !strings.HasPrefix(summary, wantPrefix) {
+			t.Errorf("call %d summary = %q, want prefix %q", i, summary, wantPrefix)
+		}
+		if asker, ok := info.Prepared.(core.AskSummaryer); ok {
+			if got := asker.AskSummary(); !strings.HasPrefix(got, wantPrefix) {
+				t.Errorf("call %d ask summary = %q, want prefix %q", i, got, wantPrefix)
+			}
+		}
+		evidencer, ok := info.Prepared.(core.EvidenceArgumenter)
+		if !ok {
+			t.Fatalf("call %d has no evidence arguments", i)
+		}
+		var evidence struct {
+			Workspace *core.WorkspaceProjection `json:"workspace"`
+		}
+		if err := json.Unmarshal(evidencer.EvidenceArguments(), &evidence); err != nil {
+			t.Fatalf("call %d evidence: %v", i, err)
+		}
+		if evidence.Workspace == nil || evidence.Workspace.Name != name || evidence.Workspace.Path != root || evidence.Workspace.Preset != "dev" || evidence.Workspace.Description != desc {
+			t.Errorf("call %d evidence workspace = %+v, want %s/%s/%s/%s", i, evidence.Workspace, name, root, "dev", desc)
+		}
+		if info.Workspace == nil || info.Workspace.Name != name || info.Workspace.Path != root || info.Workspace.Preset != "dev" || info.Workspace.Description != desc {
+			t.Errorf("call %d hook workspace = %+v, want %s/%s/%s/%s", i, info.Workspace, name, root, "dev", desc)
+		}
+		ask := asks[i]
+		if ask.WorkingDir != root {
+			t.Errorf("call %d ask working dir = %q, want %q", i, ask.WorkingDir, root)
+		}
+		if ask.Workspace == nil || ask.Workspace.Name != name || ask.Workspace.Path != root || ask.Workspace.Preset != "dev" || ask.Workspace.Description != desc {
+			t.Errorf("call %d ask workspace = %+v, want %s/%s/%s/%s", i, ask.Workspace, name, root, "dev", desc)
+		}
+		if !strings.HasPrefix(ask.Summary, wantPrefix) {
+			t.Errorf("call %d ask summary = %q, want prefix %q", i, ask.Summary, wantPrefix)
+		}
+		askJSON, err := json.Marshal(ask)
+		if err != nil {
+			t.Fatalf("call %d ask JSON: %v", i, err)
+		}
+		var decoded struct {
+			Workspace *core.WorkspaceProjection `json:"workspace"`
+		}
+		if err := json.Unmarshal(askJSON, &decoded); err != nil {
+			t.Fatalf("call %d decode ask JSON: %v", i, err)
+		}
+		if decoded.Workspace == nil || decoded.Workspace.Name != name || decoded.Workspace.Path != root {
+			t.Errorf("call %d ask JSON workspace = %+v, want %s at %s", i, decoded.Workspace, name, root)
+		}
+		for _, bad := range []string{addrA, addrB, credA, credB} {
+			if strings.Contains(fmt.Sprintf("%+v", ask), bad) || strings.Contains(string(askJSON), bad) || strings.Contains(string(evidencer.EvidenceArguments()), bad) || strings.Contains(summary, bad) {
+				t.Errorf("call %d leaks %q", i, bad)
+			}
+		}
+	}
+	// Explicit and default selection of the same binding share one identity.
+	if *asks[0].Workspace != *asks[2].Workspace || *infos[0].Workspace != *infos[2].Workspace {
+		t.Errorf("explicit and default workspace identity differs: ask %+v vs %+v, hook %+v vs %+v", asks[0].Workspace, asks[2].Workspace, infos[0].Workspace, infos[2].Workspace)
+	}
+	explicit, byDefault := infos[0], infos[2]
+	if explicit.Prepared.Summary() != byDefault.Prepared.Summary() {
+		t.Errorf("explicit summary %q != default summary %q", explicit.Prepared.Summary(), byDefault.Prepared.Summary())
+	}
+	if string(explicit.Prepared.(core.EvidenceArgumenter).EvidenceArguments()) != string(byDefault.Prepared.(core.EvidenceArgumenter).EvidenceArguments()) {
+		t.Errorf("explicit and default evidence differ: %s vs %s", explicit.Prepared.(core.EvidenceArgumenter).EvidenceArguments(), byDefault.Prepared.(core.EvidenceArgumenter).EvidenceArguments())
+	}
+	// Identical calls against two same-spelled roots stay distinguishable.
+	if *asks[0].Workspace == *asks[1].Workspace || asks[0].Summary == asks[1].Summary {
+		t.Error("identical writes against two same-spelled remotes share ask identity")
+	}
+	if string(infos[0].Prepared.(core.EvidenceArgumenter).EvidenceArguments()) == string(infos[1].Prepared.(core.EvidenceArgumenter).EvidenceArguments()) {
+		t.Error("identical writes against two same-spelled remotes have identical evidence")
+	}
+	for _, r := range []string{addrA, addrB, credA, credB} {
+		if strings.Contains(recordsText(sink), r) {
+			t.Errorf("session records leak %q", r)
+		}
+	}
+
+	t.Run("read-only file tools carry identity", func(t *testing.T) {
+		d := &fakeRemoteDialer{roots: map[string]string{"a": root, "b": root}}
+		hook := &directoryHook{}
+		calls := []core.ToolCall{
+			{CallID: "1", Name: "read", Arguments: remoteArgs(t, map[string]any{"workspace": "a", "path": "f.txt"})},
+			{CallID: "2", Name: "read", Arguments: remoteArgs(t, map[string]any{"workspace": "b", "path": "f.txt"})},
+			{CallID: "3", Name: "grep", Arguments: remoteArgs(t, map[string]any{"workspace": "a", "pattern": "x", "path": "src"})},
+			{CallID: "4", Name: "grep", Arguments: remoteArgs(t, map[string]any{"workspace": "b", "pattern": "x", "path": "src"})},
+			{CallID: "5", Name: "codegraph", Arguments: remoteArgs(t, map[string]any{"workspace": "a", "verb": "defs", "symbol": "Foo", "path": "src"})},
+			{CallID: "6", Name: "codegraph", Arguments: remoteArgs(t, map[string]any{"workspace": "b", "verb": "defs", "symbol": "Foo", "path": "src"})},
+		}
+		tr := scripted(callSteps(calls...))
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkingDir = local
+		opts.WorkspaceDialer = d.Dial
+		opts.Workspaces = ws
+		opts.BeforeTool = []core.BeforeToolHook{hook}
+		opts.Tools = map[string]core.Tool{"read": read.New(), "grep": grep.New(), "codegraph": codegraph.New()}
+		opts.ToolOrder = []string{"read", "grep", "codegraph"}
+		runSession(t, newTestSession(t, opts), "read only")
+		hook.mu.Lock()
+		infos := append([]core.ToolCallInfo(nil), hook.infos...)
+		hook.mu.Unlock()
+		if len(infos) != len(calls) {
+			t.Fatalf("hook infos = %d, want %d", len(infos), len(calls))
+		}
+		for i, info := range infos {
+			name := "a"
+			if i%2 == 1 {
+				name = "b"
+			}
+			prefix := fmt.Sprintf(`[%s: %q preset %q] `, name, root, "dev")
+			if !strings.HasPrefix(info.Prepared.Summary(), prefix) {
+				t.Errorf("call %d summary = %q, want prefix %q", i, info.Prepared.Summary(), prefix)
+			}
+			var evidence struct {
+				Workspace *core.WorkspaceProjection `json:"workspace"`
+			}
+			if err := json.Unmarshal(info.Prepared.(core.EvidenceArgumenter).EvidenceArguments(), &evidence); err != nil {
+				t.Fatal(err)
+			}
+			if evidence.Workspace == nil || evidence.Workspace.Name != name {
+				t.Errorf("call %d evidence workspace = %+v, want %s", i, evidence.Workspace, name)
+			}
+		}
+	})
+
+	t.Run("local evidence stays unchanged", func(t *testing.T) {
+		root := t.TempDir()
+		hook := &directoryHook{}
+		tr := scripted(callSteps(core.ToolCall{CallID: "1", Name: "write", Arguments: remoteArgs(t, map[string]any{"path": "f.txt", "content": "x\n"})}))
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkingDir = root
+		opts.Workspaces = &core.WorkspaceOptions{Enabled: true}
+		opts.BeforeTool = []core.BeforeToolHook{hook}
+		opts.Tools = map[string]core.Tool{"write": write.New()}
+		opts.ToolOrder = []string{"write"}
+		runSession(t, newTestSession(t, opts), "local")
+		hook.mu.Lock()
+		infos := append([]core.ToolCallInfo(nil), hook.infos...)
+		hook.mu.Unlock()
+		if len(infos) != 1 {
+			t.Fatalf("hook infos = %d, want 1", len(infos))
+		}
+		if infos[0].Workspace != nil || infos[0].Remote {
+			t.Errorf("local hook info = workspace %+v remote %v, want none", infos[0].Workspace, infos[0].Remote)
+		}
+		if got := infos[0].Prepared.Summary(); got != "f.txt (write)" {
+			t.Errorf("local summary = %q, want unchanged local summary", got)
+		}
+		evidencer, ok := infos[0].Prepared.(core.EvidenceArgumenter)
+		if !ok {
+			t.Fatal("local write has no evidence arguments")
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(evidencer.EvidenceArguments(), &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, present := fields["workspace"]; present {
+			t.Errorf("local evidence carries workspace: %s", evidencer.EvidenceArguments())
+		}
+	})
+}
+
 func TestRemotePermissionAndHookDirectory(t *testing.T) {
 	local := t.TempDir()
 	asker := &captureAsker{decision: perm.DecisionAllow}

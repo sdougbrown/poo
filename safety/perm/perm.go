@@ -745,6 +745,7 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 		Arguments:   argumentsOf(info),
 		HistoryView: ctx.HistoryView,
 		WorkingDir:  p.workingDirOf(info),
+		Workspace:   workspaceOf(info),
 		Interrupted: ctx.Interrupted,
 	}
 	resolution := p.chain.askReported(ctx, ask, ctx.Permissions)
@@ -780,6 +781,16 @@ func (p *Policy) ask(ctx core.HookContext, info core.ToolCallInfo, reason core.A
 		denied = fmt.Sprintf(AskDeniedMessageText, resolution.answeredBy, resolution.message)
 	}
 	return core.Deny(denied), nil
+}
+
+// workspaceOf returns a copy of the call's sanitized remote workspace
+// projection, or nil for a local call.
+func workspaceOf(info core.ToolCallInfo) *core.WorkspaceProjection {
+	if info.Workspace == nil {
+		return nil
+	}
+	w := *info.Workspace
+	return &w
 }
 
 // scriptOf returns the saved script definition a prepared call resolved

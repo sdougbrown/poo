@@ -364,7 +364,7 @@ func (p *prepared) location() string {
 	case p.workspace != nil:
 		return fmt.Sprintf("[%s: %q preset %q] ", p.workspace.Name, p.workspace.Path, p.workspace.Preset)
 	case p.projection != nil:
-		return fmt.Sprintf("[%s: %q preset %q] ", p.projection.Name, p.projection.Path, p.projection.Preset)
+		return p.projection.Location()
 	default:
 		return ""
 	}

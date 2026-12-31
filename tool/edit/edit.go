@@ -95,7 +95,8 @@ type prepared struct {
 	abs string
 	// subs are the replacements the call applies in order. A single
 	// replacement is a batch of one.
-	subs []sub
+	subs      []sub
+	workspace *core.WorkspaceProjection
 }
 
 // batchMaxGrowth caps a batch's intermediate size, in bytes, as a
@@ -117,7 +118,7 @@ const maxCandidateChars = readtool.MaxLineChars
 // batch without opening the diff. CapSummary bounds the text.
 func (p *prepared) AskSummary() string {
 	if len(p.subs) == 1 && p.subs[0].Old == "" {
-		return fmt.Sprintf("create %s with %q", p.path, p.subs[0].New)
+		return p.workspace.Location() + fmt.Sprintf("create %s with %q", p.path, p.subs[0].New)
 	}
 	var b strings.Builder
 	for i, s := range p.subs {
@@ -130,18 +131,18 @@ func (p *prepared) AskSummary() string {
 			fmt.Fprintf(&b, "edit %d of %s: replace the first %q with %q", i+1, p.path, s.Old, s.New)
 		}
 	}
-	return b.String()
+	return p.workspace.Location() + b.String()
 }
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
 	if len(p.subs) > 0 && p.subs[0].Old == "" {
-		return fmt.Sprintf("%s (create)", p.path)
+		return p.workspace.Location() + fmt.Sprintf("%s (create)", p.path)
 	}
 	if len(p.subs) > 1 {
-		return fmt.Sprintf("%s (%d edits)", p.path, len(p.subs))
+		return p.workspace.Location() + fmt.Sprintf("%s (%d edits)", p.path, len(p.subs))
 	}
-	return fmt.Sprintf("%s (replace %q)", p.path, p.subs[0].Old)
+	return p.workspace.Location() + fmt.Sprintf("%s (replace %q)", p.path, p.subs[0].Old)
 }
 
 // CanonicalKey returns the call's prepared input.
@@ -170,9 +171,10 @@ func (p *prepared) NearKey() json.RawMessage {
 // EvidenceArguments returns the arguments a decision model may see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
-		Path  string `json:"path"`
-		Edits []sub  `json:"edits"`
-	}{p.path, p.subs})
+		Path      string                    `json:"path"`
+		Edits     []sub                     `json:"edits"`
+		Workspace *core.WorkspaceProjection `json:"workspace,omitempty"`
+	}{p.path, p.subs, p.workspace})
 	return args
 }
 
@@ -285,9 +287,10 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 		return nil, core.InvalidArgsf("edit: path is protected by configuration: %s", a.Path)
 	}
 	return &prepared{
-		path: a.Path,
-		abs:  abs,
-		subs: subs,
+		path:      a.Path,
+		abs:       abs,
+		subs:      subs,
+		workspace: env.WorkspaceProjection,
 	}, nil
 }
 

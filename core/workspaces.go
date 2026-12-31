@@ -75,6 +75,16 @@ type WorkspaceProjection struct {
 	Description string `json:"description,omitempty"`
 }
 
+// Location returns the sanitized workspace label a tool shows before its
+// call: "[name: \"path\" preset \"preset\"] ". A nil projection has no
+// label.
+func (w *WorkspaceProjection) Location() string {
+	if w == nil {
+		return ""
+	}
+	return fmt.Sprintf("[%s: %q preset %q] ", w.Name, w.Path, w.Preset)
+}
+
 // WorkspaceRemovedRecord releases a name.
 type WorkspaceRemovedRecord struct {
 	RecordMeta
@@ -488,7 +498,7 @@ func (target workspaceTarget) schema(raw json.RawMessage) json.RawMessage {
 	case workspaceTargetBash:
 		description = "Start Bash in this workspace with its environment preset for this call only."
 	case workspaceTargetPatch:
-		description = "Apply the patch in this workspace for this call only."
+		description = "Apply the patch in this workspace for this call only; patch accepts only a remote workspace."
 	case workspaceTargetPath:
 		if path, ok := props[target.pathKey].(map[string]any); ok {
 			base, _ := path["description"].(string)
@@ -549,10 +559,11 @@ func (s *Session) workspaceArgs(ctx context.Context, tool string, raw json.RawMe
 			fields = map[string]json.RawMessage{}
 		}
 		preset := maps.Clone(s.opts.Workspaces.Presets[binding.Preset])
+		projection := &WorkspaceProjection{Name: name, Path: root, Preset: binding.Preset, Description: binding.Description}
 		env.Remote = true
 		env.WorkingDir = root
 		env.Workspace = nil
-		env.WorkspaceProjection = &WorkspaceProjection{Name: name, Path: root, Preset: binding.Preset, Description: binding.Description}
+		env.WorkspaceProjection = projection
 		switch target.kind {
 		case workspaceTargetBash:
 			env.WorkspaceEnv = maps.Clone(preset)
@@ -578,7 +589,7 @@ func (s *Session) workspaceArgs(ctx context.Context, tool string, raw json.RawMe
 		if err != nil {
 			return nil, nil, err
 		}
-		return encoded, &remoteCall{Workspace: name, BindingPath: binding.Path, Root: root, Preset: preset, Client: client}, nil
+		return encoded, &remoteCall{Workspace: name, BindingPath: binding.Path, Root: root, Preset: preset, Projection: *projection, Client: client}, nil
 	}
 	s.mu.Lock()
 	w, found := s.workspaces[name]

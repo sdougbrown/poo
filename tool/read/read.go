@@ -142,15 +142,16 @@ func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
 
 // prepared is a validated read call.
 type prepared struct {
-	path   string
-	abs    string
-	offset int
-	limit  int
+	path      string
+	abs       string
+	offset    int
+	limit     int
+	workspace *core.WorkspaceProjection
 }
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
-	return fmt.Sprintf("%s (offset %d, limit %d)", p.path, p.offset, p.limit)
+	return p.workspace.Location() + fmt.Sprintf("%s (offset %d, limit %d)", p.path, p.offset, p.limit)
 }
 
 // CanonicalKey returns the call's prepared input.
@@ -169,10 +170,11 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 // EvidenceArguments returns the arguments a decision model may see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
-		Path   string `json:"path"`
-		Offset int    `json:"offset"`
-		Limit  int    `json:"limit"`
-	}{p.path, p.offset, p.limit})
+		Path      string                    `json:"path"`
+		Offset    int                       `json:"offset"`
+		Limit     int                       `json:"limit"`
+		Workspace *core.WorkspaceProjection `json:"workspace,omitempty"`
+	}{p.path, p.offset, p.limit, p.workspace})
 	return args
 }
 
@@ -226,7 +228,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	if limit == 0 {
 		limit = DefaultLimit
 	}
-	return &prepared{path: a.Path, abs: abs, offset: offset, limit: limit}, nil
+	return &prepared{path: a.Path, abs: abs, offset: offset, limit: limit, workspace: env.WorkspaceProjection}, nil
 }
 
 // accepts reports whether the model this call runs for reads a modality.
