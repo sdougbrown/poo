@@ -23,6 +23,10 @@ func lifecycleSettled(runID string) *core.RunSettledRecord {
 	}
 }
 
+// errCloseInjected is the close failure the lifecycle tests inject beside a
+// sync failure.
+var errCloseInjected = errors.New("session: the injected close failure")
+
 // closedCount returns how many session.closed records a log holds.
 func closedCount(recs []core.Record) int {
 	count := 0
@@ -314,9 +318,10 @@ func TestClosingASessionTakesAuthorityAndRefusesALiveLease(t *testing.T) {
 }
 
 // TestKillSyncFailureCannotBecomeUnsyncedSuccess covers the sync boundary. A
-// failed sync is never acknowledged as success. A blocked sync keeps the
-// response and the authority handoff blocked. A retry confirms the one
-// tombstone without appending another.
+// failed sync is never acknowledged as success. A retry while the failure
+// remains installed confirms the one tombstone by syncing it, and fails
+// again without appending another. A blocked sync keeps the response and the
+// authority handoff blocked. A retry succeeds once the sync works.
 func TestKillSyncFailureCannotBecomeUnsyncedSuccess(t *testing.T) {
 	ctx := context.Background()
 	lifecycleModes(t, func(t *testing.T, leased bool) {
@@ -331,10 +336,21 @@ func TestKillSyncFailureCannotBecomeUnsyncedSuccess(t *testing.T) {
 			} else if !errors.Is(err, errInjected) {
 				t.Errorf("the kill returned %v, want the sync failure", err)
 			}
-			store.lifecycleSyncFault = nil
 			if got := closedCount(logRecords(t, path)); got != 1 {
 				t.Fatalf("the log holds %d tombstones after the failed sync, want 1", got)
 			}
+			// The retry confirms the existing tombstone, so it must sync it:
+			// while the sync failure remains installed it fails again and
+			// appends nothing.
+			if err := store.EndSession(ctx, "s1", "kill"); err == nil {
+				t.Fatal("the confirmation succeeded although its sync failed")
+			} else if !errors.Is(err, errInjected) {
+				t.Errorf("the confirmation returned %v, want the sync failure", err)
+			}
+			if got := closedCount(logRecords(t, path)); got != 1 {
+				t.Errorf("the failed confirmation left %d tombstones, want 1", got)
+			}
+			store.lifecycleSyncFault = nil
 			if err := store.EndSession(ctx, "s1", "kill"); err != nil {
 				t.Fatalf("the retried kill returned %v, want nil", err)
 			}
@@ -360,7 +376,11 @@ func TestKillSyncFailureCannotBecomeUnsyncedSuccess(t *testing.T) {
 			}})
 			result := make(chan error, 1)
 			go func() { result <- store.EndSession(ctx, "s1", "kill") }()
-			<-entered
+			select {
+			case <-entered:
+			case err := <-result:
+				t.Fatalf("the kill returned %v without reaching its sync barrier", err)
+			}
 			select {
 			case err := <-result:
 				t.Fatalf("the kill returned %v while its sync was blocked", err)
@@ -371,22 +391,273 @@ func TestKillSyncFailureCannotBecomeUnsyncedSuccess(t *testing.T) {
 				if err != nil || !live {
 					t.Errorf("the lease is live = %v, %v while the sync is blocked, want live", live, err)
 				}
+				// The lease clock passes its TTL at the durability barrier:
+				// the fence, not an unexpired lease, must exclude the
+				// takeover until the sync completes.
+				clk.Advance(51 * time.Millisecond)
+				successor, err := AcquireLease(dir, "s1", LeaseOptions{
+					TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor", Now: clk.Now,
+				})
+				if err == nil {
+					successor.Release()
+					t.Fatal("a takeover completed while the sync was blocked")
+				}
+				if !errors.Is(err, ErrSessionLocked) {
+					t.Errorf("a takeover while the sync is blocked returned %v, want locked", err)
+				}
+				state, err := readLease(LeasePath(dir, "s1"))
+				if err != nil || state.OwnerID != "test" {
+					t.Errorf("the blocked kill handed the lease over: owner %q, %v", state.OwnerID, err)
+				}
 			} else {
 				locked, err := Locked(LockPath(dir, "s1"))
 				if err != nil || !locked {
 					t.Errorf("the lock is held = %v, %v while the sync is blocked, want held", locked, err)
 				}
-			}
-			other := lifecycleStore(t, dir, clk, leased)
-			if err := other.EndSession(ctx, "s1", "kill"); !errors.Is(err, ErrSessionLocked) {
-				t.Errorf("a second kill while the sync is blocked returned %v, want locked", err)
+				other := lifecycleStore(t, dir, clk, leased)
+				if err := other.EndSession(ctx, "s1", "kill"); !errors.Is(err, ErrSessionLocked) {
+					t.Errorf("a second kill while the sync is blocked returned %v, want locked", err)
+				}
 			}
 			close(release)
 			if err := <-result; err != nil {
 				t.Fatalf("the kill returned %v after the sync was released, want nil", err)
 			}
+			recs := logRecords(t, path)
+			if got := closedCount(recs); got != 1 {
+				t.Errorf("the log holds %d tombstones, want 1", got)
+			}
+			if closed, ok := recs[len(recs)-1].(*core.SessionClosedRecord); !ok || closed.Source != "kill" {
+				t.Errorf("the last record is %T, want a session.closed from the kill", recs[len(recs)-1])
+			}
+			if leased {
+				if _, err := os.Stat(LeasePath(dir, "s1")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the kill left a lease file: %v", err)
+				}
+				successor, err := AcquireLease(dir, "s1", LeaseOptions{
+					TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor", Now: clk.Now,
+				})
+				if err != nil {
+					t.Fatalf("the successor's takeover after the sync: %v", err)
+				}
+				state, err := readLease(LeasePath(dir, "s1"))
+				if err != nil || state.OwnerID != "successor" {
+					t.Errorf("the successor's lease is %+v, %v, want owner successor", state, err)
+				}
+				if err := successor.Release(); err != nil {
+					t.Fatalf("releasing the successor: %v", err)
+				}
+			} else {
+				authority, err := Acquire(LockPath(dir, "s1"))
+				if err != nil {
+					t.Fatalf("the authority after the sync: %v", err)
+				}
+				if err := authority.Release(); err != nil {
+					t.Fatalf("releasing the authority: %v", err)
+				}
+			}
+		})
+
+		t.Run("blocked confirmation sync keeps the response and handoff blocked", func(t *testing.T) {
+			dir := t.TempDir()
+			path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+			clk := &testClock{t: pruneNow}
+			store := lifecycleStore(t, dir, clk, leased)
+			store.lifecycleSyncFault = errInjected
+			if err := store.EndSession(ctx, "s1", "kill"); err == nil {
+				t.Fatal("the kill succeeded although its sync failed")
+			}
+			if got := closedCount(logRecords(t, path)); got != 1 {
+				t.Fatalf("the log holds %d tombstones after the failed sync, want 1", got)
+			}
+			store.lifecycleSyncFault = nil
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			store.SetLifecycleHooks(&LifecycleHooks{BeforeLifecycleSync: func() {
+				close(entered)
+				<-release
+			}})
+			result := make(chan error, 1)
+			go func() { result <- store.EndSession(ctx, "s1", "kill") }()
+			select {
+			case <-entered:
+			case err := <-result:
+				t.Fatalf("the confirmation returned %v without reaching its sync barrier", err)
+			}
+			select {
+			case err := <-result:
+				t.Fatalf("the confirmation returned %v while its sync was blocked", err)
+			default:
+			}
+			if leased {
+				clk.Advance(51 * time.Millisecond)
+				successor, err := AcquireLease(dir, "s1", LeaseOptions{
+					TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor", Now: clk.Now,
+				})
+				if err == nil {
+					successor.Release()
+					t.Fatal("a takeover completed while the confirmation sync was blocked")
+				}
+				if !errors.Is(err, ErrSessionLocked) {
+					t.Errorf("a takeover while the confirmation sync is blocked returned %v, want locked", err)
+				}
+			} else {
+				locked, err := Locked(LockPath(dir, "s1"))
+				if err != nil || !locked {
+					t.Errorf("the lock is held = %v, %v while the confirmation sync is blocked, want held", locked, err)
+				}
+				other := lifecycleStore(t, dir, clk, leased)
+				if err := other.EndSession(ctx, "s1", "kill"); !errors.Is(err, ErrSessionLocked) {
+					t.Errorf("a second kill while the confirmation sync is blocked returned %v, want locked", err)
+				}
+			}
+			close(release)
+			if err := <-result; err != nil {
+				t.Fatalf("the confirmation returned %v after the sync was released, want nil", err)
+			}
 			if got := closedCount(logRecords(t, path)); got != 1 {
 				t.Errorf("the log holds %d tombstones, want 1", got)
+			}
+			if leased {
+				successor, err := AcquireLease(dir, "s1", LeaseOptions{
+					TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor", Now: clk.Now,
+				})
+				if err != nil {
+					t.Fatalf("the successor's takeover after the confirmation: %v", err)
+				}
+				state, err := readLease(LeasePath(dir, "s1"))
+				if err != nil || state.OwnerID != "successor" {
+					t.Errorf("the successor's lease is %+v, %v, want owner successor", state, err)
+				}
+				if err := successor.Release(); err != nil {
+					t.Fatalf("releasing the successor: %v", err)
+				}
+			}
+		})
+	})
+}
+
+// TestLifecycleWriteRecoversTheLiveSequenceAfterAZeroByteWrite covers the
+// live sequence. A lifecycle write that fails before its bytes reach the
+// file does not consume a sequence number. A retry on the same owner then
+// stamps the next record densely.
+func TestLifecycleWriteRecoversTheLiveSequenceAfterAZeroByteWrite(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		for _, entry := range []struct {
+			name  string
+			write func(*FileStore, core.Record) error
+		}{
+			{"AppendLifecycle", func(s *FileStore, rec core.Record) error { return s.AppendLifecycle(ctx, rec) }},
+			{"Append", func(s *FileStore, rec core.Record) error { return s.Append(ctx, rec) }},
+		} {
+			t.Run(entry.name, func(t *testing.T) {
+				dir := t.TempDir()
+				path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+				clk := &testClock{t: pruneNow}
+				store := lifecycleStore(t, dir, clk, leased)
+				if _, err := store.Load(ctx, "s1"); err != nil {
+					t.Fatalf("loading the hibernated session: %v", err)
+				}
+				store.open.log.writeFault = 1
+				if err := entry.write(store, closedRecord("kill")); err == nil {
+					t.Fatal("the lifecycle write succeeded although its write failed")
+				} else if !errors.Is(err, errInjected) {
+					t.Errorf("the lifecycle write returned %v, want the injected write failure", err)
+				}
+				if got := closedCount(logRecords(t, path)); got != 0 {
+					t.Fatalf("the failed write left %d tombstones, want none", got)
+				}
+				store.open.log.writeFault = 0
+				if err := entry.write(store, closedRecord("kill")); err != nil {
+					t.Fatalf("the retried lifecycle write returned %v, want nil", err)
+				}
+				recs := logRecords(t, path)
+				if got := closedCount(recs); got != 1 {
+					t.Fatalf("the retry left %d tombstones, want 1", got)
+				}
+				closed, ok := recs[len(recs)-1].(*core.SessionClosedRecord)
+				if !ok {
+					t.Fatalf("the last record is %T, want session.closed", recs[len(recs)-1])
+				}
+				if closed.Meta().Seq != 5 {
+					t.Errorf("the retried tombstone's sequence is %d, want 5", closed.Meta().Seq)
+				}
+			})
+		}
+	})
+}
+
+// TestKillCleanupFailureJoinsCloseWithOperation covers the cleanup failure.
+// A close that fails while cleaning up after a failed sync is reported beside
+// the sync failure. A retry then succeeds without another tombstone.
+func TestKillCleanupFailureJoinsCloseWithOperation(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		t.Run("close after a failed sync of the append", func(t *testing.T) {
+			dir := t.TempDir()
+			path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+			clk := &testClock{t: pruneNow}
+			store := lifecycleStore(t, dir, clk, leased)
+			store.lifecycleSyncFault = errInjected
+			store.lifecycleCloseFault = errCloseInjected
+			err := store.EndSession(ctx, "s1", "kill")
+			if err == nil {
+				t.Fatal("the kill succeeded although its sync and close failed")
+			}
+			if !errors.Is(err, errInjected) {
+				t.Errorf("the kill returned %v, want the sync failure preserved", err)
+			}
+			if !errors.Is(err, errCloseInjected) {
+				t.Errorf("the kill returned %v, want the close failure preserved", err)
+			}
+			if code, ok := CodeOf(err); !ok || code != CodeStoreError {
+				t.Errorf("the kill's failure code is %q, %v, want %q", code, ok, CodeStoreError)
+			}
+			if got := closedCount(logRecords(t, path)); got != 1 {
+				t.Fatalf("the log holds %d tombstones after the failed close, want 1", got)
+			}
+			store.lifecycleSyncFault = nil
+			store.lifecycleCloseFault = nil
+			if err := store.EndSession(ctx, "s1", "kill"); err != nil {
+				t.Fatalf("the retried kill returned %v, want nil", err)
+			}
+			if got := closedCount(logRecords(t, path)); got != 1 {
+				t.Errorf("the retry left %d tombstones, want 1", got)
+			}
+			other := lifecycleStore(t, dir, clk, leased)
+			if _, err := other.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+				t.Errorf("the load after the retry returned %v, want the closed session", err)
+			}
+		})
+
+		t.Run("close after a failed sync of the confirmation", func(t *testing.T) {
+			dir := t.TempDir()
+			path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+			clk := &testClock{t: pruneNow}
+			store := lifecycleStore(t, dir, clk, leased)
+			store.lifecycleSyncFault = errInjected
+			store.lifecycleCloseFault = errCloseInjected
+			err := store.EndSession(ctx, "s1", "kill")
+			if err == nil {
+				t.Fatal("the confirmation succeeded although its sync and close failed")
+			}
+			if !errors.Is(err, errInjected) {
+				t.Errorf("the confirmation returned %v, want the sync failure preserved", err)
+			}
+			if !errors.Is(err, errCloseInjected) {
+				t.Errorf("the confirmation returned %v, want the close failure preserved", err)
+			}
+			if code, ok := CodeOf(err); !ok || code != CodeStoreError {
+				t.Errorf("the confirmation's failure code is %q, %v, want %q", code, ok, CodeStoreError)
+			}
+			store.lifecycleSyncFault = nil
+			store.lifecycleCloseFault = nil
+			if err := store.EndSession(ctx, "s1", "kill"); err != nil {
+				t.Fatalf("the retried confirmation returned %v, want nil", err)
+			}
+			if got := closedCount(logRecords(t, path)); got != 1 {
+				t.Errorf("the retried confirmation left %d tombstones, want 1", got)
 			}
 		})
 	})

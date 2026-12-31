@@ -55,6 +55,11 @@ type Log struct {
 	// appendFault is the number of appends that succeed before an
 	// append fails. It is a test hook.
 	appendFault int
+	// writeFault is the number of writes that succeed before a write fails
+	// without writing any bytes. It is a test hook.
+	writeFault int
+	// writes counts the writes the log attempted. It is a test hook.
+	writes int
 }
 
 // Open creates a session log at a path.
@@ -168,6 +173,10 @@ func (l *Log) Append(ctx context.Context, rec core.Record) error {
 		return fmt.Errorf("session: encoding %s: %w", rec.Meta().Record, err)
 	}
 	b = append(b, '\n')
+	l.writes++
+	if l.writeFault > 0 && l.writes == l.writeFault {
+		return fmt.Errorf("session: writing %s: %w", rec.Meta().Record, errInjected)
+	}
 	if _, err := l.f.Write(b); err != nil {
 		return fmt.Errorf("session: writing %s: %w", rec.Meta().Record, err)
 	}

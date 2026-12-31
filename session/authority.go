@@ -255,6 +255,19 @@ func (s *FileStore) syncLifecycleLog(ctx context.Context, log *Log, name string)
 	return nil
 }
 
+// closeLifecycleCleanup closes a lifecycle log after a failed write or sync
+// without syncing it, joining any close failure with the operation's failure.
+func (s *FileStore) closeLifecycleCleanup(log *Log, opErr error) error {
+	closeErr := log.closeFile()
+	if closeErr == nil && s.lifecycleCloseFault != nil {
+		closeErr = s.lifecycleCloseFault
+	}
+	if closeErr != nil {
+		closeErr = &Error{Code: CodeStoreError, Message: "closing " + log.Path(), Err: closeErr}
+	}
+	return joinLifecycleResult(opErr, closeErr)
+}
+
 // closeLifecycleLog closes a synced lifecycle log.
 func (s *FileStore) closeLifecycleLog(log *Log) error {
 	err := log.Close()

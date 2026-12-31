@@ -818,8 +818,7 @@ func (s *FileStore) endSessionWithOwner(ctx context.Context, id, source string, 
 				Source:     source,
 			}
 			if err := s.appendLifecycleRecord(ctx, log, rec); err != nil {
-				_ = log.closeFile()
-				return err
+				return s.closeLifecycleCleanup(log, err)
 			}
 			return s.closeLifecycleLog(log)
 		default:
@@ -836,8 +835,7 @@ func (s *FileStore) syncExistingClosed(ctx context.Context, path string, recs in
 		return &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
 	}
 	if err := s.syncLifecycleLog(ctx, log, "session.closed"); err != nil {
-		_ = log.closeFile()
-		return err
+		return s.closeLifecycleCleanup(log, err)
 	}
 	return s.closeLifecycleLog(log)
 }
@@ -856,8 +854,11 @@ func (s *FileStore) appendLifecycleLocked(ctx context.Context, open *openSession
 			if _, _, err := s.readLog(open.path, true); err != nil {
 				return err
 			}
-			open.log.setSeq(int64(len(recs)))
 		}
+		// Reconcile the live sequence with the complete records the log
+		// holds. A lifecycle write that failed before its bytes reached the
+		// file then does not leave a gap in the numbering.
+		open.log.setSeq(int64(len(recs)))
 		action, err := CheckLifecycleAppend(LifecycleOf(recs), rec)
 		if err != nil {
 			return err
