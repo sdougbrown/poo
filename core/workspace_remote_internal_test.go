@@ -234,6 +234,96 @@ func TestConcurrentFirstUse(t *testing.T) {
 	})
 }
 
+func TestPendingInterruptBeforeBatchPlanningSkipsWithoutHandshakeWait(t *testing.T) {
+	for _, replay := range []bool{false, true} {
+		name := "regular"
+		if replay {
+			name = "replay"
+		}
+		t.Run(name, func(t *testing.T) {
+			gate := make(chan struct{})
+			entered := make(chan struct{})
+			release := func() {
+				select {
+				case <-gate:
+				default:
+					close(gate)
+				}
+			}
+			t.Cleanup(release)
+			client := &cacheClient{info: WorkspaceInfo{Root: "/srv/ws"}, closeCh: make(chan struct{})}
+			d := &cacheDialer{entered: entered, dialFn: func(context.Context, WorkspaceTarget) (WorkspaceClient, error) {
+				<-gate
+				return client, nil
+			}}
+			sink := &classSink{}
+			s, run := askTestSession(sink)
+			t.Cleanup(s.events.stop)
+			s.results = map[string]ToolResult{}
+			s.opts.Workspaces = &WorkspaceOptions{
+				Remotes: map[string]RemoteWorkspace{"ws": {Address: "unix:///tmp/a.sock", CredentialEnv: "KEY"}},
+				Default: "ws",
+			}
+			s.opts.WorkspaceDialer = d.Dial
+			tool := &cacheTool{}
+			s.opts.Tools = map[string]Tool{"read": tool}
+			run.callOwner.run = run
+			s.mu.Lock()
+			s.raiseInterruptLocked(&run.callOwner, "in1")
+			s.mu.Unlock()
+			done := make(chan struct{})
+			go func() {
+				if replay {
+					s.replayBatch(run, &ContinuationPlan{
+						Turn: 1,
+						ReplayCalls: []PlannedCall{{
+							Handle: "r1", CallID: "c1", Tool: "read",
+							Arguments: json.RawMessage(`{"workspace":"ws","path":"f"}`),
+						}},
+					})
+				} else {
+					s.executeBatch(run, 1, []ToolCall{{
+						CallID: "c1", Name: "read",
+						Arguments: json.RawMessage(`{"workspace":"ws","path":"f"}`),
+					}}, false)
+				}
+				close(done)
+			}()
+			completed := false
+			select {
+			case <-done:
+				completed = true
+			case <-time.After(time.Second):
+			}
+			if !completed {
+				release()
+				<-done
+				t.Fatal("the batch waited on the gated dial despite a pending interrupt")
+			}
+			select {
+			case <-entered:
+				t.Fatal("dialer entered for an already-interrupted batch")
+			default:
+			}
+			if dials, _ := d.stats(); dials != 0 {
+				t.Fatalf("dialer called %d times, want none for an already-interrupted batch", dials)
+			}
+			if prepares, calls := tool.counts(); prepares != 0 || calls != 0 {
+				t.Fatalf("tool ran for an already-interrupted batch: prepares=%d calls=%d", prepares, calls)
+			}
+			var skipped bool
+			for _, r := range sink.results {
+				if r.Tool == "read" && r.Outcome == OutcomeSkipped && strings.Contains(r.Text, "interrupted") {
+					skipped = true
+				}
+			}
+			if !skipped {
+				t.Fatalf("no skipped-interrupted result was recorded: %+v", sink.results)
+			}
+		})
+	}
+}
+
 func TestReplayHandshakeWaitEndsOnInterruptWithoutReleasingSharedDial(t *testing.T) {
 	gate := make(chan struct{})
 	entered := make(chan struct{})

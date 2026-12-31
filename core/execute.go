@@ -134,8 +134,9 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	}
 	// The activity is open before planning, so an interrupt ends a
 	// remote handshake wait and no tool starts.
-	activityCtx, _ := s.startActivity(run)
+	activityCtx, cancelActivity := s.startActivity(run)
 	defer s.endActivity(run)
+	s.honorPendingInterrupt(run, cancelActivity)
 	plans := s.planCalls(activityCtx, &run.callOwner, turn, calls, truncated, false)
 	if len(plans) == 0 {
 		return batchOutcome{}
@@ -603,8 +604,9 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) batchOutcom
 	}
 	// The activity is open before replay planning, so an interrupt ends
 	// a remote handshake wait and no tool starts.
-	activityCtx, _ := s.startActivity(run)
+	activityCtx, cancelActivity := s.startActivity(run)
 	defer s.endActivity(run)
+	s.honorPendingInterrupt(run, cancelActivity)
 	plans := s.replayPlans(activityCtx, run.id, plan.ReplayCalls, plan.LiveAsks)
 	if len(plans) == 0 {
 		return batchOutcome{}
