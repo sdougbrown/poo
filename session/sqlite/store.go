@@ -606,6 +606,9 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 	// finishes the job.
 	continuation, err := s.recovery.Resolve(ctx, sink, pending, meta.Mode, meta)
 	if err != nil {
+		if errors.Is(err, session.ErrLeaseLost) {
+			return nil, session.ErrLeaseLost
+		}
 		return nil, &session.Error{Code: session.CodeStoreError, Message: "recovering the session", Err: err}
 	}
 	// The records the session holds are the ones in the table, recovery
@@ -671,9 +674,17 @@ func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	r.seq++
+	if r.owner == nil {
+		return session.ErrLeaseLost
+	}
+	r.owner.fenceMu.Lock()
+	defer r.owner.fenceMu.Unlock()
+	if r.owner.isLost() {
+		return session.ErrLeaseLost
+	}
+	next := r.seq + 1
 	at := r.now()
-	core.Stamp(rec, r.seq, at)
+	core.Stamp(rec, next, at)
 	line, err := r.codec.Encode(rec)
 	if err != nil {
 		return err
@@ -683,21 +694,21 @@ func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 		return err
 	}
 	defer tx.Rollback()
-	if r.owner != nil {
-		if err := r.owner.checkInTx(tx); err != nil {
-			return err
-		}
+	if err := r.owner.checkInTx(tx); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
 		r.id, rec.Meta().Record, string(line), at.Format(time.RFC3339Nano)); err != nil {
-		tx.Rollback()
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, at.Format(time.RFC3339Nano), r.id); err != nil {
-		tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.seq = next
+	return nil
 }
 
 // Flush pushes the records out.

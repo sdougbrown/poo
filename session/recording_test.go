@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -180,5 +181,153 @@ func TestRecordingForwardsLifecycleCapabilities(t *testing.T) {
 	}
 	if _, err := bare.Reopen(ctx, "s1"); err == nil {
 		t.Error("the recording acknowledged a reopen over a store that cannot reopen")
+	}
+}
+
+// memorySnapshot is an independent by-value snapshot of a lifecycle record.
+type memorySnapshot struct {
+	record string
+	seq    int64
+	ts     string
+	origin core.Origin
+	at     string
+	source string
+	wakes  []core.WakeDeadline
+}
+
+// memorySnapshotOf copies rec's metadata and lifecycle payload by value.
+func memorySnapshotOf(rec core.Record) memorySnapshot {
+	s := memorySnapshot{
+		record: rec.Meta().Record,
+		seq:    rec.Meta().Seq,
+		ts:     rec.Meta().TS,
+		origin: rec.Meta().Origin,
+	}
+	switch r := rec.(type) {
+	case *core.SessionHibernatedRecord:
+		s.at = r.At
+		s.wakes = append([]core.WakeDeadline(nil), r.Wakes...)
+	case *core.SessionRestoredRecord:
+		s.at = r.At
+	case *core.SessionClosedRecord:
+		s.at = r.At
+		s.source = r.Source
+	case *core.SessionReopenedRecord:
+		s.at = r.At
+	}
+	return s
+}
+
+// mutateMemoryLifecycle changes every mutable field of a lifecycle record.
+func mutateMemoryLifecycle(rec core.Record) {
+	meta := rec.Meta()
+	meta.Record = "session.other"
+	meta.Seq = 99
+	meta.TS = "mutated"
+	meta.Origin = core.OriginTool
+	switch r := rec.(type) {
+	case *core.SessionHibernatedRecord:
+		r.At = "mutated"
+		if len(r.Wakes) > 0 {
+			r.Wakes[0].Instance = "mutated"
+		}
+		r.Wakes = append(r.Wakes, core.WakeDeadline{Kind: core.WakeKindWait, At: "extra"})
+	case *core.SessionRestoredRecord:
+		r.At = "mutated"
+	case *core.SessionClosedRecord:
+		r.At = "mutated"
+		r.Source = "mutated"
+	case *core.SessionReopenedRecord:
+		r.At = "mutated"
+	}
+}
+
+// TestRecordingMemoryLifecycleSnapshots covers a recording without a wrapped
+// store. Historical lifecycle outcomes stay independent across Records,
+// RecordsWith and the local ReadRecords fallback, while ordinary records keep
+// their existing handling.
+func TestRecordingMemoryLifecycleSnapshots(t *testing.T) {
+	ctx := context.Background()
+	var rec session.Recording
+	ordinary := &core.SessionNamedRecord{
+		RecordMeta: core.RecordMeta{Record: "session.named", Seq: 1, TS: "2026-10-20T12:00:00Z", Origin: core.OriginUser},
+		Name:       "ordinary",
+	}
+	hib := &core.SessionHibernatedRecord{
+		RecordMeta: core.RecordMeta{Record: "session.hibernated", Seq: 2, TS: "2026-10-20T12:01:00Z", Origin: core.OriginModel},
+		At:         "2026-10-20T12:01:00Z",
+		Wakes: []core.WakeDeadline{
+			{Kind: core.WakeKindWait, At: "2026-10-20T12:10:00Z"},
+			{Kind: core.WakeKindTimer, Instance: "watch", At: "2026-10-20T12:05:00Z", Schedule: "@every 5m"},
+		},
+	}
+	restored := &core.SessionRestoredRecord{
+		RecordMeta: core.RecordMeta{Record: "session.restored", Seq: 3, TS: "2026-10-20T12:02:00Z", Origin: core.OriginUser},
+		At:         "2026-10-20T12:02:00Z",
+	}
+	closed := &core.SessionClosedRecord{
+		RecordMeta: core.RecordMeta{Record: "session.closed", Seq: 4, TS: "2026-10-20T12:03:00Z", Origin: core.OriginTool},
+		At:         "2026-10-20T12:03:00Z",
+		Source:     "kill",
+	}
+	reopened := &core.SessionReopenedRecord{
+		RecordMeta: core.RecordMeta{Record: "session.reopened", Seq: 5, TS: "2026-10-20T12:04:00Z", Origin: core.OriginModel},
+		At:         "2026-10-20T12:04:00Z",
+	}
+	for _, record := range []core.Record{ordinary, hib, restored, closed, reopened} {
+		if err := rec.Append(ctx, record); err != nil {
+			t.Fatalf("appending %s: %v", record.Meta().Record, err)
+		}
+	}
+	wants := []memorySnapshot{
+		memorySnapshotOf(hib),
+		memorySnapshotOf(restored),
+		memorySnapshotOf(closed),
+		memorySnapshotOf(reopened),
+	}
+	mutateMemoryLifecycle(hib)
+	mutateMemoryLifecycle(restored)
+	mutateMemoryLifecycle(closed)
+	mutateMemoryLifecycle(reopened)
+	check := func(label string, recs []core.Record) {
+		t.Helper()
+		if len(recs) != 5 {
+			t.Fatalf("%s holds %d records, want 5", label, len(recs))
+		}
+		if recs[0] != ordinary {
+			t.Errorf("%s returned %T at index 0, want the original ordinary record object", label, recs[0])
+		}
+		for i, want := range wants {
+			if got := memorySnapshotOf(recs[i+1]); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s record %d is %+v, want the original %+v", label, i+1, got, want)
+			}
+		}
+	}
+	check("Records after caller mutation", rec.Records())
+	check("RecordsWith after caller mutation", rec.RecordsWith(nil))
+	read, err := rec.ReadRecords(ctx)
+	if err != nil {
+		t.Fatalf("reading the local records: %v", err)
+	}
+	check("ReadRecords after caller mutation", read)
+	for _, egress := range []struct {
+		name string
+		get  func() []core.Record
+	}{
+		{"Records", rec.Records},
+		{"RecordsWith", func() []core.Record { return rec.RecordsWith(nil) }},
+		{"ReadRecords", func() []core.Record {
+			records, err := rec.ReadRecords(ctx)
+			if err != nil {
+				t.Fatalf("reading the local records: %v", err)
+			}
+			return records
+		}},
+	} {
+		got := egress.get()
+		for _, record := range got[1:] {
+			mutateMemoryLifecycle(record)
+		}
+		check("Records after "+egress.name+" mutation", rec.Records())
 	}
 }

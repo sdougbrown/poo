@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -1117,4 +1118,804 @@ func TestRecordingBackwardClockCurrentWriteAndRepeat(t *testing.T) {
 			}
 		})
 	}
+}
+
+// recordingWriteEntry names one lifecycle write entry point.
+type recordingWriteEntry struct {
+	name  string
+	write func(*Recording, context.Context, core.Record) error
+}
+
+// recordingWriteEntries returns both lifecycle write entry points.
+func recordingWriteEntries() []recordingWriteEntry {
+	return []recordingWriteEntry{
+		{
+			name:  "AppendLifecycle",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.AppendLifecycle(ctx, rec) },
+		},
+		{
+			name:  "Append",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.Append(ctx, rec) },
+		},
+	}
+}
+
+// newRecordingClockStore returns a real file store on a controlled clock with
+// one created session and a recording over it.
+func newRecordingClockStore(t *testing.T, clk *testClock) (*FileStore, *Recording) {
+	t.Helper()
+	store, err := NewStore(t.TempDir(), WithClock(clk.Now))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(context.Background(), createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	return store, &Recording{Store: store}
+}
+
+// lifecycleSnapshot is an independent by-value snapshot of a lifecycle
+// record's metadata and payload.
+type lifecycleSnapshot struct {
+	record string
+	seq    int64
+	ts     string
+	origin core.Origin
+	at     string
+	source string
+	wakes  []core.WakeDeadline
+}
+
+// snapshotOf copies rec's metadata and lifecycle payload by value.
+func snapshotOf(rec core.Record) lifecycleSnapshot {
+	s := lifecycleSnapshot{
+		record: rec.Meta().Record,
+		seq:    rec.Meta().Seq,
+		ts:     rec.Meta().TS,
+		origin: rec.Meta().Origin,
+	}
+	switch r := rec.(type) {
+	case *core.SessionHibernatedRecord:
+		s.at = r.At
+		s.wakes = append([]core.WakeDeadline(nil), r.Wakes...)
+	case *core.SessionRestoredRecord:
+		s.at = r.At
+	case *core.SessionClosedRecord:
+		s.at = r.At
+		s.source = r.Source
+	case *core.SessionReopenedRecord:
+		s.at = r.At
+	}
+	return s
+}
+
+// lifecycleSeqs returns the sequence numbers of a history's lifecycle records.
+func lifecycleSeqs(recs []core.Record) []int64 {
+	var out []int64
+	for _, rec := range recs {
+		if IsLifecycleRecord(rec) {
+			out = append(out, rec.Meta().Seq)
+		}
+	}
+	return out
+}
+
+// findLifecycleAt returns the lifecycle record at seq.
+func findLifecycleAt(t *testing.T, recs []core.Record, seq int64) core.Record {
+	t.Helper()
+	for _, rec := range recs {
+		if IsLifecycleRecord(rec) && rec.Meta().Seq == seq {
+			return rec
+		}
+	}
+	t.Fatalf("the history holds no lifecycle record at sequence %d", seq)
+	return nil
+}
+
+// findClosedAt returns the one close record at seq.
+func findClosedAt(t *testing.T, recs []core.Record, seq int64) *core.SessionClosedRecord {
+	t.Helper()
+	var found *core.SessionClosedRecord
+	for _, rec := range recs {
+		closed, ok := rec.(*core.SessionClosedRecord)
+		if !ok || closed.Meta().Seq != seq {
+			continue
+		}
+		if found != nil {
+			t.Fatalf("the history holds more than one close at sequence %d", seq)
+		}
+		found = closed
+	}
+	if found == nil {
+		t.Fatalf("the history holds no close at sequence %d", seq)
+	}
+	return found
+}
+
+// assertSnapshot compares rec's by-value snapshot to want.
+func assertSnapshot(t *testing.T, label string, rec core.Record, want lifecycleSnapshot) {
+	t.Helper()
+	if got := snapshotOf(rec); !reflect.DeepEqual(got, want) {
+		t.Errorf("%s is %+v, want %+v", label, got, want)
+	}
+}
+
+// lifecycleSnapshots captures a history's lifecycle records by value.
+func lifecycleSnapshots(recs []core.Record) []lifecycleSnapshot {
+	var out []lifecycleSnapshot
+	for _, rec := range recs {
+		if IsLifecycleRecord(rec) {
+			out = append(out, snapshotOf(rec))
+		}
+	}
+	return out
+}
+
+// TestRecordingReusedLifecycleOutcome covers resubmitting the same close
+// after a reopen and a later hibernation. The first close is accepted with a
+// failed readback, so the recording holds it through the fallback. The
+// resubmitted close gets a new sequence; the original outcome stays at its
+// original sequence and the new outcome appears once.
+func TestRecordingReusedLifecycleOutcome(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name, func(t *testing.T) {
+			t.Run("successful second readback", func(t *testing.T) {
+				runReusedOutcome(t, ctx, entry.write, entry.write, "successful")
+			})
+			t.Run("failed second readback", func(t *testing.T) {
+				runReusedOutcome(t, ctx, entry.write, entry.write, "failed")
+			})
+			t.Run("zero-byte second write", func(t *testing.T) {
+				runReusedOutcome(t, ctx, entry.write, entry.write, "zero-byte")
+			})
+			t.Run("mixed entry order", func(t *testing.T) {
+				var first func(*Recording, context.Context, core.Record) error
+				for _, other := range recordingWriteEntries() {
+					if other.name != entry.name {
+						first = other.write
+					}
+				}
+				runReusedOutcome(t, ctx, first, entry.write, "successful")
+			})
+		})
+	}
+}
+
+// runReusedOutcome runs the reused-close sequence and checks the outcome.
+func runReusedOutcome(t *testing.T, ctx context.Context, first, later func(*Recording, context.Context, core.Record) error, outcome string) {
+	t.Helper()
+	clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+	store, rec := newRecordingClockStore(t, clk)
+	clk.Advance(time.Minute)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the first hibernation: %v", err)
+	}
+	clk.Advance(time.Minute)
+	a := recordingClosed("2026-10-20T12:10:00Z", "kill")
+	store.readFault = errInjected
+	if err := first(rec, ctx, a); err != nil {
+		t.Fatalf("the first close with a failed readback returned %v, want nil", err)
+	}
+	store.readFault = nil
+	if a.Meta().Seq != 3 {
+		t.Fatalf("the first close stamped sequence %d, want 3", a.Meta().Seq)
+	}
+	origA := snapshotOf(a)
+	if got := len(rec.Records()); got != 2 {
+		t.Fatalf("the recording holds %d records after the first close, want 2", got)
+	}
+	clk.Advance(time.Minute)
+	loaded, err := rec.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	clk.Advance(time.Minute)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the second hibernation: %v", err)
+	}
+	clk.Advance(time.Minute)
+	switch outcome {
+	case "failed":
+		store.readFault = errInjected
+	case "zero-byte":
+		store.open.log.writeFault = store.open.log.writes + 1
+	}
+	err = later(rec, ctx, a)
+	switch outcome {
+	case "successful", "failed":
+		if err != nil {
+			t.Fatalf("the resubmitted close returned %v, want nil", err)
+		}
+		store.readFault = nil
+		if a.Meta().Seq != 6 {
+			t.Fatalf("the resubmitted close stamped sequence %d, want 6", a.Meta().Seq)
+		}
+		records := rec.Records()
+		if got := lifecycleSeqs(records); !reflect.DeepEqual(got, []int64{2, 3, 5, 6}) {
+			t.Fatalf("the recording's lifecycle sequences are %v, want [2 3 5 6]", got)
+		}
+		if got := len(records); got != 4 {
+			t.Fatalf("the recording holds %d records, want 4", got)
+		}
+		if got := snapshotOf(findClosedAt(t, records, 3)); !reflect.DeepEqual(got, origA) {
+			t.Errorf("the recording's original close is %+v, want the pre-operation snapshot %+v", got, origA)
+		}
+		newClose := findClosedAt(t, records, 6)
+		if newClose.At != origA.at || newClose.Source != origA.source {
+			t.Errorf("the recording's new close payload is (%q, %q), want A's (%q, %q)", newClose.At, newClose.Source, origA.at, origA.source)
+		}
+		if newClose.Meta().TS == origA.ts {
+			t.Errorf("the new close timestamp is %q, want a later timestamp than the original %q", newClose.Meta().TS, origA.ts)
+		}
+		chain := logRecords(t, store.path("s1"))
+		if got := lifecycleSeqs(chain); !reflect.DeepEqual(got, []int64{2, 3, 4, 5, 6}) {
+			t.Errorf("the log's lifecycle sequences are %v, want [2 3 4 5 6]", got)
+		}
+		assertSnapshot(t, "the log's original close", findClosedAt(t, chain, 3), origA)
+		if got, want := snapshotOf(findClosedAt(t, chain, 6)), snapshotOf(newClose); !reflect.DeepEqual(got, want) {
+			t.Errorf("the recorded new close is %+v, want the durable %+v", got, want)
+		}
+		combined := rec.RecordsWith(loaded.Records)
+		if got := len(combined); got != 6 {
+			t.Fatalf("the combined history holds %d records, want 6", got)
+		}
+		for i, record := range combined {
+			if record.Meta().Seq != int64(i+1) {
+				t.Errorf("the combined record %d is stamped seq %d, want a dense sequence", i, record.Meta().Seq)
+			}
+		}
+		assertSnapshot(t, "the combined history's original close", findClosedAt(t, combined, 3), origA)
+		if got := closedCount(combined); got != 2 {
+			t.Errorf("the combined history holds %d closes, want 2", got)
+		}
+	case "zero-byte":
+		if !errors.Is(err, errInjected) {
+			t.Fatalf("the zero-byte resubmitted close returned %v, want the injected write failure", err)
+		}
+		if a.Meta().Seq != 6 {
+			t.Fatalf("the zero-byte close stamped sequence %d, want 6", a.Meta().Seq)
+		}
+		chain := logRecords(t, store.path("s1"))
+		if got := len(chain); got != 5 {
+			t.Fatalf("the log holds %d records after the zero-byte write, want 5", got)
+		}
+		if got := lifecycleSeqs(chain); !reflect.DeepEqual(got, []int64{2, 3, 4, 5}) {
+			t.Errorf("the log's lifecycle sequences are %v, want [2 3 4 5]", got)
+		}
+		if got := closedCount(chain); got != 1 {
+			t.Errorf("the log holds %d closes, want one", got)
+		}
+		assertSnapshot(t, "the log's original close", findClosedAt(t, chain, 3), origA)
+		records := rec.Records()
+		if got := lifecycleSeqs(records); !reflect.DeepEqual(got, []int64{2, 3, 5}) {
+			t.Errorf("the recording's lifecycle sequences are %v, want the unchanged [2 3 5]", got)
+		}
+		assertSnapshot(t, "the recording's original close", findClosedAt(t, records, 3), origA)
+	}
+}
+
+// TestRecordingReturnedLifecycleOutcomeIsIndependent covers reusing a close
+// returned by the recording after a successful first readback. The returned
+// object is the caller's; restamping it on a later write must not change the
+// historical outcome or its place in the recording.
+func TestRecordingReturnedLifecycleOutcomeIsIndependent(t *testing.T) {
+	ctx := context.Background()
+	sources := []string{"Records", "RecordsWith nil", "merged loaded history"}
+	outcomes := []string{"successful", "failed", "zero-byte"}
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name, func(t *testing.T) {
+			for _, source := range sources {
+				for _, outcome := range outcomes {
+					t.Run(source+"/"+outcome, func(t *testing.T) {
+						runReturnedOutcome(t, ctx, entry.write, source, outcome)
+					})
+				}
+			}
+		})
+	}
+}
+
+// runReturnedOutcome obtains A from a recording export and resubmits it after
+// a reopen and a later hibernation.
+func runReturnedOutcome(t *testing.T, ctx context.Context, write func(*Recording, context.Context, core.Record) error, source, outcome string) {
+	t.Helper()
+	clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+	store, rec := newRecordingClockStore(t, clk)
+	clk.Advance(time.Minute)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the first hibernation: %v", err)
+	}
+	var loaded *Loaded
+	if source == "merged loaded history" {
+		var err error
+		loaded, err = store.Load(ctx, "s1")
+		if err != nil {
+			t.Fatalf("loading the hibernated session: %v", err)
+		}
+	}
+	clk.Advance(time.Minute)
+	first := recordingClosed("2026-10-20T12:10:00Z", "kill")
+	if err := write(rec, ctx, first); err != nil {
+		t.Fatalf("the first close returned %v, want nil", err)
+	}
+	if first.Meta().Seq != 3 {
+		t.Fatalf("the first close stamped sequence %d, want 3", first.Meta().Seq)
+	}
+	origA := snapshotOf(findClosedAt(t, logRecords(t, store.path("s1")), 3))
+	clk.Advance(time.Minute)
+	if source != "merged loaded history" {
+		var err error
+		loaded, err = rec.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reopening the session: %v", err)
+		}
+	} else {
+		if _, err := rec.Reopen(ctx, "s1"); err != nil {
+			t.Fatalf("reopening the session: %v", err)
+		}
+	}
+	clk.Advance(time.Minute)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the second hibernation: %v", err)
+	}
+	var reused *core.SessionClosedRecord
+	switch source {
+	case "Records":
+		reused = findClosedAt(t, rec.Records(), 3)
+	case "RecordsWith nil":
+		reused = findClosedAt(t, rec.RecordsWith(nil), 3)
+	case "merged loaded history":
+		merged := rec.RecordsWith(loaded.Records)
+		if got := len(merged); got != 4 {
+			t.Fatalf("the merged history holds %d records, want 4", got)
+		}
+		if got := []int64{merged[0].Meta().Seq, merged[1].Meta().Seq}; !reflect.DeepEqual(got, []int64{1, 2}) {
+			t.Errorf("the merged loaded history starts at %v, want the loaded [1 2] once", got)
+		}
+		if got := lifecycleSeqs(merged[2:]); !reflect.DeepEqual(got, []int64{3, 5}) {
+			t.Errorf("the merged later records are %v, want the accepted [3 5] in order", got)
+		}
+		reused = findClosedAt(t, merged, 3)
+	}
+	if got := snapshotOf(reused); !reflect.DeepEqual(got, origA) {
+		t.Fatalf("the reused close is %+v, want the original %+v", got, origA)
+	}
+	clk.Advance(time.Minute)
+	switch outcome {
+	case "failed":
+		store.readFault = errInjected
+	case "zero-byte":
+		store.open.log.writeFault = store.open.log.writes + 1
+	}
+	err := write(rec, ctx, reused)
+	switch outcome {
+	case "successful", "failed":
+		if err != nil {
+			t.Fatalf("the resubmitted returned close returned %v, want nil", err)
+		}
+		store.readFault = nil
+		if reused.Meta().Seq != 6 {
+			t.Fatalf("the resubmitted returned close stamped sequence %d, want 6", reused.Meta().Seq)
+		}
+		records := rec.Records()
+		if got := lifecycleSeqs(records); !reflect.DeepEqual(got, []int64{2, 3, 5, 6}) {
+			t.Fatalf("the recording's lifecycle sequences are %v, want [2 3 5 6]", got)
+		}
+		assertSnapshot(t, "the recording's original close", findClosedAt(t, records, 3), origA)
+		newClose := findClosedAt(t, records, 6)
+		if newClose.At != origA.at || newClose.Source != origA.source {
+			t.Errorf("the recording's new close payload is (%q, %q), want A's (%q, %q)", newClose.At, newClose.Source, origA.at, origA.source)
+		}
+		if newClose.Meta().TS == origA.ts {
+			t.Errorf("the new close timestamp is %q, want a later timestamp than the original %q", newClose.Meta().TS, origA.ts)
+		}
+		chain := logRecords(t, store.path("s1"))
+		if got := lifecycleSeqs(chain); !reflect.DeepEqual(got, []int64{2, 3, 4, 5, 6}) {
+			t.Errorf("the log's lifecycle sequences are %v, want [2 3 4 5 6]", got)
+		}
+		assertSnapshot(t, "the log's original close", findClosedAt(t, chain, 3), origA)
+		assertSnapshot(t, "the log's new close", findClosedAt(t, chain, 6), snapshotOf(newClose))
+		combined := rec.RecordsWith(loaded.Records)
+		if source == "merged loaded history" {
+			if got := len(combined); got != 5 {
+				t.Fatalf("the merged history holds %d records, want 5", got)
+			}
+			if got := []int64{combined[0].Meta().Seq, combined[1].Meta().Seq}; !reflect.DeepEqual(got, []int64{1, 2}) {
+				t.Errorf("the merged loaded history starts at %v, want the loaded [1 2] once", got)
+			}
+			if got := lifecycleSeqs(combined[2:]); !reflect.DeepEqual(got, []int64{3, 5, 6}) {
+				t.Errorf("the merged later records are %v, want the accepted [3 5 6] in order", got)
+			}
+		} else {
+			if got := len(combined); got != 6 {
+				t.Fatalf("the combined history holds %d records, want 6", got)
+			}
+			for i, record := range combined {
+				if record.Meta().Seq != int64(i+1) {
+					t.Errorf("the combined record %d is stamped seq %d, want a dense sequence", i, record.Meta().Seq)
+				}
+			}
+		}
+		assertSnapshot(t, "the combined history's original close", findClosedAt(t, combined, 3), origA)
+		if got := closedCount(combined); got != 2 {
+			t.Errorf("the combined history holds %d closes, want 2", got)
+		}
+	case "zero-byte":
+		if !errors.Is(err, errInjected) {
+			t.Fatalf("the zero-byte resubmitted returned close returned %v, want the injected write failure", err)
+		}
+		if reused.Meta().Seq != 6 {
+			t.Fatalf("the zero-byte close stamped sequence %d, want 6", reused.Meta().Seq)
+		}
+		chain := logRecords(t, store.path("s1"))
+		if got := len(chain); got != 5 {
+			t.Fatalf("the log holds %d records after the zero-byte write, want 5", got)
+		}
+		if got := lifecycleSeqs(chain); !reflect.DeepEqual(got, []int64{2, 3, 4, 5}) {
+			t.Errorf("the log's lifecycle sequences are %v, want [2 3 4 5]", got)
+		}
+		if got := closedCount(chain); got != 1 {
+			t.Errorf("the log holds %d closes, want one", got)
+		}
+		assertSnapshot(t, "the log's original close", findClosedAt(t, chain, 3), origA)
+		records := rec.Records()
+		if got := lifecycleSeqs(records); !reflect.DeepEqual(got, []int64{2, 3, 5}) {
+			t.Errorf("the recording's lifecycle sequences are %v, want the unchanged [2 3 5]", got)
+		}
+		assertSnapshot(t, "the recording's original close", findClosedAt(t, records, 3), origA)
+	}
+}
+
+// TestRecordingLifecycleSnapshotOwnsPayload covers the recording's ownership
+// of accepted lifecycle records. Mutating the caller's object or a returned
+// record leaves the cached history, durable history and later reads unchanged.
+func TestRecordingLifecycleSnapshotOwnsPayload(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("hibernated payload", func(t *testing.T) {
+		clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+		store, rec := newRecordingClockStore(t, clk)
+		clk.Advance(time.Minute)
+		h := &core.SessionHibernatedRecord{
+			RecordMeta: core.RecordMeta{Record: "session.hibernated", Origin: core.OriginModel},
+			At:         "2026-10-20T12:00:00Z",
+			Wakes: []core.WakeDeadline{
+				{Kind: core.WakeKindWait, At: "2026-10-20T12:10:00Z"},
+				{Kind: core.WakeKindTimer, Instance: "watch", At: "2026-10-20T12:05:00Z", Schedule: "@every 5m"},
+			},
+		}
+		if err := rec.Append(ctx, h); err != nil {
+			t.Fatalf("recording the hibernation: %v", err)
+		}
+		if h.Meta().Seq != 2 {
+			t.Fatalf("the hibernation stamped sequence %d, want 2", h.Meta().Seq)
+		}
+		orig := snapshotOf(h)
+		h.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 99, TS: "mutated", Origin: core.OriginTool}
+		h.At = "mutated"
+		h.Wakes[0].Instance = "mutated"
+		h.Wakes = append(h.Wakes, core.WakeDeadline{Kind: core.WakeKindWait, At: "extra"})
+		assertSnapshot(t, "the cached hibernation after caller mutation", findLifecycleAt(t, rec.Records(), 2), orig)
+		got, ok := findLifecycleAt(t, rec.Records(), 2).(*core.SessionHibernatedRecord)
+		if !ok {
+			t.Fatalf("the cached record at sequence 2 is %T, want session.hibernated", findLifecycleAt(t, rec.Records(), 2))
+		}
+		got.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 88, TS: "returned", Origin: core.OriginTool}
+		got.At = "returned"
+		got.Wakes[0].Instance = "returned"
+		assertSnapshot(t, "the cached hibernation after returned mutation", findLifecycleAt(t, rec.Records(), 2), orig)
+		withNil := rec.RecordsWith(nil)
+		assertSnapshot(t, "the RecordsWith hibernation", findLifecycleAt(t, withNil, 2), orig)
+		gotWithNil, ok := findLifecycleAt(t, withNil, 2).(*core.SessionHibernatedRecord)
+		if !ok {
+			t.Fatalf("the RecordsWith record at sequence 2 is %T, want session.hibernated", findLifecycleAt(t, withNil, 2))
+		}
+		gotWithNil.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 77, TS: "withnil", Origin: core.OriginTool}
+		gotWithNil.At = "withnil"
+		gotWithNil.Wakes[0].Instance = "withnil"
+		assertSnapshot(t, "the cached hibernation after RecordsWith mutation", findLifecycleAt(t, rec.Records(), 2), orig)
+		assertSnapshot(t, "the durable hibernation", findLifecycleAt(t, logRecords(t, store.path("s1")), 2), orig)
+	})
+
+	t.Run("restored payload", func(t *testing.T) {
+		clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+		_, rec := newRecordingClockStore(t, clk)
+		clk.Advance(time.Minute)
+		if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+			t.Fatalf("recording the hibernation: %v", err)
+		}
+		clk.Advance(time.Minute)
+		r := &core.SessionRestoredRecord{
+			RecordMeta: core.RecordMeta{Record: "session.restored", Origin: core.OriginUser},
+			At:         "2026-10-20T12:02:00Z",
+		}
+		if err := rec.Append(ctx, r); err != nil {
+			t.Fatalf("recording the restore: %v", err)
+		}
+		if r.Meta().Seq != 3 {
+			t.Fatalf("the restore stamped sequence %d, want 3", r.Meta().Seq)
+		}
+		orig := snapshotOf(r)
+		r.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 99, TS: "mutated", Origin: core.OriginTool}
+		r.At = "mutated"
+		assertSnapshot(t, "the cached restore after caller mutation", findLifecycleAt(t, rec.Records(), 3), orig)
+		got, ok := findLifecycleAt(t, rec.Records(), 3).(*core.SessionRestoredRecord)
+		if !ok {
+			t.Fatalf("the cached record at sequence 3 is %T, want session.restored", findLifecycleAt(t, rec.Records(), 3))
+		}
+		got.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 88, TS: "returned", Origin: core.OriginTool}
+		got.At = "returned"
+		assertSnapshot(t, "the cached restore after returned mutation", findLifecycleAt(t, rec.Records(), 3), orig)
+		withNil := rec.RecordsWith(nil)
+		assertSnapshot(t, "the RecordsWith restore", findLifecycleAt(t, withNil, 3), orig)
+		gotWithNil, ok := findLifecycleAt(t, withNil, 3).(*core.SessionRestoredRecord)
+		if !ok {
+			t.Fatalf("the RecordsWith record at sequence 3 is %T, want session.restored", findLifecycleAt(t, withNil, 3))
+		}
+		gotWithNil.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 77, TS: "withnil", Origin: core.OriginTool}
+		gotWithNil.At = "withnil"
+		assertSnapshot(t, "the cached restore after RecordsWith mutation", findLifecycleAt(t, rec.Records(), 3), orig)
+	})
+
+	for _, entry := range recordingWriteEntries() {
+		t.Run("closed payload/"+entry.name, func(t *testing.T) {
+			clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+			_, rec := newRecordingClockStore(t, clk)
+			clk.Advance(time.Minute)
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+			clk.Advance(time.Minute)
+			c := &core.SessionClosedRecord{
+				RecordMeta: core.RecordMeta{Record: "session.closed", Origin: core.OriginUser},
+				At:         "2026-10-20T12:03:00Z",
+				Source:     "kill",
+			}
+			if err := entry.write(rec, ctx, c); err != nil {
+				t.Fatalf("recording the close: %v", err)
+			}
+			if c.Meta().Seq != 3 {
+				t.Fatalf("the close stamped sequence %d, want 3", c.Meta().Seq)
+			}
+			orig := snapshotOf(c)
+			c.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 99, TS: "mutated", Origin: core.OriginTool}
+			c.At = "mutated"
+			c.Source = "mutated"
+			assertSnapshot(t, "the cached close after caller mutation", findLifecycleAt(t, rec.Records(), 3), orig)
+			got, ok := findLifecycleAt(t, rec.Records(), 3).(*core.SessionClosedRecord)
+			if !ok {
+				t.Fatalf("the cached record at sequence 3 is %T, want session.closed", findLifecycleAt(t, rec.Records(), 3))
+			}
+			got.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 88, TS: "returned", Origin: core.OriginTool}
+			got.At = "returned"
+			got.Source = "returned"
+			assertSnapshot(t, "the cached close after returned mutation", findLifecycleAt(t, rec.Records(), 3), orig)
+			withNil := rec.RecordsWith(nil)
+			assertSnapshot(t, "the RecordsWith close", findLifecycleAt(t, withNil, 3), orig)
+			gotWithNil, ok := findLifecycleAt(t, withNil, 3).(*core.SessionClosedRecord)
+			if !ok {
+				t.Fatalf("the RecordsWith record at sequence 3 is %T, want session.closed", findLifecycleAt(t, withNil, 3))
+			}
+			gotWithNil.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 77, TS: "withnil", Origin: core.OriginTool}
+			gotWithNil.At = "withnil"
+			gotWithNil.Source = "withnil"
+			assertSnapshot(t, "the cached close after RecordsWith mutation", findLifecycleAt(t, rec.Records(), 3), orig)
+		})
+	}
+
+	t.Run("explicit reopened history", func(t *testing.T) {
+		clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+		_, rec := newRecordingClockStore(t, clk)
+		clk.Advance(time.Minute)
+		if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+			t.Fatalf("recording the hibernation: %v", err)
+		}
+		clk.Advance(time.Minute)
+		if err := rec.AppendLifecycle(ctx, recordingClosed("2026-10-20T12:12:00Z", "kill")); err != nil {
+			t.Fatalf("recording the close: %v", err)
+		}
+		clk.Advance(time.Minute)
+		loaded, err := rec.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reopening the session: %v", err)
+		}
+		if err := rec.Append(ctx, reopenedRecord()); err == nil {
+			t.Fatal("a generic reopen write through the recording was acknowledged")
+		}
+		if err := rec.AppendLifecycle(ctx, reopenedRecord()); err == nil {
+			t.Fatal("a generic reopen lifecycle write through the recording was acknowledged")
+		}
+		if got := len(rec.Records()); got != 2 {
+			t.Fatalf("the recording holds %d cached records after the refused reopens, want 2", got)
+		}
+		if got := reopenedCount(loaded.Records); got != 1 {
+			t.Fatalf("the loaded history holds %d reopened records, want 1", got)
+		}
+		merged := rec.RecordsWith(loaded.Records)
+		if got := len(merged); got != 4 {
+			t.Fatalf("the merged reopened history holds %d records, want the 4 loaded records once", got)
+		}
+		if got := reopenedCount(merged); got != 1 {
+			t.Fatalf("the merged reopened history holds %d reopened records, want 1", got)
+		}
+		reopened, ok := findLifecycleAt(t, merged, 4).(*core.SessionReopenedRecord)
+		if !ok {
+			t.Fatalf("the merged record at sequence 4 is %T, want session.reopened", findLifecycleAt(t, merged, 4))
+		}
+		reopened.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 99, TS: "mutated", Origin: core.OriginTool}
+		reopened.At = "mutated"
+		if got := len(rec.Records()); got != 2 {
+			t.Fatalf("mutating the merged reopened record changed the recording's %d cached records, want 2", got)
+		}
+	})
+
+	t.Run("reopened payload", func(t *testing.T) {
+		var local Recording
+		reopened := &core.SessionReopenedRecord{
+			RecordMeta: core.RecordMeta{Record: "session.reopened", Seq: 4, TS: "2026-10-20T12:03:00Z", Origin: core.OriginModel},
+			At:         "2026-10-20T12:03:00Z",
+		}
+		if err := local.Append(ctx, reopened); err != nil {
+			t.Fatalf("recording the reopened payload: %v", err)
+		}
+		orig := snapshotOf(reopened)
+		reopened.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 99, TS: "mutated", Origin: core.OriginTool}
+		reopened.At = "mutated"
+		assertSnapshot(t, "the cached reopened payload after caller mutation", findLifecycleAt(t, local.Records(), 4), orig)
+		got, ok := findLifecycleAt(t, local.Records(), 4).(*core.SessionReopenedRecord)
+		if !ok {
+			t.Fatalf("the cached record at sequence 4 is %T, want session.reopened", findLifecycleAt(t, local.Records(), 4))
+		}
+		got.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 88, TS: "returned", Origin: core.OriginTool}
+		got.At = "returned"
+		assertSnapshot(t, "the cached reopened payload after returned mutation", findLifecycleAt(t, local.Records(), 4), orig)
+		withNil := local.RecordsWith(nil)
+		assertSnapshot(t, "the RecordsWith reopened payload", findLifecycleAt(t, withNil, 4), orig)
+		gotWithNil, ok := findLifecycleAt(t, withNil, 4).(*core.SessionReopenedRecord)
+		if !ok {
+			t.Fatalf("the RecordsWith record at sequence 4 is %T, want session.reopened", findLifecycleAt(t, withNil, 4))
+		}
+		gotWithNil.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 77, TS: "withnil", Origin: core.OriginTool}
+		gotWithNil.At = "withnil"
+		read, err := local.ReadRecords(ctx)
+		if err != nil {
+			t.Fatalf("reading the local reopened payload: %v", err)
+		}
+		assertSnapshot(t, "the local ReadRecords reopened payload", findLifecycleAt(t, read, 4), orig)
+		gotRead, ok := findLifecycleAt(t, read, 4).(*core.SessionReopenedRecord)
+		if !ok {
+			t.Fatalf("the local ReadRecords record at sequence 4 is %T, want session.reopened", findLifecycleAt(t, read, 4))
+		}
+		gotRead.RecordMeta = core.RecordMeta{Record: "session.other", Seq: 66, TS: "read", Origin: core.OriginTool}
+		gotRead.At = "read"
+		assertSnapshot(t, "the cached reopened payload after local ReadRecords mutation", findLifecycleAt(t, local.Records(), 4), orig)
+	})
+}
+
+// TestRecordingOrdinaryLoadObservesReopenGeneration covers the lifecycle
+// high-water after an ambiguous reopen followed by a successful ordinary load.
+// The historical close retry must report the read failure instead of a false
+// success. The explicit reopen retry is the positive control.
+func TestRecordingOrdinaryLoadObservesReopenGeneration(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name, func(t *testing.T) {
+			t.Run("ordinary load", func(t *testing.T) {
+				runReopenGenerationCase(t, ctx, entry.write, false)
+			})
+			t.Run("explicit reopen retry", func(t *testing.T) {
+				runReopenGenerationCase(t, ctx, entry.write, true)
+			})
+		})
+	}
+}
+
+// runReopenGenerationCase runs the six-step ambiguous reopen sequence.
+func runReopenGenerationCase(t *testing.T, ctx context.Context, write func(*Recording, context.Context, core.Record) error, retryReopen bool) {
+	t.Helper()
+	clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+	store, rec := newRecordingClockStore(t, clk)
+	clk.Advance(time.Minute)
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the first hibernation: %v", err)
+	}
+	clk.Advance(time.Minute)
+	a := recordingClosed("2026-10-20T12:10:00Z", "kill")
+	if err := write(rec, ctx, a); err != nil {
+		t.Fatalf("the first close returned %v, want nil", err)
+	}
+	if a.Meta().Seq != 3 {
+		t.Fatalf("the first close stamped sequence %d, want 3", a.Meta().Seq)
+	}
+	origA := snapshotOf(a)
+	clk.Advance(time.Minute)
+	store.lifecycleSyncFault = errInjected
+	if _, err := rec.Reopen(ctx, "s1"); !errors.Is(err, errInjected) {
+		t.Fatalf("the ambiguous reopen returned %v, want the injected sync failure", err)
+	}
+	store.lifecycleSyncFault = nil
+	if got := reopenedCount(logRecords(t, store.path("s1"))); got != 1 {
+		t.Fatalf("the log holds %d reopened records after the ambiguous reopen, want 1", got)
+	}
+	clk.Advance(time.Minute)
+	var (
+		loaded  *Loaded
+		loadErr error
+	)
+	if retryReopen {
+		loaded, loadErr = rec.Reopen(ctx, "s1")
+	} else {
+		loaded, loadErr = rec.Load(ctx, "s1")
+	}
+	if loadErr != nil {
+		t.Fatalf("the load returned %v, want nil", loadErr)
+	}
+	if loaded == nil {
+		t.Fatal("the load returned no session")
+	}
+	if got := LifecycleOf(loaded.Records); got != LifecycleReopened {
+		t.Fatalf("the loaded history's lifecycle is %q, want reopened", got)
+	}
+	if got := len(loaded.Records); got != 4 {
+		t.Fatalf("the loaded history holds %d records, want 4", got)
+	}
+	if got := reopenedCount(loaded.Records); got != 1 {
+		t.Fatalf("the loaded history holds %d reopened records, want 1", got)
+	}
+	if _, ok := loaded.Records[3].(*core.SessionReopenedRecord); !ok {
+		t.Fatalf("the loaded history's last record is %T, want session.reopened", loaded.Records[3])
+	}
+	store.lifecycleSyncFault = errInjected
+	if err := rec.Append(ctx, hibernatedRecord()); !errors.Is(err, errInjected) {
+		t.Fatalf("the uncached hibernation returned %v, want the injected sync failure", err)
+	}
+	clk.Advance(time.Minute)
+	b := recordingClosed("2026-10-20T13:00:00Z", "other")
+	if err := write(rec, ctx, b); !errors.Is(err, errInjected) {
+		t.Fatalf("the ambiguous close returned %v, want the injected sync failure", err)
+	}
+	store.lifecycleSyncFault = nil
+	if b.Meta().Seq != 6 {
+		t.Fatalf("the ambiguous close stamped sequence %d, want 6", b.Meta().Seq)
+	}
+	origB := snapshotOf(b)
+	chain := logRecords(t, store.path("s1"))
+	if got := len(chain); got != 6 {
+		t.Fatalf("the log holds %d records after the uncached writes, want 6", got)
+	}
+	if got := closedCount(chain); got != 2 {
+		t.Fatalf("the log holds %d closes, want 2", got)
+	}
+	if got := len(rec.Records()); got != 2 {
+		t.Fatalf("the recording holds %d records before the unreadable retry, want 2", got)
+	}
+	beforeRecords := lifecycleSnapshots(rec.Records())
+	_, beforeLast := rec.Timestamps()
+	store.readFault = errInjected
+	if err := write(rec, ctx, a); !errors.Is(err, errInjected) {
+		t.Fatalf("the unreadable historical retry returned %v, want the read failure", err)
+	}
+	afterRecords := lifecycleSnapshots(rec.Records())
+	if !reflect.DeepEqual(afterRecords, beforeRecords) {
+		t.Errorf("the unreadable historical retry changed the recording from %+v to %+v", beforeRecords, afterRecords)
+	}
+	if _, afterLast := rec.Timestamps(); afterLast != beforeLast {
+		t.Errorf("the recording's last activity after the unreadable retry is %q, want the unchanged %q", afterLast, beforeLast)
+	}
+	store.readFault = nil
+	for i := 0; i < 2; i++ {
+		if err := write(rec, ctx, a); err != nil {
+			t.Fatalf("the retry %d after the read recovered returned %v, want nil", i+1, err)
+		}
+	}
+	records := rec.Records()
+	if got := len(records); got != 3 {
+		t.Fatalf("the recording holds %d records after recovery, want 3", got)
+	}
+	assertSnapshot(t, "the recording's original close", findClosedAt(t, records, 3), origA)
+	assertSnapshot(t, "the recording's recovered close", findClosedAt(t, records, 6), origB)
+	chain = logRecords(t, store.path("s1"))
+	assertSnapshot(t, "the durable close", findClosedAt(t, chain, 6), origB)
 }

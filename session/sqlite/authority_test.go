@@ -2091,3 +2091,745 @@ func TestLifecycleRefusalLeavesStateUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// recoveryPolicyFunc adapts a function to the RecoveryPolicy interface.
+type recoveryPolicyFunc struct {
+	name    string
+	resolve func(context.Context, core.RecordSink, *session.Pending) error
+}
+
+// Name names the policy.
+func (p recoveryPolicyFunc) Name() string { return p.name }
+
+// Resolve runs the configured recovery function.
+func (p recoveryPolicyFunc) Resolve(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+	return p.resolve(ctx, sink, pend)
+}
+
+// seedPendingSQLite creates a session with a mode and records, then closes the
+// store.
+func seedPendingSQLite(t *testing.T, path, id, mode string, recs ...core.Record) {
+	t.Helper()
+	ctx := context.Background()
+	store, err := New(path, WithClock(func() time.Time { return lifecycleNow }))
+	if err != nil {
+		t.Fatalf("opening the seed store: %v", err)
+	}
+	header := createdRecord(id)
+	if mode != "" {
+		header.Mode = mode
+	}
+	if _, err := store.Create(ctx, header); err != nil {
+		t.Fatalf("creating the seed session %s: %v", id, err)
+	}
+	for _, rec := range recs {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s to the seed session: %v", rec.Meta().Record, err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the seed store: %v", err)
+	}
+}
+
+// assertRecoveryLeaseLost checks a refused recovery's typed lease-loss result
+// and that nothing was published.
+func assertRecoveryLeaseLost(t *testing.T, loaded *session.Loaded, err error, store *Store) {
+	t.Helper()
+	if loaded != nil {
+		t.Errorf("the refused recovery returned %+v, want no session", loaded)
+	}
+	if store.open != nil {
+		t.Error("the refused recovery published an open session")
+	}
+	if !errors.Is(err, session.ErrLeaseLost) {
+		t.Fatalf("the refused recovery returned %v, want ErrLeaseLost", err)
+	}
+	if code, ok := session.CodeOf(err); !ok || code != session.CodeLeaseLost {
+		t.Errorf("the refused recovery's code is %q, want %q", code, session.CodeLeaseLost)
+	}
+}
+
+// leaseRowState is a lease row's durable state.
+type leaseRowState struct {
+	owner       string
+	token       string
+	heartbeatAt string
+	expiresAt   string
+	exists      bool
+}
+
+// snapshotLeaseRow reads a session's lease row.
+func snapshotLeaseRow(t *testing.T, db *sql.DB, id string) leaseRowState {
+	t.Helper()
+	var row leaseRowState
+	err := db.QueryRow(`SELECT owner_id, token, heartbeat_at, expires_at FROM leases WHERE session_id = ?`, id).Scan(
+		&row.owner, &row.token, &row.heartbeatAt, &row.expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return row
+	}
+	if err != nil {
+		t.Fatalf("reading %s's lease row: %v", id, err)
+	}
+	row.exists = true
+	return row
+}
+
+// sessionRowUpdatedAt reads a session's updated_at.
+func sessionRowUpdatedAt(t *testing.T, db *sql.DB, id string) string {
+	t.Helper()
+	var updated string
+	if err := db.QueryRow(`SELECT updated_at FROM sessions WHERE id = ?`, id).Scan(&updated); err != nil {
+		t.Fatalf("reading %s's updated_at: %v", id, err)
+	}
+	return updated
+}
+
+// TestSQLiteRecoveryRejectsLocallyLostAuthority covers a recovery authority
+// marked lost locally while its persisted lease row still carries a valid
+// token. Both load intents refuse the recovery, the durable rows and updated
+// timestamp are unchanged, and no session is published.
+func TestSQLiteRecoveryRejectsLocallyLostAuthority(t *testing.T) {
+	ctx := context.Background()
+	intents := []struct {
+		name string
+		call func(context.Context, *Store) (*session.Loaded, error)
+	}{
+		{"Load", func(ctx context.Context, s *Store) (*session.Loaded, error) { return s.Load(ctx, "s1") }},
+		{"Reopen", func(ctx context.Context, s *Store) (*session.Loaded, error) { return s.Reopen(ctx, "s1") }},
+	}
+	for _, intent := range intents {
+		t.Run(intent.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			seedPendingSQLite(t, path, "s1", "", runStarted("r1"))
+			clk := &testClock{t: lifecycleNow}
+			var (
+				owner       *LeaseAuthority
+				leaseBefore leaseRowState
+			)
+			policy := recoveryPolicyFunc{name: "mark-lost", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+				rs, ok := sink.(*recordSink)
+				if !ok || rs.owner == nil {
+					t.Fatalf("the recovery sink has no SQLite owner")
+				}
+				owner = rs.owner
+				leaseBefore = snapshotLeaseRow(t, owner.db, "s1")
+				owner.markLost()
+				return session.InterruptPolicy{Now: clk.Now}.Resolve(ctx, sink, pend)
+			}}
+			store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+				TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+			}), WithRecoveryPolicy(policy))
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			beforeRecs, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records before the load: %v", err)
+			}
+			beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+			loaded, err := intent.call(ctx, store)
+			assertRecoveryLeaseLost(t, loaded, err, store)
+			if owner == nil || !owner.isLost() {
+				t.Fatal("the recovery authority was not marked lost")
+			}
+			if err := owner.CheckHeld(); !errors.Is(err, session.ErrLeaseLost) {
+				t.Errorf("the lost authority's CheckHeld returned %v, want ErrLeaseLost", err)
+			}
+			afterRecs, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records after the load: %v", err)
+			}
+			if !reflect.DeepEqual(beforeRecs, afterRecs) {
+				t.Errorf("the refused recovery changed the records from %v to %v", recordNames(beforeRecs), recordNames(afterRecs))
+			}
+			if got := sessionRowUpdatedAt(t, store.db, "s1"); got != beforeUpdated {
+				t.Errorf("the refused recovery set updated_at to %q, want the unchanged %q", got, beforeUpdated)
+			}
+			if !leaseBefore.exists {
+				t.Fatal("the owner had no lease row before the loss")
+			}
+			if got := snapshotLeaseRow(t, store.db, "s1"); got != leaseBefore {
+				t.Errorf("the refused recovery changed the lease row from %+v to %+v", leaseBefore, got)
+			}
+			if live, err := LeaseLocked(store.db, "s1", clk.Now()); err != nil || !live {
+				t.Errorf("the persisted lease is live = %v, %v, want the unchanged live row", live, err)
+			}
+			owner.heartbeatTick()
+			if got := snapshotLeaseRow(t, store.db, "s1"); got != leaseBefore {
+				t.Errorf("a heartbeat after local loss changed the lease row from %+v to %+v", leaseBefore, got)
+			}
+			clk.Advance(51 * time.Millisecond)
+			successorStore := lifecycleClockStore(t, path, clk, "successor")
+			loaded2, err := successorStore.Load(ctx, "s1")
+			if err != nil {
+				t.Fatalf("the fresh successor's load: %v", err)
+			}
+			if loaded2 == nil {
+				t.Fatal("the fresh successor's load returned no session")
+			}
+			if got := recordNames(loaded2.Records); !reflect.DeepEqual(got, []string{"session.created", "run.started", "run.settled"}) {
+				t.Errorf("the successor's completed history is %v, want one settlement", got)
+			}
+			for i, rec := range loaded2.Records {
+				if rec.Meta().Seq != int64(i+1) {
+					t.Errorf("the successor's record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+				}
+			}
+			if ownerRow, ok := leaseOwner(t, successorStore, "s1"); !ok || ownerRow != "successor" {
+				t.Fatalf("the successor's lease owner is %q (present=%t), want successor", ownerRow, ok)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatalf("closing the stale store: %v", err)
+			}
+			if ownerRow, ok := leaseOwner(t, successorStore, "s1"); !ok || ownerRow != "successor" {
+				t.Errorf("closing the stale store changed the successor's lease owner to %q (present=%t)", ownerRow, ok)
+			}
+			if got := snapshotLeaseRow(t, successorStore.db, "s1"); got.token == leaseBefore.token {
+				t.Error("the successor reused the stale token")
+			}
+			if err := successorStore.Close(); err != nil {
+				t.Fatalf("closing the successor store: %v", err)
+			}
+			fresh := lifecycleClockStore(t, path, clk, "fresh")
+			loaded3, err := fresh.Load(ctx, "s1")
+			if err != nil {
+				t.Fatalf("the fresh load after the successor: %v", err)
+			}
+			if got := recordNames(loaded3.Records); !reflect.DeepEqual(got, []string{"session.created", "run.started", "run.settled"}) {
+				t.Errorf("the recovered history is %v, want one settlement", got)
+			}
+		})
+	}
+}
+
+// TestSQLiteHeartbeatBusyBeforeRecovery covers a heartbeat that fails busy
+// while a competing immediate transaction holds the write lock. The local loss
+// is irreversible while the persisted token stays live, and the recovery
+// append is refused through the typed lease_lost boundary.
+func TestSQLiteHeartbeatBusyBeforeRecovery(t *testing.T) {
+	ctx := context.Background()
+	intents := []struct {
+		name string
+		call func(context.Context, *Store) (*session.Loaded, error)
+	}{
+		{"Load", func(ctx context.Context, s *Store) (*session.Loaded, error) { return s.Load(ctx, "s1") }},
+		{"Reopen", func(ctx context.Context, s *Store) (*session.Loaded, error) { return s.Reopen(ctx, "s1") }},
+	}
+	for _, intent := range intents {
+		t.Run(intent.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.db")
+			seedPendingSQLite(t, path, "s1", "", runStarted("r1"))
+			clk := &testClock{t: lifecycleNow}
+			var (
+				owner         *LeaseAuthority
+				leaseBefore   leaseRowState
+				heartbeatLost bool
+			)
+			policy := recoveryPolicyFunc{name: "busy-heartbeat", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+				rs, ok := sink.(*recordSink)
+				if !ok || rs.owner == nil {
+					t.Fatalf("the recovery sink has no SQLite owner")
+				}
+				owner = rs.owner
+				leaseBefore = snapshotLeaseRow(t, owner.db, "s1")
+				competing := openCompetingDB(t, path)
+				tx, err := competing.Begin()
+				if err != nil {
+					t.Fatalf("beginning the competing transaction: %v", err)
+				}
+				if _, err := tx.Exec(`UPDATE sessions SET updated_at = updated_at WHERE id = 's1'`); err != nil {
+					tx.Rollback()
+					t.Fatalf("holding the competing write lock: %v", err)
+				}
+				owner.heartbeatTick()
+				if err := tx.Rollback(); err != nil {
+					t.Fatalf("releasing the competing transaction: %v", err)
+				}
+				heartbeatLost = owner.isLost()
+				return session.InterruptPolicy{Now: clk.Now}.Resolve(ctx, sink, pend)
+			}}
+			store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+				TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+			}), WithRecoveryPolicy(policy))
+			if err != nil {
+				t.Fatalf("opening the store: %v", err)
+			}
+			t.Cleanup(func() { store.Close() })
+			store.db.SetMaxOpenConns(1)
+			if _, err := store.db.ExecContext(ctx, `PRAGMA busy_timeout=1`); err != nil {
+				t.Fatalf("setting the owner's busy timeout: %v", err)
+			}
+			beforeRecs, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records before the load: %v", err)
+			}
+			beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+			loaded, err := intent.call(ctx, store)
+			assertRecoveryLeaseLost(t, loaded, err, store)
+			if !heartbeatLost {
+				t.Fatal("the busy heartbeat did not mark the owner lost")
+			}
+			if owner == nil || !owner.isLost() {
+				t.Fatal("the recovery authority was not lost")
+			}
+			if err := owner.CheckHeld(); !errors.Is(err, session.ErrLeaseLost) {
+				t.Errorf("the lost authority's CheckHeld returned %v, want ErrLeaseLost", err)
+			}
+			afterRecs, _, err := store.recordsFor(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reading the records after the load: %v", err)
+			}
+			if !reflect.DeepEqual(beforeRecs, afterRecs) {
+				t.Errorf("the refused recovery changed the records from %v to %v", recordNames(beforeRecs), recordNames(afterRecs))
+			}
+			if got := sessionRowUpdatedAt(t, store.db, "s1"); got != beforeUpdated {
+				t.Errorf("the refused recovery set updated_at to %q, want the unchanged %q", got, beforeUpdated)
+			}
+			if got := snapshotLeaseRow(t, store.db, "s1"); got != leaseBefore {
+				t.Errorf("the refused recovery changed the lease row from %+v to %+v", leaseBefore, got)
+			}
+			if live, err := LeaseLocked(store.db, "s1", clk.Now()); err != nil || !live {
+				t.Errorf("the persisted lease is live = %v, %v, want the unchanged live row", live, err)
+			}
+		})
+	}
+}
+
+// markLossAfterAppendSink marks its owner lost before the configured append.
+type markLossAfterAppendSink struct {
+	core.RecordSink
+	owner     *LeaseAuthority
+	markAfter int
+	calls     int
+}
+
+// Append marks the owner lost at the configured call, then appends.
+func (s *markLossAfterAppendSink) Append(ctx context.Context, rec core.Record) error {
+	s.calls++
+	if s.calls == s.markAfter+1 {
+		s.owner.markLost()
+	}
+	return s.RecordSink.Append(ctx, rec)
+}
+
+// TestSQLiteRecoveryLossBetweenAppends covers an authority lost between two
+// recovery appends: the first authorized append stays committed, the next is
+// refused, and a fresh owner completes the missing work densely once.
+func TestSQLiteRecoveryLossBetweenAppends(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	seedPendingSQLite(t, path, "s1", "", runStarted("r1"), toolCall("r1", 1, "r1", "bash"))
+	clk := &testClock{t: lifecycleNow}
+	var (
+		owner       *LeaseAuthority
+		leaseBefore leaseRowState
+	)
+	policy := recoveryPolicyFunc{name: "loss-between-appends", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+		rs, ok := sink.(*recordSink)
+		if !ok || rs.owner == nil {
+			t.Fatalf("the recovery sink has no SQLite owner")
+		}
+		owner = rs.owner
+		leaseBefore = snapshotLeaseRow(t, owner.db, "s1")
+		wrapped := &markLossAfterAppendSink{RecordSink: sink, owner: owner, markAfter: 1}
+		return session.InterruptPolicy{Now: clk.Now}.Resolve(ctx, wrapped, pend)
+	}}
+	store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+		TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+	}), WithRecoveryPolicy(policy))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	loaded, err := store.Load(ctx, "s1")
+	assertRecoveryLeaseLost(t, loaded, err, store)
+	if owner == nil || !owner.isLost() {
+		t.Fatal("the recovery authority was not lost")
+	}
+	after, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records after the load: %v", err)
+	}
+	if got := recordNames(after); !reflect.DeepEqual(got, []string{"session.created", "run.started", "tool.call", "tool.result"}) {
+		t.Fatalf("the recovery left %v, want only the first committed result", got)
+	}
+	for i, rec := range after {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the committed record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+		if _, ok := rec.(*core.RunSettledRecord); ok {
+			t.Fatalf("the refused second append committed a settlement: %v", rec)
+		}
+	}
+	if got := snapshotLeaseRow(t, store.db, "s1"); got != leaseBefore {
+		t.Errorf("the refused second append changed the lease row from %+v to %+v", leaseBefore, got)
+	}
+	clk.Advance(51 * time.Millisecond)
+	fresh := lifecycleClockStore(t, path, clk, "fresh")
+	loaded2, err := fresh.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("the fresh owner's load: %v", err)
+	}
+	if got := recordNames(loaded2.Records); !reflect.DeepEqual(got, []string{"session.created", "run.started", "tool.call", "tool.result", "run.settled"}) {
+		t.Errorf("the fresh recovery left %v, want the missing settlement densely after the result", got)
+	}
+	for i, rec := range loaded2.Records {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("the fresh record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+		}
+	}
+	results, settled := 0, 0
+	for _, rec := range loaded2.Records {
+		switch rec.(type) {
+		case *core.ToolResultRecord:
+			results++
+		case *core.RunSettledRecord:
+			settled++
+		}
+	}
+	if results != 1 || settled != 1 {
+		t.Errorf("the fresh recovery holds %d tool results and %d settlements, want one each", results, settled)
+	}
+	if ownerRow, ok := leaseOwner(t, fresh, "s1"); !ok || ownerRow != "fresh" {
+		t.Errorf("the fresh owner's lease is %q (present=%t), want fresh", ownerRow, ok)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the stale store: %v", err)
+	}
+	if ownerRow, ok := leaseOwner(t, fresh, "s1"); !ok || ownerRow != "fresh" {
+		t.Errorf("closing the stale store changed the fresh lease owner to %q (present=%t)", ownerRow, ok)
+	}
+}
+
+// TestSQLiteDurableRecoveryRejectsLostOwner covers an actual durable recovery
+// append through pending job resolution after the owner is marked lost.
+func TestSQLiteDurableRecoveryRejectsLostOwner(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "test.db")
+	seedPendingSQLite(t, path, "s1", string(session.ModeDurable), jobStartedRecord("j1", "h1", "bash", "r1"))
+	clk := &testClock{t: lifecycleNow}
+	var owner *LeaseAuthority
+	store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+		TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+	}), WithDurableOptions(session.DurableOptions{Now: func() time.Time {
+		if owner != nil {
+			owner.markLost()
+		}
+		return clk.Now()
+	}}))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	before, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records before the load: %v", err)
+	}
+	beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+	owner, err = store.takeOwner("s1")
+	if err != nil {
+		t.Fatalf("taking the owner: %v", err)
+	}
+	t.Cleanup(func() { owner.Release() })
+	leaseBefore := snapshotLeaseRow(t, store.db, "s1")
+	loaded, err := store.loadLocked(ctx, "s1", owner, loadOrdinary)
+	assertRecoveryLeaseLost(t, loaded, err, store)
+	if !owner.isLost() {
+		t.Fatal("the durable recovery did not lose its authority")
+	}
+	after, _, err := store.recordsFor(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reading the records after the load: %v", err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("the durable recovery changed the records from %v to %v", recordNames(before), recordNames(after))
+	}
+	if got := sessionRowUpdatedAt(t, store.db, "s1"); got != beforeUpdated {
+		t.Errorf("the durable recovery set updated_at to %q, want the unchanged %q", got, beforeUpdated)
+	}
+	if got := snapshotLeaseRow(t, store.db, "s1"); got != leaseBefore {
+		t.Errorf("the durable recovery changed the lease row from %+v to %+v", leaseBefore, got)
+	}
+	if live, err := LeaseLocked(store.db, "s1", clk.Now()); err != nil || !live {
+		t.Errorf("the persisted lease is live = %v, %v, want the unchanged live row", live, err)
+	}
+}
+
+// TestSQLiteRecoveryAuthorityControls covers the persisted-state, healthy
+// owner, no-record publication and committed-reopen recovery controls.
+func TestSQLiteRecoveryAuthorityControls(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("token changed", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedPendingSQLite(t, path, "s1", "", runStarted("r1"))
+		clk := &testClock{t: lifecycleNow}
+		var leaseBefore leaseRowState
+		policy := recoveryPolicyFunc{name: "change-token", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+			rs, ok := sink.(*recordSink)
+			if !ok || rs.owner == nil {
+				t.Fatalf("the recovery sink has no SQLite owner")
+			}
+			leaseBefore = snapshotLeaseRow(t, rs.owner.db, "s1")
+			if _, err := rs.owner.db.ExecContext(ctx, `UPDATE leases SET token = ? WHERE session_id = ?`, "foreign", "s1"); err != nil {
+				t.Fatalf("changing the lease token: %v", err)
+			}
+			return session.InterruptPolicy{Now: clk.Now}.Resolve(ctx, sink, pend)
+		}}
+		store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+		}), WithRecoveryPolicy(policy))
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		t.Cleanup(func() { store.Close() })
+		before, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records before the load: %v", err)
+		}
+		beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+		loaded, err := store.Load(ctx, "s1")
+		assertRecoveryLeaseLost(t, loaded, err, store)
+		after, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records after the load: %v", err)
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("the changed-token recovery changed the records from %v to %v", recordNames(before), recordNames(after))
+		}
+		if got := sessionRowUpdatedAt(t, store.db, "s1"); got != beforeUpdated {
+			t.Errorf("the changed-token recovery set updated_at to %q, want the unchanged %q", got, beforeUpdated)
+		}
+		got := snapshotLeaseRow(t, store.db, "s1")
+		if !got.exists || got.owner != leaseBefore.owner || got.token != "foreign" || got.expiresAt != leaseBefore.expiresAt {
+			t.Errorf("the changed-token lease row is %+v, want the original row with token foreign", got)
+		}
+		if live, err := LeaseLocked(store.db, "s1", clk.Now()); err != nil || !live {
+			t.Errorf("the foreign persisted lease is live = %v, %v, want live", live, err)
+		}
+	})
+
+	t.Run("lease row missing", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedPendingSQLite(t, path, "s1", "", runStarted("r1"))
+		clk := &testClock{t: lifecycleNow}
+		policy := recoveryPolicyFunc{name: "delete-lease", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+			rs, ok := sink.(*recordSink)
+			if !ok || rs.owner == nil {
+				t.Fatalf("the recovery sink has no SQLite owner")
+			}
+			if _, err := rs.owner.db.ExecContext(ctx, `DELETE FROM leases WHERE session_id = ?`, "s1"); err != nil {
+				t.Fatalf("deleting the lease row: %v", err)
+			}
+			return session.InterruptPolicy{Now: clk.Now}.Resolve(ctx, sink, pend)
+		}}
+		store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+		}), WithRecoveryPolicy(policy))
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		t.Cleanup(func() { store.Close() })
+		before, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records before the load: %v", err)
+		}
+		beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+		loaded, err := store.Load(ctx, "s1")
+		assertRecoveryLeaseLost(t, loaded, err, store)
+		after, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records after the load: %v", err)
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("the missing-lease recovery changed the records from %v to %v", recordNames(before), recordNames(after))
+		}
+		if got := sessionRowUpdatedAt(t, store.db, "s1"); got != beforeUpdated {
+			t.Errorf("the missing-lease recovery set updated_at to %q, want the unchanged %q", got, beforeUpdated)
+		}
+		if got := snapshotLeaseRow(t, store.db, "s1"); got.exists {
+			t.Errorf("the missing-lease recovery left a lease row: %+v", got)
+		}
+	})
+
+	t.Run("expired at owner clock", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedPendingSQLite(t, path, "s1", "", runStarted("r1"))
+		storeClk := &testClock{t: lifecycleNow}
+		leaseClk := &testClock{t: lifecycleNow}
+		var leaseBefore leaseRowState
+		policy := recoveryPolicyFunc{name: "expire-lease", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+			rs, ok := sink.(*recordSink)
+			if !ok || rs.owner == nil {
+				t.Fatalf("the recovery sink has no SQLite owner")
+			}
+			leaseBefore = snapshotLeaseRow(t, rs.owner.db, "s1")
+			leaseClk.Advance(51 * time.Millisecond)
+			return session.InterruptPolicy{Now: storeClk.Now}.Resolve(ctx, sink, pend)
+		}}
+		store := lifecycleSplitClockStore(t, path, storeClk, leaseClk, "owner")
+		store.recovery.Policy = policy
+		before, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records before the load: %v", err)
+		}
+		beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+		loaded, err := store.Load(ctx, "s1")
+		assertRecoveryLeaseLost(t, loaded, err, store)
+		after, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records after the load: %v", err)
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("the expired-lease recovery changed the records from %v to %v", recordNames(before), recordNames(after))
+		}
+		if got := sessionRowUpdatedAt(t, store.db, "s1"); got != beforeUpdated {
+			t.Errorf("the expired-lease recovery set updated_at to %q, want the unchanged %q", got, beforeUpdated)
+		}
+		if got := snapshotLeaseRow(t, store.db, "s1"); got != leaseBefore {
+			t.Errorf("the expired-lease recovery changed the lease row from %+v to %+v", leaseBefore, got)
+		}
+		if live, err := LeaseLocked(store.db, "s1", leaseClk.Now()); err != nil || live {
+			t.Errorf("the persisted lease is live = %v, %v at the owner clock, want expired", live, err)
+		}
+	})
+
+	t.Run("healthy owner succeeds", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedPendingSQLite(t, path, "s1", "", runStarted("r1"))
+		clk := &testClock{t: lifecycleNow.Add(time.Minute)}
+		store := lifecycleClockStore(t, path, clk, "owner")
+		beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+		loaded, err := store.Load(ctx, "s1")
+		if err != nil {
+			t.Fatalf("the healthy owner's load: %v", err)
+		}
+		if loaded == nil {
+			t.Fatal("the healthy owner's load returned no session")
+		}
+		if store.open == nil {
+			t.Fatal("the healthy owner's load published no open session")
+		}
+		if got := recordNames(loaded.Records); !reflect.DeepEqual(got, []string{"session.created", "run.started", "run.settled"}) {
+			t.Errorf("the healthy recovery left %v, want one settlement", got)
+		}
+		for i, rec := range loaded.Records {
+			if rec.Meta().Seq != int64(i+1) {
+				t.Errorf("the healthy record %d is stamped seq %d, want a dense sequence", i, rec.Meta().Seq)
+			}
+		}
+		if got := sessionRowUpdatedAt(t, store.db, "s1"); got == beforeUpdated {
+			t.Errorf("the healthy recovery left updated_at at %q, want the store clock's advance", got)
+		}
+		if ownerRow, ok := leaseOwner(t, store, "s1"); !ok || ownerRow != "owner" {
+			t.Errorf("the healthy owner's lease is %q (present=%t), want owner", ownerRow, ok)
+		}
+	})
+
+	t.Run("no-record recovery prevents publication", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedPendingSQLite(t, path, "s1", "", runStarted("r1"))
+		clk := &testClock{t: lifecycleNow}
+		var (
+			owner       *LeaseAuthority
+			leaseBefore leaseRowState
+		)
+		policy := recoveryPolicyFunc{name: "mark-lost-no-records", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+			rs, ok := sink.(*recordSink)
+			if !ok || rs.owner == nil {
+				t.Fatalf("the recovery sink has no SQLite owner")
+			}
+			owner = rs.owner
+			leaseBefore = snapshotLeaseRow(t, owner.db, "s1")
+			owner.markLost()
+			return nil
+		}}
+		store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+		}), WithRecoveryPolicy(policy))
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		t.Cleanup(func() { store.Close() })
+		before, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records before the load: %v", err)
+		}
+		beforeUpdated := sessionRowUpdatedAt(t, store.db, "s1")
+		loaded, err := store.Load(ctx, "s1")
+		assertRecoveryLeaseLost(t, loaded, err, store)
+		if owner == nil || !owner.isLost() {
+			t.Fatal("the recovery authority was not marked lost")
+		}
+		after, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records after the load: %v", err)
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("the no-record recovery changed the records from %v to %v", recordNames(before), recordNames(after))
+		}
+		if got := sessionRowUpdatedAt(t, store.db, "s1"); got != beforeUpdated {
+			t.Errorf("the no-record recovery set updated_at to %q, want the unchanged %q", got, beforeUpdated)
+		}
+		if got := snapshotLeaseRow(t, store.db, "s1"); got != leaseBefore {
+			t.Errorf("the no-record recovery changed the lease row from %+v to %+v", leaseBefore, got)
+		}
+	})
+
+	t.Run("committed reopen stays visible", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "test.db")
+		seedPendingSQLite(t, path, "s1", "",
+			runStarted("r1"),
+			hibernatedRecord(),
+			closedRecord("kill"),
+		)
+		clk := &testClock{t: lifecycleNow}
+		policy := recoveryPolicyFunc{name: "mark-lost-after-reopen", resolve: func(ctx context.Context, sink core.RecordSink, pend *session.Pending) error {
+			rs, ok := sink.(*recordSink)
+			if !ok || rs.owner == nil {
+				t.Fatalf("the recovery sink has no SQLite owner")
+			}
+			rs.owner.markLost()
+			return nil
+		}}
+		store, err := New(path, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "owner",
+		}), WithRecoveryPolicy(policy))
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		t.Cleanup(func() { store.Close() })
+		loaded, err := store.Reopen(ctx, "s1")
+		assertRecoveryLeaseLost(t, loaded, err, store)
+		after, _, err := store.recordsFor(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reading the records after the reopen: %v", err)
+		}
+		if got := recordNames(after); !reflect.DeepEqual(got, []string{"session.created", "run.started", "session.hibernated", "session.closed", "session.reopened"}) {
+			t.Fatalf("the committed reopen left %v, want the reopened record without a compensating close", got)
+		}
+		if got := closedRows(t, store, "s1"); got != 1 {
+			t.Errorf("the committed reopen left %d closes, want the original one", got)
+		}
+		if got := reopenedRows(t, store, "s1"); got != 1 {
+			t.Errorf("the committed reopen left %d reopened records, want 1", got)
+		}
+		clk.Advance(51 * time.Millisecond)
+		fresh := lifecycleClockStore(t, path, clk, "fresh")
+		loaded2, err := fresh.Load(ctx, "s1")
+		if err != nil {
+			t.Fatalf("the fresh load after the committed reopen: %v", err)
+		}
+		if got := recordNames(loaded2.Records); !reflect.DeepEqual(got, []string{"session.created", "run.started", "session.hibernated", "session.closed", "session.reopened"}) {
+			t.Errorf("the fresh load sees %v, want the killed run not restarted and no compensating close", got)
+		}
+		if got := reopenedRows(t, fresh, "s1"); got != 1 {
+			t.Errorf("the fresh load sees %d reopened records, want 1", got)
+		}
+		if got := closedRows(t, fresh, "s1"); got != 1 {
+			t.Errorf("the fresh load sees %d closes, want the original one", got)
+		}
+	})
+}

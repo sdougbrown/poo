@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -44,6 +45,29 @@ func (m lifecycleMark) present() bool { return m.seq > 0 }
 // markOfLifecycle returns rec's lifecycle place, copied by value.
 func markOfLifecycle(rec core.Record) lifecycleMark {
 	return lifecycleMark{seq: rec.Meta().Seq, kind: rec.Meta().Record}
+}
+
+// snapshotLifecycle returns an independent copy of a lifecycle record's
+// concrete value. A later restamp or mutation of the input does not change
+// the copy. A record that is not a lifecycle record is returned unchanged.
+func snapshotLifecycle(rec core.Record) core.Record {
+	switch r := rec.(type) {
+	case *core.SessionHibernatedRecord:
+		copied := *r
+		copied.Wakes = slices.Clone(r.Wakes)
+		return &copied
+	case *core.SessionRestoredRecord:
+		copied := *r
+		return &copied
+	case *core.SessionClosedRecord:
+		copied := *r
+		return &copied
+	case *core.SessionReopenedRecord:
+		copied := *r
+		return &copied
+	default:
+		return rec
+	}
 }
 
 // latestLifecycleMark returns the latest lifecycle position a history
@@ -114,6 +138,7 @@ func (r *Recording) record(rec core.Record) {
 // recordLocked keeps a record the wrapped store accepted. The caller holds the
 // recording's mutex.
 func (r *Recording) recordLocked(rec core.Record) {
+	rec = snapshotLifecycle(rec)
 	r.records = append(r.records, rec)
 	if r.createdAt == "" {
 		if header, ok := rec.(*core.SessionCreatedRecord); ok && header.CreatedAt != "" {
@@ -300,6 +325,23 @@ func (r *Recording) EndSession(ctx context.Context, id, source string) error {
 	return ender.EndSession(ctx, id, source)
 }
 
+// Load reads a session through the wrapped store and observes the loaded
+// history's latest lifecycle position by value.
+//
+// The loaded records are not added to the recording and its timestamps are
+// unchanged. A failed load leaves the recording as it was.
+func (r *Recording) Load(ctx context.Context, id string) (*Loaded, error) {
+	loaded, err := r.Store.Load(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	mark := latestLifecycleMark(loaded.Records)
+	r.mu.Lock()
+	r.observeMarkLocked(mark)
+	r.mu.Unlock()
+	return loaded, nil
+}
+
 // Reopen explicitly reopens a closed session through the wrapped store's
 // SessionReopener.
 //
@@ -408,7 +450,9 @@ func (r *Recording) ReadRecords(ctx context.Context) ([]core.Record, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]core.Record, len(r.records))
-	copy(out, r.records)
+	for i, rec := range r.records {
+		out[i] = snapshotLifecycle(rec)
+	}
 	return out, nil
 }
 
@@ -419,7 +463,11 @@ func (r *Recording) ReadRecords(ctx context.Context) ([]core.Record, error) {
 func (r *Recording) Records() []core.Record {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]core.Record(nil), r.records...)
+	out := append([]core.Record(nil), r.records...)
+	for i, rec := range out {
+		out[i] = snapshotLifecycle(rec)
+	}
+	return out
 }
 
 // RecordsWith returns the records of a loaded session: the ones that
@@ -442,7 +490,7 @@ func (r *Recording) RecordsWith(loaded []core.Record) []core.Record {
 		if seq := rec.Meta().Seq; seq > 0 && seen[seq] {
 			continue
 		}
-		out = append(out, rec)
+		out = append(out, snapshotLifecycle(rec))
 	}
 	return out
 }
