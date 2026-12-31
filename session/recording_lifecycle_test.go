@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 )
@@ -662,5 +663,113 @@ func TestRecordingStillRejectsUnverifiedPriorGenerationStamp(t *testing.T) {
 	}
 	if recorded.Meta().Seq != 6 || recorded.At != "2026-10-20T13:01:00Z" || recorded.Source != "other" {
 		t.Errorf("the recorded close is %+v, want the authoritative sequence 6 metadata", recorded)
+	}
+}
+
+// TestRecordingKeepsANewGenerationCloseAfterReadFailure covers the latest
+// close boundary: a historical close from an earlier generation does not
+// reject a new generation's close when its post-write read fails, even when
+// the recording missed the reopen because its cleanup reported a failure.
+func TestRecordingKeepsANewGenerationCloseAfterReadFailure(t *testing.T) {
+	ctx := context.Background()
+	entries := []struct {
+		name  string
+		write func(*Recording, context.Context, core.Record) error
+	}{
+		{
+			name:  "AppendLifecycle",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.AppendLifecycle(ctx, rec) },
+		},
+		{
+			name:  "Append",
+			write: func(r *Recording, ctx context.Context, rec core.Record) error { return r.Append(ctx, rec) },
+		},
+	}
+	for _, entry := range entries {
+		t.Run(entry.name, func(t *testing.T) {
+			store, rec := newRecordingStore(t)
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the first hibernation: %v", err)
+			}
+			if err := rec.AppendLifecycle(ctx, recordingClosed("2026-10-20T12:12:00Z", "kill")); err != nil {
+				t.Fatalf("recording the first close: %v", err)
+			}
+			// The reopen record is durable but its cleanup reports a failure,
+			// so the recording does not learn the new generation boundary.
+			store.lifecycleCloseFault = errCloseInjected
+			if _, err := rec.Reopen(ctx, "s1"); !errors.Is(err, errCloseInjected) {
+				t.Fatalf("the failed reopen returned %v, want the cleanup failure", err)
+			}
+			store.lifecycleCloseFault = nil
+			if _, err := rec.Load(ctx, "s1"); err != nil {
+				t.Fatalf("loading the reopened session: %v", err)
+			}
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the second hibernation: %v", err)
+			}
+			store.readFault = errInjected
+			gen2 := recordingClosed("2026-10-20T13:00:00Z", "kill")
+			err := entry.write(rec, ctx, gen2)
+			store.readFault = nil
+			if err != nil {
+				t.Fatalf("the new generation close under a read failure returned %v, want nil", err)
+			}
+			records := rec.Records()
+			if len(records) != 4 {
+				t.Fatalf("the recording holds %d records, want 4", len(records))
+			}
+			recorded, ok := records[len(records)-1].(*core.SessionClosedRecord)
+			if !ok {
+				t.Fatalf("the recording's last record is %T, want session.closed", records[len(records)-1])
+			}
+			if recorded.Meta().Seq != 6 || recorded.At != "2026-10-20T13:00:00Z" || recorded.Source != "kill" {
+				t.Errorf("the recorded close is %+v, want sequence 6 from the new generation", recorded)
+			}
+			chain, err := store.ReadRecords(ctx)
+			if err != nil {
+				t.Fatalf("reading the authoritative chain: %v", err)
+			}
+			if got := closedCount(chain); got != 2 {
+				t.Errorf("the store holds %d closes, want 2", got)
+			}
+		})
+	}
+}
+
+// TestRecordingReopenUpdatesItsTimestamps covers the timestamp merge: the
+// loaded reopened history carries a later event than the recording's own
+// close, so both Timestamps and TimestampsWith follow that later activity.
+func TestRecordingReopenUpdatesItsTimestamps(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	store, err := NewStore(t.TempDir(), WithClock(func() time.Time { return now }))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	rec := &Recording{Store: store}
+	if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+		t.Fatalf("recording the hibernation: %v", err)
+	}
+	if err := rec.AppendLifecycle(ctx, recordingClosed("2026-10-20T12:00:00Z", "kill")); err != nil {
+		t.Fatalf("recording the close: %v", err)
+	}
+	now = now.Add(time.Minute)
+	loaded, err := rec.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	loadedCreated, loadedLast := RecordTimestamps(loaded.Records)
+	if got := loadedLast; got != now.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("the loaded last activity is %q, want the reopened time %q", got, now.UTC().Format(time.RFC3339Nano))
+	}
+	if _, last := rec.Timestamps(); last != loadedLast {
+		t.Errorf("the recording's last activity is %q, want the reopened %q", last, loadedLast)
+	}
+	if created, last := rec.TimestampsWith(loadedCreated, loadedLast); created != loadedCreated || last != loadedLast {
+		t.Errorf("TimestampsWith = (%q, %q), want (%q, %q)", created, last, loadedCreated, loadedLast)
 	}
 }

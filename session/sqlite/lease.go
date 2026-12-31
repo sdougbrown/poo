@@ -225,6 +225,29 @@ func (a *LeaseAuthority) checkInTx(tx *sql.Tx) error {
 	return nil
 }
 
+// verifyCurrent checks that the persisted lease row still carries this
+// authority's token and has not expired at the authority's own clock.
+//
+// It fences a load or recovery on the same state a lifecycle write fences
+// on. A caller therefore does not publish a loaded session after another
+// owner took over or closed it.
+func (a *LeaseAuthority) verifyCurrent() error {
+	if a == nil {
+		return session.ErrLeaseLost
+	}
+	a.fenceMu.Lock()
+	defer a.fenceMu.Unlock()
+	if a.isLost() {
+		return session.ErrLeaseLost
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return a.checkInTx(tx)
+}
+
 // Release gives the authority up.
 //
 // The lease is removed only when the lease on disk carries this

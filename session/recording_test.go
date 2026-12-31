@@ -76,6 +76,19 @@ func TestRecordingTimestamps(t *testing.T) {
 	if c, l := fresh.TimestampsWith("", ""); c != createdTS || l != createdTS {
 		t.Fatalf("fresh-only = (%q, %q), want (%q, %q)", c, l, createdTS, createdTS)
 	}
+
+	// A loaded history newer than the recording's last fresh write wins, as
+	// it does after an explicit reopen records a newer event.
+	var older session.Recording
+	if err := older.Append(t.Context(), &core.SessionNamedRecord{
+		RecordMeta: core.RecordMeta{Record: "session.named", TS: "2026-01-01T00:05:00Z"},
+		Name:       "older",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, l := older.TimestampsWith(loadedCreated, "2026-01-01T00:20:00Z"); c != loadedCreated || l != "2026-01-01T00:20:00Z" {
+		t.Fatalf("stale fresh = (%q, %q), want the newer loaded activity (%q, %q)", c, l, loadedCreated, "2026-01-01T00:20:00Z")
+	}
 }
 
 // TestRecordingForwardsLifecycleCapabilities covers the wrapper. A recording

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 )
@@ -24,10 +25,6 @@ type Recording struct {
 	records      []core.Record
 	createdAt    string
 	lastActivity string
-	// reopenSeq is the sequence number of the latest session.reopened
-	// record a confirmed Reopen returned. A close at or before it belongs
-	// to an earlier lifecycle generation.
-	reopenSeq int64
 }
 
 // Append writes a record and keeps it.
@@ -86,7 +83,7 @@ func (r *Recording) recordLocked(rec core.Record) {
 		}
 	}
 	if ts := rec.Meta().TS; ts != "" {
-		r.lastActivity = ts
+		r.lastActivity = laterTimestamp(r.lastActivity, ts)
 	}
 }
 
@@ -127,7 +124,9 @@ func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record, before
 // reconcileLifecycleReadFailure aligns the recording without the authoritative
 // read. It reports the read failure when the record cannot be matched. A fresh
 // record cannot name the store's tombstone. A pre-stamped record this call did
-// not stamp cannot be told apart from an earlier unsuccessful attempt.
+// not stamp cannot be told apart from an earlier unsuccessful attempt. A close
+// newer than any already recorded close may be kept; a close at or before one
+// already recorded is stale and is not cached.
 func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before recordStamp, readErr error) error {
 	if rec.Meta().Seq == 0 {
 		return readErr
@@ -141,29 +140,15 @@ func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before record
 		return readErr
 	}
 	if _, ok := rec.(*core.SessionClosedRecord); ok {
-		boundary := r.reopenBoundaryLocked()
 		for _, existing := range r.records {
 			closed, isClosed := existing.(*core.SessionClosedRecord)
-			if isClosed && closed.Meta().Seq > boundary {
+			if isClosed && closed.Meta().Seq >= rec.Meta().Seq {
 				return readErr
 			}
 		}
 	}
 	r.recordLocked(rec)
 	return nil
-}
-
-// reopenBoundaryLocked returns the sequence number of the latest confirmed
-// reopen. An existing close at or before it belongs to an earlier lifecycle
-// generation. The caller holds the recording's mutex.
-func (r *Recording) reopenBoundaryLocked() int64 {
-	boundary := r.reopenSeq
-	for _, existing := range r.records {
-		if reopened, ok := existing.(*core.SessionReopenedRecord); ok && reopened.Meta().Seq > boundary {
-			boundary = reopened.Meta().Seq
-		}
-	}
-	return boundary
 }
 
 // keepStampedLifecycle keeps a stamped record the recording does not hold yet.
@@ -250,26 +235,16 @@ func (r *Recording) Reopen(ctx context.Context, id string) (*Loaded, error) {
 	}
 	// The loaded history is authoritative from the reopen onward. The
 	// recording keeps the records it already wrote and does not append a
-	// speculative copy of the reopened record. The reopen generation
-	// boundary is kept for later lifecycle reconciliation.
-	seq := latestReopenSeq(loaded.Records)
+	// speculative copy of the reopened record. Its timestamps follow the
+	// loaded history, which carries any event the recording did not write.
+	createdAt, lastActivity := RecordTimestamps(loaded.Records)
 	r.mu.Lock()
-	if seq > r.reopenSeq {
-		r.reopenSeq = seq
+	if r.createdAt == "" {
+		r.createdAt = createdAt
 	}
+	r.lastActivity = laterTimestamp(r.lastActivity, lastActivity)
 	r.mu.Unlock()
 	return loaded, nil
-}
-
-// latestReopenSeq returns the sequence number of the latest session.reopened
-// record in recs, or zero when none is present.
-func latestReopenSeq(recs []core.Record) int64 {
-	for i := len(recs) - 1; i >= 0; i-- {
-		if rec, ok := recs[i].(*core.SessionReopenedRecord); ok {
-			return rec.Meta().Seq
-		}
-	}
-	return 0
 }
 
 // RecordTimestamps returns the created_at header timestamp and the latest
@@ -306,11 +281,28 @@ func (r *Recording) TimestampsWith(loadedCreatedAt, loadedLastActivity string) (
 	if createdAt == "" {
 		createdAt = r.createdAt
 	}
-	lastActivity = r.lastActivity
-	if lastActivity == "" {
-		lastActivity = loadedLastActivity
-	}
+	lastActivity = laterTimestamp(r.lastActivity, loadedLastActivity)
 	return createdAt, lastActivity
+}
+
+// laterTimestamp returns the later of two RFC 3339 timestamps, keeping the
+// non-empty one when the other is empty or unparseable.
+func laterTimestamp(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	ta, errA := time.Parse(time.RFC3339Nano, a)
+	tb, errB := time.Parse(time.RFC3339Nano, b)
+	if errA != nil || errB != nil {
+		return a
+	}
+	if tb.After(ta) {
+		return b
+	}
+	return a
 }
 
 // ReadRecords reads the session's records back, oldest first.

@@ -538,6 +538,10 @@ func (s *Store) loadWithIntent(ctx context.Context, id string, intent loadIntent
 	if err != nil {
 		return nil, err
 	}
+	if err := owner.verifyCurrent(); err != nil {
+		owner.Release()
+		return nil, err
+	}
 	loaded, err := s.loadLocked(ctx, id, owner, intent)
 	if err != nil {
 		owner.Release()
@@ -588,7 +592,10 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 			return nil, session.ErrSessionClosed
 		}
 	}
-	sink, err := s.makeSink(ctx, id)
+	if err := owner.verifyCurrent(); err != nil {
+		return nil, err
+	}
+	sink, err := s.makeSink(ctx, id, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -605,6 +612,9 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 	// included.
 	final, _, err := s.recordsFor(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := owner.verifyCurrent(); err != nil {
 		return nil, err
 	}
 	// The count is the number the session's records continue from: the
@@ -631,7 +641,7 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 
 // makeSink returns a sink that writes a session's recovery records to the
 // records table, continuing its numbering at the session's current count.
-func (s *Store) makeSink(ctx context.Context, id string) (core.RecordSink, error) {
+func (s *Store) makeSink(ctx context.Context, id string, owner *LeaseAuthority) (core.RecordSink, error) {
 	var count int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE session_id = ?`, id).Scan(&count); err != nil {
 		return nil, err
@@ -642,6 +652,7 @@ func (s *Store) makeSink(ctx context.Context, id string) (core.RecordSink, error
 		codec: s.codec,
 		now:   s.now,
 		seq:   int64(count),
+		owner: owner,
 	}, nil
 }
 
@@ -652,6 +663,7 @@ type recordSink struct {
 	codec session.Codec
 	now   func() time.Time
 	seq   int64
+	owner *LeaseAuthority
 }
 
 // Append writes one record.
@@ -671,6 +683,11 @@ func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 		return err
 	}
 	defer tx.Rollback()
+	if r.owner != nil {
+		if err := r.owner.checkInTx(tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
 		r.id, rec.Meta().Record, string(line), at.Format(time.RFC3339Nano)); err != nil {
 		tx.Rollback()

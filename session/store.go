@@ -590,12 +590,34 @@ func (s *FileStore) loadWithIntent(ctx context.Context, id string, intent loadIn
 	if err != nil {
 		return nil, err
 	}
+	if intent == loadExplicitReopen {
+		// An explicit reopen uses the authority fence on every lifecycle
+		// state. It refuses a live lease instead of loading beside it.
+		if err := s.withLifecycleFence(owner, id, func() error { return nil }); err != nil {
+			owner.Release()
+			return nil, err
+		}
+	}
 	loaded, err := s.loadLocked(ctx, id, owner, intent)
 	if err != nil {
 		owner.Release()
 		return nil, err
 	}
 	return loaded, nil
+}
+
+// verifyLoadOwner checks that the load's owner is still the session's
+// authority. A lease that expired or was superseded fails the load before
+// recovery writes or a loaded session is returned.
+func (s *FileStore) verifyLoadOwner(owner sessionOwner) error {
+	switch o := owner.(type) {
+	case *LeaseAuthority:
+		return o.withFence(func() error { return nil })
+	case *Authority:
+		return o.CheckHeld()
+	default:
+		return &Error{Code: CodeStoreError, Message: "the session's authority is unknown"}
+	}
 }
 
 // loadLocked loads a session with the owner already taken.
@@ -608,6 +630,7 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 	if err != nil {
 		return nil, err
 	}
+	recoveredTail := torn
 	lifecycle := LifecycleOf(recs)
 	if lifecycle == LifecycleClosed {
 		if intent != loadExplicitReopen {
@@ -628,6 +651,12 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 			return nil, err
 		}
 	}
+	// The explicit reopen repaired any incomplete tail. The recovered tail
+	// keeps that report and a later torn read.
+	torn = torn || recoveredTail
+	if err := s.verifyLoadOwner(owner); err != nil {
+		return nil, err
+	}
 	// A torn tail is recovered only by an accepted, non-closed load: the
 	// bytes before the refusal stay as they were.
 	if torn {
@@ -641,6 +670,10 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		return nil, &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
 	}
 	log.appendFault = s.appendFault
+	if err := s.verifyLoadOwner(owner); err != nil {
+		log.Close()
+		return nil, err
+	}
 	// The recovery resolves the session's pending operations. A durable
 	// session's are planned instead, so its run continues. A failure
 	// partway leaves the log with what it wrote, and the next load
@@ -659,6 +692,10 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 	}
 	recs, err = s.decodeRecords(final)
 	if err != nil {
+		log.Close()
+		return nil, err
+	}
+	if err := s.verifyLoadOwner(owner); err != nil {
 		log.Close()
 		return nil, err
 	}
@@ -1064,11 +1101,26 @@ const (
 	LifecycleAlreadyClosed
 )
 
-// IsLifecycleRecord reports whether rec is one of the lifecycle records:
-// session.hibernated, session.restored, session.closed or session.reopened.
+// IsLifecycleRecord reports whether rec names or holds one of the lifecycle
+// records: session.hibernated, session.restored, session.closed or
+// session.reopened.
+//
+// The event name is reserved whatever Go type carries it. A record of
+// another kind cannot bypass the lifecycle guard with a lifecycle event in
+// its metadata.
 func IsLifecycleRecord(rec core.Record) bool {
 	switch rec.(type) {
 	case *core.SessionHibernatedRecord, *core.SessionRestoredRecord, *core.SessionClosedRecord, *core.SessionReopenedRecord:
+		return true
+	}
+	return isLifecycleEventName(rec.Meta().Record)
+}
+
+// isLifecycleEventName reports whether name is one of the lifecycle event
+// names.
+func isLifecycleEventName(name string) bool {
+	switch name {
+	case "session.hibernated", "session.restored", "session.closed", "session.reopened":
 		return true
 	}
 	return false
@@ -1083,8 +1135,12 @@ func IsLifecycleRecord(rec core.Record) bool {
 // existing one instead of appending twice. A closed session refuses every
 // other lifecycle write with ErrSessionClosed. A generic write of
 // session.reopened is refused. Only the explicit reopen operation writes
-// it.
+// it. A lifecycle event name carried by a record of another kind is refused
+// like any other invalid lifecycle write.
 func CheckLifecycleAppend(current Lifecycle, rec core.Record) (LifecycleAction, error) {
+	if rec.Meta().Record == "session.reopened" {
+		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.reopened requires an explicit reopen"}
+	}
 	switch rec.(type) {
 	case *core.SessionHibernatedRecord:
 		switch current {

@@ -666,17 +666,12 @@ func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
 		t.Fatalf("creating the session: %v", err)
 	}
 	appendRun(t, store, "r1")
-	records := []core.Record{
+	for _, rec := range []core.Record{
 		feedQueuedRecord("pre-feed", "before the close"),
 		jobEndedRecord("j-pre", "h-pre", "bash", "r1", "pre-job", "before the close"),
 		hibernatedRecord(testWakes()...),
 		closedRecord("kill"),
-		reopenedRecord(),
-		feedQueuedRecord("post-feed", "after the reopen"),
-		jobStartedRecord("j-post", "h-post", "bash", "r1"),
-		jobEndedRecord("j-post", "h-post", "bash", "r1", "post-job", "after the reopen"),
-	}
-	for _, rec := range records {
+	} {
 		if err := store.Append(ctx, rec); err != nil {
 			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
 		}
@@ -684,8 +679,26 @@ func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatalf("closing the store: %v", err)
 	}
+	reopened := newTestStoreAt(t, path)
+	loaded, err := reopened.Reopen(ctx, "s1")
+	if err != nil {
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if len(loaded.Jobs) != 0 {
+		t.Fatalf("the reopen queued %d pre-close results, want none", len(loaded.Jobs))
+	}
+	for _, rec := range []core.Record{
+		feedQueuedRecord("post-feed", "after the reopen"),
+		jobStartedRecord("j-post", "h-post", "bash", "r1"),
+		jobEndedRecord("j-post", "h-post", "bash", "r1", "post-job", "after the reopen"),
+	} {
+		if err := reopened.Append(ctx, rec); err != nil {
+			t.Fatalf("appending %s: %v", rec.Meta().Record, err)
+		}
+	}
+	reopened.Close()
 	reader := newTestStoreAt(t, path)
-	loaded, err := reader.Load(ctx, "s1")
+	again, err := reader.Load(ctx, "s1")
 	if err != nil {
 		t.Fatalf("loading the reopened session: %v", err)
 	}
@@ -696,11 +709,11 @@ func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
 		}
 		return out
 	}
-	if got := jobIDs(loaded.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+	if got := jobIDs(again.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
 		t.Fatalf("the load queues %v, want only the post-reopen feed input and job result", got)
 	}
 	var keptPreFeed, keptPreEnded bool
-	for _, rec := range loaded.Records {
+	for _, rec := range again.Records {
 		switch r := rec.(type) {
 		case *core.InputQueuedRecord:
 			if r.InputID == "pre-feed" {
@@ -714,16 +727,6 @@ func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
 	}
 	if !keptPreFeed || !keptPreEnded {
 		t.Error("the load dropped the historical pre-reopen records")
-	}
-	again, err := reader.Load(ctx, "s1")
-	if err != nil {
-		t.Fatalf("loading the reopened session again: %v", err)
-	}
-	if got := jobIDs(again.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
-		t.Errorf("the second load queues %v, want the same post-reopen results", got)
-	}
-	if len(again.Records) != len(loaded.Records) {
-		t.Error("the second load appended recovery records to the reopened session")
 	}
 }
 

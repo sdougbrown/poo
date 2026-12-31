@@ -1388,8 +1388,7 @@ func TestReopenSyncFailureCannotBecomeUnsyncedSuccess(t *testing.T) {
 			t.Errorf("the failed confirmation left %d reopened records, want 1", got)
 		}
 		store.lifecycleSyncFault = nil
-		loaded, err = store.Reopen(ctx, "s1")
-		if err != nil {
+		if _, err = store.Reopen(ctx, "s1"); err != nil {
 			t.Fatalf("the retried reopen returned %v, want success", err)
 		}
 		if got := reopenedCount(logRecords(t, path)); got != 1 {
@@ -1759,6 +1758,309 @@ func TestEndSessionDoesNotTombstoneReopenedActiveLog(t *testing.T) {
 		}
 		if _, err := killer.Load(ctx, "s1"); err != nil {
 			t.Errorf("the ordinary load after the refused EndSession returned %v, want success", err)
+		}
+	})
+}
+
+// reopenTakeoverCodec runs onReopen when it decodes the first
+// session.reopened record, so a test can supersede the reopen's owner while
+// the load is past its transition fence.
+type reopenTakeoverCodec struct {
+	Codec
+	onReopen func()
+	fired    bool
+}
+
+// Decode decodes the line and fires onReopen once for a reopened record.
+func (c *reopenTakeoverCodec) Decode(line []byte) (core.Record, error) {
+	rec, err := c.Codec.Decode(line)
+	if err == nil && !c.fired {
+		if _, ok := rec.(*core.SessionReopenedRecord); ok {
+			c.fired = true
+			c.onReopen()
+		}
+	}
+	return rec, err
+}
+
+// TestReopenRespectsALiveLeaseOnActiveAndHibernatedSessions covers the
+// authority acquisition: an explicit reopen of an active or hibernated
+// session refuses a live lease instead of loading beside it.
+func TestReopenRespectsALiveLeaseOnActiveAndHibernatedSessions(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name       string
+		hibernated bool
+	}{
+		{"active", false},
+		{"hibernated", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lifecycleModes(t, func(t *testing.T, leased bool) {
+				dir := t.TempDir()
+				clk := &testClock{t: pruneNow}
+				var path string
+				if tc.hibernated {
+					path = hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+				} else {
+					seed, err := NewStore(dir, WithClock(clk.Now))
+					if err != nil {
+						t.Fatalf("opening the seed store: %v", err)
+					}
+					if _, err := seed.Create(ctx, createdRecord("s1")); err != nil {
+						t.Fatalf("creating the session: %v", err)
+					}
+					appendRecords(t, seed, runStarted("r1"), lifecycleSettled("r1"))
+					path = seed.path("s1")
+					if err := seed.Close(); err != nil {
+						t.Fatalf("closing the seed store: %v", err)
+					}
+				}
+				before, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("reading the session log: %v", err)
+				}
+				holder, err := AcquireLease(dir, "s1", LeaseOptions{
+					TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "holder", Now: clk.Now,
+				})
+				if err != nil {
+					t.Fatalf("acquiring the live lease: %v", err)
+				}
+				store := lifecycleStore(t, dir, clk, leased)
+				loaded, err := store.Reopen(ctx, "s1")
+				if loaded != nil {
+					t.Errorf("the reopen under a live lease returned %+v, want no session", loaded)
+				}
+				if !errors.Is(err, ErrSessionLocked) {
+					t.Fatalf("the reopen under a live lease returned %v, want locked", err)
+				}
+				after, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("reading the session log again: %v", err)
+				}
+				if !bytes.Equal(before, after) {
+					t.Error("the refused reopen changed the session log")
+				}
+				if err := holder.Release(); err != nil {
+					t.Fatalf("releasing the live lease: %v", err)
+				}
+				if _, err := store.Reopen(ctx, "s1"); err != nil {
+					t.Fatalf("the reopen after the lease released returned %v, want success", err)
+				}
+				if got := reopenedCount(logRecords(t, path)); got != 0 {
+					t.Errorf("reopening an active or hibernated session wrote %d reopened records, want none", got)
+				}
+			})
+		})
+	}
+}
+
+// TestReopenRefusesAnOwnerSupersededDuringLoad covers the owner check after
+// the transition fence: a lease that expires and is taken over, hibernate and
+// close during the decode of the committed reopened record leaves the
+// original reopen without authority, so it returns the lease loss instead of a
+// loaded session whose history another owner closed.
+func TestReopenRefusesAnOwnerSupersededDuringLoad(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+	clk := &testClock{t: pruneNow}
+	var successorErr error
+	codec := &reopenTakeoverCodec{Codec: JSONLCodec{}}
+	codec.onReopen = func() {
+		clk.Advance(51 * time.Millisecond)
+		successor, err := NewStore(dir, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+			TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "successor",
+		}))
+		if err != nil {
+			successorErr = err
+			return
+		}
+		if _, err := successor.Load(ctx, "s1"); err != nil {
+			successorErr = err
+			successor.Close()
+			return
+		}
+		if err := successor.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+			successorErr = err
+			successor.Close()
+			return
+		}
+		if err := successor.Append(ctx, closedRecord("kill")); err != nil {
+			successorErr = err
+			successor.Close()
+			return
+		}
+		successorErr = successor.Close()
+	}
+	store, err := NewStore(dir, WithClock(clk.Now), WithLeaseOptions(LeaseOptions{
+		TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "original",
+	}), WithCodec(codec))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	loaded, err := store.Reopen(ctx, "s1")
+	if !codec.fired {
+		t.Fatal("the reopen never decoded its session.reopened record")
+	}
+	if successorErr != nil {
+		t.Fatalf("the successor's load and close: %v", successorErr)
+	}
+	if loaded != nil {
+		t.Errorf("the superseded reopen returned %+v, want no session", loaded)
+	}
+	if !errors.Is(err, ErrLeaseLost) {
+		t.Fatalf("the superseded reopen returned %v, want the lease lost", err)
+	}
+	if store.open != nil {
+		t.Error("the superseded reopen kept a session open")
+	}
+	if got := LifecycleOf(logRecords(t, path)); got != LifecycleClosed {
+		t.Errorf("the log's lifecycle after the successor closed it is %q, want closed", got)
+	}
+	if _, err := os.Stat(LeasePath(dir, "s1")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the superseded reopen left a lease file behind: %v", err)
+	}
+}
+
+// TestReopenDropsPreClosePendingResults covers the reopen boundary on the
+// explicit reopen path: undelivered feed inputs and job results from before
+// the close do not queue, while results after the reopen recover.
+func TestReopenDropsPreClosePendingResults(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		preFeed := &core.InputQueuedRecord{
+			RecordMeta: core.NewRecordMetaFrom("input.queued", core.FeedOrigin("inbox")),
+			SessionID:  "s1",
+			InputID:    "pre-feed",
+			Mode:       core.InputModeFeed,
+			Text:       "before the close",
+			QueuedAt:   "2026-10-20T00:00:02Z",
+		}
+		preStarted := jobStarted("j-pre", "h-pre", "bash", "r1")
+		preEnded := jobEnded("j-pre", "h-pre", "bash", "r1", "pre-job", "before the close")
+		postFeed := &core.InputQueuedRecord{
+			RecordMeta: core.NewRecordMetaFrom("input.queued", core.FeedOrigin("inbox")),
+			SessionID:  "s1",
+			InputID:    "post-feed",
+			Mode:       core.InputModeFeed,
+			Text:       "after the reopen",
+			QueuedAt:   "2026-10-20T00:00:03Z",
+		}
+		postStarted := jobStarted("j-post", "h-post", "bash", "r1")
+		postEnded := jobEnded("j-post", "h-post", "bash", "r1", "post-job", "after the reopen")
+		appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"),
+			preFeed, preStarted, preEnded, hibernatedRecord(testWakes()...), closedRecord("kill"))
+		loaded, err := store.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reopening the session: %v", err)
+		}
+		if len(loaded.Jobs) != 0 {
+			t.Errorf("the reopen queued %d pre-close results, want none", len(loaded.Jobs))
+		}
+		if err := store.Append(ctx, postFeed); err != nil {
+			t.Fatalf("appending the post-reopen feed input: %v", err)
+		}
+		if err := store.Append(ctx, postStarted); err != nil {
+			t.Fatalf("appending the post-reopen job start: %v", err)
+		}
+		if err := store.Append(ctx, postEnded); err != nil {
+			t.Fatalf("appending the post-reopen job result: %v", err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatalf("closing the store: %v", err)
+		}
+		reader := lifecycleStore(t, dir, clk, leased)
+		again, err := reader.Load(ctx, "s1")
+		if err != nil {
+			t.Fatalf("loading the reopened session: %v", err)
+		}
+		ids := make([]string, 0, len(again.Jobs))
+		for _, job := range again.Jobs {
+			ids = append(ids, job.InputID)
+		}
+		if len(ids) != 2 || ids[0] != "post-feed" || ids[1] != "post-job" {
+			t.Errorf("the load queues %v, want only the post-reopen feed input and job result", ids)
+		}
+	})
+}
+
+// TestReopenReportsARecoveredTail covers the tail report: an explicit reopen
+// that cuts an incomplete tail reports RecoveredTail, and the log holds only
+// complete records.
+func TestReopenReportsARecoveredTail(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), true)
+		appendBytes(t, path, []byte(`{"record":"session.reopened","seq":9`))
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		loaded, err := store.Reopen(ctx, "s1")
+		if err != nil {
+			t.Fatalf("reopening the torn session: %v", err)
+		}
+		if !loaded.RecoveredTail {
+			t.Error("the explicit reopen cut an incomplete tail but reported no recovered tail")
+		}
+		if got := len(logRecords(t, path)); got != len(loaded.Records) {
+			t.Errorf("the log holds %d records, want the %d loaded records", got, len(loaded.Records))
+		}
+		if _, ok := loaded.Records[len(loaded.Records)-1].(*core.SessionReopenedRecord); !ok {
+			t.Errorf("the last record is %T, want session.reopened", loaded.Records[len(loaded.Records)-1])
+		}
+	})
+}
+
+// TestNonLifecycleRecordCannotCarryLifecycleMetadata covers the reserved
+// lifecycle event guard: a Go record of another kind whose metadata names a
+// lifecycle event is refused through both append entry points, so it cannot
+// forge a reopen or close.
+func TestNonLifecycleRecordCannotCarryLifecycleMetadata(t *testing.T) {
+	ctx := context.Background()
+	lifecycleModes(t, func(t *testing.T, leased bool) {
+		dir := t.TempDir()
+		clk := &testClock{t: pruneNow}
+		store := lifecycleStore(t, dir, clk, leased)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"),
+			hibernatedRecord(testWakes()...), closedRecord("kill"))
+		path := store.path("s1")
+		before := logRecords(t, path)
+		forged := func(name string) core.Record {
+			return &core.SessionNamedRecord{
+				RecordMeta: core.NewRecordMeta(name),
+				Name:       "forged",
+			}
+		}
+		for _, name := range []string{"session.hibernated", "session.restored", "session.closed", "session.reopened"} {
+			if err := store.Append(ctx, forged(name)); err == nil {
+				t.Errorf("Append accepted a non-lifecycle record carrying %s metadata", name)
+			}
+			if err := store.AppendLifecycle(ctx, forged(name)); err == nil {
+				t.Errorf("AppendLifecycle accepted a non-lifecycle record carrying %s metadata", name)
+			}
+		}
+		if got := len(logRecords(t, path)); got != len(before) {
+			t.Errorf("the refused forged records changed the log from %d to %d records", len(before), got)
+		}
+		if got := reopenedCount(logRecords(t, path)); got != 0 {
+			t.Errorf("the refused forged records left %d reopened records, want none", got)
+		}
+		if got := closedCount(logRecords(t, path)); got != 1 {
+			t.Errorf("the refused forged records left %d closed records, want 1", got)
+		}
+		if _, err := store.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+			t.Errorf("the ordinary load after the refused forged records returned %v, want the closed session", err)
 		}
 	})
 }

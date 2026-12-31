@@ -577,12 +577,19 @@ func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
 	postEnded := jobEnded("j-post", "h-post", "bash", "r1", "post-job", "after the reopen")
 	appendRecords(t, store,
 		preFeed, preEnded,
-		hibernatedRecord(testWakes()...), closedRecord("kill"), reopenedRecord(),
-		postFeed, postStarted, postEnded,
+		hibernatedRecord(testWakes()...), closedRecord("kill"),
 	)
-	loaded, err := store.Load(ctx, "s1")
+	loaded, err := store.Reopen(ctx, "s1")
 	if err != nil {
-		t.Fatalf("loading the reopened session: %v", err)
+		t.Fatalf("reopening the session: %v", err)
+	}
+	if len(loaded.Jobs) != 0 {
+		t.Fatalf("the reopen queued %d pre-close results, want none", len(loaded.Jobs))
+	}
+	appendRecords(t, store, postFeed, postStarted, postEnded)
+	again, err := store.Load(ctx, "s1")
+	if err != nil {
+		t.Fatalf("loading the reopened session again: %v", err)
 	}
 	jobIDs := func(jobs []core.JobResult) []string {
 		out := make([]string, 0, len(jobs))
@@ -591,13 +598,13 @@ func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
 		}
 		return out
 	}
-	if got := jobIDs(loaded.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
+	if got := jobIDs(again.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
 		t.Fatalf("the load queues %v, want only the post-reopen feed input and job result", got)
 	}
 	// The historical records are preserved even though they are not
 	// pending results.
 	var keptPreFeed, keptPreEnded bool
-	for _, rec := range loaded.Records {
+	for _, rec := range again.Records {
 		switch r := rec.(type) {
 		case *core.InputQueuedRecord:
 			if r.InputID == "pre-feed" {
@@ -611,13 +618,6 @@ func TestReopenBoundaryDropsPreClosePendingResults(t *testing.T) {
 	}
 	if !keptPreFeed || !keptPreEnded {
 		t.Error("the load dropped the historical pre-reopen records")
-	}
-	again, err := store.Load(ctx, "s1")
-	if err != nil {
-		t.Fatalf("loading the reopened session again: %v", err)
-	}
-	if got := jobIDs(again.Jobs); len(got) != 2 || got[0] != "post-feed" || got[1] != "post-job" {
-		t.Errorf("the second load queues %v, want the same post-reopen results", got)
 	}
 	if len(logRecords(t, filepath.Join(dir, "s1.jsonl"))) != len(again.Records) {
 		t.Error("the second load appended recovery records to the reopened session")
