@@ -31,15 +31,38 @@ func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 	if r.Store != nil {
 		// The buffer is a copy of what the store accepted: a record the
 		// write refused is in neither.
+		before := stampOf(rec)
 		if err := r.Store.Append(ctx, rec); err != nil {
 			return err
 		}
 		if IsLifecycleRecord(rec) {
-			return r.recordLifecycle(ctx, rec)
+			return r.recordLifecycle(ctx, rec, before)
 		}
 	}
 	r.record(rec)
 	return nil
+}
+
+// recordStamp is a record's stamp, copied by value before a lifecycle write
+// delegates to the store. The delegate stamps the record in place. The
+// snapshot separates a stamp this call established from one the record
+// carried in from an earlier attempt.
+type recordStamp struct {
+	seq int64
+	ts  string
+}
+
+// stampOf copies rec's current stamp.
+func stampOf(rec core.Record) recordStamp {
+	meta := rec.Meta()
+	return recordStamp{seq: meta.Seq, ts: meta.TS}
+}
+
+// establishedBy reports whether rec's stamp differs from the snapshot, which
+// means the delegate stamped the record during this call.
+func (s recordStamp) establishedBy(rec core.Record) bool {
+	meta := rec.Meta()
+	return meta.Seq != s.seq || meta.TS != s.ts
 }
 
 // record keeps a record the wrapped store accepted.
@@ -68,15 +91,18 @@ func (r *Recording) recordLocked(rec core.Record) {
 //
 // A store appends a lifecycle record or confirms an existing complete
 // tombstone. Reading the authoritative chain tells the two apart and keeps the
-// stored record once with its sequence and original metadata. When the read
-// fails, a stamped record reconciles from what the store stamped: a record the
-// recording already holds is a duplicate, and an unseen stamped record is kept
-// once. A fresh record cannot name the store's tombstone, so the read failure
-// is returned instead of recording retry metadata as the original.
-func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record) error {
+// stored record once with its sequence and original metadata.
+//
+// When the read fails, the recording falls back only to what this call proves.
+// A record the recording already holds is a duplicate. A record stamped by
+// this call is the write's own record. A record that carried its stamp in may
+// name an unsuccessful earlier attempt while the store confirmed a different
+// record. An unseen pre-stamped record is never cached; the read failure is
+// returned.
+func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record, before recordStamp) error {
 	recs, err := r.Store.ReadRecords(ctx)
 	if err != nil {
-		return r.reconcileLifecycleReadFailure(rec, err)
+		return r.reconcileLifecycleReadFailure(rec, before, err)
 	}
 	auth := latestLifecycleRecord(recs)
 	if auth == nil {
@@ -95,8 +121,10 @@ func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record) error 
 }
 
 // reconcileLifecycleReadFailure aligns the recording without the authoritative
-// read. It reports the read failure when the record cannot be matched.
-func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, readErr error) error {
+// read. It reports the read failure when the record cannot be matched. A fresh
+// record cannot name the store's tombstone. A pre-stamped record this call did
+// not stamp cannot be told apart from an earlier unsuccessful attempt.
+func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before recordStamp, readErr error) error {
 	if rec.Meta().Seq == 0 {
 		return readErr
 	}
@@ -104,6 +132,9 @@ func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, readErr error
 	defer r.mu.Unlock()
 	if r.hasLifecycleLocked(rec) {
 		return nil
+	}
+	if !before.establishedBy(rec) {
+		return readErr
 	}
 	if _, ok := rec.(*core.SessionClosedRecord); ok {
 		for _, existing := range r.records {
@@ -160,10 +191,11 @@ func (r *Recording) AppendLifecycle(ctx context.Context, rec core.Record) error 
 	if !ok || writer == nil {
 		return &Error{Code: CodeStoreError, Message: "the store cannot append lifecycle records"}
 	}
+	before := stampOf(rec)
 	if err := writer.AppendLifecycle(ctx, rec); err != nil {
 		return err
 	}
-	return r.recordLifecycle(ctx, rec)
+	return r.recordLifecycle(ctx, rec, before)
 }
 
 // EndSession ends a stored session through the wrapped store's SessionEnder.
