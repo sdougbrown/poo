@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -583,9 +584,15 @@ func TestLocalRemoteParityTable(t *testing.T) {
 	})
 
 	t.Run("preparation policy snapshot", func(t *testing.T) {
+		const gate = "policy-gate"
 		scenario := []pootest.Call{
-			integrationCall("c1", "bash", map[string]any{"command": "sleep 0.5", "background": true}),
-			integrationCall("c2", "bash", map[string]any{"command": "printf fg > fg.out"}),
+			integrationCall("c1", "bash", map[string]any{
+				"command":    "while [ ! -f " + gate + " ]; do sleep 0.02; done",
+				"background": true,
+			}),
+			integrationCall("c2", "bash", map[string]any{
+				"command": "printf fg > fg.out; printf done > " + gate,
+			}),
 		}
 		for i := range scenario {
 			scenario[i].Arguments = addWorkspace(t, scenario[i].Arguments, "ws")
@@ -594,7 +601,25 @@ func TestLocalRemoteParityTable(t *testing.T) {
 			opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
 		})
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		var releaseOnce sync.Once
+		release := func() {
+			releaseOnce.Do(func() {
+				for _, root := range []string{p.localRoot, p.hostRoot} {
+					_ = os.WriteFile(filepath.Join(root, gate), []byte("done"), 0o600)
+				}
+			})
+		}
+		defer release()
+		released := make(chan struct{})
+		go func() {
+			defer close(released)
+			<-ctx.Done()
+			release()
+		}()
+		defer func() {
+			cancel()
+			<-released
+		}()
 		if err := p.local.WaitJobs(ctx); err != nil {
 			t.Fatalf("local WaitJobs: %v", err)
 		}
