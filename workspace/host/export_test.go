@@ -1,8 +1,18 @@
 package host
 
-import "time"
+import (
+	"time"
+
+	safeexec "github.com/sdougbrown/poo/safety/exec"
+)
 
 // SetCloseTimeoutForTest shortens a host's fallback shutdown budget in tests.
 func SetCloseTimeoutForTest(h *Host, timeout time.Duration) {
 	h.closeTimeout = timeout
+}
+
+// ContainmentExecutorForTest returns the containment executor the host
+// selected at startup.
+func ContainmentExecutorForTest(h *Host) safeexec.Executor {
+	return h.executor
 }
