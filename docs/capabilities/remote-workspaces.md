@@ -133,7 +133,7 @@ A `restrict` key set to `true` confines that tool to the host's effective root. 
 
 The file has no `tools.` wrapper and no other keys. Session, model, server, profile, and workspace sections are all refused. The extension must be `.yaml`, `.yml`, `.json`, or `.toml`. The three formats hold the same schema.
 
-Decoding accepts exactly one complete document. Duplicate keys, extra YAML documents, YAML merge keys, unsupported tags, unknown keys, wrong types, and null values are refused. Schema errors can identify a field or index, such as `protected_paths[0]` or `restrict.read`; not every refusal does (a duplicate YAML key or an invalid glob may name only the key or section).
+Decoding accepts exactly one complete document. Duplicate keys, extra YAML documents, YAML merge keys, unsupported tags, unknown keys, wrong types, and null values are refused. Schema errors can identify a field or index, such as `protected_paths[0]` or `restrict.read`. Not every refusal does (a duplicate YAML key or an invalid glob may name only the key or section).
 
 At least one protection is required. A non-empty `protected_paths` entry or a true `restrict` entry satisfies it. An empty or all-false policy refuses to start.
 
@@ -141,7 +141,7 @@ At least one protection is required. A non-empty `protected_paths` entry or a tr
 
 The host owns its policy and never lets a request weaken it. Request policy is additive and tightening only. Protected globs are unioned, restrictions are ORed, and request `ReadRoots` never grant access.
 
-The host confines direct file-tool path arguments to the selected workspace boundary independently. It refuses `../` and absolute paths outside the root, resolves symlinks, and refuses symlink escapes into protected or outside paths. A `read`, `write`, `edit`, `patch`, `codegraph`, or `grep` path argument that targets a protected or restricted path is refused before the tool runs; the refusal is model-visible and has no file effect.
+The host confines direct file-tool path arguments to the selected workspace boundary independently. It refuses `../` and absolute paths outside the root, resolves symlinks, and refuses symlink escapes into protected or outside paths. A `read`, `write`, `edit`, `patch`, `codegraph`, or `grep` path argument that targets a protected or restricted path is refused before the tool runs. The refusal is model-visible and has no file effect.
 
 The same policy covers `read`, `write`, `edit`, `grep`, `patch`, and `codegraph`. Every patch target and every file visited by a search is checked. A partial patch with one forbidden target writes nothing.
 

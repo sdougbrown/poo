@@ -1244,29 +1244,68 @@ func TestWorkspaceHostRefusesControlCharactersInRoot(t *testing.T) {
 	})
 }
 
+// createRawByteHostFixture creates the non-UTF-8 root directory and its
+// symlink, or returns a skip reason when the filesystem refuses or rewrites
+// such names. Unexpected setup failures stay fatal.
+func createRawByteHostFixture(t *testing.T, base, rawName, rawDir, rawLink string) string {
+	t.Helper()
+	if err := os.Mkdir(rawDir, 0o700); err != nil {
+		if isUnsupportedRawByteFilenameError(err) {
+			return "skip: filesystem refuses non-UTF-8 file names: " + err.Error()
+		}
+		t.Fatalf("creating raw byte root fixture: %v", err)
+	}
+	entry, err := os.Lstat(rawDir)
+	if err != nil {
+		t.Fatalf("statting raw byte root fixture: %v", err)
+	}
+	if !entry.IsDir() {
+		t.Fatal("raw byte root fixture is not a directory")
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		t.Fatalf("reading raw byte fixture parent: %v", err)
+	}
+	found := false
+	for _, entry := range entries {
+		if entry.Name() == rawName {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "skip: filesystem rewrites non-UTF-8 file names"
+	}
+	if err := os.Symlink(rawDir, rawLink); err != nil {
+		if isUnsupportedRawByteFilenameError(err) {
+			return "skip: filesystem refuses a symlink beside non-UTF-8 file names: " + err.Error()
+		}
+		t.Fatalf("creating raw byte root symlink fixture: %v", err)
+	}
+	return ""
+}
+
+func isUnsupportedRawByteFilenameError(err error) bool {
+	return errors.Is(err, syscall.EILSEQ) ||
+		errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ENOTSUP) ||
+		errors.Is(err, syscall.EOPNOTSUPP)
+}
+
 func TestWorkspaceHostRootEncoding(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("raw byte file names are Unix-specific")
 	}
 	base := t.TempDir()
-	rawName := "not-utf8-" + string([]byte{0xff})
-	if utf8.ValidString(rawName) {
-		t.Fatal("the raw root name is valid UTF-8")
-	}
-	rawDir := filepath.Join(base, rawName)
 	replacementDir := filepath.Join(base, "replacement-\uFFFD")
 	hanDir := filepath.Join(base, "漢字-root")
-	for _, dir := range []string{rawDir, replacementDir, hanDir} {
+	for _, dir := range []string{replacementDir, hanDir} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, dir := range []string{replacementDir, hanDir} {
 		writeHostTestFile(t, filepath.Join(dir, "hello.txt"), "hello-root-encoding")
-	}
-	rawLink := filepath.Join(base, "raw-link")
-	if err := os.Symlink(rawDir, rawLink); err != nil {
-		t.Fatal(err)
 	}
 	policy := writeHostTestFile(t, filepath.Join(base, "host-policy.json"),
 		hostPolicyJSON(t, []string{"/tmp/poo-stage9-root-encoding/**"}, nil))
@@ -1301,17 +1340,33 @@ func TestWorkspaceHostRootEncoding(t *testing.T) {
 		socketPath := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
 		return "unix://" + socketPath, socketPath
 	}
+	rawName := "not-utf8-" + string([]byte{0xff})
+	if utf8.ValidString(rawName) {
+		t.Fatal("the raw root name is valid UTF-8")
+	}
+	rawDir := filepath.Join(base, rawName)
+	rawLink := filepath.Join(base, "raw-link")
+	rawSkipReason := createRawByteHostFixture(t, base, rawName, rawDir, rawLink)
+	requireRawFixture := func(t *testing.T) {
+		t.Helper()
+		if rawSkipReason != "" {
+			t.Skip(rawSkipReason)
+		}
+	}
 	t.Run("raw byte cwd", func(t *testing.T) {
+		requireRawFixture(t)
 		t.Chdir(rawDir)
 		listen, socketPath := shortSocket(t)
 		checkRefused(t, []string{"workspace", "host", "--listen", listen, "--credential-env", envName, "--settings", policy}, socketPath)
 	})
 	t.Run("raw byte explicit relative root", func(t *testing.T) {
+		requireRawFixture(t)
 		t.Chdir(rawDir)
 		listen, socketPath := shortSocket(t)
 		checkRefused(t, workspaceHostCLIArgs(listen, envName, ".", policy), socketPath)
 	})
 	t.Run("raw byte symlink target", func(t *testing.T) {
+		requireRawFixture(t)
 		listen, socketPath := shortSocket(t)
 		checkRefused(t, workspaceHostCLIArgs(listen, envName, rawLink, policy), socketPath)
 	})
