@@ -302,8 +302,7 @@ func (c Checker) rules() []rule {
 		{path: m + "/workspace/remote", allowed: []string{m + "/core", m + "/workspace/protocol"}},
 		// The optional workspace host: the core contracts, the protocol
 		// vocabulary, the executor and protected-path packages, and the
-		// workspace-dependent tools it serves, with the shared closure
-		// those tools read.
+		// workspace-dependent tools it serves.
 		{path: m + "/workspace/host", allowed: []string{
 			m + "/core", m + "/core/prompt", m + "/workspace/protocol",
 			m + "/safety/exec", m + "/safety/protect",

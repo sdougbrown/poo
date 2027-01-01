@@ -397,10 +397,9 @@ func TestHostRunsEveryWorkspaceDependentTool(t *testing.T) {
 	}
 }
 
-// TestHostOwnsMandatoryPolicy proves that a raw request cannot weaken the
-// host's own policy, that additive request policy applies, that concurrent
-// requests stay isolated, that malformed policy starts no tool and that the
-// host policy is immutable after construction.
+// TestHostOwnsMandatoryPolicy proves a raw request cannot weaken the host's
+// own policy. It also covers additive request policy, concurrent isolation,
+// malformed policy and the immutability of the host policy.
 func TestHostOwnsMandatoryPolicy(t *testing.T) {
 	root := canonicalDir(t)
 	outside := canonicalDir(t)
@@ -900,8 +899,8 @@ func TestHostEnforcesProtectedPaths(t *testing.T) {
 	}
 }
 
-// TestHostRefusesSymlinkEscape proves that shadow preparation and the
-// permission/hook path permit an innocuous path while the authoritative host
+// TestHostRefusesSymlinkEscape proves shadow preparation and the
+// permission/hook path permit an innocuous path. The authoritative host then
 // refuses a host-only symlink to a protected file or outside the workspace.
 func TestHostRefusesSymlinkEscape(t *testing.T) {
 	root := canonicalDir(t)
@@ -1324,8 +1323,8 @@ func TestHostAppliesPolicyPerRequest(t *testing.T) {
 }
 
 // TestHostRefusesPathOutsideHostRoot sends a call whose binding path leaves
-// the host root and asserts the refusal names the workspace without a tool
-// running or a path leaking.
+// the host root. It asserts the refusal names the workspace with no tool run
+// and no path leaked.
 func TestHostRefusesPathOutsideHostRoot(t *testing.T) {
 	root := canonicalDir(t)
 	outside := canonicalDir(t)
