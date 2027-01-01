@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -225,8 +226,8 @@ func TestRemoteWorkspaceAuthFailureNamesWorkspace(t *testing.T) {
 	}
 	defer client.Close()
 	wantRoot, _ := filepath.EvalSymlinks(sub)
-	if got := client.Info(); got.Root != wantRoot || len(got.Tools) != 0 {
-		t.Fatalf("Info = %+v, want root %q", got, wantRoot)
+	if got := client.Info(); got.Root != wantRoot || !slices.Equal(got.Tools, []string{"codegraph", "edit", "grep", "patch", "read", "write"}) {
+		t.Fatalf("Info = %+v, want root %q and the standard file tools", got, wantRoot)
 	}
 }
 

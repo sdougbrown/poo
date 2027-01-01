@@ -23,20 +23,34 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/safety/protect"
 	"github.com/sdougbrown/poo/workspace/protocol"
 )
 
-// Config describes the listener, root and linked tools of one host.
+// Config describes the listener, root, host-owned policy and linked tools
+// of one host.
 type Config struct {
 	Listen        string
 	Root          string
 	CredentialEnv string
+	// ProtectedPaths are the host's mandatory protected-path globs.
+	ProtectedPaths []string
+	// RestrictRead, RestrictGrep, RestrictEdit, RestrictWrite and
+	// RestrictPatch are the host's mandatory per-tool working-directory
+	// restrictions. The selected workspace boundary is always enforced.
+	RestrictRead  bool
+	RestrictGrep  bool
+	RestrictEdit  bool
+	RestrictWrite bool
+	RestrictPatch bool
 	LookupEnv     func(string) (string, bool)
-	Tools         map[string]core.Tool
-	Logger        *slog.Logger
+	// Tools are the linked tools. A nil map links the standard file tool
+	// set; an empty non-nil map links no tools.
+	Tools  map[string]core.Tool
+	Logger *slog.Logger
 }
 
 // Host is one running workspace host.
@@ -46,8 +60,10 @@ type Host struct {
 	server         *http.Server
 	root           string
 	tools          []string
-	linked         map[string]struct{}
+	linked         map[string]core.Tool
+	credentialEnv  string
 	credentialHash [sha256.Size]byte
+	policy         hostPolicy
 	socketPath     string
 	socketInfo     os.FileInfo
 	closeTimeout   time.Duration
@@ -86,6 +102,10 @@ func New(cfg Config) (*Host, error) {
 	if info, err := os.Stat(resolvedRoot); err != nil || !info.IsDir() {
 		return nil, errors.New("workspace host: root must be an existing directory")
 	}
+	policy, err := hostPolicyFrom(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("workspace host: %w", err)
+	}
 	if cfg.CredentialEnv == "" {
 		return nil, errors.New("workspace host: credential environment variable name is required")
 	}
@@ -97,16 +117,25 @@ func New(cfg Config) (*Host, error) {
 	if !ok || credential == "" {
 		return nil, fmt.Errorf("workspace host: credential environment variable %q is unset or empty", cfg.CredentialEnv)
 	}
+	tools := cfg.Tools
+	if tools == nil {
+		tools = standardTools()
+	}
 	h := &Host{
-		root:         resolvedRoot,
-		tools:        make([]string, 0, len(cfg.Tools)),
-		linked:       make(map[string]struct{}, len(cfg.Tools)),
-		closeTimeout: defaultCloseTimeout,
+		root:          resolvedRoot,
+		credentialEnv: cfg.CredentialEnv,
+		policy:        policy,
+		tools:         make([]string, 0, len(tools)),
+		linked:        make(map[string]core.Tool, len(tools)),
+		closeTimeout:  defaultCloseTimeout,
 	}
 	h.credentialHash = sha256.Sum256([]byte(credential))
-	for name := range cfg.Tools {
+	for name, tool := range tools {
+		if tool == nil {
+			return nil, fmt.Errorf("workspace host: linked tool %q is nil", name)
+		}
 		h.tools = append(h.tools, name)
-		h.linked[name] = struct{}{}
+		h.linked[name] = tool
 	}
 	sort.Strings(h.tools)
 
@@ -318,11 +347,38 @@ func (h *Host) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "workspace host: tool name is required")
 		return
 	}
-	if _, ok := h.linked[req.Tool]; !ok {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q does not link tool %q", req.Workspace, req.Tool))
+	tool, ok := h.linked[req.Tool]
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q does not link tool %q", boundedLabel(req.Workspace), boundedLabel(req.Tool)))
 		return
 	}
-	writeError(w, http.StatusNotImplemented, fmt.Sprintf("workspace %q cannot run tool %q on this host", req.Workspace, req.Tool))
+	root, err := h.effectiveRoot(req.Path)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: %s", boundedLabel(req.Workspace), callRootRefusal(err)))
+		return
+	}
+	if req.ExpectedRoot == "" {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: the expected effective root is required", boundedLabel(req.Workspace)))
+		return
+	}
+	if root != req.ExpectedRoot {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: the effective root changed since the handshake", boundedLabel(req.Workspace)))
+		return
+	}
+	h.serveCall(w, r, req, tool, root)
+}
+
+func callRootRefusal(err error) string {
+	switch {
+	case errors.Is(err, errPathInvalid):
+		return "requested path is invalid"
+	case errors.Is(err, errPathMissing):
+		return "requested path is not an existing directory"
+	case errors.Is(err, errPathOutside):
+		return "requested path is outside the host root"
+	default:
+		return "requested path is invalid"
+	}
 }
 
 func (h *Host) handleCancel(w http.ResponseWriter, r *http.Request) {
@@ -351,6 +407,9 @@ func (h *Host) effectiveRoot(bindingPath string) (string, error) {
 		} else {
 			candidate = filepath.Join(h.root, bindingPath)
 		}
+	}
+	if !protect.Within(h.root, candidate) {
+		return "", errPathOutside
 	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
@@ -392,6 +451,16 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, protocol.ErrorResponse{Message: message})
+}
+
+const maxLabelRunes = 128
+
+func boundedLabel(name string) string {
+	if utf8.RuneCountInString(name) <= maxLabelRunes {
+		return name
+	}
+	runes := []rune(name)
+	return string(runes[:maxLabelRunes]) + "…"
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

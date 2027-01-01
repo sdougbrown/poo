@@ -266,6 +266,24 @@ func TestHostStartupFailures(t *testing.T) {
 			t.Fatalf("existing path changed: %q, %v", data, readErr)
 		}
 	})
+	t.Run("malformed protected path glob", func(t *testing.T) {
+		for _, glob := range []string{"relative/path", "[", "bad\x00glob"} {
+			socket := filepath.Join(t.TempDir(), "ws.sock")
+			_, err := host.New(host.Config{
+				Listen:         "unix://" + socket,
+				Root:           t.TempDir(),
+				CredentialEnv:  "TOKEN",
+				LookupEnv:      envLookup(map[string]string{"TOKEN": testCredential}),
+				ProtectedPaths: []string{glob},
+			})
+			if err == nil {
+				t.Fatalf("host started with malformed protected glob %q", glob)
+			}
+			if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
+				t.Fatalf("socket exists after malformed policy startup failure: %v", statErr)
+			}
+		}
+	})
 	t.Run("tcp listen collision", func(t *testing.T) {
 		foreign, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -303,7 +321,7 @@ func TestHostServesTCP(t *testing.T) {
 	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &info); err != nil {
 		t.Fatalf("decode info: %v", err)
 	}
-	if info.Root == "" || len(info.Tools) != 0 {
+	if info.Root == "" || !slices.Equal(info.Tools, []string{"codegraph", "edit", "grep", "patch", "read", "write"}) {
 		t.Fatalf("info = %+v", info)
 	}
 }
@@ -512,7 +530,7 @@ func TestHostInfoRequestValidation(t *testing.T) {
 	}
 }
 
-func TestHostCallStubRefusesWithoutExecution(t *testing.T) {
+func TestHostCallRequestValidation(t *testing.T) {
 	tool := &fakeTool{}
 	_, linkedAddr := startHost(t, host.Config{
 		CredentialEnv: "TOKEN",
@@ -521,18 +539,7 @@ func TestHostCallStubRefusesWithoutExecution(t *testing.T) {
 	})
 	linked := rawHTTPClient(t, linkedAddr)
 	linkedBase := httpBase(t, linkedAddr)
-	validBody := []byte(`{"version":1,"call_id":"c1","workspace":"ws","tool":"read","arguments":{"path":"a"}}`)
-	resp, data := rawDo(t, linked, linkedBase, http.MethodPost, protocol.RouteCall, validBody, validAuth())
-	if resp.StatusCode != http.StatusNotImplemented {
-		t.Fatalf("linked tool call status = %d, want 501, body %s", resp.StatusCode, data)
-	}
-	msg := decodeError(t, data).Message
-	if !strings.Contains(msg, "ws") || !strings.Contains(msg, "read") {
-		t.Fatalf("refusal %q does not name workspace and tool", msg)
-	}
-	if tool.prepared.Load() != 0 || tool.called.Load() != 0 {
-		t.Fatalf("tool executed: prepared=%d called=%d", tool.prepared.Load(), tool.called.Load())
-	}
+	root := handshakeRoot(t, linked, linkedBase, "").Root
 
 	for _, tc := range []struct {
 		name   string
@@ -544,29 +551,55 @@ func TestHostCallStubRefusesWithoutExecution(t *testing.T) {
 		{"wrong version", []byte(`{"version":2,"call_id":"c1","workspace":"ws","tool":"read"}`), http.StatusBadRequest},
 		{"unknown field", []byte(`{"version":1,"call_id":"c1","workspace":"ws","tool":"read","x":1}`), http.StatusBadRequest},
 		{"trailing json", []byte(`{"version":1,"call_id":"c1","workspace":"ws","tool":"read"}{}`), http.StatusBadRequest},
+		{"missing expected root", []byte(`{"version":1,"call_id":"c1","workspace":"ws","tool":"read"}`), http.StatusBadRequest},
+		{"oversize", bytes.Repeat([]byte(" "), protocol.MaxRequestBytes+1), http.StatusRequestEntityTooLarge},
 	} {
 		resp, data := rawDo(t, linked, linkedBase, http.MethodPost, protocol.RouteCall, tc.body, validAuth())
 		if resp.StatusCode != tc.status {
 			t.Errorf("%s: status = %d, want %d, body %s", tc.name, resp.StatusCode, tc.status, data)
 		}
 	}
-	resp, data = rawDo(t, linked, linkedBase, http.MethodGet, protocol.RouteCall, nil, validAuth())
+	resp, data := rawDo(t, linked, linkedBase, http.MethodGet, protocol.RouteCall, nil, validAuth())
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("GET call: status = %d, want 405, body %s", resp.StatusCode, data)
+	}
+	if tool.prepared.Load() != 0 || tool.called.Load() != 0 {
+		t.Fatalf("invalid requests executed the tool: prepared=%d called=%d", tool.prepared.Load(), tool.called.Load())
 	}
 
 	_, emptyAddr := startHost(t, host.Config{
 		CredentialEnv: "TOKEN",
 		LookupEnv:     envLookup(map[string]string{"TOKEN": testCredential}),
+		Tools:         map[string]core.Tool{},
 	})
 	empty := rawHTTPClient(t, emptyAddr)
-	resp, data = rawDo(t, empty, httpBase(t, emptyAddr), http.MethodPost, protocol.RouteCall, validBody, validAuth())
+	unlinkedBody := []byte(`{"version":1,"call_id":"c1","workspace":"ws","tool":"read","arguments":{"path":"a"}}`)
+	resp, data = rawDo(t, empty, httpBase(t, emptyAddr), http.MethodPost, protocol.RouteCall, unlinkedBody, validAuth())
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("unlinked call status = %d, want 400, body %s", resp.StatusCode, data)
 	}
-	msg = decodeError(t, data).Message
+	msg := decodeError(t, data).Message
 	if !strings.Contains(msg, "ws") || !strings.Contains(msg, "read") {
 		t.Fatalf("unlinked refusal %q does not name workspace and tool", msg)
+	}
+
+	validBody, err := json.Marshal(map[string]any{
+		"version":       protocol.Version,
+		"call_id":       "c1",
+		"workspace":     "ws",
+		"tool":          "read",
+		"arguments":     map[string]any{"path": "a"},
+		"expected_root": root,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, data = rawDo(t, linked, linkedBase, http.MethodPost, protocol.RouteCall, validBody, validAuth())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("linked call status = %d, want 200, body %s", resp.StatusCode, data)
+	}
+	if tool.prepared.Load() != 1 || tool.called.Load() != 1 {
+		t.Fatalf("linked call counts: prepared=%d called=%d, want 1 and 1", tool.prepared.Load(), tool.called.Load())
 	}
 }
 
