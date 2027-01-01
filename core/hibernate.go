@@ -432,9 +432,9 @@ func (s *Session) hibernateStateLocked() HibernationState {
 		if !clean {
 			add(BlockerPendingRun)
 		} else if run != nil {
-			// A held waiting continuation and a live run are two runs a
-			// durable planner cannot preserve as one waiting state: it keeps
-			// only the latest unsettled run.
+			// A held waiting continuation and a live run are two runs. The
+			// durable planner preserves only the latest unsettled run, so the
+			// pair is not one waiting state.
 			add(BlockerPendingRun)
 		} else if !plan.WaitDeadline.IsZero() {
 			wakes = append(wakes, WakeDeadline{

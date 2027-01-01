@@ -2973,13 +2973,13 @@ func TestHibernateBlocksAdHocFeedStates(t *testing.T) {
 }
 
 // TestHibernateBlocksReSubscribeWhileUnsubscribeOutstanding covers the
-// duplicate-cancellation and re-subscription race: a second cancellation
+// duplicate-cancellation and re-subscription race. A second cancellation
 // stops the supervisor while the first cancellation's unsubscribe is still
-// unregistered, and a re-subscription that arrives in that interval must
-// wait for the unsubscribe instead of clearing its marker and taking over
-// the instance. The re-arm follows the unsubscribe on the log, keeps the
-// replacement alive through the older cancellation's tail, and leaves an
-// eligible session whose timer wake agrees with what hibernation commits.
+// unregistered. A re-subscription in that interval must wait for the
+// unsubscribe instead of clearing its marker and taking over the instance.
+// The re-arm follows the unsubscribe on the log and keeps the replacement
+// alive through the older cancellation's tail. The eligible session's timer
+// wake agrees with what hibernation commits.
 func TestHibernateBlocksReSubscribeWhileUnsubscribeOutstanding(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))

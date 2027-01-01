@@ -3,9 +3,9 @@ package core
 // feedUnsubscribeSeamFunc is the seam a feed cancellation holds at once the
 // unsubscribe is decided and before its record write is registered.
 //
-// The seam is called after the decision's critical section released the
-// session's lock, so a test can interleave a duplicate cancellation and a
-// re-subscription between the decision and the record write's gate.
+// The seam is called after the decision released the session's lock. A
+// test can then interleave a duplicate cancellation and a re-subscription
+// between the decision and the record write's gate.
 //
 // The seam runs on the cancelling goroutine, and the cancellation waits for
 // it to return.

@@ -2200,9 +2200,9 @@ subs:
 				s.feedOrder = append(s.feedOrder, f)
 			} else {
 				// The instance's supervisor is gone with its context, so the
-				// resumption is a fresh context and a fresh supervisor, and
-				// the end condition is reached only once the resumed run
-				// reaches it.
+				// resumption is a fresh context and a fresh supervisor. The
+				// end condition is reached only once the resumed run reaches
+				// it.
 				f.cancel(ErrJobCancelled)
 				f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 				f.done = make(chan struct{})

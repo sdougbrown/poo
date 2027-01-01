@@ -281,9 +281,9 @@ func SetLiveEventHook(s *Session, fn func(Event)) func() {
 // removes it.
 func SetDeliveredSeam(s *Session, seam func()) func() { return s.setDeliveredSeam(seam) }
 
-// SetFeedUnsubscribeSeam installs the seam a feed cancellation holds at
-// after deciding its unsubscribe and before its record write is
-// registered, and returns a function that removes it.
+// SetFeedUnsubscribeSeam installs the seam a feed cancellation holds at.
+// The seam runs after the unsubscribe decision and before the record write
+// is registered. The returned function removes it.
 func SetFeedUnsubscribeSeam(s *Session, seam func()) func() {
 	return s.setFeedUnsubscribeSeam(seam)
 }
