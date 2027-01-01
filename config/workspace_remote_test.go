@@ -206,6 +206,9 @@ profiles:
 			if !slices.Contains(scrub.Names, name) {
 				t.Errorf("the scrub rule %+v does not include the workspace credential %s", scrub.Names, name)
 			}
+			if !slices.Contains(scrub.Deny, name) {
+				t.Errorf("the mandatory deny set %+v does not include the workspace credential %s", scrub.Deny, name)
+			}
 		}
 		child := pooexec.ChildEnvironment(os.Environ(), scrub)
 		for _, entry := range child {

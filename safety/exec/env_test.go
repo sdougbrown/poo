@@ -181,8 +181,8 @@ func TestTheScopedResolverCarriesTheSubscriptionValues(t *testing.T) {
 	}
 }
 
-// TestDeniedNamesCannotBeRebound covers the mandatory deny set: a denied
-// name is removed from the base and no Set entry or implicit editor default
+// TestDeniedNamesCannotBeRebound covers the mandatory deny set. A denied
+// name is removed from the base. No Set entry or implicit editor default
 // brings it back, while ordinary set and pass-through names still arrive.
 func TestDeniedNamesCannotBeRebound(t *testing.T) {
 	base := []string{

@@ -35,7 +35,7 @@ func launcherSentinelScript(t *testing.T, sentinel string) string {
 }
 
 // TestLinkedLaunchersKeepMandatoryCredentialsOutOfTemplates covers the
-// launcher boundary: an MCP command, argument or aliased environment value
+// launcher boundary. An MCP command, argument or aliased environment value
 // and an LSP command or argument that names a workspace credential never
 // resolves. A workspace credential name is in the deny set even when the
 // operator listed it among ordinary scrubbed names.
