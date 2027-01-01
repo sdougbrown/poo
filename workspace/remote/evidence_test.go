@@ -310,7 +310,8 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	if oldCapture == nil {
 		t.Fatal("the original session never contacted the old host")
 	}
-	oldCalls, oldInfo := len(oldCapture.requests), oldCapture.infoReqs
+	oldRequests := oldCapture.callRequests()
+	oldCalls, oldInfo := len(oldRequests), oldCapture.infoRequestCount()
 	if oldCalls != 2 || oldInfo != 1 {
 		t.Errorf("old host contacts = %d calls/%d handshakes, want 2/1", oldCalls, oldInfo)
 	}
@@ -367,14 +368,16 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	if newCapture == nil {
 		t.Fatal("the restored session never contacted the new host")
 	}
-	if len(newCapture.requests) != 1 || newCapture.infoReqs != 1 {
-		t.Errorf("new host calls=%d info=%d, want one call and one handshake; old records text=%q", len(newCapture.requests), newCapture.infoReqs, recordText)
+	newRequests := newCapture.callRequests()
+	newInfo := newCapture.infoRequestCount()
+	if len(newRequests) != 1 || newInfo != 1 {
+		t.Errorf("new host calls=%d info=%d, want one call and one handshake; old records text=%q", len(newRequests), newInfo, recordText)
 	}
-	if len(newCapture.requests) == 1 && newCapture.requests[0].Tool != "read" {
-		t.Errorf("new host call tool = %q, want read", newCapture.requests[0].Tool)
+	if len(newRequests) == 1 && newRequests[0].Tool != "read" {
+		t.Errorf("new host call tool = %q, want read", newRequests[0].Tool)
 	}
-	if len(oldCapture.requests) != oldCalls || oldCapture.infoReqs != oldInfo {
-		t.Errorf("old host contacted after restore: calls=%d info=%d, want %d/%d", len(oldCapture.requests), oldCapture.infoReqs, oldCalls, oldInfo)
+	if len(oldCapture.callRequests()) != oldCalls || oldCapture.infoRequestCount() != oldInfo {
+		t.Errorf("old host contacted after restore: calls=%d info=%d, want %d/%d", len(oldCapture.callRequests()), oldCapture.infoRequestCount(), oldCalls, oldInfo)
 	}
 	recordTexts(t, newSink, newSentinels)
 	assertNoSentinels(t, "restored requests", requestText(newTr.Requests()), newSentinels)
@@ -486,12 +489,13 @@ func TestRemoteBashChildEnvironmentIsolation(t *testing.T) {
 			t.Errorf("bash result leaks %q: %s", bad, bash[0].Text)
 		}
 	}
-	if len(capture.requests) != 1 {
-		t.Fatalf("remote bash calls = %d, want one", len(capture.requests))
+	requests := capture.callRequests()
+	if len(requests) != 1 {
+		t.Fatalf("remote bash calls = %d, want one", len(requests))
 	}
-	sentEnv := strings.Join(capture.requests[0].Env, "\n")
+	sentEnv := strings.Join(requests[0].Env, "\n")
 	if strings.Contains(sentEnv, clientEnv) || strings.Contains(sentEnv, sharedSecret) {
-		t.Errorf("wire env carries the client credential: %v", capture.requests[0].Env)
+		t.Errorf("wire env carries the client credential: %v", requests[0].Env)
 	}
 	recordTexts(t, sink, []string{sharedSecret, hostPlaceholder})
 }

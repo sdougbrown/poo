@@ -268,6 +268,7 @@ func TestRemoteWorkspaceEditThenBashTestsSeeEdit(t *testing.T) {
 // host while still reaching the host over its own address.
 type captureTransport struct {
 	base     *http.Transport
+	mu       sync.Mutex
 	infoReqs int
 	callReqs int
 	requests []protocol.CallRequest
@@ -295,23 +296,49 @@ func newCaptureTransport(t *testing.T, hostAddr string) *captureTransport {
 func (c *captureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch r.URL.Path {
 	case protocol.RouteInfo:
+		c.mu.Lock()
 		c.infoReqs++
+		c.mu.Unlock()
 	case protocol.RouteCall:
-		c.callReqs++
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			return nil, err
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		var call protocol.CallRequest
-		if err := protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &call); err == nil {
+		decoded := protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &call) == nil
+		c.mu.Lock()
+		c.callReqs++
+		if decoded {
 			c.requests = append(c.requests, call)
 		}
+		c.mu.Unlock()
 	}
 	return c.base.RoundTrip(r)
 }
 
 func (c *captureTransport) close() { c.base.CloseIdleConnections() }
+
+func (c *captureTransport) callRequests() []protocol.CallRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]protocol.CallRequest(nil), c.requests...)
+}
+
+func (c *captureTransport) infoRequestCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.infoReqs
+}
+
+func (c *captureTransport) requestTools() []string {
+	requests := c.callRequests()
+	out := make([]string, len(requests))
+	for i, req := range requests {
+		out[i] = req.Tool
+	}
+	return out
+}
 
 // dialCapture records the workspace targets a test dialer receives and the
 // protocol traffic sent to each target address. Every address gets its own

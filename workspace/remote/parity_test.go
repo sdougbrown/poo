@@ -167,20 +167,12 @@ func (p parityRun) expectPosts(t *testing.T, scenario []pootest.Call) {
 			want++
 		}
 	}
-	if got := len(p.capture.requests); got != want {
+	if got := len(p.capture.callRequests()); got != want {
 		t.Errorf("remote calls = %d, want %d (one POST per logical operation): %+v", got, want, p.capture.requestTools())
 	}
-	if p.capture.infoReqs != 1 {
-		t.Errorf("handshake info requests = %d, want one cached handshake", p.capture.infoReqs)
+	if got := p.capture.infoRequestCount(); got != 1 {
+		t.Errorf("handshake info requests = %d, want one cached handshake", got)
 	}
-}
-
-func (c *captureTransport) requestTools() []string {
-	out := make([]string, len(c.requests))
-	for i, req := range c.requests {
-		out[i] = req.Tool
-	}
-	return out
 }
 
 func attachmentBlocks(tr *pootest.Transport) []core.ContentBlock {
@@ -210,7 +202,7 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		p := runParity(t, nil, scenario, nil)
 		p.compare(t, "bash", 1, 1)
 		p.expectPosts(t, scenario)
-		if p.capture.requests[0].Policy.Background {
+		if p.capture.callRequests()[0].Policy.Background {
 			t.Errorf("foreground call policy Background = true, want false")
 		}
 		if got := lastResultText(p.remoteSink, "bash"); !strings.Contains(got, "alias-ok") {
@@ -438,8 +430,8 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		p := runParity(t, files, scenario, nil)
 		p.compare(t, "grep", 1, 1)
 		p.expectPosts(t, scenario)
-		if len(p.capture.requests) != 1 {
-			t.Errorf("grep sent %d requests, want one", len(p.capture.requests))
+		if got := len(p.capture.callRequests()); got != 1 {
+			t.Errorf("grep sent %d requests, want one", got)
 		}
 	})
 
@@ -517,10 +509,11 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		if remoteEnd.Outcome != core.OutcomeOK || !strings.Contains(remoteEnd.Text, "bg-ok") {
 			t.Errorf("remote job end = %+v, want an OK job with its output", remoteEnd)
 		}
-		if len(p.capture.requests) != 1 {
-			t.Fatalf("remote job calls = %d, want one", len(p.capture.requests))
+		requests := p.capture.callRequests()
+		if len(requests) != 1 {
+			t.Fatalf("remote job calls = %d, want one", len(requests))
 		}
-		call := p.capture.requests[0]
+		call := requests[0]
 		if call.Call.JobID == "" || call.Call.Service {
 			t.Errorf("remote job call metadata = %+v, want a job id and Service false", call.Call)
 		}
@@ -573,10 +566,11 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		if got := readTestFile(t, filepath.Join(p.hostRoot, "svc.out")); got != "svc-ok" {
 			t.Errorf("host service output = %q", got)
 		}
-		if len(p.capture.requests) != 1 {
-			t.Fatalf("remote service calls = %d, want one", len(p.capture.requests))
+		requests := p.capture.callRequests()
+		if len(requests) != 1 {
+			t.Fatalf("remote service calls = %d, want one", len(requests))
 		}
-		call := p.capture.requests[0]
+		call := requests[0]
 		if call.Call.JobID == "" || !call.Call.Service {
 			t.Errorf("remote service call metadata = %+v, want a job id and Service true", call.Call)
 		}
@@ -608,27 +602,28 @@ func TestLocalRemoteParityTable(t *testing.T) {
 			t.Fatalf("remote WaitJobs: %v", err)
 		}
 		p.expectPosts(t, scenario)
-		if len(p.capture.requests) != 2 {
-			t.Fatalf("remote calls = %d, want a job and a foreground call", len(p.capture.requests))
+		requests := p.capture.callRequests()
+		if len(requests) != 2 {
+			t.Fatalf("remote calls = %d, want a job and a foreground call", len(requests))
 		}
 		jobIdx, fgIdx := -1, -1
-		for i, req := range p.capture.requests {
+		for i, req := range requests {
 			if req.Call.JobID != "" {
 				if jobIdx >= 0 {
-					t.Fatalf("remote calls carry two job ids: %+v and %+v", p.capture.requests[jobIdx].Call, req.Call)
+					t.Fatalf("remote calls carry two job ids: %+v and %+v", requests[jobIdx].Call, req.Call)
 				}
 				jobIdx = i
 				continue
 			}
 			if fgIdx >= 0 {
-				t.Fatalf("remote calls carry two foreground requests: %+v and %+v", p.capture.requests[fgIdx].Call, req.Call)
+				t.Fatalf("remote calls carry two foreground requests: %+v and %+v", requests[fgIdx].Call, req.Call)
 			}
 			fgIdx = i
 		}
 		if jobIdx < 0 || fgIdx < 0 {
 			t.Fatalf("remote calls job=%d foreground=%d, want one of each", jobIdx, fgIdx)
 		}
-		jobReq, fgReq := p.capture.requests[jobIdx], p.capture.requests[fgIdx]
+		jobReq, fgReq := requests[jobIdx], requests[fgIdx]
 		if !jobReq.Policy.Background {
 			t.Errorf("job policy Background = false, want true")
 		}
@@ -686,8 +681,8 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("remote cancelled error = %v, want context.Canceled", err)
 		}
-		if len(capture.requests) != 0 {
-			t.Errorf("cancelled remote call sent %d requests, want none", len(capture.requests))
+		if got := len(capture.callRequests()); got != 0 {
+			t.Errorf("cancelled remote call sent %d requests, want none", got)
 		}
 		if _, err := os.Stat(filepath.Join(hostRoot, "cancelled.txt")); !os.IsNotExist(err) {
 			t.Errorf("cancelled remote call wrote a file (err %v)", err)
