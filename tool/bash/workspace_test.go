@@ -81,6 +81,84 @@ func TestRemoteWorkspaceProjectionInSummaryAndEvidence(t *testing.T) {
 	}
 }
 
+// TestRemoteSavedScriptPreservesArguments covers the arguments a remote
+// Bash call sends: the normalized, stripped object with only saved
+// replaced by the resolved source, keeping args, stdin, timeout and
+// description.
+func TestRemoteSavedScriptPreservesArguments(t *testing.T) {
+	resolver := scriptEnv{"deploy": {
+		Name: "deploy", Engine: core.ScriptEngineBash, Revision: 3, Sha256: "abc",
+		Source: "printf '%s' \"$1\"",
+	}}
+	tool := bash.New()
+	raw := []byte(`{"saved":"deploy","args":["one","two"],"input":"payload","timeout":2500,"description":"run deploy"}`)
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: t.TempDir(), Remote: true, Scripts: resolver})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	remoteArgs, ok := prepared.(core.RemoteArgumenter)
+	if !ok {
+		t.Fatal("prepared call has no remote arguments")
+	}
+	var original map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &original); err != nil {
+		t.Fatal(err)
+	}
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(remoteArgs.RemoteArguments(raw), &sent); err != nil {
+		t.Fatalf("remote arguments: %v", err)
+	}
+	if _, present := sent["saved"]; present {
+		t.Error("remote arguments still carry saved")
+	}
+	var command string
+	if err := json.Unmarshal(sent["command"], &command); err != nil || command != "printf '%s' \"$1\"" {
+		t.Errorf("remote command = %q (err %v), want the resolved script source", command, err)
+	}
+	for _, key := range []string{"args", "input", "timeout", "description"} {
+		if string(sent[key]) != string(original[key]) {
+			t.Errorf("remote %s = %s, want %s", key, sent[key], original[key])
+		}
+	}
+	for _, stripped := range []string{"workspace", "background"} {
+		if _, present := sent[stripped]; present {
+			t.Errorf("remote arguments restored stripped %q", stripped)
+		}
+	}
+
+	inlineRaw := []byte(`{"command":"echo hi","description":"inline"}`)
+	inline, err := tool.Prepare(inlineRaw, core.PrepareEnv{WorkingDir: t.TempDir(), Remote: true})
+	if err != nil {
+		t.Fatalf("preparing inline: %v", err)
+	}
+	if got := inline.(core.RemoteArgumenter).RemoteArguments(inlineRaw); string(got) != string(inlineRaw) {
+		t.Errorf("inline remote arguments = %s, want unchanged %s", got, inlineRaw)
+	}
+}
+
+// TestRemotePreparedTimeoutsMatchLocal covers the timeout bounds a remote
+// Bash call resolves: the foreground bound and configured ceiling, and the
+// job bound the call asks for, match the local preparation.
+func TestRemotePreparedTimeoutsMatchLocal(t *testing.T) {
+	tool := bash.New()
+	raw := []byte(`{"command":"sleep 3","timeout":120000}`)
+	local, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: "/srv/root", Remote: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := core.ToolSettings{BashTimeoutS: 30}
+	if got, want := tool.ForegroundTimeout(remote, settings), tool.ForegroundTimeout(local, settings); got != want {
+		t.Errorf("remote foreground timeout = %v, want local %v", got, want)
+	}
+	if got, want := tool.JobTimeout(remote, settings), tool.JobTimeout(local, settings); got != want {
+		t.Errorf("remote job timeout = %v, want local %v", got, want)
+	}
+}
+
 // TestWorkspaceChildEnvAppliesPresetThenScrub covers the remote child
 // environment: the preset is applied once over base, then the tool's scrub
 // and editor defaults.

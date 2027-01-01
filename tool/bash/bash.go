@@ -344,6 +344,9 @@ type prepared struct {
 	// jobTimeout is the bound a job of this call asked for, already
 	// clamped to poo.MaxJobTimeout. Zero means the call asked for none.
 	jobTimeout time.Duration
+	// rawArgs is the normalized, stripped argument object the call was
+	// prepared with. A remote call keeps it and replaces only saved.
+	rawArgs json.RawMessage
 }
 
 // ScriptUse names the saved definition the call resolved to.
@@ -352,6 +355,36 @@ func (p *prepared) ScriptUse() *core.ScriptRef { return p.script }
 // ResolvedArguments returns the resolved command and arguments.
 func (p *prepared) ResolvedArguments() json.RawMessage {
 	return p.CanonicalKey()
+}
+
+// RemoteArguments returns the effective arguments to send to a remote
+// host: the normalized, stripped arguments with any saved script
+// replaced by the source text Prepare resolved. Other fields — args,
+// input, timeout and description — stay as they were, and the
+// replacement cannot restore a field the core stripped from the call.
+func (p *prepared) RemoteArguments(args json.RawMessage) json.RawMessage {
+	if p.script == nil {
+		return args
+	}
+	source := p.rawArgs
+	if len(source) == 0 {
+		source = args
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(source, &fields); err != nil || fields == nil {
+		return args
+	}
+	delete(fields, "saved")
+	command, err := json.Marshal(p.command)
+	if err != nil {
+		return args
+	}
+	fields["command"] = command
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return args
+	}
+	return encoded
 }
 
 // Summary describes the call for a human reader.
@@ -572,7 +605,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
 		}
 	}
-	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, projection: env.WorkspaceProjection, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
+	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, projection: env.WorkspaceProjection, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout), rawArgs: slices.Clone(raw)}, nil
 }
 
 // requestedTimeout turns a call's `timeout`, in milliseconds, into the
