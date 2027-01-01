@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
@@ -1241,6 +1242,125 @@ func TestWorkspaceHostRefusesControlCharactersInRoot(t *testing.T) {
 		listen, socketPath := shortSocket(t)
 		checkRefused(t, []string{"workspace", "host", "--listen", listen, "--credential-env", envName, "--settings", policy}, socketPath)
 	})
+}
+
+func TestWorkspaceHostRootEncoding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("raw byte file names are Unix-specific")
+	}
+	base := t.TempDir()
+	rawName := "not-utf8-" + string([]byte{0xff})
+	if utf8.ValidString(rawName) {
+		t.Fatal("the raw root name is valid UTF-8")
+	}
+	rawDir := filepath.Join(base, rawName)
+	replacementDir := filepath.Join(base, "replacement-\uFFFD")
+	hanDir := filepath.Join(base, "漢字-root")
+	for _, dir := range []string{rawDir, replacementDir, hanDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{replacementDir, hanDir} {
+		writeHostTestFile(t, filepath.Join(dir, "hello.txt"), "hello-root-encoding")
+	}
+	rawLink := filepath.Join(base, "raw-link")
+	if err := os.Symlink(rawDir, rawLink); err != nil {
+		t.Fatal(err)
+	}
+	policy := writeHostTestFile(t, filepath.Join(base, "host-policy.json"),
+		hostPolicyJSON(t, []string{"/tmp/poo-stage9-root-encoding/**"}, nil))
+	envName := "POO_STAGE9_ENCODING_TOKEN"
+
+	binary := buildTheBinary(t, nil)
+	checkRefused := func(t *testing.T, args []string, socketPath string) {
+		t.Helper()
+		code, stdoutLines, stderr := runWorkspaceHostRefusal(t, binary, args,
+			workspaceHostProcessEnv(envName+"="+workspaceHostTestSecret))
+		if code != 2 {
+			t.Errorf("exit code = %d, want 2; stderr: %s", code, stderr)
+		}
+		if !strings.Contains(stderr, "UTF-8") || !strings.Contains(stderr, "root") {
+			t.Errorf("stderr = %q, want a UTF-8 root refusal", stderr)
+		}
+		if strings.Contains(stderr, string([]byte{0xff})) || !strings.Contains(stderr, `\xff`) {
+			t.Errorf("stderr = %q, want the root quoted with its raw byte escaped", stderr)
+		}
+		if strings.Count(strings.TrimSuffix(stderr, "\n"), "\n") != 0 {
+			t.Errorf("stderr = %q, want the refusal on one line", stderr)
+		}
+		if len(stdoutLines) != 0 {
+			t.Errorf("stdout = %q, want empty", stdoutLines)
+		}
+		if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
+			t.Errorf("socket exists after refused root: %v", err)
+		}
+	}
+	shortSocket := func(t *testing.T) (string, string) {
+		t.Helper()
+		socketPath := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
+		return "unix://" + socketPath, socketPath
+	}
+	t.Run("raw byte cwd", func(t *testing.T) {
+		t.Chdir(rawDir)
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, []string{"workspace", "host", "--listen", listen, "--credential-env", envName, "--settings", policy}, socketPath)
+	})
+	t.Run("raw byte explicit relative root", func(t *testing.T) {
+		t.Chdir(rawDir)
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, workspaceHostCLIArgs(listen, envName, ".", policy), socketPath)
+	})
+	t.Run("raw byte symlink target", func(t *testing.T) {
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, workspaceHostCLIArgs(listen, envName, rawLink, policy), socketPath)
+	})
+
+	for _, tc := range []struct {
+		name string
+		dir  string
+	}{
+		{"replacement character root", replacementDir},
+		{"Han root", hanDir},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			want := canonicalHostRoot(t, tc.dir)
+			root, err := resolveWorkspaceHostRoot(tc.dir)
+			if err != nil {
+				t.Fatalf("resolveWorkspaceHostRoot(%q): %v", tc.dir, err)
+			}
+			if root != want {
+				t.Errorf("resolved root = %q, want %q", root, want)
+			}
+			requireWorkspaceHostContainment(t)
+			socketPath := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
+			listen := "unix://" + socketPath
+			process := startWorkspaceHostProcess(t, binary,
+				workspaceHostCLIArgs(listen, envName, tc.dir, policy),
+				workspaceHostProcessEnv(envName+"="+workspaceHostTestSecret))
+			line := process.waitForStartup(t, 15*time.Second)
+			addr := parseWorkspaceHostStartup(t, line, want)
+			client := dialWorkspaceHost(t, addr, envName, workspaceHostTestSecret)
+			if info := client.Info(); info.Root != want {
+				t.Errorf("host root = %q, want %q", info.Root, want)
+			}
+			result := callWorkspaceHostRead(t, client, "hello.txt")
+			if result.IsError || !strings.Contains(result.Text, "hello-root-encoding") {
+				t.Errorf("read = %+v, want the file content", result)
+			}
+			if err := process.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatalf("signaling host: %v", err)
+			}
+			exitErr := process.waitExit(t, 15*time.Second)
+			if code := hostProcessExitCode(exitErr); code != 0 {
+				t.Errorf("exit code = %d, want 0; stderr: %s", code, process.stderrText())
+			}
+			if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
+				t.Errorf("socket exists after shutdown: %v", err)
+			}
+		})
+	}
 }
 
 func extractHostPolicyExampleYAMLFromHelp(t *testing.T, help string) string {

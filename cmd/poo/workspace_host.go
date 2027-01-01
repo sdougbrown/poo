@@ -387,6 +387,9 @@ func resolveWorkspaceHostRoot(root string) (string, error) {
 	if hasWorkspaceHostControl(resolved) {
 		return "", fmt.Errorf("workspace root %q contains control characters", resolved)
 	}
+	if !utf8.ValidString(resolved) {
+		return "", fmt.Errorf("workspace root %q is not valid UTF-8", resolved)
+	}
 	info, err := os.Stat(resolved)
 	if err != nil {
 		return "", fmt.Errorf("--root %q: %w", named, err)
