@@ -130,7 +130,7 @@ func (t *Target) WriteAtomic(content string, mode os.FileMode) error {
 		t.dir.Remove(temp)
 		return err
 	}
-	return nil
+	return syncAfterMutation(t.dir)
 }
 
 // Stage builds a temporary file holding content in the pinned directory,
@@ -153,9 +153,12 @@ func (t *Target) Stage(content string, mode os.FileMode) (string, error) {
 }
 
 // Commit renames a staged temp file onto the target inside the pinned
-// directory.
+// directory, then syncs the directory so the new entry is on disk.
 func (t *Target) Commit(temp string) error {
-	return t.dir.Rename(temp, t.base)
+	if err := t.dir.Rename(temp, t.base); err != nil {
+		return err
+	}
+	return syncAfterMutation(t.dir)
 }
 
 // Discard removes a staged temp file from the pinned directory.
@@ -163,16 +166,43 @@ func (t *Target) Discard(temp string) {
 	t.dir.Remove(temp)
 }
 
-// Delete removes the target entry inside the pinned directory. A symlink is
-// removed itself rather than followed.
+// Delete removes the target entry inside the pinned directory, then syncs
+// the directory so the removal is on disk. A symlink is removed itself
+// rather than followed.
 func (t *Target) Delete() error {
-	return t.dir.Remove(t.base)
+	if err := t.dir.Remove(t.base); err != nil {
+		return err
+	}
+	return syncAfterMutation(t.dir)
 }
 
-// writeTemp writes the content and sets the mode on an open temp file.
+// syncFile puts an open file's data and metadata on disk. Tests replace it
+// to observe the sync.
+var syncFile = func(f *os.File) error { return f.Sync() }
+
+// syncDir puts the pinned directory's entries on disk after a rename or
+// removal. Tests replace it to observe the sync.
+var syncDir = func(d *protect.Dir) error { return d.Sync() }
+
+// ErrDirSync marks a directory sync that failed after the rename or removal
+// already landed. The mutation is in place; only its durability is unknown.
+var ErrDirSync = errors.New("directory sync failed")
+
+func syncAfterMutation(d *protect.Dir) error {
+	if err := syncDir(d); err != nil {
+		return fmt.Errorf("%w: %w", ErrDirSync, err)
+	}
+	return nil
+}
+
+// writeTemp writes the content, sets the mode and syncs the temp file before
+// it can be renamed over the target.
 func writeTemp(f *os.File, content string, mode os.FileMode) error {
 	if _, err := f.WriteString(content); err != nil {
 		return err
 	}
-	return f.Chmod(mode)
+	if err := f.Chmod(mode); err != nil {
+		return err
+	}
+	return syncFile(f)
 }

@@ -666,6 +666,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	// not in promise. A rollback whose own I/O fails is named in the
 	// refusal: the patch cannot promise past a broken disk.
 	committed := 0
+	syncFailed := 0
 	for i, p := range stagedWrites {
 		// The seam fires before the rename, so the failure is
 		// deterministic: the renames that landed are exactly the ones
@@ -682,6 +683,14 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			return core.ToolResult{Text: msg, IsError: true}, nil
 		}
 		if err := p.src.target.Commit(p.temp); err != nil {
+			// A post-mutation sync failure means the rename landed: the file
+			// is committed, and rolling back earlier files would leave a
+			// partial patch.
+			if errors.Is(err, fileio.ErrDirSync) {
+				syncFailed++
+				committed++
+				continue
+			}
 			for _, other := range stagedWrites[i+1:] {
 				other.src.target.Discard(other.temp)
 			}
@@ -698,12 +707,19 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 	// renames that replace it have landed.
 	for _, d := range deletes {
 		if err := d.target.Delete(); err != nil {
+			if errors.Is(err, fileio.ErrDirSync) {
+				syncFailed++
+				continue
+			}
 			return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
 	}
 	result := fmt.Sprintf("applied patch: %s", p.Summary())
 	if d := diffSections(diffChanges); d != "" {
 		result += d
+	}
+	if syncFailed > 0 {
+		result += fmt.Sprintf("\npatch: %d change(s) landed but could not be durably synced", syncFailed)
 	}
 	return core.ToolResult{Text: result}, nil
 }
