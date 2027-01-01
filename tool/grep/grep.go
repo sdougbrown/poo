@@ -284,7 +284,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	resolved := protect.Resolve(abs)
 	if env.RestrictGrep && env.WorkingDir != "" {
 		workingDir := protect.Resolve(env.WorkingDir)
-		if !protect.Within(workingDir, resolved) {
+		if !protect.Within(workingDir, resolved) || !fileio.WorkingDirSpellingReachable(env, abs) {
 			return nil, core.InvalidArgsf("grep: path is outside the working directory: %s", a.Path)
 		}
 	}

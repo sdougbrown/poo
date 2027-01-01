@@ -60,6 +60,34 @@ func Reachable(env core.PrepareEnv, abs string) bool {
 	return false
 }
 
+// ReachableSpelling reports whether the cleaned spelling of a path is
+// inside the session's working directory, or inside a root it offers. It
+// is the lexical half of a host's dual containment; an environment that
+// does not set LexicalBoundary accepts every spelling.
+func ReachableSpelling(env core.PrepareEnv, spelling string) bool {
+	if !env.LexicalBoundary || env.WorkingDir == "" {
+		return true
+	}
+	if lexicalWithin(env.WorkingDir, spelling) {
+		return true
+	}
+	for _, root := range env.ReadRoots {
+		if lexicalWithin(root, spelling) {
+			return true
+		}
+	}
+	return false
+}
+
+// WorkingDirSpellingReachable is ReachableSpelling for a tool confined
+// to the working directory alone.
+func WorkingDirSpellingReachable(env core.PrepareEnv, spelling string) bool {
+	if !env.LexicalBoundary || env.WorkingDir == "" {
+		return true
+	}
+	return lexicalWithin(env.WorkingDir, spelling)
+}
+
 // readPolicy is the read decision a permission policy exposes.
 type readPolicy interface {
 	ReadAllowed(path, workingDir string) bool

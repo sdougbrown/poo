@@ -277,7 +277,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	} else {
 		abs, protected, err = protect.Check(env.ProtectedPaths, given)
 	}
-	if env.RestrictEdit && !fileio.WorkingDirReachable(env, abs) {
+	if env.RestrictEdit && (!fileio.WorkingDirReachable(env, abs) || !fileio.WorkingDirSpellingReachable(env, given)) {
 		return nil, core.InvalidArgsf("edit: path is outside the working directory: %s", a.Path)
 	}
 	if err != nil {

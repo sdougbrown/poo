@@ -230,7 +230,7 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 	if protected {
 		return prepared{}, core.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
 	}
-	if env.RestrictRead && !fileio.Reachable(env, abs) {
+	if env.RestrictRead && (!fileio.Reachable(env, abs) || !fileio.ReachableSpelling(env, root)) {
 		return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	info, err := os.Stat(abs)

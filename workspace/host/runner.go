@@ -132,6 +132,7 @@ func (h *Host) mergePolicy(request protocol.Policy) (effectivePolicy, error) {
 func (p effectivePolicy) prepareEnv(root string) core.PrepareEnv {
 	return core.PrepareEnv{
 		WorkingDir:                 root,
+		LexicalBoundary:            true,
 		ProtectedPaths:             append([]string(nil), p.protectedPaths...),
 		ReadRoots:                  nil,
 		RestrictRead:               p.restrictRead,
@@ -223,12 +224,15 @@ func (h *Host) childEnv(tool string, requestEnv []string) []string {
 	return env
 }
 
-func errorResult(err error) protocol.Result {
-	text := err.Error()
+func boundErrorText(text string) string {
 	if len(text) > maxErrorTextBytes {
-		text = truncateText(text, maxErrorTextBytes) + "\n[error truncated]"
+		return truncateText(text, maxErrorTextBytes) + "\n[error truncated]"
 	}
-	return protocol.Result{Text: text, IsError: true}
+	return text
+}
+
+func errorResult(err error) protocol.Result {
+	return protocol.Result{Text: boundErrorText(err.Error()), IsError: true}
 }
 
 func truncateText(text string, limit int) string {
@@ -243,8 +247,12 @@ func truncateText(text string, limit int) string {
 }
 
 func resultFrom(result core.ToolResult) protocol.Result {
+	text := result.Text
+	if result.IsError {
+		text = boundErrorText(text)
+	}
 	out := protocol.Result{
-		Text:       result.Text,
+		Text:       text,
 		Structured: result.Structured,
 		IsError:    result.IsError,
 	}

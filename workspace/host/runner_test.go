@@ -18,10 +18,13 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/tool/read"
+	"github.com/sdougbrown/poo/tool/write"
 	"github.com/sdougbrown/poo/workspace/host"
 	"github.com/sdougbrown/poo/workspace/protocol"
+	"github.com/sdougbrown/poo/workspace/remote"
 )
 
 // callFields builds one raw authenticated protocol call body. Nil fields are
@@ -368,8 +371,8 @@ func TestHostRunsEveryWorkspaceDependentTool(t *testing.T) {
 	}
 
 	got = caller.call("codegraph", map[string]any{"verb": "defs", "symbol": "Sample", "path": "."}).ok(t)
-	if !strings.Contains(got.Text, "Sample") {
-		t.Fatalf("codegraph text = %q", got.Text)
+	if !strings.Contains(got.Text, "sample.go:3-3 func Sample") {
+		t.Fatalf("codegraph text = %q, want the sample.go declaration row", got.Text)
 	}
 	semantic := caller.call("codegraph", map[string]any{"verb": "semantic", "symbol": "sample", "path": "."})
 	if text := semantic.toolError(t); !strings.Contains(text, "semantic needs an embed role") {
@@ -899,17 +902,25 @@ func TestHostEnforcesProtectedPaths(t *testing.T) {
 	}
 }
 
-// TestHostRefusesSymlinkEscape proves shadow preparation and the
-// permission/hook path permit an innocuous path. The authoritative host then
-// refuses a host-only symlink to a protected file or outside the workspace.
+// TestHostRefusesSymlinkEscape proves the finding-11 evidence chain. With
+// distinct client and host trees, a real session dispatches calls whose
+// host-only symlinks point outside or at a protected file. Shadow
+// preparation permits them, and the permission ask and before-tool hook
+// run. The authoritative host refuses them without source or mutation.
+// Raw authenticated requests then repeat the refusals independently of
+// the client, alongside in-root symlink and ordinary file positive
+// controls.
 func TestHostRefusesSymlinkEscape(t *testing.T) {
 	root := canonicalDir(t)
+	clientRoot := canonicalDir(t)
 	outside := canonicalDir(t)
+	clientInnocuous := "CLIENT-INNOCUOUS-0123456789"
 	outsideSentinel := "OUTSIDE-SENTINEL-0123456789"
 	protectedSentinel := "PROTECTED-SENTINEL-0123456789"
 	ordinarySentinel := "ORDINARY-SENTINEL-0123456789"
-	mustWrite(t, filepath.Join(root, "inside.txt"), "INSIDE-OK\n")
+	insideContent := "INSIDE-OK\n"
 	guardedSentinel := "GUARDED-TARGET-SENTINEL-0123456789"
+	mustWrite(t, filepath.Join(root, "inside.txt"), insideContent)
 	mustWrite(t, filepath.Join(root, "ordinary.txt"), ordinarySentinel+"\n")
 	mustWrite(t, filepath.Join(root, "guarded-target.txt"), guardedSentinel+"\n")
 	mustWrite(t, filepath.Join(root, "vault", "secret.txt"), protectedSentinel+"\n")
@@ -918,6 +929,10 @@ func TestHostRefusesSymlinkEscape(t *testing.T) {
 	mustSymlink(t, filepath.Join(root, "vault", "secret.txt"), filepath.Join(root, "sneaky-name"))
 	mustSymlink(t, filepath.Join(root, "guarded-target.txt"), filepath.Join(root, "guarded-link"))
 	mustSymlink(t, filepath.Join(root, "inside.txt"), filepath.Join(root, "allowed-link.txt"))
+	clientFiles := []string{"escape-link.txt", "sneaky-name", "guarded-link", "allowed-link.txt", "session-write.txt"}
+	for _, name := range clientFiles {
+		mustWrite(t, filepath.Join(clientRoot, name), clientInnocuous+"\n")
+	}
 
 	protectedGlobs := []string{filepath.Join(root, "vault"), filepath.Join(root, "guarded-link")}
 	cfg := hostConfig(t, root)
@@ -932,34 +947,139 @@ func TestHostRefusesSymlinkEscape(t *testing.T) {
 	base := httpBase(t, addr)
 	caller := newCaller(t, client, base, "")
 
-	shadow := core.PrepareEnv{WorkingDir: root, Remote: true, ProtectedPaths: protectedGlobs, RestrictRead: true}
-	shadowRead := read.New()
-	policy, err := perm.New(perm.Options{Unmatched: perm.ActionAllow, WorkingDir: root})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, given := range []string{"escape-link.txt", "sneaky-name"} {
-		args := argsJSON(t, map[string]any{"path": given})
-		prepared, err := shadowRead.Prepare(args, shadow)
+	t.Run("session dispatch", func(t *testing.T) {
+		dialer := remote.NewDialer()
+		dialer.LookupEnv = envLookup(map[string]string{"TOKEN": testCredential})
+		asker := &recordingAsker{}
+		policy, err := perm.New(perm.Options{WorkingDir: clientRoot, Askers: []perm.Asker{asker}})
 		if err != nil {
-			t.Fatalf("shadow Prepare(%s) failed: %v", given, err)
+			t.Fatal(err)
 		}
-		decision, err := policy.BeforeTool(core.HookContext{Context: context.Background(), WorkingDir: root}, core.ToolCallInfo{
-			Spec:       shadowRead.Spec(),
-			Prepared:   prepared,
-			Arguments:  args,
-			Handle:     "r1",
-			WorkingDir: root,
-			Remote:     true,
+		hook := &dispatchHook{}
+		calls := []core.ToolCall{
+			{CallID: "1", Name: "read", Arguments: json.RawMessage(`{"workspace":"ws","path":"escape-link.txt"}`)},
+			{CallID: "2", Name: "read", Arguments: json.RawMessage(`{"workspace":"ws","path":"sneaky-name"}`)},
+			{CallID: "3", Name: "read", Arguments: json.RawMessage(`{"workspace":"ws","path":"guarded-link"}`)},
+			{CallID: "4", Name: "read", Arguments: json.RawMessage(`{"workspace":"ws","path":"allowed-link.txt"}`)},
+			{CallID: "5", Name: "write", Arguments: json.RawMessage(`{"workspace":"ws","path":"escape-link.txt","content":"OVERWRITTEN\n"}`)},
+			{CallID: "6", Name: "write", Arguments: json.RawMessage(`{"workspace":"ws","path":"sneaky-name","content":"OVERWRITTEN\n"}`)},
+			{CallID: "7", Name: "write", Arguments: json.RawMessage(`{"workspace":"ws","path":"session-write.txt","content":"HOST-WRITTEN\n"}`)},
+		}
+		turn := pootest.Turn{}
+		for _, call := range calls {
+			turn.Calls = append(turn.Calls, pootest.Call{Name: call.Name, Arguments: call.Arguments, ID: call.CallID})
+		}
+		sink := pootest.NewSink()
+		session, err := core.New(core.Options{
+			Transport: pootest.NewTransport(turn, pootest.Turn{Text: "done"}),
+			Tools:     map[string]core.Tool{"read": read.New(), "write": write.New()},
+			ToolOrder: []string{"read", "write"},
+			Sink:      sink,
+			SessionID: "s1",
+			Model: core.ModelInfo{
+				ModelID:      "test-model",
+				ContextLimit: 32768,
+				Ops:          []core.Op{core.OpChat, core.OpCompact},
+			},
+			SystemPrompt:    "the system prompt",
+			WorkingDir:      clientRoot,
+			WorkspaceDialer: dialer.Dial,
+			Workspaces: &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{
+				"ws": {Address: addr, CredentialEnv: "TOKEN"},
+			}},
+			Policy:     policy,
+			BeforeTool: []core.BeforeToolHook{hook},
 		})
-		if err != nil || !decision.Allowed {
-			t.Fatalf("permission path for %s: decision=%+v err=%v", given, decision, err)
+		if err != nil {
+			t.Fatalf("building the session: %v", err)
 		}
-		hook := &recordingHook{}
-		if decision, err := hook.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{Spec: shadowRead.Spec(), WorkingDir: root, Remote: true}); err != nil || !decision.Allowed || !hook.ran {
-			t.Fatalf("hook path for %s: decision=%+v err=%v ran=%t", given, decision, err, hook.ran)
+		t.Cleanup(func() { _ = session.Close() })
+		if _, err := session.Prompt(context.Background(), "go"); err != nil {
+			t.Fatalf("starting the run: %v", err)
 		}
-	}
+		if _, err := session.Wait(context.Background()); err != nil {
+			t.Fatalf("waiting for the run: %v", err)
+		}
+
+		seen := hook.snapshot()
+		if len(seen) != len(calls) {
+			t.Fatalf("before-tool hook ran %d times, want %d; production dispatch must invoke it for every call", len(seen), len(calls))
+		}
+		for i, entry := range seen {
+			if entry.prepareFailed || !entry.prepared {
+				t.Errorf("call %d did not pass shadow preparation: %+v", i+1, entry)
+			}
+			if !entry.remote || entry.workingDir != root {
+				t.Errorf("hook info %d remote/dir = %v/%q, want true/%q", i+1, entry.remote, entry.workingDir, root)
+			}
+			if !entry.hookRemote || entry.hookWorkingDir != root {
+				t.Errorf("hook context %d remote/dir = %v/%q, want true/%q", i+1, entry.hookRemote, entry.hookWorkingDir, root)
+			}
+			if entry.workspace == nil || entry.workspace.Name != "ws" || entry.workspace.Path != root {
+				t.Errorf("hook info %d workspace = %+v, want the ws projection", i+1, entry.workspace)
+			}
+		}
+		asks := asker.snapshot()
+		if len(asks) == 0 {
+			t.Fatal("permission policy raised no ask for the side-effecting calls")
+		}
+		for i, ask := range asks {
+			if ask.WorkingDir != root || ask.Workspace == nil || ask.Workspace.Name != "ws" {
+				t.Errorf("ask %d = dir %q workspace %+v, want the remote root and ws projection", i, ask.WorkingDir, ask.Workspace)
+			}
+			if text := fmt.Sprint(ask); strings.Contains(text, "TOKEN") || strings.Contains(text, testCredential) {
+				t.Errorf("ask %d leaked credential material: %s", i, text)
+			}
+		}
+
+		results := map[string]*core.ToolResultRecord{}
+		for _, rec := range sink.Records() {
+			if r, ok := rec.(*core.ToolResultRecord); ok {
+				results[r.CallID] = r
+			}
+		}
+		for _, id := range []string{"1", "2", "3", "5", "6"} {
+			r := results[id]
+			if r == nil {
+				t.Fatalf("call %s produced no result record", id)
+			}
+			if !r.IsError {
+				t.Errorf("call %s result = %q, want a host refusal", id, r.Text)
+			}
+			for _, absent := range []string{clientInnocuous, "INSIDE-OK", outsideSentinel, protectedSentinel, guardedSentinel} {
+				if strings.Contains(r.Text, absent) {
+					t.Errorf("call %s leaked %q: %q", id, absent, r.Text)
+				}
+			}
+		}
+		allowed := results["4"]
+		if allowed == nil || allowed.IsError || !strings.Contains(allowed.Text, "INSIDE-OK") {
+			t.Fatalf("allowed-link read = %+v, want the host in-root content", allowed)
+		}
+		if strings.Contains(allowed.Text, clientInnocuous) {
+			t.Fatalf("allowed-link read returned client content: %q", allowed.Text)
+		}
+		if written := results["7"]; written == nil || written.IsError {
+			t.Fatalf("host session write = %+v, want success", written)
+		}
+		if got := mustRead(t, filepath.Join(root, "session-write.txt")); got != "HOST-WRITTEN\n" {
+			t.Fatalf("host session-write.txt = %q", got)
+		}
+		if got := mustRead(t, filepath.Join(outside, "outside.txt")); got != outsideSentinel+"\n" {
+			t.Fatalf("outside target changed: %q", got)
+		}
+		if got := mustRead(t, filepath.Join(root, "vault", "secret.txt")); got != protectedSentinel+"\n" {
+			t.Fatalf("protected target changed: %q", got)
+		}
+		if got := mustRead(t, filepath.Join(root, "guarded-target.txt")); got != guardedSentinel+"\n" {
+			t.Fatalf("guarded target changed: %q", got)
+		}
+		for _, name := range clientFiles {
+			if got := mustRead(t, filepath.Join(clientRoot, name)); got != clientInnocuous+"\n" {
+				t.Fatalf("client file %s changed: %q", name, got)
+			}
+		}
+	})
 
 	caller.call("read", map[string]any{"path": "escape-link.txt"}).toolError(t, outsideSentinel)
 	caller.call("read", map[string]any{"path": "sneaky-name"}).toolError(t, protectedSentinel)
@@ -1039,11 +1159,150 @@ func TestHostRefusesSymlinkEscape(t *testing.T) {
 	}
 }
 
-type recordingHook struct{ ran bool }
+type dispatchHookEntry struct {
+	prepared       bool
+	prepareFailed  bool
+	remote         bool
+	workingDir     string
+	workspace      *core.WorkspaceProjection
+	hookRemote     bool
+	hookWorkingDir string
+}
 
-func (h *recordingHook) BeforeTool(core.HookContext, core.ToolCallInfo) (core.ToolDecision, error) {
-	h.ran = true
+// dispatchHook records each before-tool invocation production dispatch makes.
+type dispatchHook struct {
+	mu   sync.Mutex
+	seen []dispatchHookEntry
+}
+
+func (h *dispatchHook) BeforeTool(hctx core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {
+	entry := dispatchHookEntry{
+		prepared:       info.Prepared != nil,
+		prepareFailed:  info.PrepareFailed,
+		remote:         info.Remote,
+		workingDir:     info.WorkingDir,
+		hookRemote:     hctx.Remote,
+		hookWorkingDir: hctx.WorkingDir,
+	}
+	if info.Workspace != nil {
+		projection := *info.Workspace
+		entry.workspace = &projection
+	}
+	h.mu.Lock()
+	h.seen = append(h.seen, entry)
+	h.mu.Unlock()
 	return core.Allow(), nil
+}
+
+func (h *dispatchHook) snapshot() []dispatchHookEntry {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]dispatchHookEntry(nil), h.seen...)
+}
+
+type recordingAsker struct {
+	mu   sync.Mutex
+	asks []perm.Ask
+}
+
+func (*recordingAsker) Available() bool       { return true }
+func (*recordingAsker) Budget() time.Duration { return time.Second }
+
+func (a *recordingAsker) Ask(_ context.Context, ask perm.Ask) (perm.Decision, error) {
+	a.mu.Lock()
+	a.asks = append(a.asks, ask)
+	a.mu.Unlock()
+	return perm.DecisionAllow, nil
+}
+
+func (a *recordingAsker) snapshot() []perm.Ask {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]perm.Ask(nil), a.asks...)
+}
+
+// TestHostEnforcesLexicalAndResolvedContainment proves the host requires
+// both a path's cleaned spelling and its resolved target to stay inside
+// the boundary. The outside-spelled symlinks below resolve to in-root
+// files, so only the lexical half refuses them.
+func TestHostEnforcesLexicalAndResolvedContainment(t *testing.T) {
+	root := canonicalDir(t)
+	outside := canonicalDir(t)
+	insideSentinel := "INSIDE-LEXICAL-SENTINEL-0123456789"
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(root, "inside.txt"), insideSentinel+"\n")
+	mustWrite(t, filepath.Join(root, "inside.go"), "package root\n\nfunc InsideDecl() {}\n")
+	intoFile := filepath.Join(outside, "into-file.txt")
+	intoSource := filepath.Join(outside, "into-source.go")
+	mustSymlink(t, filepath.Join(root, "inside.txt"), intoFile)
+	mustSymlink(t, filepath.Join(root, "inside.go"), intoSource)
+	mustSymlink(t, sub, filepath.Join(outside, "into-sub"))
+
+	cfg := hostConfig(t, root)
+	cfg.RestrictRead = true
+	cfg.RestrictGrep = true
+	cfg.RestrictEdit = true
+	cfg.RestrictWrite = true
+	cfg.RestrictPatch = true
+	_, addr := startHost(t, cfg)
+	client := rawHTTPClient(t, addr)
+	base := httpBase(t, addr)
+	caller := newCaller(t, client, base, "")
+
+	caller.call("read", map[string]any{"path": intoFile}).toolError(t, insideSentinel)
+	caller.call("write", map[string]any{"path": intoFile, "content": "OVERWRITTEN\n"}).toolError(t, insideSentinel)
+	if got := mustRead(t, filepath.Join(root, "inside.txt")); got != insideSentinel+"\n" {
+		t.Fatalf("inside.txt changed through outside spelling: %q", got)
+	}
+	caller.call("edit", map[string]any{"path": intoFile, "old": insideSentinel, "new": "CHANGED"}).toolError(t, insideSentinel)
+	if got := mustRead(t, filepath.Join(root, "inside.txt")); got != insideSentinel+"\n" {
+		t.Fatalf("inside.txt changed by edit through outside spelling: %q", got)
+	}
+	relInto, err := filepath.Rel(root, intoFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := "*** Begin Patch\n*** Update File: " + relInto + "\n@@\n-" + insideSentinel + "\n+CHANGED\n"
+	caller.call("patch", map[string]any{"patch": doc}).toolError(t, insideSentinel)
+	if got := mustRead(t, filepath.Join(root, "inside.txt")); got != insideSentinel+"\n" {
+		t.Fatalf("inside.txt changed by patch through outside spelling: %q", got)
+	}
+	escapeGrep := caller.call("grep", map[string]any{"pattern": "INSIDE-LEXICAL-SENTINEL", "path": intoFile})
+	if escapeGrep.status != http.StatusOK {
+		t.Fatalf("grep outside spelling status = %d", escapeGrep.status)
+	}
+	assertAbsent(t, escapeGrep.data, insideSentinel)
+	if !escapeGrep.result.IsError {
+		t.Fatalf("grep outside spelling result = %q, want refusal", escapeGrep.result.Text)
+	}
+	caller.call("codegraph", map[string]any{"verb": "defs", "symbol": "InsideDecl", "path": intoSource}).toolError(t, "InsideDecl")
+
+	t.Run("binding path", func(t *testing.T) {
+		binding := filepath.Join(outside, "into-sub")
+		status, _, data := infoReply(t, client, base, binding)
+		if status == http.StatusOK {
+			t.Fatalf("info binding %q succeeded, want lexical refusal", binding)
+		}
+		assertAbsent(t, data, root, outside)
+		probe := &fakeTool{}
+		probeCfg := hostConfig(t, root)
+		probeCfg.Tools = map[string]core.Tool{"probe": probe}
+		_, probeAddr := startHost(t, probeCfg)
+		probeClient := rawHTTPClient(t, probeAddr)
+		probeCaller := newCaller(t, probeClient, httpBase(t, probeAddr), "")
+		reply := probeCaller.call("probe", map[string]any{}, func(f *callFields) {
+			f.Path = binding
+			f.ExpectedRoot = sub
+		})
+		reply.hostError(t, `workspace "ws"`)
+		assertAbsent(t, reply.data, root, outside, insideSentinel)
+		if probe.prepared.Load() != 0 || probe.called.Load() != 0 {
+			t.Fatalf("binding %q started a tool: prepared=%d called=%d", binding, probe.prepared.Load(), probe.called.Load())
+		}
+	})
 }
 
 // TestHostEnforcesWorkingDirRestriction covers each per-tool restriction and
@@ -1463,8 +1722,8 @@ func TestHostPartialPatchAndDiagnostics(t *testing.T) {
 		t.Fatalf("recursive protected grep exposed content: %q", recursiveProtected.Text)
 	}
 	publicDecl := caller.call("codegraph", map[string]any{"verb": "defs", "symbol": "PublicDecl", "path": "."}).ok(t)
-	if !strings.Contains(publicDecl.Text, "PublicDecl") {
-		t.Fatalf("recursive codegraph public decl = %q", publicDecl.Text)
+	if !strings.Contains(publicDecl.Text, "pub.go:3-3 func PublicDecl") {
+		t.Fatalf("recursive codegraph public decl = %q, want the pub.go declaration row", publicDecl.Text)
 	}
 	protectedDecl := caller.call("codegraph", map[string]any{"verb": "defs", "symbol": "VaultUniqueSENTINELDecl", "path": "."}).ok(t)
 	if !strings.Contains(protectedDecl.Text, "0 rows") || strings.Contains(protectedDecl.Text, "vault/secret.go") || strings.Contains(protectedDecl.Text, vaultSentinel) {
@@ -1588,14 +1847,19 @@ func TestHostChildEnvNeverInheritsHostCredential(t *testing.T) {
 	}
 }
 
-// TestHostErrorsAreBounded covers sanitized and bounded host refusals: a long
-// request name stays short in an error response and a huge tool error is cut.
+// TestHostErrorsAreBounded covers sanitized and bounded host refusals. A
+// long request name stays short. A huge tool error is cut whether the tool
+// returns a Go error or an ordinary IsError result.
 func TestHostErrorsAreBounded(t *testing.T) {
 	root := canonicalDir(t)
+	resultStructured := json.RawMessage(`{"code":"bounded_result"}`)
+	resultAttachment := core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte("attachment-bytes")}
 	cfg := hostConfig(t, root)
 	cfg.Tools = map[string]core.Tool{
-		"failprep": errorTool{message: strings.Repeat("p", 32<<10)},
-		"failcall": errorTool{callMessage: strings.Repeat("c", 32<<10)},
+		"failprep":    errorTool{message: strings.Repeat("p", 32<<10)},
+		"failcall":    errorTool{callMessage: strings.Repeat("c", 32<<10)},
+		"failresult":  resultErrorTool{text: strings.Repeat("r", 32<<10), structured: resultStructured, attachment: resultAttachment},
+		"shortresult": resultErrorTool{text: "short tool failure"},
 	}
 	_, addr := startHost(t, cfg)
 	client := rawHTTPClient(t, addr)
@@ -1618,6 +1882,26 @@ func TestHostErrorsAreBounded(t *testing.T) {
 	}
 	if len(reply.result.Text) >= 24<<10 {
 		t.Fatalf("call error length = %d, want bounded", len(reply.result.Text))
+	}
+	reply = caller.call("failresult", map[string]any{})
+	if reply.status != http.StatusOK || !reply.result.IsError {
+		t.Fatalf("failresult reply = %+v", reply)
+	}
+	if len(reply.result.Text) >= 24<<10 {
+		t.Fatalf("result error length = %d, want bounded", len(reply.result.Text))
+	}
+	if !strings.HasSuffix(reply.result.Text, "[error truncated]") {
+		t.Fatalf("result error length = %d, want truncation marker", len(reply.result.Text))
+	}
+	if string(reply.result.Structured) != string(resultStructured) {
+		t.Fatalf("result error structured = %s, want %s", reply.result.Structured, resultStructured)
+	}
+	if len(reply.result.Attachments) != 1 || reply.result.Attachments[0].MediaType != "image/png" || !bytes.Equal(reply.result.Attachments[0].Data, resultAttachment.Data) {
+		t.Fatalf("result error attachments = %+v", reply.result.Attachments)
+	}
+	reply = caller.call("shortresult", map[string]any{})
+	if reply.status != http.StatusOK || !reply.result.IsError || reply.result.Text != "short tool failure" {
+		t.Fatalf("shortresult reply = %+v, want the unchanged error text", reply)
 	}
 
 	longName := strings.Repeat("w", 4096)
@@ -1651,6 +1935,26 @@ func (e errorTool) Call(context.Context, core.Prepared, core.ToolEnv) (core.Tool
 		return core.ToolResult{}, errors.New(e.callMessage)
 	}
 	return core.ToolResult{Text: "ok"}, nil
+}
+
+type resultErrorTool struct {
+	text       string
+	structured json.RawMessage
+	attachment core.Attachment
+}
+
+func (resultErrorTool) Spec() core.ToolSpec { return core.ToolSpec{Name: "result-error"} }
+
+func (resultErrorTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
+	return envProbePrepared{}, nil
+}
+
+func (e resultErrorTool) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
+	result := core.ToolResult{Text: e.text, IsError: true, Structured: e.structured}
+	if e.attachment.MediaType != "" {
+		result.Attachments = []core.Attachment{e.attachment}
+	}
+	return result, nil
 }
 
 type capturePrepared struct{}

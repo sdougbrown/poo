@@ -105,6 +105,42 @@ func TestReachableRemoteIsLexical(t *testing.T) {
 	}
 }
 
+// TestLexicalBoundaryIsOptIn covers the host's dual-containment switch.
+// Without it, a resolved-inside path stays reachable by its spelling as
+// before. With it, a spelling outside the working directory is refused
+// even when its resolved target is inside.
+func TestLexicalBoundaryIsOptIn(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "inside.txt"), []byte("inside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "inside.txt"), filepath.Join(outside, "into")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	spelling := filepath.Join(outside, "into")
+	resolved, _, err := protect.Check(nil, spelling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := core.PrepareEnv{WorkingDir: dir, RestrictRead: true}
+	if !fileio.Reachable(local, resolved) || !fileio.ReachableSpelling(local, spelling) || !fileio.WorkingDirSpellingReachable(local, spelling) {
+		t.Error("local environment refused a resolved-inside path without a lexical boundary")
+	}
+	host := local
+	host.LexicalBoundary = true
+	if !fileio.Reachable(host, resolved) {
+		t.Error("host boundary refused the resolved-inside target")
+	}
+	if fileio.ReachableSpelling(host, spelling) || fileio.WorkingDirSpellingReachable(host, spelling) {
+		t.Errorf("host lexical boundary accepted outside spelling %q", spelling)
+	}
+	inside := filepath.Join(dir, "inside.txt")
+	if !fileio.ReachableSpelling(host, inside) || !fileio.WorkingDirSpellingReachable(host, inside) {
+		t.Error("host lexical boundary refused an inside spelling")
+	}
+}
+
 // TestReachableRemoteIgnoresNonAbsoluteReadRoots covers remote read roots:
 // only an absolute root can grant reachability. A relative, empty or
 // home-prefixed root has no remote meaning and must not acquire the

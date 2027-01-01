@@ -93,6 +93,11 @@ type PrepareEnv struct {
 	// is the host's effective root; path helpers judge paths against it
 	// lexically.
 	Remote bool
+	// LexicalBoundary requires every restricted path check to hold for
+	// both the path's cleaned spelling and its resolved target. A host
+	// sets it so a spelling outside the effective root is refused even
+	// when a symlink resolves it inside.
+	LexicalBoundary bool
 	// ProtectedPaths are the paths the tool must not touch, already
 	// expanded.
 	ProtectedPaths []string

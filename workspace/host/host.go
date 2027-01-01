@@ -408,6 +408,9 @@ func (h *Host) effectiveRoot(bindingPath string) (string, error) {
 			candidate = filepath.Join(h.root, bindingPath)
 		}
 	}
+	if !protect.Within(h.root, candidate) {
+		return "", errPathOutside
+	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
 		return "", errPathMissing
