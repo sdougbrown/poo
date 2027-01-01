@@ -3233,3 +3233,290 @@ func TestHibernateBlocksHeldWaitingContinuationWithLiveRun(t *testing.T) {
 		}
 	})
 }
+
+// TestHibernateRestoreDoesNotResurrectUnsubscribedTimer covers a held
+// continuation's subscription snapshot applied after an explicit
+// cancellation already wrote feed.unsubscribed. The older snapshot must not
+// re-arm the unsubscribed timer, and a still-subscribed timer must restore.
+func TestHibernateRestoreDoesNotResurrectUnsubscribedTimer(t *testing.T) {
+	const schedule = "5m"
+	const instance = "timer[schedule=5m]"
+	subscriptions := []core.PendingSubscription{{
+		Feed:     core.TimerFeedName,
+		Instance: instance,
+		Scope:    "schedule=" + schedule,
+		Origin:   core.FeedOrigin(instance),
+	}}
+
+	t.Run("unsubscribe after continuation capture wins", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+			sink := newLifecycleSink()
+			tr := scripted([]fakeResponse{{text: "intervening"}, {text: "resumed"}})
+			opts := restoreOptions(t, tr, sink)
+			opts.SessionID = "s1"
+			plan := &core.ContinuationPlan{
+				SessionID:     "s1",
+				RunID:         "r1",
+				Turn:          1,
+				Phase:         core.StateRequesting,
+				Subscriptions: subscriptions,
+			}
+			s, _, err := core.Restore(opts, []core.Record{header("s1")},
+				core.WithContinuation(plan), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+			if err != nil {
+				t.Fatalf("Restore: %v", err)
+			}
+			defer s.Close()
+
+			intervening, err := s.Prompt(context.Background(), "intervening")
+			if err != nil {
+				t.Fatalf("Prompt: %v", err)
+			}
+			if _, err := s.WaitRun(context.Background(), intervening); err != nil {
+				t.Fatalf("WaitRun intervening: %v", err)
+			}
+			origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": schedule})
+			if err != nil || !started {
+				t.Fatalf("SubscribeFeed = %v, %v", started, err)
+			}
+			if want := string(core.FeedOrigin(instance)); origin != want {
+				t.Fatalf("origin = %q, want %q", origin, want)
+			}
+			if wait := clock.awaitWait(t); wait != 5*time.Minute {
+				t.Fatalf("timer waits %s, want 5m", wait)
+			}
+
+			entered, release := make(chan struct{}), make(chan struct{})
+			var enteredOnce, releaseOnce sync.Once
+			releaseHook := func() { releaseOnce.Do(func() { close(release) }) }
+			defer releaseHook()
+			defer core.SetFeedUnsubscribeSeam(s, func() {
+				enteredOnce.Do(func() { close(entered) })
+				<-release
+			})()
+
+			first := make(chan error, 1)
+			go func() { first <- s.CancelJob(origin) }()
+			awaitSignal(t, entered, "the unsubscribe decision")
+			second := make(chan error, 1)
+			go func() { second <- s.CancelJob(origin) }()
+			if err := awaitSignal(t, second, "the duplicate cancellation"); err != nil {
+				t.Fatalf("duplicate CancelJob: %v", err)
+			}
+			synctest.Wait()
+			releaseHook()
+			if err := awaitSignal(t, first, "the first cancellation"); err != nil && !errors.Is(err, core.ErrUnknownJob) {
+				t.Fatalf("first CancelJob: %v", err)
+			}
+			waitForSink(t, sink.recordingSink, "the cancelled timer's unsubscribe and end", func() bool {
+				return sink.count("feed.unsubscribed") == 1 && sink.count("feed.ended") == 1
+			})
+			synctest.Wait()
+
+			if _, err := s.ResumeRun(context.Background()); err != nil {
+				t.Fatalf("ResumeRun: %v", err)
+			}
+			if _, err := s.WaitRun(context.Background(), "r1"); err != nil {
+				t.Fatalf("WaitRun resumed: %v", err)
+			}
+			synctest.Wait()
+			select {
+			case wait := <-clock.waits:
+				t.Fatalf("the restored timer armed a %s wait after its unsubscribe", wait)
+			default:
+			}
+			if got := sink.count("feed.started"); got != 1 {
+				t.Fatalf("feed.started records = %d, want 1 with no restored supervisor", got)
+			}
+			if got := sink.count("feed.subscribed"); got != 1 {
+				t.Fatalf("feed.subscribed records = %d, want 1", got)
+			}
+			state := awaitEligible(t, s)
+			if len(state.Wakes) != 0 {
+				t.Fatalf("wakes after the resumed run = %+v, want none for the unsubscribed timer", state.Wakes)
+			}
+			if _, err := s.Hibernate(context.Background()); err != nil {
+				t.Fatalf("Hibernate: %v", err)
+			}
+			recs := sink.lifecycleRecords()
+			if len(recs) != 1 {
+				t.Fatalf("lifecycle records = %d, want 1", len(recs))
+			}
+			hibernated, ok := recs[0].(*core.SessionHibernatedRecord)
+			if !ok || len(hibernated.Wakes) != 0 {
+				t.Fatalf("hibernated record = %+v, want no wakes", recs[0])
+			}
+		})
+	})
+
+	t.Run("clean restore of still-subscribed timer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			clock := newHibernateTimerClock(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+			sink := newLifecycleSink()
+			tr := scripted([]fakeResponse{{text: "resumed"}})
+			opts := restoreOptions(t, tr, sink)
+			opts.SessionID = "s1"
+			plan := &core.ContinuationPlan{
+				SessionID:     "s1",
+				RunID:         "r1",
+				Turn:          1,
+				Phase:         core.StateRequesting,
+				Subscriptions: subscriptions,
+			}
+			s, _, err := core.Restore(opts, []core.Record{header("s1")},
+				core.WithContinuation(plan), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+			if err != nil {
+				t.Fatalf("Restore: %v", err)
+			}
+			defer s.Close()
+
+			if _, err := s.ResumeRun(context.Background()); err != nil {
+				t.Fatalf("ResumeRun: %v", err)
+			}
+			if _, err := s.WaitRun(context.Background(), "r1"); err != nil {
+				t.Fatalf("WaitRun resumed: %v", err)
+			}
+			synctest.Wait()
+			if wait := clock.awaitWait(t); wait != 5*time.Minute {
+				t.Fatalf("restored timer waits %s, want 5m", wait)
+			}
+			if got := sink.count("feed.subscribed"); got != 0 {
+				t.Fatalf("feed.subscribed records = %d, want none from a restore", got)
+			}
+			if got := sink.count("feed.started"); got != 1 {
+				t.Fatalf("feed.started records = %d, want 1", got)
+			}
+			state := awaitEligible(t, s)
+			wantAt := clock.Now().Add(5 * time.Minute).Format(time.RFC3339Nano)
+			if len(state.Wakes) != 1 || state.Wakes[0].Kind != core.WakeKindTimer ||
+				state.Wakes[0].At != wantAt || state.Wakes[0].Instance != instance || state.Wakes[0].Schedule != schedule {
+				t.Fatalf("restored wakes = %+v, want one timer at %s", state.Wakes, wantAt)
+			}
+			if _, err := s.Hibernate(context.Background()); err != nil {
+				t.Fatalf("Hibernate: %v", err)
+			}
+			recs := sink.lifecycleRecords()
+			if len(recs) != 1 {
+				t.Fatalf("lifecycle records = %d, want 1", len(recs))
+			}
+			hibernated, ok := recs[0].(*core.SessionHibernatedRecord)
+			if !ok || !slices.Equal(hibernated.Wakes, state.Wakes) {
+				t.Fatalf("hibernated record = %+v, want the committed timer wake %+v", recs[0], state.Wakes)
+			}
+		})
+	})
+}
+
+// TestHibernateBlocksReSubscribeAgainstStoppingSupervisor covers a
+// subscription arriving after a timer's unsubscribe landed while the
+// cancelled supervisor is still stopping. The subscription must not record
+// feed.subscribed against the stopping incarnation. Once the supervisor
+// exits, the replacement's durable subscription, timer and wake must agree.
+func TestHibernateBlocksReSubscribeAgainstStoppingSupervisor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		waits := make(chan time.Duration, 8)
+		stopEntered := make(chan struct{})
+		released := make(chan struct{})
+		var stopOnce, releaseOnce sync.Once
+		releaseHook := func() { releaseOnce.Do(func() { close(released) }) }
+		defer releaseHook()
+		after := func(d time.Duration) (<-chan time.Time, func()) {
+			waits <- d
+			return make(chan time.Time, 1), func() {
+				stopOnce.Do(func() { close(stopEntered) })
+				<-released
+			}
+		}
+		sink := newLifecycleSink()
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink),
+			core.WithOpening("logged"),
+			core.WithFeeds(core.TimerFeedForTest(func() time.Time { return at }, after)))
+		origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"})
+		if err != nil || !started {
+			t.Fatalf("SubscribeFeed = %v, %v", started, err)
+		}
+		if wait := awaitSignal(t, waits, "the timer to arm"); wait != 5*time.Minute {
+			t.Fatalf("timer waits %s, want 5m", wait)
+		}
+		awaitEligible(t, s)
+
+		if err := s.CancelJob(origin); err != nil {
+			t.Fatalf("CancelJob: %v", err)
+		}
+		awaitSignal(t, stopEntered, "the cancelled supervisor's stop callback")
+		if got := sink.count("feed.unsubscribed"); got != 1 {
+			t.Fatalf("feed.unsubscribed records = %d, want 1", got)
+		}
+
+		type subscribeResult struct {
+			started bool
+			err     error
+		}
+		resub := make(chan subscribeResult, 1)
+		go func() {
+			_, started, err := core.SubscribeFeedWithPrompt(s, core.TimerFeedName,
+				map[string]string{"schedule": "5m"}, &core.FeedFilterPrompt{})
+			resub <- subscribeResult{started: started, err: err}
+		}()
+		synctest.Wait()
+		select {
+		case res := <-resub:
+			t.Fatalf("SubscribeFeed returned (%v, %v) while the cancelled supervisor was stopping", res.started, res.err)
+		default:
+		}
+		if got := sink.count("feed.subscribed"); got != 1 {
+			t.Fatalf("feed.subscribed records = %d while the supervisor stops, want 1", got)
+		}
+		if state := s.HibernateState(); state.Eligible {
+			t.Fatalf("state while the cancelled supervisor stops = %+v, want ineligible", state)
+		}
+
+		releaseHook()
+		res := awaitSignal(t, resub, "the re-subscription")
+		if res.err != nil || !res.started {
+			t.Fatalf("SubscribeFeed = %v, %v, want started", res.started, res.err)
+		}
+		if wait := awaitSignal(t, waits, "the replacement timer to arm"); wait != 5*time.Minute {
+			t.Fatalf("replacement timer waits %s, want 5m", wait)
+		}
+		if got := sink.count("feed.subscribed"); got != 2 {
+			t.Fatalf("feed.subscribed records = %d, want 2", got)
+		}
+		names := sink.Names()
+		subscribed, unsubscribed, secondSubscribed := 0, -1, -1
+		for i, name := range names {
+			switch name {
+			case "feed.subscribed":
+				subscribed++
+				if subscribed == 2 {
+					secondSubscribed = i
+				}
+			case "feed.unsubscribed":
+				if unsubscribed < 0 {
+					unsubscribed = i
+				}
+			}
+		}
+		if subscribed != 2 || unsubscribed < 0 || secondSubscribed < 0 || unsubscribed > secondSubscribed {
+			t.Fatalf("records = %v, want feed.unsubscribed before the re-arm's feed.subscribed", names)
+		}
+		state := awaitEligible(t, s)
+		wantAt := at.Add(5 * time.Minute).Format(time.RFC3339Nano)
+		if len(state.Wakes) != 1 || state.Wakes[0].Kind != core.WakeKindTimer || state.Wakes[0].At != wantAt {
+			t.Fatalf("wakes after the re-arm = %+v, want one timer at %s", state.Wakes, wantAt)
+		}
+		if _, err := s.Hibernate(context.Background()); err != nil {
+			t.Fatalf("Hibernate: %v", err)
+		}
+		recs := sink.lifecycleRecords()
+		if len(recs) != 1 {
+			t.Fatalf("lifecycle records = %d, want 1", len(recs))
+		}
+		hibernated, ok := recs[0].(*core.SessionHibernatedRecord)
+		if !ok || !slices.Equal(hibernated.Wakes, state.Wakes) {
+			t.Fatalf("hibernated record = %+v, want the committed timer wake %+v", recs[0], state.Wakes)
+		}
+	})
+}
