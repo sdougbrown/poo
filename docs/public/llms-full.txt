@@ -8585,7 +8585,7 @@ Every record carries these three fields, from the same envelope:
 | Field | Type | Meaning |
 |---|---|---|
 | `record` | string | The record's name, e.g. `"tool.call"`. |
-| `seq` | integer | The session-monotonic sequence number. The first record is 1. |
+| `seq` | integer | The session-monotonic sequence number. The first record is 1. Two complete records never share a sequence number. A write that fails without a complete record consumes no sequence number. Its partial bytes are discarded, so complete records keep dense consecutive numbers. |
 | `ts` | string | The record's timestamp, RFC 3339 with nanosecond precision, in UTC. |
 
 The record's own fields follow the envelope.

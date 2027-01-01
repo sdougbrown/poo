@@ -1,9 +1,13 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
 	"reflect"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -1918,4 +1922,1214 @@ func runReopenGenerationCase(t *testing.T, ctx context.Context, write func(*Reco
 	assertSnapshot(t, "the recording's recovered close", findClosedAt(t, records, 6), origB)
 	chain = logRecords(t, store.path("s1"))
 	assertSnapshot(t, "the durable close", findClosedAt(t, chain, 6), origB)
+}
+
+// recordingGate is a one-shot barrier for the recording store wrappers. The
+// first call that claims it waits on the barrier; later calls pass through.
+type recordingGate struct {
+	mu            sync.Mutex
+	claimed       bool
+	entered       chan struct{}
+	release       chan struct{}
+	snapshotFirst bool
+	fail          error
+}
+
+// newRecordingGate returns a barrier whose entered and release channels
+// synchronize the test with the gated call.
+func newRecordingGate() *recordingGate {
+	return &recordingGate{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+// claim marks the gate consumed once.
+func (g *recordingGate) claim() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.claimed {
+		return false
+	}
+	g.claimed = true
+	return true
+}
+
+// recordingBarrierStore wraps a file store so a test can hold a recording
+// call's authoritative readback or ordinary append return at a barrier.
+type recordingBarrierStore struct {
+	*FileStore
+	mu          sync.Mutex
+	readGate    *recordingGate
+	appendGate  *recordingGate
+	appendMatch func(core.Record) bool
+}
+
+// setReadGate installs the barrier for the next authoritative readback.
+func (s *recordingBarrierStore) setReadGate(g *recordingGate) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readGate = g
+}
+
+// setAppendGate installs the barrier for the next matching append.
+func (s *recordingBarrierStore) setAppendGate(g *recordingGate, match func(core.Record) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.appendGate = g
+	s.appendMatch = match
+}
+
+// ReadRecords holds the recorded call's readback at the barrier.
+func (s *recordingBarrierStore) ReadRecords(ctx context.Context) ([]core.Record, error) {
+	s.mu.Lock()
+	g := s.readGate
+	s.mu.Unlock()
+	if g == nil || !g.claim() {
+		return s.FileStore.ReadRecords(ctx)
+	}
+	var (
+		captured   []core.Record
+		captureErr error
+	)
+	if g.snapshotFirst && g.fail == nil {
+		captured, captureErr = s.FileStore.ReadRecords(ctx)
+	}
+	close(g.entered)
+	<-g.release
+	if g.fail != nil {
+		return nil, &Error{Code: CodeStoreError, Message: "reading the retained chain", Err: g.fail}
+	}
+	if g.snapshotFirst {
+		return captured, captureErr
+	}
+	return s.FileStore.ReadRecords(ctx)
+}
+
+// Append holds a matching append after the store accepted it.
+func (s *recordingBarrierStore) Append(ctx context.Context, rec core.Record) error {
+	if err := s.FileStore.Append(ctx, rec); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	g := s.appendGate
+	match := s.appendMatch
+	s.mu.Unlock()
+	if g != nil && (match == nil || match(rec)) && g.claim() {
+		close(g.entered)
+		<-g.release
+	}
+	return nil
+}
+
+// recordingLoadResult is a loaded session or the error from a load.
+type recordingLoadResult struct {
+	loaded *Loaded
+	err    error
+}
+
+// awaitRecording waits for a test event or fails the hang-protection bound.
+func awaitRecording[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		var zero T
+		t.Fatalf("hang protection: %s did not complete within 10s", what)
+		return zero
+	}
+}
+
+// recordingWaitBound is the window an opening change must stay blocked while
+// a write's reconciliation is held at a barrier.
+const recordingWaitBound = 100 * time.Millisecond
+
+// recordingSeqs returns the sequence numbers of a history.
+func recordingSeqs(recs []core.Record) []int64 {
+	out := make([]int64, len(recs))
+	for i, rec := range recs {
+		out[i] = rec.Meta().Seq
+	}
+	return out
+}
+
+// assertRecordingMatchesDurable checks a recorded lifecycle history against
+// the authoritative records at the same sequences.
+func assertRecordingMatchesDurable(t *testing.T, label string, recorded, durable []core.Record, seqs ...int64) {
+	t.Helper()
+	for _, seq := range seqs {
+		assertSnapshot(t, label+" at sequence "+formatSeq(seq), findLifecycleAt(t, recorded, seq), snapshotOf(findLifecycleAt(t, durable, seq)))
+	}
+}
+
+// formatSeq formats a sequence number for a test message.
+func formatSeq(seq int64) string {
+	return strconv.FormatInt(seq, 10)
+}
+
+// TestRecordingStableOpeningWaitsForWrites covers the stable-opening
+// contract: Load and Reopen wait for outstanding Recording writes and their
+// reconciliation, observe the accepted history, and do not deadlock with
+// concurrent same-opening appends.
+func TestRecordingStableOpeningWaitsForWrites(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("reopen waits for close reconciliation", func(t *testing.T) {
+		for _, entry := range recordingWriteEntries() {
+			t.Run(entry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+					t.Fatalf("recording the hibernation: %v", err)
+				}
+				barrier := &recordingBarrierStore{FileStore: store}
+				rec.Store = barrier
+				gate := newRecordingGate()
+				barrier.setReadGate(gate)
+
+				closed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+				writeDone := make(chan error, 1)
+				go func() { writeDone <- entry.write(rec, ctx, closed) }()
+				awaitRecording(t, gate.entered, "the close reconciliation barrier")
+
+				reopenDone := make(chan recordingLoadResult, 1)
+				go func() {
+					loaded, err := rec.Reopen(ctx, "s1")
+					reopenDone <- recordingLoadResult{loaded: loaded, err: err}
+				}()
+				select {
+				case res := <-reopenDone:
+					close(gate.release)
+					t.Fatalf("Reopen returned (%v, %v) while the close write was still reconciling", res.loaded != nil, res.err)
+				case <-time.After(recordingWaitBound):
+				}
+				close(gate.release)
+				if err := awaitRecording(t, writeDone, "the close write"); err != nil {
+					t.Fatalf("the close write returned %v, want nil", err)
+				}
+				res := awaitRecording(t, reopenDone, "the Reopen")
+				if res.err != nil || res.loaded == nil {
+					t.Fatalf("the Reopen returned (%v, %v), want a loaded session", res.loaded != nil, res.err)
+				}
+
+				durable := logRecords(t, store.path("s1"))
+				if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+					t.Errorf("the durable sequences are %v, want [1 2 3 4]", got)
+				}
+				cache := rec.Records()
+				if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+					t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
+				}
+				if got := reopenedCount(cache); got != 0 {
+					t.Errorf("the recording holds %d synthetic reopened records, want none", got)
+				}
+				assertRecordingMatchesDurable(t, "the recorded close", cache, durable, 3)
+				assertSnapshot(t, "the recorded hibernation", findLifecycleAt(t, cache, 2), snapshotOf(findLifecycleAt(t, durable, 2)))
+
+				loaded := res.loaded
+				if got := recordNames(loaded.Records); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.closed", "session.reopened"}) {
+					t.Errorf("the loaded records are %v, want the create, hibernation, close and reopen", got)
+				}
+				if got := snapshotOf(findClosedAt(t, loaded.Records, 3)); !reflect.DeepEqual(got, snapshotOf(findClosedAt(t, durable, 3))) {
+					t.Errorf("the loaded close is %+v, want the durable %+v", got, snapshotOf(findClosedAt(t, durable, 3)))
+				}
+				merged := rec.RecordsWith(loaded.Records)
+				if got := recordingSeqs(merged); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+					t.Errorf("the merged sequences are %v, want [1 2 3 4]", got)
+				}
+				if got := reopenedCount(merged); got != 1 {
+					t.Errorf("the merged history holds %d reopened records, want 1", got)
+				}
+			})
+		}
+	})
+
+	t.Run("load waits for lifecycle reconciliation", func(t *testing.T) {
+		for _, entry := range recordingWriteEntries() {
+			t.Run(entry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				barrier := &recordingBarrierStore{FileStore: store}
+				rec.Store = barrier
+				gate := newRecordingGate()
+				barrier.setReadGate(gate)
+
+				writeDone := make(chan error, 1)
+				go func() { writeDone <- entry.write(rec, ctx, hibernatedRecord(testWakes()...)) }()
+				awaitRecording(t, gate.entered, "the hibernation reconciliation barrier")
+
+				loadDone := make(chan recordingLoadResult, 1)
+				go func() {
+					loaded, err := rec.Load(ctx, "s1")
+					loadDone <- recordingLoadResult{loaded: loaded, err: err}
+				}()
+				select {
+				case res := <-loadDone:
+					close(gate.release)
+					t.Fatalf("Load returned (%v, %v) while the hibernation write was still reconciling", res.loaded != nil, res.err)
+				case <-time.After(recordingWaitBound):
+				}
+				close(gate.release)
+				if err := awaitRecording(t, writeDone, "the hibernation write"); err != nil {
+					t.Fatalf("the hibernation write returned %v, want nil", err)
+				}
+				res := awaitRecording(t, loadDone, "the Load")
+				if res.err != nil || res.loaded == nil {
+					t.Fatalf("the Load returned (%v, %v), want a loaded session", res.loaded != nil, res.err)
+				}
+				durable := logRecords(t, store.path("s1"))
+				if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2}) {
+					t.Errorf("the durable sequences are %v, want [1 2]", got)
+				}
+				if got := recordNames(res.loaded.Records); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated"}) {
+					t.Errorf("the loaded records are %v, want the create and hibernation", got)
+				}
+				cache := rec.Records()
+				if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2}) {
+					t.Fatalf("the recording's lifecycle sequences are %v, want [2]", got)
+				}
+				assertSnapshot(t, "the recorded hibernation", findLifecycleAt(t, cache, 2), snapshotOf(findLifecycleAt(t, durable, 2)))
+			})
+		}
+	})
+
+	t.Run("load waits for an ordinary append", func(t *testing.T) {
+		store, rec := newRecordingStore(t)
+		barrier := &recordingBarrierStore{FileStore: store}
+		gate := newRecordingGate()
+		barrier.setAppendGate(gate, func(rec core.Record) bool {
+			_, ok := rec.(*core.SessionNamedRecord)
+			return ok
+		})
+		rec.Store = barrier
+
+		named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "pending"}
+		writeDone := make(chan error, 1)
+		go func() { writeDone <- rec.Append(ctx, named) }()
+		awaitRecording(t, gate.entered, "the ordinary append barrier")
+
+		loadDone := make(chan recordingLoadResult, 1)
+		go func() {
+			loaded, err := rec.Load(ctx, "s1")
+			loadDone <- recordingLoadResult{loaded: loaded, err: err}
+		}()
+		select {
+		case res := <-loadDone:
+			close(gate.release)
+			t.Fatalf("Load returned (%v, %v) while the ordinary append was still recording", res.loaded != nil, res.err)
+		case <-time.After(recordingWaitBound):
+		}
+		close(gate.release)
+		if err := awaitRecording(t, writeDone, "the ordinary append"); err != nil {
+			t.Fatalf("the ordinary append returned %v, want nil", err)
+		}
+		res := awaitRecording(t, loadDone, "the Load")
+		if res.err != nil || res.loaded == nil {
+			t.Fatalf("the Load returned (%v, %v), want a loaded session", res.loaded != nil, res.err)
+		}
+		durable := logRecords(t, store.path("s1"))
+		if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2}) {
+			t.Errorf("the durable sequences are %v, want [1 2]", got)
+		}
+		if got := recordNames(res.loaded.Records); !reflect.DeepEqual(got, []string{"session.created", "session.named"}) {
+			t.Errorf("the loaded records are %v, want the create and named record", got)
+		}
+		cache := rec.Records()
+		if got := recordingSeqs(cache); !reflect.DeepEqual(got, []int64{2}) {
+			t.Fatalf("the recording's sequences are %v, want [2]", got)
+		}
+		if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.named"}) {
+			t.Errorf("the recorded records are %v, want the named record", got)
+		}
+	})
+
+	t.Run("concurrent appends overlap without deadlock", func(t *testing.T) {
+		store, rec := newRecordingStore(t)
+		barrier := &recordingBarrierStore{FileStore: store}
+		readGate := newRecordingGate()
+		appendGate := newRecordingGate()
+		barrier.setReadGate(readGate)
+		barrier.setAppendGate(appendGate, func(rec core.Record) bool {
+			_, ok := rec.(*core.SessionNamedRecord)
+			return ok
+		})
+		rec.Store = barrier
+
+		named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "concurrent"}
+		ordinaryDone := make(chan error, 1)
+		go func() { ordinaryDone <- rec.Append(ctx, named) }()
+		awaitRecording(t, appendGate.entered, "the ordinary append barrier")
+
+		hibernationDone := make(chan error, 1)
+		go func() { hibernationDone <- rec.Append(ctx, hibernatedRecord()) }()
+		awaitRecording(t, readGate.entered, "the hibernation reconciliation barrier")
+
+		reopenDone := make(chan recordingLoadResult, 1)
+		go func() {
+			loaded, err := rec.Reopen(ctx, "s1")
+			reopenDone <- recordingLoadResult{loaded: loaded, err: err}
+		}()
+		select {
+		case res := <-reopenDone:
+			close(appendGate.release)
+			close(readGate.release)
+			t.Fatalf("Reopen returned (%v, %v) while two appends were outstanding", res.loaded != nil, res.err)
+		case <-time.After(recordingWaitBound):
+		}
+		close(appendGate.release)
+		close(readGate.release)
+		if err := awaitRecording(t, ordinaryDone, "the ordinary append"); err != nil {
+			t.Fatalf("the ordinary append returned %v, want nil", err)
+		}
+		if err := awaitRecording(t, hibernationDone, "the hibernation append"); err != nil {
+			t.Fatalf("the hibernation append returned %v, want nil", err)
+		}
+		res := awaitRecording(t, reopenDone, "the Reopen")
+		if res.err != nil || res.loaded == nil {
+			t.Fatalf("the Reopen returned (%v, %v), want a loaded session", res.loaded != nil, res.err)
+		}
+
+		durable := logRecords(t, store.path("s1"))
+		if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+			t.Errorf("the durable sequences are %v, want [1 2 3]", got)
+		}
+		if got := recordNames(durable); !reflect.DeepEqual(got, []string{"session.created", "session.named", "session.hibernated"}) {
+			t.Errorf("the durable records are %v, want the create, named and hibernated", got)
+		}
+		cache := rec.Records()
+		if got := recordingSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+			t.Fatalf("the recording's sequences are %v, want [2 3]", got)
+		}
+		if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.named", "session.hibernated"}) {
+			t.Errorf("the recorded records are %v, want the named and hibernated in sequence order", got)
+		}
+		if got := recordingSeqs(res.loaded.Records); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+			t.Errorf("the loaded sequences are %v, want [1 2 3]", got)
+		}
+	})
+}
+
+// TestRecordingLoadedLifecycleOutcomeIsIndependent covers a lifecycle record
+// exported from the loaded portion of a merged history: resubmitting it must
+// not restamp the loaded prefix or later merged histories, and mutable wake
+// payloads stay independent.
+func TestRecordingLoadedLifecycleOutcomeIsIndependent(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name, func(t *testing.T) {
+			clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+			store, rec := newRecordingClockStore(t, clk)
+			clk.Advance(time.Minute)
+			if err := rec.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Fatalf("recording the first hibernation: %v", err)
+			}
+			clk.Advance(time.Minute)
+			first := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, first); err != nil {
+				t.Fatalf("the first close returned %v, want nil", err)
+			}
+			if first.Meta().Seq != 3 {
+				t.Fatalf("the first close stamped sequence %d, want 3", first.Meta().Seq)
+			}
+			clk.Advance(time.Minute)
+			loaded, err := rec.Reopen(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reopening the session: %v", err)
+			}
+			if got := recordingSeqs(loaded.Records); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+				t.Fatalf("the loaded sequences are %v, want [1 2 3 4]", got)
+			}
+			loadedH2 := snapshotOf(findLifecycleAt(t, loaded.Records, 2))
+			loadedA := snapshotOf(findClosedAt(t, loaded.Records, 3))
+
+			clk.Advance(time.Minute)
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the second hibernation: %v", err)
+			}
+			mergedBefore := rec.RecordsWith(loaded.Records)
+			if got := recordingSeqs(mergedBefore); !reflect.DeepEqual(got, []int64{1, 2, 3, 4, 5}) {
+				t.Fatalf("the merged sequences are %v, want [1 2 3 4 5]", got)
+			}
+
+			hibernated, ok := findLifecycleAt(t, mergedBefore, 2).(*core.SessionHibernatedRecord)
+			if !ok {
+				t.Fatalf("the merged record at sequence 2 is %T, want session.hibernated", findLifecycleAt(t, mergedBefore, 2))
+			}
+			hibernated.At = "mutated"
+			if len(hibernated.Wakes) == 0 {
+				t.Fatal("the loaded hibernation holds no wakes to mutate")
+			}
+			hibernated.Wakes[0].Instance = "mutated"
+			if got := snapshotOf(findLifecycleAt(t, loaded.Records, 2)); !reflect.DeepEqual(got, loadedH2) {
+				t.Errorf("mutating the merged loaded hibernation changed the loaded prefix to %+v, want %+v", got, loadedH2)
+			}
+
+			exportedA := findClosedAt(t, mergedBefore, 3)
+			if got := snapshotOf(exportedA); !reflect.DeepEqual(got, loadedA) {
+				t.Fatalf("the loaded close is %+v, want the original %+v", got, loadedA)
+			}
+			clk.Advance(time.Minute)
+			if err := entry.write(rec, ctx, exportedA); err != nil {
+				t.Fatalf("the resubmitted loaded close returned %v, want nil", err)
+			}
+			if exportedA.Meta().Seq != 6 {
+				t.Fatalf("the resubmitted loaded close stamped sequence %d, want 6", exportedA.Meta().Seq)
+			}
+
+			if got := recordingSeqs(loaded.Records); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+				t.Errorf("the loaded sequences after the resubmission are %v, want the unchanged [1 2 3 4]", got)
+			}
+			if got := snapshotOf(findClosedAt(t, loaded.Records, 3)); !reflect.DeepEqual(got, loadedA) {
+				t.Errorf("the loaded close after the resubmission is %+v, want the original %+v", got, loadedA)
+			}
+			if got := snapshotOf(findLifecycleAt(t, loaded.Records, 2)); !reflect.DeepEqual(got, loadedH2) {
+				t.Errorf("the loaded hibernation after the resubmission is %+v, want the original %+v", got, loadedH2)
+			}
+
+			durable := logRecords(t, store.path("s1"))
+			if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3, 4, 5, 6}) {
+				t.Errorf("the durable sequences are %v, want [1 2 3 4 5 6]", got)
+			}
+			if got := closedCount(durable); got != 2 {
+				t.Errorf("the durable history holds %d closes, want 2", got)
+			}
+			assertSnapshot(t, "the durable original close", findClosedAt(t, durable, 3), loadedA)
+			cache := rec.Records()
+			if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3, 5, 6}) {
+				t.Errorf("the recording's lifecycle sequences are %v, want [2 3 5 6]", got)
+			}
+			assertSnapshot(t, "the recorded original close", findClosedAt(t, cache, 3), loadedA)
+			assertSnapshot(t, "the recorded new close", findClosedAt(t, cache, 6), snapshotOf(findClosedAt(t, durable, 6)))
+
+			after := rec.RecordsWith(loaded.Records)
+			if got := recordingSeqs(after); !reflect.DeepEqual(got, []int64{1, 2, 3, 4, 5, 6}) {
+				t.Errorf("the subsequent merged sequences are %v, want [1 2 3 4 5 6]", got)
+			}
+			if got := closedCount(after); got != 2 {
+				t.Errorf("the subsequent merged history holds %d closes, want 2", got)
+			}
+			if got := reopenedCount(after); got != 1 {
+				t.Errorf("the subsequent merged history holds %d reopened records, want 1", got)
+			}
+			assertSnapshot(t, "the subsequent merged original close", findClosedAt(t, after, 3), loadedA)
+			assertSnapshot(t, "the loaded hibernation after the merge", findLifecycleAt(t, loaded.Records, 2), loadedH2)
+		})
+	}
+}
+
+// TestRecordingOverlappingLifecycleOutcomes covers overlapping lifecycle
+// writes on one opening: each successful write keeps its own accepted record
+// in authoritative sequence order, whether the readback is taken after the
+// barrier or captured before it.
+func TestRecordingOverlappingLifecycleOutcomes(t *testing.T) {
+	ctx := context.Background()
+	variants := []struct {
+		name          string
+		snapshotFirst bool
+	}{
+		{"before-read", false},
+		{"after-snapshot", true},
+	}
+	for _, variant := range variants {
+		for _, first := range recordingWriteEntries() {
+			for _, second := range recordingWriteEntries() {
+				t.Run(variant.name+"/"+first.name+"-then-"+second.name, func(t *testing.T) {
+					store, rec := newRecordingStore(t)
+					barrier := &recordingBarrierStore{FileStore: store}
+					rec.Store = barrier
+					gate := newRecordingGate()
+					gate.snapshotFirst = variant.snapshotFirst
+					barrier.setReadGate(gate)
+
+					hibernation := hibernatedRecord(testWakes()...)
+					closed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+					firstDone := make(chan error, 1)
+					go func() { firstDone <- first.write(rec, ctx, hibernation) }()
+					awaitRecording(t, gate.entered, "the first lifecycle reconciliation barrier")
+
+					if err := second.write(rec, ctx, closed); err != nil {
+						close(gate.release)
+						t.Fatalf("the second lifecycle write returned %v, want nil", err)
+					}
+					close(gate.release)
+					if err := awaitRecording(t, firstDone, "the first lifecycle write"); err != nil {
+						t.Fatalf("the first lifecycle write returned %v, want nil", err)
+					}
+
+					durable := logRecords(t, store.path("s1"))
+					if got := lifecycleSeqs(durable); !reflect.DeepEqual(got, []int64{2, 3}) {
+						t.Fatalf("the durable lifecycle sequences are %v, want [2 3]", got)
+					}
+					if _, ok := findLifecycleAt(t, durable, 2).(*core.SessionHibernatedRecord); !ok {
+						t.Fatalf("the durable record at sequence 2 is %T, want session.hibernated", findLifecycleAt(t, durable, 2))
+					}
+					if got := snapshotOf(findClosedAt(t, durable, 3)); got.record != "session.closed" {
+						t.Fatalf("the durable record at sequence 3 is %q, want session.closed", got.record)
+					}
+					cache := rec.Records()
+					if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+						t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
+					}
+					if got := len(cache); got != 2 {
+						t.Errorf("the recording holds %d records, want 2", got)
+					}
+					assertRecordingMatchesDurable(t, "the recorded lifecycle", cache, durable, 2, 3)
+				})
+			}
+		}
+	}
+}
+
+// TestRecordingRepeatedLifecycleKindsRemainDistinct covers repeated lifecycle
+// kinds on one opening: hibernation, restoration and a second hibernation
+// each keep their own accepted record and original metadata.
+func TestRecordingRepeatedLifecycleKindsRemainDistinct(t *testing.T) {
+	ctx := context.Background()
+	for _, h2Entry := range recordingWriteEntries() {
+		for _, h4Entry := range recordingWriteEntries() {
+			t.Run(h2Entry.name+"/"+h4Entry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				barrier := &recordingBarrierStore{FileStore: store}
+				rec.Store = barrier
+				gate := newRecordingGate()
+				barrier.setReadGate(gate)
+
+				h2 := hibernatedRecord(testWakes()...)
+				h2.At = "2026-10-20T12:00:00Z"
+				r3 := restoredRecord()
+				r3.At = "2026-10-20T12:11:00Z"
+				h4 := hibernatedRecord()
+				h4.At = "2026-10-20T12:20:00Z"
+
+				firstDone := make(chan error, 1)
+				go func() { firstDone <- h2Entry.write(rec, ctx, h2) }()
+				awaitRecording(t, gate.entered, "the first hibernation reconciliation barrier")
+
+				if err := rec.Append(ctx, r3); err != nil {
+					close(gate.release)
+					t.Fatalf("the restoration returned %v, want nil", err)
+				}
+				if err := h4Entry.write(rec, ctx, h4); err != nil {
+					close(gate.release)
+					t.Fatalf("the second hibernation returned %v, want nil", err)
+				}
+				close(gate.release)
+				if err := awaitRecording(t, firstDone, "the first hibernation"); err != nil {
+					t.Fatalf("the first hibernation returned %v, want nil", err)
+				}
+
+				durable := logRecords(t, store.path("s1"))
+				if got := lifecycleSeqs(durable); !reflect.DeepEqual(got, []int64{2, 3, 4}) {
+					t.Fatalf("the durable lifecycle sequences are %v, want [2 3 4]", got)
+				}
+				if got := recordNames(durable[1:]); !reflect.DeepEqual(got, []string{"session.hibernated", "session.restored", "session.hibernated"}) {
+					t.Fatalf("the durable lifecycle records are %v, want hibernated, restored, hibernated", got)
+				}
+				cache := rec.Records()
+				if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3, 4}) {
+					t.Fatalf("the recording's lifecycle sequences are %v, want [2 3 4]", got)
+				}
+				if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.hibernated", "session.restored", "session.hibernated"}) {
+					t.Errorf("the recorded lifecycle records are %v, want hibernated, restored, hibernated", got)
+				}
+				assertRecordingMatchesDurable(t, "the recorded lifecycle", cache, durable, 2, 3, 4)
+				first, ok := findLifecycleAt(t, cache, 2).(*core.SessionHibernatedRecord)
+				if !ok || first.At != h2.At {
+					t.Errorf("the first hibernation is %+v, want At %q", findLifecycleAt(t, cache, 2), h2.At)
+				}
+				second, ok := findLifecycleAt(t, cache, 4).(*core.SessionHibernatedRecord)
+				if !ok || second.At != h4.At {
+					t.Errorf("the second hibernation is %+v, want At %q", findLifecycleAt(t, cache, 4), h4.At)
+				}
+			})
+		}
+	}
+}
+
+// TestRecordingDoesNotBorrowAmbiguousOutcome covers a successful write whose
+// readback sees a later durable but unconfirmed close: it keeps only its own
+// accepted record, and the later explicit confirmation establishes the close
+// with the stored tombstone's metadata.
+func TestRecordingDoesNotBorrowAmbiguousOutcome(t *testing.T) {
+	ctx := context.Background()
+	for _, hEntry := range recordingWriteEntries() {
+		for _, cEntry := range recordingWriteEntries() {
+			t.Run(hEntry.name+"/"+cEntry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				barrier := &recordingBarrierStore{FileStore: store}
+				rec.Store = barrier
+				gate := newRecordingGate()
+				barrier.setReadGate(gate)
+
+				hibernateDone := make(chan error, 1)
+				go func() { hibernateDone <- hEntry.write(rec, ctx, hibernatedRecord(testWakes()...)) }()
+				awaitRecording(t, gate.entered, "the hibernation reconciliation barrier")
+
+				store.lifecycleSyncFault = errInjected
+				ambiguous := recordingClosed("2026-10-20T12:12:00Z", "kill")
+				if err := cEntry.write(rec, ctx, ambiguous); !errors.Is(err, errInjected) {
+					close(gate.release)
+					t.Fatalf("the ambiguous close returned %v, want the injected sync failure", err)
+				}
+				store.lifecycleSyncFault = nil
+				if ambiguous.Meta().Seq != 3 {
+					close(gate.release)
+					t.Fatalf("the ambiguous close stamped sequence %d, want 3", ambiguous.Meta().Seq)
+				}
+				if got := closedCount(logRecords(t, store.path("s1"))); got != 1 {
+					close(gate.release)
+					t.Fatalf("the durable log holds %d tombstones, want 1", got)
+				}
+
+				close(gate.release)
+				if err := awaitRecording(t, hibernateDone, "the hibernation"); err != nil {
+					t.Fatalf("the hibernation returned %v, want nil", err)
+				}
+				durable := logRecords(t, store.path("s1"))
+				if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+					t.Fatalf("the durable sequences are %v, want [1 2 3]", got)
+				}
+				cache := rec.Records()
+				if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2}) {
+					t.Fatalf("the recording's lifecycle sequences are %v, want [2]", got)
+				}
+				if got := len(cache); got != 1 {
+					t.Errorf("the recording holds %d records, want the hibernation only", got)
+				}
+				assertSnapshot(t, "the recorded hibernation", findLifecycleAt(t, cache, 2), snapshotOf(findLifecycleAt(t, durable, 2)))
+
+				original := snapshotOf(findClosedAt(t, durable, 3))
+				retry := recordingClosed("2026-10-20T13:00:00Z", "repeat")
+				if err := cEntry.write(rec, ctx, retry); err != nil {
+					t.Fatalf("the close confirmation returned %v, want nil", err)
+				}
+				if retry.Meta().Seq != 0 {
+					t.Errorf("the confirmation restamped the supplied close to sequence %d, want 0", retry.Meta().Seq)
+				}
+				durable = logRecords(t, store.path("s1"))
+				if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+					t.Errorf("the durable sequences after the confirmation are %v, want [1 2 3]", got)
+				}
+				if got := closedCount(durable); got != 1 {
+					t.Errorf("the durable history holds %d closes, want 1", got)
+				}
+				assertSnapshot(t, "the durable tombstone", findClosedAt(t, durable, 3), original)
+				cache = rec.Records()
+				if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+					t.Fatalf("the recording's lifecycle sequences after the confirmation are %v, want [2 3]", got)
+				}
+				assertSnapshot(t, "the confirmed close", findClosedAt(t, cache, 3), original)
+			})
+		}
+	}
+}
+
+// TestRecordingOrdersMixedAcceptedWrites covers ordinary and lifecycle writes
+// overlapping in either order on one file opening. The recorded history is
+// ordered by authoritative sequence, not by completion order.
+func TestRecordingOrdersMixedAcceptedWrites(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name+"/ordinary-then-lifecycle", func(t *testing.T) {
+			store, rec := newRecordingStore(t)
+			barrier := &recordingBarrierStore{FileStore: store}
+			appendGate := newRecordingGate()
+			barrier.setAppendGate(appendGate, func(rec core.Record) bool {
+				_, ok := rec.(*core.SessionNamedRecord)
+				return ok
+			})
+			rec.Store = barrier
+
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "n"}
+			ordinaryDone := make(chan error, 1)
+			go func() { ordinaryDone <- rec.Append(ctx, named) }()
+			awaitRecording(t, appendGate.entered, "the ordinary append barrier")
+
+			hibernate := hibernatedRecord(testWakes()...)
+			if err := entry.write(rec, ctx, hibernate); err != nil {
+				close(appendGate.release)
+				t.Fatalf("the hibernation returned %v, want nil", err)
+			}
+			close(appendGate.release)
+			if err := awaitRecording(t, ordinaryDone, "the ordinary append"); err != nil {
+				t.Fatalf("the ordinary append returned %v, want nil", err)
+			}
+			durable := logRecords(t, store.path("s1"))
+			if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+				t.Fatalf("the durable sequences are %v, want [1 2 3]", got)
+			}
+			if got := recordNames(durable); !reflect.DeepEqual(got, []string{"session.created", "session.named", "session.hibernated"}) {
+				t.Errorf("the durable records are %v, want created, named, hibernated", got)
+			}
+			cache := rec.Records()
+			if got := recordingSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+				t.Fatalf("the recording's sequences are %v, want [2 3]", got)
+			}
+			if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.named", "session.hibernated"}) {
+				t.Errorf("the recorded records are %v, want named then hibernated", got)
+			}
+			assertRecordingMatchesDurable(t, "the recorded hibernation", cache, durable, 3)
+		})
+
+		t.Run(entry.name+"/lifecycle-then-ordinary", func(t *testing.T) {
+			store, rec := newRecordingStore(t)
+			barrier := &recordingBarrierStore{FileStore: store}
+			readGate := newRecordingGate()
+			readGate.snapshotFirst = true
+			barrier.setReadGate(readGate)
+			rec.Store = barrier
+
+			hibernateDone := make(chan error, 1)
+			go func() { hibernateDone <- entry.write(rec, ctx, hibernatedRecord(testWakes()...)) }()
+			awaitRecording(t, readGate.entered, "the hibernation readback barrier")
+
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "n"}
+			if err := rec.Append(ctx, named); err != nil {
+				close(readGate.release)
+				t.Fatalf("the ordinary append returned %v, want nil", err)
+			}
+			close(readGate.release)
+			if err := awaitRecording(t, hibernateDone, "the hibernation"); err != nil {
+				t.Fatalf("the hibernation returned %v, want nil", err)
+			}
+			durable := logRecords(t, store.path("s1"))
+			if got := recordNames(durable); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.named"}) {
+				t.Errorf("the durable records are %v, want created, hibernated, named", got)
+			}
+			cache := rec.Records()
+			if got := recordingSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+				t.Fatalf("the recording's sequences are %v, want [2 3]", got)
+			}
+			if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.hibernated", "session.named"}) {
+				t.Errorf("the recorded records are %v, want hibernated then named", got)
+			}
+			assertRecordingMatchesDurable(t, "the recorded hibernation", cache, durable, 2)
+		})
+	}
+
+	t.Run("ordinary-appends-reverse-completion", func(t *testing.T) {
+		store, rec := newRecordingStore(t)
+		barrier := &recordingBarrierStore{FileStore: store}
+		gate := newRecordingGate()
+		barrier.setAppendGate(gate, func(rec core.Record) bool {
+			named, ok := rec.(*core.SessionNamedRecord)
+			return ok && named.Name == "first"
+		})
+		rec.Store = barrier
+
+		first := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "first"}
+		firstDone := make(chan error, 1)
+		go func() { firstDone <- rec.Append(ctx, first) }()
+		awaitRecording(t, gate.entered, "the first ordinary append barrier")
+
+		second := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "second"}
+		if err := rec.Append(ctx, second); err != nil {
+			close(gate.release)
+			t.Fatalf("the second ordinary append returned %v, want nil", err)
+		}
+		if second.Meta().Seq != 3 {
+			close(gate.release)
+			t.Fatalf("the second ordinary append stamped sequence %d, want 3", second.Meta().Seq)
+		}
+		close(gate.release)
+		if err := awaitRecording(t, firstDone, "the first ordinary append"); err != nil {
+			t.Fatalf("the first ordinary append returned %v, want nil", err)
+		}
+		durable := logRecords(t, store.path("s1"))
+		if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+			t.Fatalf("the durable sequences are %v, want [1 2 3]", got)
+		}
+		cache := rec.Records()
+		if got := recordingSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+			t.Fatalf("the recording's sequences are %v, want [2 3]", got)
+		}
+		if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.named", "session.named"}) {
+			t.Errorf("the recorded records are %v, want two named records", got)
+		}
+		for i, name := range []string{"first", "second"} {
+			named, ok := cache[i].(*core.SessionNamedRecord)
+			if !ok || named.Name != name {
+				t.Errorf("the recorded record %d is %+v, want the named record %q", i, cache[i], name)
+			}
+		}
+	})
+}
+
+// TestRecordingOutOfOrderFailedReadback covers an earlier write whose
+// readback fails after a later close was published: the proven write is kept
+// in authoritative order without regressing the lifecycle high-water.
+func TestRecordingOutOfOrderFailedReadback(t *testing.T) {
+	ctx := context.Background()
+	for _, hEntry := range recordingWriteEntries() {
+		for _, cEntry := range recordingWriteEntries() {
+			t.Run(hEntry.name+"/"+cEntry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				barrier := &recordingBarrierStore{FileStore: store}
+				rec.Store = barrier
+				gate := newRecordingGate()
+				gate.fail = errInjected
+				barrier.setReadGate(gate)
+
+				hibernateDone := make(chan error, 1)
+				go func() { hibernateDone <- hEntry.write(rec, ctx, hibernatedRecord(testWakes()...)) }()
+				awaitRecording(t, gate.entered, "the failing hibernation readback barrier")
+
+				closed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+				if err := cEntry.write(rec, ctx, closed); err != nil {
+					close(gate.release)
+					t.Fatalf("the close returned %v, want nil", err)
+				}
+				close(gate.release)
+				if err := awaitRecording(t, hibernateDone, "the hibernation"); err != nil {
+					t.Fatalf("the hibernation returned %v, want nil", err)
+				}
+
+				durable := logRecords(t, store.path("s1"))
+				if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+					t.Fatalf("the durable sequences are %v, want [1 2 3]", got)
+				}
+				cache := rec.Records()
+				if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+					t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
+				}
+				if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.hibernated", "session.closed"}) {
+					t.Errorf("the recorded records are %v, want the hibernation then the close", got)
+				}
+				assertRecordingMatchesDurable(t, "the recorded lifecycle", cache, durable, 2, 3)
+
+				// A confirmed close with a failed readback still succeeds only
+				// while the authoritative high-water stays the close.
+				current := findClosedAt(t, durable, 3)
+				gate2 := newRecordingGate()
+				gate2.fail = errInjected
+				barrier.setReadGate(gate2)
+				confirmDone := make(chan error, 1)
+				go func() { confirmDone <- cEntry.write(rec, ctx, current) }()
+				awaitRecording(t, gate2.entered, "the confirmation readback barrier")
+				close(gate2.release)
+				if err := awaitRecording(t, confirmDone, "the confirmation"); err != nil {
+					t.Fatalf("the confirmation with a failed readback returned %v, want nil", err)
+				}
+				after := rec.Records()
+				if got := lifecycleSeqs(after); !reflect.DeepEqual(got, []int64{2, 3}) {
+					t.Errorf("the recording's lifecycle sequences after the confirmation are %v, want [2 3]", got)
+				}
+				if got := recordingSeqs(logRecords(t, store.path("s1"))); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+					t.Errorf("the durable sequences after the confirmation are %v, want [1 2 3]", got)
+				}
+			})
+		}
+	}
+}
+
+// TestRecordingEqualClockPreStamp covers an equal clock across a failed write
+// and its retry: a successful authoritative reconciliation records the close
+// once, while an unreadable retry of the unchanged unseen pre-stamp still
+// reports the read failure.
+func TestRecordingEqualClockPreStamp(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name+"/successful-retry", func(t *testing.T) {
+			clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+			store, rec := newRecordingClockStore(t, clk)
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+			store.open.log.writeFault = store.open.log.writes + 1
+			ambiguous := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, ambiguous); !errors.Is(err, errInjected) {
+				t.Fatalf("the zero-byte close returned %v, want the injected write failure", err)
+			}
+			if ambiguous.Meta().Seq != 3 {
+				t.Fatalf("the failed close stamped sequence %d, want 3", ambiguous.Meta().Seq)
+			}
+			stampBeforeRetry := stampOf(ambiguous)
+			store.open.log.writeFault = 0
+			if err := entry.write(rec, ctx, ambiguous); err != nil {
+				t.Fatalf("the equal-clock retry returned %v, want nil", err)
+			}
+			if after := stampOf(ambiguous); after != stampBeforeRetry {
+				t.Fatalf("the equal-clock retry changed the stamp from %+v to %+v", stampBeforeRetry, after)
+			}
+			durable := logRecords(t, store.path("s1"))
+			if got := lifecycleSeqs(durable); !reflect.DeepEqual(got, []int64{2, 3}) {
+				t.Fatalf("the durable lifecycle sequences are %v, want [2 3]", got)
+			}
+			cache := rec.Records()
+			if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+				t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
+			}
+			assertRecordingMatchesDurable(t, "the recorded close", cache, durable, 3)
+			if err := entry.write(rec, ctx, ambiguous); err != nil {
+				t.Fatalf("the repeated close returned %v, want nil", err)
+			}
+			if got := lifecycleSeqs(rec.Records()); !reflect.DeepEqual(got, []int64{2, 3}) {
+				t.Errorf("the recording's lifecycle sequences after the repeat are %v, want [2 3]", got)
+			}
+			if got := closedCount(logRecords(t, store.path("s1"))); got != 1 {
+				t.Errorf("the durable log holds %d closes, want 1", got)
+			}
+		})
+
+		t.Run(entry.name+"/failed-readback", func(t *testing.T) {
+			clk := &testClock{t: time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)}
+			store, rec := newRecordingClockStore(t, clk)
+			if err := rec.Append(ctx, hibernatedRecord()); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+			store.open.log.writeFault = store.open.log.writes + 1
+			ambiguous := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, ambiguous); !errors.Is(err, errInjected) {
+				t.Fatalf("the zero-byte close returned %v, want the injected write failure", err)
+			}
+			store.open.log.writeFault = 0
+			store.readFault = errInjected
+			if err := entry.write(rec, ctx, ambiguous); !errors.Is(err, errInjected) {
+				t.Fatalf("the unreadable equal-clock retry returned %v, want the read failure", err)
+			}
+			if got := lifecycleSeqs(rec.Records()); !reflect.DeepEqual(got, []int64{2}) {
+				t.Fatalf("the recording's lifecycle sequences after the unreadable retry are %v, want [2]", got)
+			}
+			store.readFault = nil
+			if err := entry.write(rec, ctx, ambiguous); err != nil {
+				t.Fatalf("the retry after the read recovered returned %v, want nil", err)
+			}
+			durable := logRecords(t, store.path("s1"))
+			if got := closedCount(durable); got != 1 {
+				t.Fatalf("the durable log holds %d closes, want 1", got)
+			}
+			cache := rec.Records()
+			if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+				t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
+			}
+			assertRecordingMatchesDurable(t, "the recorded close", cache, durable, 3)
+		})
+	}
+}
+
+// TestLifecycleWriteFailureThenOrdinaryAppend covers the file store's
+// sequence allocation after a failed lifecycle write: the next ordinary
+// append and the later close take dense, unique sequences, and a reload
+// observes the same history as the recording.
+func TestLifecycleWriteFailureThenOrdinaryAppend(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name+"/zero-byte", func(t *testing.T) {
+			store, rec := newRecordingStore(t)
+			if err := rec.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+			store.open.log.writeFault = store.open.log.writes + 1
+			failed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, failed); !errors.Is(err, errInjected) {
+				t.Fatalf("the zero-byte close returned %v, want the injected write failure", err)
+			}
+			if failed.Meta().Seq != 3 {
+				t.Fatalf("the failed close stamped sequence %d, want 3", failed.Meta().Seq)
+			}
+			if got := recordingSeqs(logRecords(t, store.path("s1"))); !reflect.DeepEqual(got, []int64{1, 2}) {
+				t.Fatalf("the durable sequences after the zero-byte failure are %v, want [1 2]", got)
+			}
+			if got := lifecycleSeqs(rec.Records()); !reflect.DeepEqual(got, []int64{2}) {
+				t.Fatalf("the recording's lifecycle sequences after the failure are %v, want [2]", got)
+			}
+			store.open.log.writeFault = 0
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "after-failure"}
+			if err := rec.Append(ctx, named); err != nil {
+				t.Fatalf("the ordinary append after the failure returned %v, want nil", err)
+			}
+			if named.Meta().Seq != 3 {
+				t.Fatalf("the ordinary append stamped sequence %d, want 3", named.Meta().Seq)
+			}
+			closed := recordingClosed("2026-10-20T12:13:00Z", "kill")
+			if err := entry.write(rec, ctx, closed); err != nil {
+				t.Fatalf("the close after the ordinary append returned %v, want nil", err)
+			}
+			if closed.Meta().Seq != 4 {
+				t.Fatalf("the close stamped sequence %d, want 4", closed.Meta().Seq)
+			}
+			durable := logRecords(t, store.path("s1"))
+			if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+				t.Fatalf("the durable sequences are %v, want [1 2 3 4]", got)
+			}
+			if got := recordNames(durable); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.named", "session.closed"}) {
+				t.Errorf("the durable records are %v, want the create, hibernation, named and close", got)
+			}
+			if got := closedCount(durable); got != 1 {
+				t.Errorf("the durable history holds %d closes, want 1", got)
+			}
+			cache := rec.Records()
+			if got := recordingSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3, 4}) {
+				t.Fatalf("the recording's sequences are %v, want [2 3 4]", got)
+			}
+			assertRecordingMatchesDurable(t, "the recorded close", cache, durable, 2, 4)
+
+			loaded, err := rec.Reopen(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reopening the session: %v", err)
+			}
+			if got := recordingSeqs(loaded.Records); !reflect.DeepEqual(got, []int64{1, 2, 3, 4, 5}) {
+				t.Errorf("the reopened sequences are %v, want [1 2 3 4 5]", got)
+			}
+			if got := recordNames(loaded.Records); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.named", "session.closed", "session.reopened"}) {
+				t.Errorf("the reopened records are %v, want the create, hibernation, named, close and reopen", got)
+			}
+			if got := snapshotOf(findClosedAt(t, loaded.Records, 4)); !reflect.DeepEqual(got, snapshotOf(findClosedAt(t, durable, 4))) {
+				t.Errorf("the reopened close is %+v, want the durable %+v", got, snapshotOf(findClosedAt(t, durable, 4)))
+			}
+			merged := rec.RecordsWith(loaded.Records)
+			if got := recordingSeqs(merged); !reflect.DeepEqual(got, []int64{1, 2, 3, 4, 5}) {
+				t.Errorf("the merged sequences are %v, want [1 2 3 4 5]", got)
+			}
+			if got := len(merged); got != 5 {
+				t.Errorf("the merged history holds %d records, want 5", got)
+			}
+		})
+
+		t.Run(entry.name+"/complete-write-sync-error", func(t *testing.T) {
+			store, rec := newRecordingStore(t)
+			if err := rec.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+			store.lifecycleSyncFault = errInjected
+			ambiguous := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, ambiguous); !errors.Is(err, errInjected) {
+				t.Fatalf("the ambiguous close returned %v, want the injected sync failure", err)
+			}
+			store.lifecycleSyncFault = nil
+			if ambiguous.Meta().Seq != 3 {
+				t.Fatalf("the ambiguous close stamped sequence %d, want 3", ambiguous.Meta().Seq)
+			}
+			if got := closedCount(logRecords(t, store.path("s1"))); got != 1 {
+				t.Fatalf("the durable log holds %d closes after the sync error, want 1", got)
+			}
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "after-complete"}
+			if err := rec.Append(ctx, named); err != nil {
+				t.Fatalf("the ordinary append after the sync error returned %v, want nil", err)
+			}
+			if named.Meta().Seq != 4 {
+				t.Fatalf("the ordinary append stamped sequence %d, want 4", named.Meta().Seq)
+			}
+			durable := logRecords(t, store.path("s1"))
+			if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+				t.Fatalf("the durable sequences are %v, want [1 2 3 4]", got)
+			}
+			if got := closedCount(durable); got != 1 {
+				t.Errorf("the durable history holds %d closes, want one complete close", got)
+			}
+			retry := recordingClosed("2026-10-20T13:00:00Z", "repeat")
+			if err := entry.write(rec, ctx, retry); err != nil {
+				t.Fatalf("the close confirmation returned %v, want nil", err)
+			}
+			if retry.Meta().Seq != 0 {
+				t.Errorf("the confirmation restamped the supplied close to sequence %d, want 0", retry.Meta().Seq)
+			}
+			if got := closedCount(logRecords(t, store.path("s1"))); got != 1 {
+				t.Errorf("the durable history holds %d closes after the confirmation, want 1", got)
+			}
+			cache := rec.Records()
+			if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+				t.Errorf("the recording's lifecycle sequences are %v, want [2 3]", got)
+			}
+			assertSnapshot(t, "the recorded close", findClosedAt(t, cache, 3), snapshotOf(findClosedAt(t, durable, 3)))
+		})
+		t.Run(entry.name+"/partial-write", func(t *testing.T) {
+			store, rec := newRecordingStore(t)
+			if err := rec.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+			before, err := os.ReadFile(store.path("s1"))
+			if err != nil {
+				t.Fatalf("reading the durable bytes: %v", err)
+			}
+			store.open.log.partialWriteFault = store.open.log.writes + 1
+			failed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, failed); !errors.Is(err, errInjected) {
+				t.Fatalf("the partial write returned %v, want the injected write failure", err)
+			}
+			if failed.Meta().Seq != 3 {
+				t.Fatalf("the partial write stamped sequence %d, want 3", failed.Meta().Seq)
+			}
+			store.open.log.partialWriteFault = 0
+			after, err := os.ReadFile(store.path("s1"))
+			if err != nil {
+				t.Fatalf("reading the durable bytes after the partial write: %v", err)
+			}
+			if !bytes.Equal(after, before) {
+				t.Fatalf("the partial write changed the durable bytes from %d to %d", len(before), len(after))
+			}
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "after-partial"}
+			if err := rec.Append(ctx, named); err != nil {
+				t.Fatalf("the ordinary append after the partial write returned %v, want nil", err)
+			}
+			if named.Meta().Seq != 3 {
+				t.Fatalf("the ordinary append stamped sequence %d, want 3", named.Meta().Seq)
+			}
+			closed := recordingClosed("2026-10-20T12:13:00Z", "kill")
+			if err := entry.write(rec, ctx, closed); err != nil {
+				t.Fatalf("the close after the partial write returned %v, want nil", err)
+			}
+			if closed.Meta().Seq != 4 {
+				t.Fatalf("the close stamped sequence %d, want 4", closed.Meta().Seq)
+			}
+			durable := logRecords(t, store.path("s1"))
+			if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+				t.Fatalf("the durable sequences after the partial write are %v, want [1 2 3 4]", got)
+			}
+			if got := recordNames(durable); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.named", "session.closed"}) {
+				t.Errorf("the durable records are %v, want the create, hibernation, named and close", got)
+			}
+			cache := rec.Records()
+			if got := recordingSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3, 4}) {
+				t.Fatalf("the recording's sequences are %v, want [2 3 4]", got)
+			}
+			assertRecordingMatchesDurable(t, "the recorded close", cache, durable, 2, 4)
+			loaded, err := rec.Reopen(ctx, "s1")
+			if err != nil {
+				t.Fatalf("reopening after the partial write: %v", err)
+			}
+			if got := recordingSeqs(loaded.Records); !reflect.DeepEqual(got, []int64{1, 2, 3, 4, 5}) {
+				t.Errorf("the reopened sequences are %v, want [1 2 3 4 5]", got)
+			}
+		})
+	}
+
+	t.Run("torn-suffix", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := NewStore(dir)
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		path := store.path("s1")
+		if err := store.Close(); err != nil {
+			t.Fatalf("closing the store: %v", err)
+		}
+		appendBytes(t, path, []byte(`{"record":"session.closed","seq":2`))
+		store, err = NewStore(dir)
+		if err != nil {
+			t.Fatalf("reopening the store: %v", err)
+		}
+		t.Cleanup(func() { store.Close() })
+		rec := &Recording{Store: store}
+		loaded, err := rec.Load(ctx, "s1")
+		if err != nil {
+			t.Fatalf("loading the torn session: %v", err)
+		}
+		if got := recordingSeqs(loaded.Records); !reflect.DeepEqual(got, []int64{1}) {
+			t.Fatalf("the loaded sequences are %v, want [1]", got)
+		}
+		if err := rec.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+			t.Fatalf("recording the hibernation after the torn suffix: %v", err)
+		}
+		closed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+		if err := rec.AppendLifecycle(ctx, closed); err != nil {
+			t.Fatalf("recording the close after the torn suffix: %v", err)
+		}
+		durable := logRecords(t, path)
+		if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+			t.Fatalf("the durable sequences after repair are %v, want [1 2 3]", got)
+		}
+		if got := recordNames(durable); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.closed"}) {
+			t.Errorf("the durable records are %v, want the create, hibernation and close", got)
+		}
+	})
 }

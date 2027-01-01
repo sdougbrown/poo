@@ -589,6 +589,66 @@ func TestLifecycleWriteRecoversTheLiveSequenceAfterAZeroByteWrite(t *testing.T) 
 	})
 }
 
+// TestLogPartialWriteRollsBackAndKeepsSequenceDense covers a direct log write
+// that persists part of its line and fails: the partial bytes are cut back,
+// the failed write consumes no sequence number, and the next complete record
+// takes the next dense number without a gap or a hole.
+func TestLogPartialWriteRollsBackAndKeepsSequenceDense(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	log, err := Open(path)
+	if err != nil {
+		t.Fatalf("opening the log: %v", err)
+	}
+	defer log.Close()
+
+	if err := log.Append(ctx, runStarted("r1")); err != nil {
+		t.Fatalf("appending the first record: %v", err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the log bytes: %v", err)
+	}
+	log.partialWriteFault = log.writes + 1
+	failed := runStarted("r2")
+	if err := log.Append(ctx, failed); !errors.Is(err, errInjected) {
+		t.Fatalf("the partial write returned %v, want the injected write failure", err)
+	}
+	if failed.Meta().Seq != 2 {
+		t.Fatalf("the failed write stamped sequence %d, want 2", failed.Meta().Seq)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading the log bytes after the partial write: %v", err)
+	}
+	if !bytes.Equal(after, before) {
+		t.Fatalf("the partial write left %d bytes, want the original %d", len(after), len(before))
+	}
+	if log.seq != 1 {
+		t.Fatalf("the failed write advanced the live sequence to %d, want 1", log.seq)
+	}
+	log.partialWriteFault = 0
+	next := runStarted("r3")
+	if err := log.Append(ctx, next); err != nil {
+		t.Fatalf("the append after the partial write returned %v, want nil", err)
+	}
+	if next.Meta().Seq != 2 {
+		t.Fatalf("the next record stamped sequence %d, want 2", next.Meta().Seq)
+	}
+	recs := logRecords(t, path)
+	if len(recs) != 2 {
+		t.Fatalf("the log holds %d records, want 2", len(recs))
+	}
+	for i, rec := range recs {
+		if rec.Meta().Seq != int64(i+1) {
+			t.Errorf("record %d is stamped sequence %d, want %d", i, rec.Meta().Seq, i+1)
+		}
+	}
+	if _, err := log.ReadRecords(ctx); err != nil {
+		t.Fatalf("the log readback failed after the partial write: %v", err)
+	}
+}
+
 // TestKillCleanupFailureJoinsCloseWithOperation covers the cleanup failure.
 // A close that fails while cleaning up after a failed sync is reported beside
 // the sync failure. A retry then succeeds without another tombstone.
@@ -2861,9 +2921,9 @@ func TestLifecycleRefusalLeavesTornLogUnchanged(t *testing.T) {
 						t.Fatalf("creating the session: %v", err)
 					}
 					appendRecords(t, store, runStarted("r1"), lifecycleSettled("r1"))
-					// A zero-byte failure advances the live log sequence
-					// without writing a record; the incomplete suffix then
-					// sits after the complete lines.
+					// A zero-byte failure leaves the live log sequence at the last
+					// complete record; the incomplete suffix then sits after the
+					// complete lines.
 					store.open.log.writeFault = store.open.log.writes + 1
 					if err := store.Append(ctx, runStarted("r2")); err == nil {
 						t.Fatal("the zero-byte write succeeded")
@@ -2877,8 +2937,8 @@ func TestLifecycleRefusalLeavesTornLogUnchanged(t *testing.T) {
 					}
 					beforeRecs := logRecords(t, path)
 					beforeSeq := store.open.log.seq
-					if beforeSeq != int64(len(beforeRecs))+1 {
-						t.Fatalf("the live sequence is %d, want %d", beforeSeq, len(beforeRecs)+1)
+					if beforeSeq != int64(len(beforeRecs)) {
+						t.Fatalf("the live sequence is %d, want %d", beforeSeq, len(beforeRecs))
 					}
 					cand := tc.rec()
 					if err := entry.write(store, cand); err == nil {

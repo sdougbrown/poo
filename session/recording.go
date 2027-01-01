@@ -15,15 +15,34 @@ import (
 // of it. A consumer that serves a session's history needs the
 // records: the history is a projection of them, and a store that
 // only writes them to a file cannot hand them over.
+//
+// Concurrent Append and AppendLifecycle calls may overlap on one opening.
+// Each accepted write contributes its own outcome once, and the recorded
+// history is ordered by authoritative sequence after reconciliation. While a
+// write is still unresolved, the recorded history is an ordered accepted
+// projection rather than a continuously gap-free live prefix.
+//
+// Load and Reopen are stable-opening boundaries. Each waits for outstanding
+// Recording writes and their reconciliation to finish, and holds new writes
+// until it returns. A caller that replaces an opening through another route
+// must wait for outstanding Recording writes itself; a loaded prefix stays
+// loaded history and is never synthesized into the recording's cache.
 type Recording struct {
 	// Store is the store the records are written to. A recording over
 	// nothing keeps its records in memory.
 	Store
 
+	// ops serializes opening changes with writes. Writes take the shared
+	// lock so they may overlap each other's delegate I/O; Load and Reopen
+	// take the exclusive lock so they wait for outstanding writes and
+	// their reconciliation, and hold new writes until they return. The
+	// delegate I/O runs without mu.
+	ops sync.RWMutex
 	// mu guards the records, their cached timestamp summary and the
 	// authoritative lifecycle high-water.
 	mu sync.Mutex
-	// records are the records that were written, in order.
+	// records are the records that were written, in authoritative
+	// sequence order.
 	records      []core.Record
 	createdAt    string
 	lastActivity string
@@ -90,7 +109,12 @@ func latestLifecycleMark(recs []core.Record) lifecycleMark {
 }
 
 // Append writes a record and keeps it.
+//
+// Concurrent calls may overlap on one opening; the accepted history is
+// ordered by authoritative sequence after reconciliation.
 func (r *Recording) Append(ctx context.Context, rec core.Record) error {
+	r.ops.RLock()
+	defer r.ops.RUnlock()
 	if r.Store != nil {
 		// The buffer is a copy of what the store accepted: a record the
 		// write refused is in neither.
@@ -139,7 +163,7 @@ func (r *Recording) record(rec core.Record) {
 // recording's mutex.
 func (r *Recording) recordLocked(rec core.Record) {
 	rec = snapshotLifecycle(rec)
-	r.records = append(r.records, rec)
+	r.insertRecordLocked(rec)
 	if r.createdAt == "" {
 		if header, ok := rec.(*core.SessionCreatedRecord); ok && header.CreatedAt != "" {
 			r.createdAt = header.CreatedAt
@@ -151,40 +175,123 @@ func (r *Recording) recordLocked(rec core.Record) {
 	r.observeLifecycleLocked(rec)
 }
 
+// insertRecordLocked keeps the recording in authoritative sequence order.
+// A record with no sequence number keeps its arrival place after any stamped
+// records. The caller holds the recording's mutex.
+func (r *Recording) insertRecordLocked(rec core.Record) {
+	seq := rec.Meta().Seq
+	at := len(r.records)
+	if seq > 0 {
+		for i, existing := range r.records {
+			if existing.Meta().Seq > seq {
+				at = i
+				break
+			}
+		}
+	}
+	r.records = append(r.records, nil)
+	copy(r.records[at+1:], r.records[at:])
+	r.records[at] = rec
+}
+
 // recordLifecycle keeps the recording aligned with the lifecycle record the
 // wrapped store now holds and reports when it cannot.
 //
 // A store appends a lifecycle record or confirms an existing complete
 // tombstone. Reading the authoritative chain tells the two apart, advances
-// the lifecycle high-water and keeps the stored record once with its sequence
-// and original metadata.
+// the lifecycle high-water and keeps this call's accepted outcome once with
+// its original sequence and metadata. Authoritative records beyond this
+// call's outcome advance progress only; they are not imported into the
+// accepted history. Outcomes are inserted by authoritative sequence, not by
+// completion order.
 //
 // When the read fails, the recording falls back only to what this call proves.
-// A record the recording already holds is a duplicate only when it matches
-// the authoritative high-water. A record stamped by this call is the write's
-// own record. A record that carried its stamp in may name an unsuccessful
-// earlier attempt while the store confirmed a different record. An unseen
-// pre-stamped record is never cached; the read failure is returned.
+// A record already held is a duplicate only when it matches the authoritative
+// high-water. A record stamped by this call is the write's own record. A
+// record that carried its stamp in may name an unsuccessful earlier attempt
+// while the store confirmed a different record. An unseen pre-stamped record
+// is never cached; the read failure is returned.
 func (r *Recording) recordLifecycle(ctx context.Context, rec core.Record, before recordStamp) error {
 	recs, err := r.Store.ReadRecords(ctx)
 	if err != nil {
 		return r.reconcileLifecycleReadFailure(rec, before, err)
 	}
-	auth := latestLifecycleRecord(recs)
-	if auth == nil {
-		if rec.Meta().Seq != 0 {
-			r.keepStampedLifecycle(rec)
+	outcome := acceptedLifecycleOutcome(recs, rec, before)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if auth := latestLifecycleRecord(recs); auth != nil {
+		r.observeLifecycleLocked(auth)
+	}
+	if outcome == nil || r.hasLifecycleLocked(outcome) {
+		return nil
+	}
+	r.recordLocked(outcome)
+	return nil
+}
+
+// acceptedLifecycleOutcome locates this call's accepted lifecycle record in
+// the authoritative history. A fresh stamp names the record this call wrote.
+// A close that was not freshly stamped confirms the current tombstone with
+// the stored metadata. A non-close retry that was not freshly stamped matches
+// its own sequence and kind; it never borrows another call's latest record.
+func acceptedLifecycleOutcome(recs []core.Record, rec core.Record, before recordStamp) core.Record {
+	event, ok := canonicalLifecycleEvent(rec)
+	if !ok {
+		return nil
+	}
+	if _, isClose := rec.(*core.SessionClosedRecord); isClose {
+		if before.establishedBy(rec) {
+			if out := lifecycleAtSequence(recs, rec.Meta().Seq, event); out != nil {
+				return out
+			}
+			return rec
+		}
+		if out := latestClosedRecord(recs); out != nil {
+			return out
+		}
+		if rec.Meta().Seq > 0 {
+			return rec
 		}
 		return nil
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.observeLifecycleLocked(auth)
-	if r.hasLifecycleLocked(auth) {
+	if seq := rec.Meta().Seq; seq > 0 {
+		if out := lifecycleAtSequence(recs, seq, event); out != nil {
+			return out
+		}
+	}
+	if before.establishedBy(rec) {
+		return rec
+	}
+	return nil
+}
+
+// lifecycleAtSequence returns the authoritative lifecycle record at seq when
+// its canonical event matches event.
+func lifecycleAtSequence(recs []core.Record, seq int64, event string) core.Record {
+	if seq <= 0 {
 		return nil
 	}
-	r.recordLocked(auth)
+	for _, rec := range recs {
+		if rec.Meta().Seq != seq {
+			continue
+		}
+		if canonical, ok := canonicalLifecycleEvent(rec); ok && canonical == event {
+			return rec
+		}
+	}
 	return nil
+}
+
+// latestClosedRecord returns the current tombstone in an authoritative
+// history.
+func latestClosedRecord(recs []core.Record) core.Record {
+	var latest core.Record
+	for _, rec := range recs {
+		if _, ok := rec.(*core.SessionClosedRecord); ok {
+			latest = rec
+		}
+	}
+	return latest
 }
 
 // reconcileLifecycleReadFailure aligns the recording without the authoritative
@@ -261,16 +368,6 @@ func (r *Recording) isAfterLifecycleProgressLocked(rec core.Record) bool {
 	return mark.seq > r.lifecycle.seq
 }
 
-// keepStampedLifecycle keeps a stamped record the recording does not hold yet.
-func (r *Recording) keepStampedLifecycle(rec core.Record) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.hasLifecycleLocked(rec) {
-		return
-	}
-	r.recordLocked(rec)
-}
-
 // hasLifecycleLocked reports whether the recording already holds rec. The
 // caller holds the recording's mutex.
 func (r *Recording) hasLifecycleLocked(rec core.Record) bool {
@@ -298,9 +395,14 @@ func latestLifecycleRecord(recs []core.Record) core.Record {
 // AppendLifecycle appends a lifecycle record through the wrapped store's
 // retained-authority writer and keeps the authoritative record.
 //
+// Concurrent calls may overlap on one opening; the accepted history is
+// ordered by authoritative sequence after reconciliation.
+//
 // A store that does not implement LifecycleWriter does not support lifecycle
 // writes: the call fails instead of acknowledging a record it did not store.
 func (r *Recording) AppendLifecycle(ctx context.Context, rec core.Record) error {
+	r.ops.RLock()
+	defer r.ops.RUnlock()
 	writer, ok := r.Store.(LifecycleWriter)
 	if !ok || writer == nil {
 		return &Error{Code: CodeStoreError, Message: "the store cannot append lifecycle records"}
@@ -328,9 +430,13 @@ func (r *Recording) EndSession(ctx context.Context, id, source string) error {
 // Load reads a session through the wrapped store and observes the loaded
 // history's latest lifecycle position by value.
 //
+// Load is a stable-opening boundary: it waits for outstanding Recording
+// writes and their reconciliation, and holds new writes until it returns.
 // The loaded records are not added to the recording and its timestamps are
 // unchanged. A failed load leaves the recording as it was.
 func (r *Recording) Load(ctx context.Context, id string) (*Loaded, error) {
+	r.ops.Lock()
+	defer r.ops.Unlock()
 	loaded, err := r.Store.Load(ctx, id)
 	if err != nil {
 		return nil, err
@@ -345,6 +451,8 @@ func (r *Recording) Load(ctx context.Context, id string) (*Loaded, error) {
 // Reopen explicitly reopens a closed session through the wrapped store's
 // SessionReopener.
 //
+// Reopen is a stable-opening boundary: it waits for outstanding Recording
+// writes and their reconciliation, and holds new writes until it returns.
 // A store that does not implement SessionReopener does not support explicit
 // reopening: the call fails instead of falling back to an ordinary load. The
 // returned loaded session carries the authoritative history. The
@@ -352,6 +460,8 @@ func (r *Recording) Load(ctx context.Context, id string) (*Loaded, error) {
 // present after a retry. The recording does not append a speculative copy,
 // so the loaded history is initialized once.
 func (r *Recording) Reopen(ctx context.Context, id string) (*Loaded, error) {
+	r.ops.Lock()
+	defer r.ops.Unlock()
 	reopener, ok := r.Store.(SessionReopener)
 	if !ok || reopener == nil {
 		return nil, &Error{Code: CodeStoreError, Message: "the store cannot reopen a session"}
@@ -474,7 +584,10 @@ func (r *Recording) Records() []core.Record {
 // were read, and the ones that were written since.
 //
 // A recorded record whose sequence number is already in the loaded history
-// is not repeated, so a reopened load's history is initialized once.
+// is not repeated, so a reopened load's history is initialized once. Both
+// portions are exported as independent lifecycle snapshots: a later restamp
+// or mutation of a returned record cannot alter the loaded input or the
+// recorded history.
 func (r *Recording) RecordsWith(loaded []core.Record) []core.Record {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -485,7 +598,9 @@ func (r *Recording) RecordsWith(loaded []core.Record) []core.Record {
 		}
 	}
 	out := make([]core.Record, 0, len(loaded)+len(r.records))
-	out = append(out, loaded...)
+	for _, rec := range loaded {
+		out = append(out, snapshotLifecycle(rec))
+	}
 	for _, rec := range r.records {
 		if seq := rec.Meta().Seq; seq > 0 && seen[seq] {
 			continue

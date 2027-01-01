@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -58,6 +59,9 @@ type Log struct {
 	// writeFault is the number of writes that succeed before a write fails
 	// without writing any bytes. It is a test hook.
 	writeFault int
+	// partialWriteFault is the number of writes that succeed before a write
+	// persists half its line and fails. It is a test hook.
+	partialWriteFault int
 	// writes counts the writes the log attempted. It is a test hook.
 	writes int
 }
@@ -148,6 +152,10 @@ func (l *Log) Path() string { return l.path }
 // A context that is already done is refused before any write work,
 // without consuming a sequence number, so the log's numbering stays
 // dense. The closed-log check below is a precondition, not write work.
+//
+// A write that fails without persisting the complete line consumes no
+// sequence number and any partial bytes are cut back, so the next complete
+// record takes the next number and the file has no torn line.
 func (l *Log) Append(ctx context.Context, rec core.Record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -161,12 +169,12 @@ func (l *Log) Append(ctx context.Context, rec core.Record) error {
 	if l.appendFault > 0 && l.appends == l.appendFault {
 		return fmt.Errorf("session: appending %s: %w", rec.Meta().Record, errInjected)
 	}
-	l.seq++
+	next := l.seq + 1
 	at := time.Now()
 	if l.now != nil {
 		at = l.now()
 	}
-	core.Stamp(rec, l.seq, at)
+	core.Stamp(rec, next, at)
 
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -177,10 +185,69 @@ func (l *Log) Append(ctx context.Context, rec core.Record) error {
 	if l.writeFault > 0 && l.writes == l.writeFault {
 		return fmt.Errorf("session: writing %s: %w", rec.Meta().Record, errInjected)
 	}
-	if _, err := l.f.Write(b); err != nil {
-		return fmt.Errorf("session: writing %s: %w", rec.Meta().Record, err)
+	if l.partialWriteFault > 0 && l.writes == l.partialWriteFault {
+		half := len(b) / 2
+		if half < 1 {
+			half = 1
+		}
+		n, err := l.f.Write(b[:half])
+		if err == nil {
+			err = errInjected
+		}
+		return l.failWrite(rec.Meta().Record, n, err)
 	}
+	if err := l.writeLine(b, rec.Meta().Record); err != nil {
+		return err
+	}
+	l.seq = next
 	return nil
+}
+
+// writeLine appends one complete line and reports whether it was written.
+func (l *Log) writeLine(b []byte, label string) error {
+	n, err := l.f.Write(b)
+	if err == nil && n == len(b) {
+		return nil
+	}
+	if err == nil {
+		err = io.ErrShortWrite
+	}
+	return l.failWrite(label, n, err)
+}
+
+// failWrite handles a failed write. Partial bytes are cut back to the last
+// complete record. A log whose partial bytes cannot be removed is closed so
+// a later append cannot extend a torn line; a reload repairs the suffix.
+func (l *Log) failWrite(label string, n int, err error) error {
+	writeErr := fmt.Errorf("session: writing %s: %w", label, err)
+	if n <= 0 {
+		return writeErr
+	}
+	info, statErr := l.f.Stat()
+	if statErr != nil {
+		return l.poisonWrite(writeErr, n, statErr)
+	}
+	target := info.Size() - int64(n)
+	if target < 0 {
+		target = 0
+	}
+	if truncErr := l.f.Truncate(target); truncErr != nil {
+		return l.poisonWrite(writeErr, n, truncErr)
+	}
+	if _, seekErr := l.f.Seek(target, io.SeekStart); seekErr != nil {
+		return l.poisonWrite(writeErr, n, seekErr)
+	}
+	return writeErr
+}
+
+// poisonWrite closes a log whose partial bytes could not be cut back.
+func (l *Log) poisonWrite(writeErr error, n int, cleanupErr error) error {
+	closeErr := l.f.Close()
+	l.f = nil
+	if closeErr != nil {
+		return fmt.Errorf("%w; rolling back %d bytes: %v; closing: %v", writeErr, n, cleanupErr, closeErr)
+	}
+	return fmt.Errorf("%w; rolling back %d bytes: %v", writeErr, n, cleanupErr)
 }
 
 // appendLine writes a record's line as it was recorded.
@@ -199,8 +266,8 @@ func (l *Log) appendLine(ctx context.Context, line []byte, seq int64) error {
 	b := make([]byte, 0, len(line)+1)
 	b = append(b, line...)
 	b = append(b, '\n')
-	if _, err := l.f.Write(b); err != nil {
-		return fmt.Errorf("session: writing a copied record: %w", err)
+	if err := l.writeLine(b, "a copied record"); err != nil {
+		return err
 	}
 	if seq > l.seq {
 		l.seq = seq
