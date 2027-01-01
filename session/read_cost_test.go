@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -164,6 +165,46 @@ func TestADamagedLineIsNotAnUnknownRecord(t *testing.T) {
 		_, err := NewCodec().Decode([]byte(line))
 		if code, _ := CodeOf(err); code != want {
 			t.Errorf("decoding %s failed with %q, want %q", line, code, want)
+		}
+	}
+}
+
+// TestTheSkimAgreesWithAFullScan covers the listing's shortcut: it finishes
+// without the full scan it falls back to, and reads the same summary.
+func TestTheSkimAgreesWithAFullScan(t *testing.T) {
+	const (
+		created = `{"record":"session.created","seq":1,"ts":"2026-12-31T00:00:01Z","working_dir":"/w"}` + "\n"
+		older   = `{"record":"message","seq":2,"ts":"2026-12-31T00:00:02Z"}` + "\n"
+		newest  = `{"record":"tool.result","seq":3,"ts":"2026-12-31T00:00:09Z","text":"ok"}` + "\n"
+		late    = `{"record":"message","seq":4,"ts":"2026-12-31T00:00:03Z","text":"a longer line than the newest"}` + "\n"
+		named   = `{"record":"session.named","seq":5,"ts":"2026-12-31T00:00:10Z","name":"n"}` + "\n"
+	)
+	logs := map[string]string{
+		"only a summarized record":         created,
+		"a skimmed record is newest":       created + older + newest + late,
+		"a summarized record is newest":    created + older + newest + named,
+		"a later line is an older record":  created + named + late,
+		"the log outgrows the read buffer": created + newest + strings.Repeat(late, summaryScanBuffer/len(late)+2),
+	}
+	// A record type the summary starts to read must not be skimmed. Every type
+	// is scanned with each field a summary can read, and is not the newest.
+	for name := range recordTypes {
+		logs["record "+name] = created + `{"record":"` + name + `","seq":2,"ts":"2026-12-31T00:00:02Z","reason":"end_turn","run_id":"r1",` +
+			`"settled_at":"2026-12-31T00:00:02Z","created_at":"2026-12-31T00:00:02Z","mode":"durable","working_dir":"/x",` +
+			`"profile":"p","build":{"name":"b"},"name":"n"}` + "\n" + newest
+	}
+	for name, log := range logs {
+		skimmed, intact, err := scanLines(strings.NewReader(log), true)
+		if err != nil || !intact {
+			t.Errorf("%s: the skim gave up: intact=%v, %v", name, intact, err)
+			continue
+		}
+		full, _, err := scanLines(strings.NewReader(log), false)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !reflect.DeepEqual(skimmed, full) {
+			t.Errorf("%s: the skim read %+v, want %+v", name, skimmed, full)
 		}
 	}
 }
