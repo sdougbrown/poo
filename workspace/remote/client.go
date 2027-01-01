@@ -310,22 +310,21 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	callbackDone := make(chan struct{})
 	dispatched := false
 	var responseStarted atomic.Bool
-	stopWatcher := context.AfterFunc(ctx, func() {
-		defer close(callbackDone)
-		c.cancelRemoteCall(watchCtx, callID, transportCancel, callDone, &responseStarted)
-	})
+	var stopWatcher func() bool
 	defer func() {
 		close(callDone)
-		// Join an already started cancel attempt before retiring its
-		// watcher context, so an early Do return does not abort the call's
-		// one authenticated cancel POST. If stopping the watcher won while
-		// the caller context was already cancelled for a dispatched call,
-		// make that same bounded attempt here so asynchronous cancellation
-		// propagation cannot suppress it.
-		if !stopWatcher() {
-			<-callbackDone
-		} else if dispatched && ctx.Err() != nil && !c.isClosed() {
-			c.cancelRemoteCall(watchCtx, callID, transportCancel, callDone, &responseStarted)
+		if stopWatcher != nil {
+			// Join an already started cancel attempt before retiring its
+			// watcher context, so an early Do return does not abort the call's
+			// one authenticated cancel POST. If stopping the watcher won while
+			// the caller context was already cancelled for a dispatched call,
+			// make that same bounded attempt here so asynchronous cancellation
+			// propagation cannot suppress it.
+			if !stopWatcher() {
+				<-callbackDone
+			} else if dispatched && ctx.Err() != nil && !c.isClosed() {
+				c.cancelRemoteCall(watchCtx, callID, transportCancel, callDone, &responseStarted)
+			}
 		}
 		watchCancel()
 	}()
@@ -349,7 +348,13 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	if err := ctx.Err(); err != nil {
 		return core.ToolResult{}, c.cancelledError(cancellationCause(ctx))
 	}
+	// The final check above decides dispatch: only a committed call arms the
+	// cancellation watcher, so a rejected call sends no cancel request.
 	dispatched = true
+	stopWatcher = context.AfterFunc(ctx, func() {
+		defer close(callbackDone)
+		c.cancelRemoteCall(watchCtx, callID, transportCancel, callDone, &responseStarted)
+	})
 	resp, err := c.httpClient.Do(httpReq)
 	gated.stop()
 	if err != nil {
