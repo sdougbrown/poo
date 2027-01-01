@@ -3915,6 +3915,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		Set:         maps.Clone(settings.Tools.Env.Set),
 	}
 	workspaceCredentials := workspaceCredentialEnvNames(settings)
+	scrub.Deny = append([]string(nil), workspaceCredentials...)
 	for _, name := range workspaceCredentials {
 		if !slices.Contains(scrub.Names, name) {
 			scrub.Names = append(scrub.Names, name)
@@ -3945,6 +3946,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		Names:       append([]string(nil), scrub.Names...),
 		Passthrough: append([]string(nil), scrub.Passthrough...),
 		Set:         maps.Clone(scrub.Set),
+		Deny:        append([]string(nil), scrub.Deny...),
 	}
 	// The settings scrub and the endpoint credentials are gone from Env as
 	// well; these are not, so the names are recorded under a name that says so

@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -633,4 +634,86 @@ workspaces:
 		}
 	})
 
+}
+
+func TestMandatoryCredentialDenyBeatsEditorDefaults(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"EDITOR", "VISUAL", "GIT_EDITOR"} {
+		t.Setenv(name, "workspace-secret")
+	}
+	settings := remoteParseSettings(t, theModelSettings+`
+workspaces:
+  remotes:
+    editor:
+      address: unix:///tmp/poo-editor.sock
+      credential_env: EDITOR
+    visual:
+      address: unix:///tmp/poo-visual.sock
+      credential_env: VISUAL
+    git:
+      address: unix:///tmp/poo-git.sock
+      credential_env: GIT_EDITOR
+  default: editor
+feeds:
+  ad_hoc:
+    enabled: true
+`)
+	runtime := buildWorkspaceRuntime(t, settings, config.Overrides{}, dir, unusedWorkspaceDialer)
+
+	t.Run("bash child environment", func(t *testing.T) {
+		tool, ok := runtime.Options.Tools["bash"]
+		if !ok {
+			t.Fatal("the runtime offers no bash tool")
+		}
+		raw := []byte(`{"command":"printf '%s|%s|%s' \"$EDITOR\" \"$VISUAL\" \"$GIT_EDITOR\""}`)
+		prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
+		if err != nil {
+			t.Fatalf("preparing the bash call: %v", err)
+		}
+		res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+			PrepareEnv: core.PrepareEnv{WorkingDir: dir},
+			Env:        runtime.Options.Env,
+		})
+		if err != nil {
+			t.Fatalf("calling the bash tool: %v", err)
+		}
+		if res.IsError {
+			t.Fatalf("the bash call failed: %s", res.Text)
+		}
+		var observation struct {
+			Output string `json:"output"`
+		}
+		if err := json.Unmarshal(res.Structured, &observation); err != nil {
+			t.Fatalf("decoding the bash observation: %v", err)
+		}
+		if observation.Output != "||" {
+			t.Errorf("the bash child sees EDITOR/VISUAL/GIT_EDITOR as %q, want all three absent", observation.Output)
+		}
+	})
+
+	t.Run("ad-hoc feed environment", func(t *testing.T) {
+		if runtime.Options.AdHoc.Runner == nil {
+			t.Fatal("the runtime built no ad-hoc feed runner")
+		}
+		marker := filepath.Join(dir, "adhoc-editor-env.txt")
+		command := fmt.Sprintf(`printf '%%s|%%s|%%s' "$EDITOR" "$VISUAL" "$GIT_EDITOR" > '%s'`, marker)
+		runner := runtime.Options.AdHoc.Runner(command, nil, nil)
+		err := runner(context.Background(), core.FeedIO{
+			Dir:       dir,
+			SessionID: "s1",
+			Emit: func(string, string, *core.FeedImage, json.RawMessage) error {
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("running the ad-hoc feed command: %v", err)
+		}
+		data, err := os.ReadFile(marker)
+		if err != nil {
+			t.Fatalf("reading the ad-hoc environment marker: %v", err)
+		}
+		if got := string(data); got != "||" {
+			t.Errorf("the ad-hoc feed child sees EDITOR/VISUAL/GIT_EDITOR as %q, want all three absent", got)
+		}
+	})
 }

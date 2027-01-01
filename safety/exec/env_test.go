@@ -180,3 +180,47 @@ func TestTheScopedResolverCarriesTheSubscriptionValues(t *testing.T) {
 		t.Error("a reference with no scope resolved")
 	}
 }
+
+// TestDeniedNamesCannotBeRebound covers the mandatory deny set: a denied
+// name is removed from the base and no Set entry or implicit editor default
+// brings it back, while ordinary set and pass-through names still arrive.
+func TestDeniedNamesCannotBeRebound(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"POO_TEST_SECRET=secret",
+		"EDITOR=vim",
+		"VISUAL=vi",
+		"GIT_EDITOR=ed",
+	}
+	scrub := exec.Scrub{
+		Names: []string{"POO_TEST_SECRET"},
+		Deny:  []string{"POO_TEST_SECRET", "EDITOR", "VISUAL", "GIT_EDITOR"},
+		Set: map[string]string{
+			"POO_TEST_SECRET": "rebound",
+			"EDITOR":          "vi",
+			"POO_TEST_PAGER":  "cat",
+		},
+	}
+	for _, tc := range []struct {
+		name  string
+		build func([]string, exec.Scrub) []string
+	}{
+		{name: "scrub env", build: exec.ScrubEnv},
+		{name: "child environment", build: exec.ChildEnvironment},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.build(base, scrub)
+			joined := strings.Join(got, "\n")
+			for _, want := range []string{"PATH=/usr/bin", "POO_TEST_PAGER=cat"} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("the environment %v lost %q", got, want)
+				}
+			}
+			for _, banned := range []string{"POO_TEST_SECRET=", "EDITOR=", "VISUAL=", "GIT_EDITOR="} {
+				if strings.Contains(joined, banned) {
+					t.Errorf("the environment %v rebound the denied name %q", got, banned)
+				}
+			}
+		})
+	}
+}
