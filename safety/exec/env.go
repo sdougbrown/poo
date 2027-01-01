@@ -147,6 +147,26 @@ func Lookup(environ []string) func(string) (string, bool) {
 	}
 }
 
+// FilterLookup wraps a host environment lookup so a denied name never
+// resolves through it. Ordinary scrubbed names still resolve, the way a
+// manifest's explicit reference may reintroduce a name the operator
+// scrubbed.
+func (s Scrub) FilterLookup(lookup func(string) (string, bool)) func(string) (string, bool) {
+	if len(s.Deny) == 0 || lookup == nil {
+		return lookup
+	}
+	deny := make(map[string]bool, len(s.Deny))
+	for _, name := range s.Deny {
+		deny[name] = true
+	}
+	return func(name string) (string, bool) {
+		if deny[name] {
+			return "", false
+		}
+		return lookup(name)
+	}
+}
+
 // The reference scopes a manifest's value may name. The session's own
 // values are "session", and a feed instance's subscription values are
 // "scope": the two words are cli-registry's, spelled here because this

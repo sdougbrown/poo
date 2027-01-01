@@ -224,3 +224,24 @@ func TestDeniedNamesCannotBeRebound(t *testing.T) {
 		})
 	}
 }
+
+// TestFilterLookupHidesOnlyDeniedNames covers the launcher lookup rule:
+// a mandatory denied name never resolves through a manifest template,
+// while an ordinary scrubbed name still does.
+func TestFilterLookupHidesOnlyDeniedNames(t *testing.T) {
+	values := map[string]string{"POO_TEST_DENIED": "secret", "POO_TEST_SCRUBBED": "launcher-credential"}
+	base := func(name string) (string, bool) {
+		value, ok := values[name]
+		return value, ok
+	}
+	filtered := exec.Scrub{Names: []string{"POO_TEST_SCRUBBED", "POO_TEST_DENIED"}, Deny: []string{"POO_TEST_DENIED"}}.FilterLookup(base)
+	if _, ok := filtered("POO_TEST_DENIED"); ok {
+		t.Error("the denied name resolved through the filtered lookup")
+	}
+	if got, ok := filtered("POO_TEST_SCRUBBED"); !ok || got != "launcher-credential" {
+		t.Errorf("the ordinary scrubbed name resolved to %q, %v; want the lookup's value", got, ok)
+	}
+	if got, ok := filtered("POO_TEST_OTHER"); ok {
+		t.Errorf("an unknown name resolved to %q, %v", got, ok)
+	}
+}

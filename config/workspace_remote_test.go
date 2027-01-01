@@ -717,3 +717,139 @@ feeds:
 		}
 	})
 }
+
+// workspaceTemplateSettings builds settings with a top-level remote binding
+// and an inactive profile's binding, so both credential names are in the
+// mandatory deny set.
+func workspaceTemplateSettings(profileBody, manifestSettings string) string {
+	return theModelSettings + `
+workspaces:
+  remotes:
+    api:
+      address: unix:///tmp/poo-api.sock
+      credential_env: POO_WS_ACTIVE
+  default: api
+profiles:
+  other:
+    base: code
+    workspaces:
+      remotes:
+        old:
+          address: unix:///tmp/poo-old.sock
+          credential_env: POO_WS_INACTIVE
+  picky:
+    base: code
+` + profileBody + `profile: picky
+` + manifestSettings
+}
+
+func TestWorkspaceCredentialDenyCoversLauncherTemplates(t *testing.T) {
+	dir := t.TempDir()
+	mcpCase := func(t *testing.T, entry map[string]any) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"srv": entry}})
+		if err != nil {
+			t.Fatalf("encoding the MCP manifest: %v", err)
+		}
+		path := filepath.Join(t.TempDir(), "mcp.json")
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatalf("writing the MCP manifest: %v", err)
+		}
+		return fmt.Sprintf("mcp:\n  paths: [%q]\n  defaults: false\n", path)
+	}
+	lspCase := func(t *testing.T, entry map[string]any) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"servers": map[string]any{"py": entry}})
+		if err != nil {
+			t.Fatalf("encoding the LSP manifest: %v", err)
+		}
+		path := filepath.Join(t.TempDir(), "lsp.json")
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatalf("writing the LSP manifest: %v", err)
+		}
+		return fmt.Sprintf("lsp:\n  paths: [%q]\n  defaults: false\n", path)
+	}
+	cases := []struct {
+		name        string
+		profileBody string
+		manifest    func(*testing.T) string
+		field       string
+		variable    string
+		server      string
+	}{
+		{
+			name:        "mcp command",
+			profileBody: "    mcp_servers: [srv]\n",
+			manifest: func(t *testing.T) string {
+				return mcpCase(t, map[string]any{"command": "${POO_WS_INACTIVE}"})
+			},
+			field: "mcp.paths", variable: "POO_WS_INACTIVE", server: "srv",
+		},
+		{
+			name:        "mcp argument",
+			profileBody: "    mcp_servers: [srv]\n",
+			manifest: func(t *testing.T) string {
+				return mcpCase(t, map[string]any{"command": "/bin/true", "args": []any{"${POO_WS_ACTIVE}"}})
+			},
+			field: "mcp.paths", variable: "POO_WS_ACTIVE", server: "srv",
+		},
+		{
+			name:        "mcp aliased environment value",
+			profileBody: "    mcp_servers: [srv]\n",
+			manifest: func(t *testing.T) string {
+				return mcpCase(t, map[string]any{
+					"command": "/bin/true",
+					"env":     map[string]any{"ALIAS": "${POO_WS_ACTIVE}"},
+				})
+			},
+			field: "mcp.paths", variable: "POO_WS_ACTIVE", server: "srv",
+		},
+		{
+			name:        "lsp command",
+			profileBody: "    lsp_servers: [py]\n",
+			manifest: func(t *testing.T) string {
+				return lspCase(t, map[string]any{"command": "${POO_WS_INACTIVE}", "extensions": []any{".py"}})
+			},
+			field: "lsp.paths", variable: "POO_WS_INACTIVE", server: "py",
+		},
+		{
+			name:        "lsp argument",
+			profileBody: "    lsp_servers: [py]\n",
+			manifest: func(t *testing.T) string {
+				return lspCase(t, map[string]any{
+					"command":    "/bin/true",
+					"args":       []any{"--key", "${POO_WS_ACTIVE}"},
+					"extensions": []any{".py"},
+				})
+			},
+			field: "lsp.paths", variable: "POO_WS_ACTIVE", server: "py",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := remoteParseSettings(t, workspaceTemplateSettings(tc.profileBody, tc.manifest(t)))
+			_, err := config.Build(workspaceBuildOptions(settings, dir, unusedWorkspaceDialer))
+			var failure *config.Error
+			if !errors.As(err, &failure) {
+				t.Fatalf("the build returned %v, want a typed configuration error", err)
+			}
+			if failure.Code != config.CodeInvalid || failure.Field != tc.field {
+				t.Errorf("the failure is %s on %q, want invalid_value on %s (message %q)", failure.Code, failure.Field, tc.field, failure.Message)
+			}
+			if !strings.Contains(failure.Message, tc.server) || !strings.Contains(failure.Message, tc.variable) {
+				t.Errorf("the failure message %q does not name the server %q and variable %q", failure.Message, tc.server, tc.variable)
+			}
+		})
+	}
+
+	t.Run("unrelated template reference stays allowed", func(t *testing.T) {
+		settings := remoteParseSettings(t, workspaceTemplateSettings("    mcp_servers: [srv]\n",
+			mcpCase(t, map[string]any{
+				"command": "/bin/true",
+				"env":     map[string]any{"OK": "${POO_WS_OTHER}"},
+			})))
+		if _, err := config.Build(workspaceBuildOptions(settings, dir, unusedWorkspaceDialer)); err != nil {
+			t.Fatalf("a template reference to a non-credential variable was refused: %v", err)
+		}
+	})
+}

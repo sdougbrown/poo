@@ -2957,8 +2957,8 @@ func (r *Runtime) checkWorkspaceClient(opts BuildOptions) error {
 }
 
 // checkWorkspaceCredentialBindings refuses explicit manifest env bindings
-// that would rebind a workspace credential environment name into a local
-// child process.
+// and launcher template references that would rebind a workspace
+// credential environment name into a local child process.
 func (r *Runtime) checkWorkspaceCredentialBindings() error {
 	names := workspaceCredentialEnvNames(r.Settings)
 	if len(names) == 0 {
@@ -3010,6 +3010,53 @@ func (r *Runtime) checkWorkspaceCredentialBindings() error {
 					}
 				}
 			}
+			if err := checkWorkspaceTemplateError("mcp.paths", "MCP", server, "command", entry.Command, reserved); err != nil {
+				return err
+			}
+			for i, arg := range entry.Args {
+				if err := checkWorkspaceTemplateError("mcp.paths", "MCP", server, fmt.Sprintf("argument %d", i+1), arg, reserved); err != nil {
+					return err
+				}
+			}
+			for _, key := range slices.Sorted(maps.Keys(entry.Env)) {
+				if err := checkWorkspaceTemplateError("mcp.paths", "MCP", server, fmt.Sprintf("environment value %q", key), entry.Env[key], reserved); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if r.lspSet != nil {
+		for _, server := range r.lspSet.Names() {
+			entry, ok := r.lspSet.Lookup(server)
+			if !ok {
+				continue
+			}
+			if err := checkWorkspaceTemplateError("lsp.paths", "LSP", server, "command", entry.Command, reserved); err != nil {
+				return err
+			}
+			for i, arg := range entry.Args {
+				if err := checkWorkspaceTemplateError("lsp.paths", "LSP", server, fmt.Sprintf("argument %d", i+1), arg, reserved); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// checkWorkspaceTemplateError refuses a manifest template that resolves a
+// mandatory workspace credential name into a command, argument or
+// environment value. The launcher's direct host lookup is separate from
+// the inherited-environment scrub, so the reference itself is refused.
+func checkWorkspaceTemplateError(field, kind, server, where string, template manifest.Template, reserved map[string]bool) error {
+	for _, name := range template.HostReferences() {
+		if !reserved[name] {
+			continue
+		}
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   field,
+			Message: fmt.Sprintf("the %s server %q references the workspace credential environment variable %q in its %s", kind, server, name, where),
 		}
 	}
 	return nil

@@ -270,16 +270,16 @@ func offersTool(names []string, name string) bool {
 // and this is what turns a selected server into a process a session
 // owns. It introduces itself with the binary's own version, and it
 // resolves a manifest's ${NAME} against the host environment, so an
-// explicit reference may reintroduce a variable the session scrubbed —
+// explicit reference may reintroduce an ordinary scrubbed variable —
 // the operator's choice, and the one the launcher is told the scrub
-// rule for.
+// rule for. A mandatory denied name never resolves.
 //
 // linkedLSPLauncher builds the locator a live session resolves
 // through. The manifest's ${NAME} resolves against the host
 // environment the same way an MCP server's does — an explicit
-// reference may reintroduce a variable the session scrubbed, the
-// operator's choice — and ${session:id} resolves to the session the
-// locator serves. The locator starts nothing here: a server launches
+// reference may reintroduce an ordinary scrubbed variable, the
+// operator's choice, and a mandatory denied name never resolves — and
+// ${session:id} resolves to the session the locator serves. The locator starts nothing here: a server launches
 // on the first codegraph call that needs it, and the session's close
 // stops what launched.
 func linkedLSPLauncher() config.LSPLauncher {
