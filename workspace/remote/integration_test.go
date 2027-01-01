@@ -55,10 +55,11 @@ func remoteSessionEnv() []string {
 }
 
 // shortSocketDir returns a uniquely named directory for a test socket and
-// removes it when the test ends. testing.T.TempDir embeds the test name,
-// which can push a Unix socket address past the platform length limit
-// under a long temporary directory.
-func shortSocketDir(t *testing.T) string {
+// removes it when the test ends. The suffix path below the directory is part
+// of the socket address budget. testing.T.TempDir embeds the test name, which
+// can push a Unix socket address past the platform length limit under a long
+// temporary directory.
+func shortSocketDir(t *testing.T, suffix ...string) string {
 	t.Helper()
 	const budget = 100
 	for _, root := range []string{os.TempDir(), "/tmp"} {
@@ -66,7 +67,8 @@ func shortSocketDir(t *testing.T) string {
 		if err != nil {
 			continue
 		}
-		if len(filepath.Join(dir, "ws.sock")) <= budget {
+		socket := filepath.Join(append(append([]string{dir}, suffix...), "ws.sock")...)
+		if len(socket) <= budget {
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
 			return dir
 		}

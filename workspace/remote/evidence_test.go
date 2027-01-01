@@ -179,7 +179,7 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	presetValue := "remote-preset-sentinel-5e2d"
 	sentinels := []string{addressToken, "unix://", envName, secret, presetValue}
 
-	sockDir := filepath.Join(shortSocketDir(t), addressToken)
+	sockDir := filepath.Join(shortSocketDir(t, addressToken), addressToken)
 	if err := os.MkdirAll(sockDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
