@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,12 +14,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/pelletier/go-toml/v2"
 	clicontract "github.com/sdougbrown/cli-contract"
 	"gopkg.in/yaml.v3"
 
-	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/safety/protect"
 	"github.com/sdougbrown/poo/workspace/host"
 	"github.com/sdougbrown/poo/workspace/protocol"
@@ -40,7 +41,7 @@ dedicated host-policy file, not a session settings file:
 
   protected_paths:
     - "~/.ssh/**"
-    - "**/.env"
+    - "/srv/project/**/.env"
   restrict:
     read: true
     grep: true
@@ -57,14 +58,81 @@ with settings, profiles or the environment.
 
 --listen names a unix:///absolute/path or tcp://host:port address.
 --credential-env names the environment variable holding the bearer
-credential, never its value; the variable must be set and non-empty. --root
-names the workspace root and defaults to the current directory. No flag
-takes a credential value.
+credential, never its value; the variable must be set and hold a value with
+no whitespace or control characters. --root names the workspace root and
+defaults to the current directory.
+--settings FILE is required and names the host-policy file.
+It is the only shared flag accepted; every other shared flag is refused.
+No flag takes a credential value.
 
 A host that cannot provide contained process-tree teardown refuses to start.
 On Linux that means the bubblewrap executor; native macOS and Windows
 containment is deferred. SIGINT and SIGTERM close the host, cancel active
 calls and remove the Unix socket the host created.`
+
+// workspaceHostSynopsis is the exact invocation of `poo workspace host`.
+const workspaceHostSynopsis = "poo workspace host --listen ADDRESS --credential-env ENV [--root DIR] --settings FILE"
+
+// workspaceHostHelpRequested reports whether argv asks for the workspace host
+// leaf help in either spelling cli-contract supports.
+func workspaceHostHelpRequested(args []string) bool {
+	if len(args) == 3 && args[0] == "help" && args[1] == "workspace" && args[2] == "host" {
+		return true
+	}
+	if len(args) < 3 || args[0] != "workspace" || args[1] != "host" {
+		return false
+	}
+	rest := args[2:]
+	for i := 0; i < len(rest); i++ {
+		token := rest[i]
+		if token == "--" {
+			return false
+		}
+		if token == "-h" || token == "--help" || token == "--help=true" {
+			return true
+		}
+		if token == "--help=false" {
+			continue
+		}
+		if strings.HasPrefix(token, "--") {
+			name, _, hasValue := strings.Cut(strings.TrimPrefix(token, "--"), "=")
+			if !hasValue && (name == "listen" || name == "credential-env" || name == "root" || name == "settings") {
+				i++
+			}
+		}
+	}
+	return false
+}
+
+// printWorkspaceHostHelp prints the leaf help users see: the declared flags
+// plus the required --settings shared flag, without the shared flags this
+// command refuses.
+func printWorkspaceHostHelp(stdout io.Writer) {
+	var b strings.Builder
+	b.WriteString(workspaceHostLong)
+	b.WriteString("\n\nUsage:\n  ")
+	b.WriteString(workspaceHostSynopsis)
+	b.WriteString("\n\nFlags:\n")
+	flags := append([]clicontract.Flag{{
+		Name:  "settings",
+		Kind:  clicontract.String,
+		Usage: "Host-policy file (required; the only shared flag accepted)",
+	}}, workspaceHostCommand(io.Discard).Flags...)
+	sort.Slice(flags, func(i, j int) bool { return flags[i].Name < flags[j].Name })
+	for _, flag := range flags {
+		label := "--" + flag.Name
+		if flag.Kind == clicontract.String {
+			if flag.Name == "settings" {
+				label += " FILE"
+			} else {
+				label += " string"
+			}
+		}
+		fmt.Fprintf(&b, "  %-28s %s\n", label, flag.Usage)
+	}
+	b.WriteString("  -h, --help                   help for host\n")
+	fmt.Fprint(stdout, b.String())
+}
 
 // workspaceCommand declares `poo workspace`.
 func workspaceCommand(stdout io.Writer) *clicontract.Command {
@@ -171,16 +239,20 @@ func workspaceHostOptionsFrom(inv clicontract.Invocation) (workspaceHostOptions,
 	if settingsPath == "" {
 		return workspaceHostOptions{}, errors.New("--settings is required: it names the host-policy file")
 	}
-	policyPath, err := config.ResolveSettingPath("", settingsPath)
+	policyPath, err := workspaceHostSettingsPath(settingsPath)
 	if err != nil {
-		return workspaceHostOptions{}, fmt.Errorf("--settings %s: %w", settingsPath, err)
+		return workspaceHostOptions{}, err
 	}
 	policy, err := loadWorkspaceHostPolicy(policyPath)
 	if err != nil {
 		return workspaceHostOptions{}, err
 	}
-	if credential, ok := os.LookupEnv(credentialEnv); !ok || credential == "" {
+	credential, ok := os.LookupEnv(credentialEnv)
+	if !ok || credential == "" {
 		return workspaceHostOptions{}, fmt.Errorf("credential environment variable %q is unset or empty", credentialEnv)
+	}
+	if !validWorkspaceHostCredential(credential) {
+		return workspaceHostOptions{}, fmt.Errorf("credential environment variable %q contains whitespace or control characters that cannot round-trip in the Authorization header", credentialEnv)
 	}
 	root := inv.Flags["root"]
 	if inv.Supplied["root"] && strings.TrimSpace(root) == "" {
@@ -216,9 +288,40 @@ func validWorkspaceHostCredentialEnv(name string) bool {
 	return true
 }
 
+// validWorkspaceHostCredential reports whether a credential can round-trip
+// unchanged through an HTTP Authorization header. It never trims a value.
+func validWorkspaceHostCredential(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// workspaceHostSettingsPath expands a leading ~ without cleaning the rest of
+// the path, so symlink and .. components reach the OS as the user named them.
+func workspaceHostSettingsPath(named string) (string, error) {
+	if named != "~" && !strings.HasPrefix(named, "~/") {
+		return named, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("--settings %s: %w", named, err)
+	}
+	if named == "~" {
+		return home, nil
+	}
+	return home + string(filepath.Separator) + named[2:], nil
+}
+
 // resolveWorkspaceHostRoot resolves the workspace root to the canonical
 // absolute directory the host serves. An empty root means the current
-// working directory.
+// working directory. The named path reaches the filesystem before any
+// cleaning, so symlinks and .. resolve as the OS resolves them.
 func resolveWorkspaceHostRoot(root string) (string, error) {
 	if root == "" {
 		working, err := os.Getwd()
@@ -227,13 +330,18 @@ func resolveWorkspaceHostRoot(root string) (string, error) {
 		}
 		root = working
 	}
-	abs, err := filepath.Abs(root)
+	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return "", fmt.Errorf("--root %q: %w", root, err)
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", fmt.Errorf("--root %q: %w", root, err)
+	if hasWorkspaceHostControl(resolved) {
+		return "", fmt.Errorf("workspace root %q contains control characters", resolved)
+	}
+	if !filepath.IsAbs(resolved) {
+		resolved, err = filepath.Abs(resolved)
+		if err != nil {
+			return "", fmt.Errorf("--root %q: %w", root, err)
+		}
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
@@ -243,6 +351,17 @@ func resolveWorkspaceHostRoot(root string) (string, error) {
 		return "", fmt.Errorf("--root %q is not a directory", root)
 	}
 	return resolved, nil
+}
+
+// hasWorkspaceHostControl reports whether a path carries a control rune
+// that would break the single startup line.
+func hasWorkspaceHostControl(path string) bool {
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // runWorkspaceHost binds the listener, prints one startup line naming only
@@ -263,11 +382,21 @@ func runWorkspaceHost(ctx context.Context, opts workspaceHostOptions, stdout io.
 	if err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(stdout, "listening on %s (root %s)\n", h.Addr(), opts.root); err != nil {
+	if err := writeWorkspaceHostStartupLine(stdout, h.Addr(), opts.root); err != nil {
 		return errors.Join(fmt.Errorf("writing startup line: %w", err), closeWorkspaceHost(h))
 	}
 	serveErr := h.Serve(ctx)
 	return errors.Join(serveErr, closeWorkspaceHost(h))
+}
+
+// writeWorkspaceHostStartupLine writes the one startup line with SIGPIPE
+// ignored for the write only. A broken pipe returns a write error, so the
+// host can close and remove its socket instead of dying by signal.
+func writeWorkspaceHostStartupLine(stdout io.Writer, address, root string) error {
+	signal.Ignore(syscall.SIGPIPE)
+	defer signal.Reset(syscall.SIGPIPE)
+	_, err := fmt.Fprintf(stdout, "listening on %s (root %s)\n", address, root)
+	return err
 }
 
 func closeWorkspaceHost(h *host.Host) error {
@@ -298,29 +427,237 @@ func loadWorkspaceHostPolicy(path string) (workspaceHostPolicy, error) {
 	return policy, nil
 }
 
-// decodeWorkspaceHostPolicy decodes the policy document by file extension.
+// decodeWorkspaceHostPolicy decodes one complete policy document by file
+// extension. Every format is validated before its values reach a map.
+// Duplicate members, extra YAML documents, non-string keys and unsupported
+// tags cannot collapse into an accepted policy.
 func decodeWorkspaceHostPolicy(path string, data []byte) (map[string]any, error) {
-	var doc map[string]any
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".json":
-		if err := json.Unmarshal(data, &doc); err != nil {
+		doc, err := decodeWorkspaceHostJSONPolicy(data)
+		if err != nil {
 			return nil, fmt.Errorf("not valid JSON: %w", err)
 		}
+		return doc, nil
 	case ".yaml", ".yml":
-		if err := yaml.Unmarshal(data, &doc); err != nil {
+		doc, err := decodeWorkspaceHostYAMLPolicy(data)
+		if err != nil {
 			return nil, fmt.Errorf("not valid YAML: %w", err)
 		}
+		return doc, nil
 	case ".toml":
+		var doc map[string]any
 		if err := toml.Unmarshal(data, &doc); err != nil {
 			return nil, fmt.Errorf("not valid TOML: %w", err)
 		}
+		if doc == nil {
+			return nil, errors.New("the policy must be a mapping")
+		}
+		return doc, nil
 	default:
 		return nil, errors.New("file extension must be .yaml, .yml, .json or .toml")
 	}
-	if doc == nil {
+}
+
+// decodeWorkspaceHostJSONPolicy parses one JSON document from its token
+// stream, rejecting duplicate member names at every level and trailing data.
+func decodeWorkspaceHostJSONPolicy(data []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	value, err := decodeWorkspaceHostJSONValue(dec, "the policy")
+	if err != nil {
+		return nil, err
+	}
+	if token, err := dec.Token(); err != io.EOF {
+		if err != nil {
+			return nil, fmt.Errorf("trailing data after the policy document: %w", err)
+		}
+		return nil, fmt.Errorf("trailing data after the policy document (unexpected %v)", token)
+	}
+	doc, ok := value.(map[string]any)
+	if !ok || doc == nil {
 		return nil, errors.New("the policy must be a mapping")
 	}
 	return doc, nil
+}
+
+// decodeWorkspaceHostJSONValue reads one JSON value from dec. where names
+// the enclosing object or array for duplicate-key messages.
+func decodeWorkspaceHostJSONValue(dec *json.Decoder, where string) (any, error) {
+	token, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return token, nil
+	}
+	switch delim {
+	case '{':
+		object := make(map[string]any)
+		for dec.More() {
+			keyToken, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return nil, errors.New("object member names must be strings")
+			}
+			if _, exists := object[key]; exists {
+				return nil, fmt.Errorf("duplicate key %q in %s", key, where)
+			}
+			value, err := decodeWorkspaceHostJSONValue(dec, where+"."+key)
+			if err != nil {
+				return nil, err
+			}
+			object[key] = value
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, err
+		}
+		return object, nil
+	case '[':
+		var array []any
+		for dec.More() {
+			value, err := decodeWorkspaceHostJSONValue(dec, where+"[]")
+			if err != nil {
+				return nil, err
+			}
+			array = append(array, value)
+		}
+		if _, err := dec.Token(); err != nil {
+			return nil, err
+		}
+		return array, nil
+	default:
+		return nil, fmt.Errorf("unexpected JSON delimiter %q", delim)
+	}
+}
+
+// decodeWorkspaceHostYAMLPolicy decodes exactly one YAML document into yaml
+// nodes and converts them with strict key, tag and scalar validation.
+func decodeWorkspaceHostYAMLPolicy(data []byte) (map[string]any, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var node yaml.Node
+	if err := dec.Decode(&node); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("the policy must be a mapping")
+		}
+		return nil, err
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, fmt.Errorf("trailing data after the policy document: %w", err)
+		}
+		return nil, errors.New("multiple documents are not allowed; the policy must be one document")
+	}
+	value, err := workspaceHostYAMLNodeValue(&node, make(map[*yaml.Node]bool))
+	if err != nil {
+		return nil, err
+	}
+	doc, ok := value.(map[string]any)
+	if !ok || doc == nil {
+		return nil, errors.New("the policy must be a mapping")
+	}
+	return doc, nil
+}
+
+// workspaceHostYAMLNodeValue converts one YAML node, rejecting non-string
+// keys, duplicate keys, unsupported tags and alias targets that fail the
+// same checks. resolving tracks alias targets on the active path.
+func workspaceHostYAMLNodeValue(node *yaml.Node, resolving map[*yaml.Node]bool) (any, error) {
+	if node == nil {
+		return nil, errors.New("empty YAML node")
+	}
+	switch node.Kind {
+	case yaml.DocumentNode:
+		if len(node.Content) != 1 {
+			return nil, errors.New("the policy must be a mapping")
+		}
+		return workspaceHostYAMLNodeValue(node.Content[0], resolving)
+	case yaml.AliasNode:
+		if node.Alias == nil {
+			return nil, fmt.Errorf("alias %q has no target", node.Value)
+		}
+		if resolving[node.Alias] {
+			return nil, fmt.Errorf("cyclic alias %q", node.Value)
+		}
+		resolving[node.Alias] = true
+		value, err := workspaceHostYAMLNodeValue(node.Alias, resolving)
+		delete(resolving, node.Alias)
+		return value, err
+	case yaml.ScalarNode:
+		switch node.Tag {
+		case "!!str":
+			var value string
+			if err := node.Decode(&value); err != nil {
+				return nil, err
+			}
+			return value, nil
+		case "!!bool":
+			var value bool
+			if err := node.Decode(&value); err != nil {
+				return nil, err
+			}
+			return value, nil
+		case "!!int":
+			var value int64
+			if err := node.Decode(&value); err != nil {
+				return nil, err
+			}
+			return value, nil
+		case "!!float":
+			var value float64
+			if err := node.Decode(&value); err != nil {
+				return nil, err
+			}
+			return value, nil
+		case "!!null":
+			return nil, nil
+		default:
+			return nil, fmt.Errorf("unsupported YAML tag %s", node.Tag)
+		}
+	case yaml.SequenceNode:
+		if node.Tag != "" && node.Tag != "!!seq" {
+			return nil, fmt.Errorf("unsupported YAML tag %s", node.Tag)
+		}
+		list := make([]any, 0, len(node.Content))
+		for _, item := range node.Content {
+			value, err := workspaceHostYAMLNodeValue(item, resolving)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, value)
+		}
+		return list, nil
+	case yaml.MappingNode:
+		if node.Tag != "" && node.Tag != "!!map" {
+			return nil, fmt.Errorf("unsupported YAML tag %s", node.Tag)
+		}
+		object := make(map[string]any)
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			keyValue, err := workspaceHostYAMLNodeValue(node.Content[i], resolving)
+			if err != nil {
+				return nil, err
+			}
+			key, ok := keyValue.(string)
+			if !ok {
+				return nil, fmt.Errorf("mapping keys must be strings, found %T", keyValue)
+			}
+			if _, exists := object[key]; exists {
+				return nil, fmt.Errorf("duplicate key %q", key)
+			}
+			value, err := workspaceHostYAMLNodeValue(node.Content[i+1], resolving)
+			if err != nil {
+				return nil, err
+			}
+			object[key] = value
+		}
+		return object, nil
+	default:
+		return nil, fmt.Errorf("unsupported YAML node kind %d", node.Kind)
+	}
 }
 
 // workspaceHostPolicyFrom enforces the policy file's complete key set and

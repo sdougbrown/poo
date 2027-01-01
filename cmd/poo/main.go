@@ -35,6 +35,10 @@ func run(args []string) int {
 	if extra, ok := frontDoorAlias(args); ok {
 		return runUIWith(extra)
 	}
+	if workspaceHostHelpRequested(args) {
+		printWorkspaceHostHelp(os.Stdout)
+		return 0
+	}
 	return clicontract.Run(pooApp(os.Stdout), pooAdapter{}, printAlias(args), os.Stdout, os.Stderr)
 }
 

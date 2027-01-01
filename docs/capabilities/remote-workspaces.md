@@ -60,7 +60,7 @@ Bearer authentication is mandatory on every request. A missing, wrong, or wrong-
 
 A binding stores only the credential variable's name, never its value. The client reads the variable at dial time. The host reads its own variable at startup.
 
-The host refuses to start when its variable is unset or empty. The error names the variable and never prints a value. The client fails its dial naming the workspace.
+The host refuses to start when its variable is unset, empty, or unusable in an Authorization header. Unusable means whitespace or control characters; the host never trims a secret. The error names the variable and never prints a value. The client fails its dial naming the workspace.
 
 The credential travels only in the `Authorization` header. It never appears in a URL, path, request body, settings file, CLI flag, argv, startup line, help, transcript, event, notice, or error.
 
@@ -78,7 +78,7 @@ A default-only block activates resolution instead of falling back to local execu
 
 The session's opening working directory stays local. Local project instructions, skills, and focus still load from it. The host's `AGENTS.md` and skills are not fetched (non-goal).
 
-An explicit local workspace overrides a remote default for that call. The local workspace resolves as usual for workspace-targeted tools.
+An explicit local workspace overrides a remote default for that call on tools that accept a local workspace. `patch` accepts only a remote workspace selection.
 
 ## Starting a host
 
@@ -96,15 +96,15 @@ poo workspace host \
 | Flag | Required | Meaning |
 |---|---|---|
 | `--listen ADDRESS` | yes | `unix:///absolute/path` or `tcp://host:port` address to bind. |
-| `--credential-env ENV` | yes | Environment variable name holding the bearer credential. Never its value. |
+| `--credential-env ENV` | yes | Environment variable name holding the bearer credential. Never its value, and the value cannot carry whitespace or control characters. |
 | `--root DIR` | no | Workspace root directory. Defaults to the process working directory. |
 | `--settings FILE` | yes | Path to the dedicated host-policy file described below. |
 
 The command has no credential value flag. It refuses unknown flags such as `--credential` or `--token`. It reads no session settings, profile, defaults, discovery, or environment policy overlay.
 
-`--settings` names only the dedicated host-policy file. The host reads it once and validates it before listening. It constructs no model or session runtime.
+`--settings` is the only shared flag accepted, and every other shared flag is refused. It names only the dedicated host-policy file. The host reads it once and validates it before listening. It constructs no model or session runtime.
 
-On startup the host prints one line naming only the listen address and root. A failure after the listener exists closes the host and removes its socket. A refusal exits non-zero without echoing a credential value.
+On startup the host prints one line naming only the listen address and root. A failure after the listener exists closes the host and removes its socket. A refusal exits non-zero without echoing a credential value. The host resolves `--root` and `--settings` by OS path rules, and refuses a resolved root with control characters.
 
 `SIGINT` and `SIGTERM` close the host. The host stops admission, cancels active calls, drains teardown, and removes the Unix socket it created.
 
@@ -115,7 +115,7 @@ The host-policy file accepts exactly two top-level keys:
 ```yaml
 protected_paths:
   - "~/.ssh/**"
-  - "**/.env"
+  - "/srv/project/**/.env"
 restrict:
   read: true
   grep: true
@@ -133,7 +133,7 @@ A `restrict` key set to `true` confines that tool to the host's effective root. 
 
 The file has no `tools.` wrapper and no other keys. Session, model, server, profile, and workspace sections are all refused. The extension must be `.yaml`, `.yml`, `.json`, or `.toml`. The three formats hold the same schema.
 
-Decoding is strict. Unknown keys, unknown `restrict` tools, wrong types, and null values are refused. Errors name the field path, such as `protected_paths[0]` or `restrict.read`.
+Decoding accepts exactly one complete document. Duplicate keys, extra YAML documents, YAML merge keys, unsupported tags, unknown keys, wrong types, and null values are refused. Errors name the field path, such as `protected_paths[0]` or `restrict.read`.
 
 At least one protection is required. A non-empty `protected_paths` entry or a true `restrict` entry satisfies it. An empty or all-false policy refuses to start.
 
@@ -161,17 +161,17 @@ The sandbox network is shared with the host by default, matching bwrap's default
 
 ## Cancellation, background jobs, and services
 
-Cancelling a remote foreground `bash` call stops its process tree on the host. Cancellation covers child, grandchild, and separate-session descendants. The result is cancelled and preserves any partial output already produced.
+Cancelling a remote foreground `bash` call sends a cancel to the host and stops its process tree. Cancellation covers child, grandchild, and separate-session descendants. The host checks for cancellation before tool preparation and before tool entry. A cancelled tool returns its error with any partial output it produced. Those checks are not atomic with tool entry, so a cancel landing after the last check races the tool start. The client drains the in-flight response for a bounded grace period after sending cancel. Output that has not arrived when that bound expires is dropped.
 
-Losing the client connection cancels the in-flight call on the host. Host shutdown does the same and waits for process teardown. A remote call never runs after its cancellation arrives.
+Losing the client connection cancels the in-flight call on the host. Host shutdown does the same and waits for process teardown. Cancellation checks precede tool entry but are not atomic with it.
 
 Remote background jobs work with `background: true` or a recognized background shorthand. A foreground remote call is not promoted automatically. A job requires an explicit background request.
 
-Cancel a remote job with `jobs` action `cancel`, or wait for its timeout. Cancellation and timeout stop the remote process tree. Partial output is preserved and the job ends cancelled or timed out.
+Cancel a remote job with `jobs` action `cancel`, or wait for its timeout. Cancellation and timeout stop the remote process tree. The job ends cancelled or timed out, keeping output produced before teardown. The client's response drain is bounded, so output still in flight at the deadline is not delivered.
 
 An ordinary remote job arms the ordinary job timeout. A remote service keeps no job timeout. Remote jobs and services stay visible after the initiating turn ends.
 
-Both kinds block hibernation until terminal teardown. Their eligible status uses the all-running-jobs invariant. Once torn down, they stop blocking.
+Remote jobs and services count as running jobs until terminal teardown. Hibernation is not implemented in this stack; only the running-job accounting is present.
 
 ### Service jobs and detach
 
@@ -181,13 +181,13 @@ Detachment is an executor capability, not a fixed remote rule. The strict bubble
 detach isn't supported by this workspace's executor
 ```
 
-This covers the recognized `setsid`/`nohup` shorthand and explicit `jobs detach`. A cleverer launch still runs, then dies with the sandbox at teardown. No remote detach state or detach receipt exists.
+This covers the recognized `setsid` shorthand and explicit `jobs detach`. A `nohup CMD &` command starts a managed service instead, not a detach request. The service stays tracked and stops at session close. A cleverer launch still runs, then dies with the sandbox at teardown. No remote detach state or detach receipt exists.
 
-A future executor that reports detach support can permit promotion without changing the client. The host refuses detach only when its executor lacks the capability.
+Core excludes remote calls from background promotion and detach state, so an executor capability alone would not enable them.
 
 ## Local and remote workspaces in one session
 
-Pass `"workspace"` to `read`, `grep`, `edit`, `write`, `patch`, `bash`, or `codegraph` to select a workspace per call. Omitting the name uses the session default.
+Pass `"workspace"` to `read`, `grep`, `edit`, `write`, `patch`, `bash`, or `codegraph` to select a workspace per call. Omitting the name uses the session default. `patch` accepts only a remote workspace selection; the other tools accept local or remote workspaces.
 
 Two workspaces with the same path spelling keep distinct identities. Duplicate detection qualifies remote calls by workspace name. Local duplicate keys stay unchanged.
 
@@ -212,7 +212,7 @@ The refusal names the tool and the workspace. It happens before any local proces
 
 Management, network-only, and support tools stay available. These include `workspaces`, `scripts`, `jobs`, `history`, `finish`, `find_tool`, `fetch`, and `codemode` orchestration. `codemode` nested effects still route or refuse per call.
 
-`feeds` management actions and non-workspace feeds stay available. A workspace-dependent subscription and an ad-hoc command feed refuse. Explicitly naming a local workspace overrides the remote default for that call.
+`feeds` management actions and non-workspace feeds stay available. A workspace-dependent subscription and an ad-hoc command feed refuse. On a tool that accepts a local workspace, explicitly naming one overrides the remote default for that call.
 
 ### Tree-only codegraph
 
@@ -236,7 +236,7 @@ A binary without a linked remote workspace client refuses a remote binding at bu
 - Language-server integration against remote workspaces is not provided; codegraph is tree-only.
 - Fetching remote `AGENTS.md` files or skills is not provided.
 - Native macOS and Windows host containment backends are deferred to a later investigation.
-- Detached processes on the host are refused unless a future executor reports detach support.
+- Detached processes on the host and automatic remote promotion are excluded.
 
 ## Rollback notes
 

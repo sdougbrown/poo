@@ -21,6 +21,7 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/docs"
 	"github.com/sdougbrown/poo/safety/exec/bwrap"
 	"github.com/sdougbrown/poo/workspace/remote"
 )
@@ -140,20 +141,48 @@ func TestWorkspaceHostCommandHelp(t *testing.T) {
 	}
 	for _, want := range []string{
 		"poo workspace host",
+		"poo workspace host --listen ADDRESS --credential-env ENV [--root DIR] --settings FILE",
 		"--listen",
 		"--credential-env",
 		"--root",
 		"--settings",
+		"--settings FILE is required",
+		"only shared flag",
 		"protected_paths",
 		"restrict",
+		"/srv/project/**/.env",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the help does not name %q:\n%s", want, stdout)
 		}
 	}
-	for _, forbidden := range []string{"--credential ", "--credential=", "--token", "--secret"} {
+	for _, forbidden := range []string{
+		"Global Flags",
+		"--profile",
+		"--model",
+		"--session-dir",
+		"--ephemeral",
+		"--feeds-path",
+		"--system-prompt",
+		"--credential ",
+		"--credential=",
+		"--token",
+		"--secret",
+	} {
 		if strings.Contains(stdout, forbidden) {
-			t.Errorf("the help advertises a credential value flag %q:\n%s", forbidden, stdout)
+			t.Errorf("the help advertises %q:\n%s", forbidden, stdout)
+		}
+	}
+	for _, invocation := range [][]string{
+		{"workspace", "host", "-h"},
+		{"help", "workspace", "host"},
+	} {
+		code, stderr, other := runCLIWithStdout(t, invocation...)
+		if code != 0 {
+			t.Fatalf("poo %s exited %d: %s", strings.Join(invocation, " "), code, stderr)
+		}
+		if other != stdout {
+			t.Errorf("poo %s printed different help:\n%s", strings.Join(invocation, " "), other)
 		}
 	}
 
@@ -284,6 +313,83 @@ func TestWorkspaceHostRefusesWithoutCredentialEnv(t *testing.T) {
 	}
 }
 
+// runWorkspaceHostRefusal runs a host command that must refuse before it
+// listens, bounded in a child process. A host that starts instead of refusing
+// fails the test and its cleanup kills it.
+func runWorkspaceHostRefusal(t *testing.T, binary string, args, env []string) (int, []string, string) {
+	t.Helper()
+	process := startWorkspaceHostProcess(t, binary, args, env)
+	deadline := time.After(15 * time.Second)
+	for {
+		select {
+		case <-process.done:
+			exitErr := process.waitExit(t, time.Second)
+			stdoutLines, _ := process.snapshot()
+			return hostProcessExitCode(exitErr), stdoutLines, process.stderrText()
+		case <-process.updated:
+			stdoutLines, _ := process.snapshot()
+			for _, line := range stdoutLines {
+				if strings.HasPrefix(line, "listening on ") {
+					t.Fatalf("the host started instead of refusing: %s", line)
+				}
+			}
+		case <-deadline:
+			t.Fatalf("the host neither refused nor started within the timeout; stderr: %s", process.stderrText())
+		}
+	}
+}
+
+func TestWorkspaceHostRefusesUnusableCredentialValue(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	policy := writeHostTestFile(t, filepath.Join(dir, "host-policy.json"),
+		hostPolicyJSON(t, []string{filepath.Join(root, "secret.txt")}, nil))
+	binary := buildTheBinary(t, nil)
+	for _, tc := range []struct {
+		name  string
+		value string
+	}{
+		{"spaces only", "   "},
+		{"tab only", "\t"},
+		{"trailing newline", "hello-token\n"},
+		{"embedded newline", "hello-token\nmore"},
+		{"carriage return", "hello-token\rmore"},
+		{"leading space", " hello-token"},
+		{"trailing space", "hello-token "},
+		{"internal space", "hello token"},
+		{"internal tab", "hello\ttoken"},
+		{"control character", "hello-token\x01"},
+		{"delete character", "hello-token\x7f"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			name := "POO_STAGE9_UNUSABLE_TOKEN"
+			socket := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
+			listen := "unix://" + socket
+			code, stdoutLines, stderr := runWorkspaceHostRefusal(t, binary,
+				workspaceHostCLIArgs(listen, name, root, policy),
+				workspaceHostProcessEnv(name+"="+tc.value))
+			if code != 2 {
+				t.Errorf("exit code = %d, want 2; stderr: %s", code, stderr)
+			}
+			if !strings.Contains(stderr, name) {
+				t.Errorf("stderr = %q, want it to name the variable %s", stderr, name)
+			}
+			if strings.Contains(tc.value, "hello") && strings.Contains(stderr, tc.value) {
+				t.Errorf("stderr echoed the credential value %q: %s", tc.value, stderr)
+			}
+			if len(stdoutLines) != 0 {
+				t.Errorf("stdout = %q, want empty", stdoutLines)
+			}
+			if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+				t.Errorf("socket exists after refused startup: %v", err)
+			}
+		})
+	}
+}
+
 func TestWorkspaceHostNeverLogsCredential(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "root")
@@ -337,19 +443,37 @@ func TestWorkspaceHostNeverLogsCredential(t *testing.T) {
 	if line != wantLine {
 		t.Errorf("startup line = %q, want %q", line, wantLine)
 	}
+	t.Run("live argv omits credential", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skipf("procfs unavailable on %s", runtime.GOOS)
+		}
+		if _, err := os.Stat("/proc/self/cmdline"); err != nil {
+			t.Skipf("procfs unavailable: %v", err)
+		}
+		cmdline, err := os.ReadFile("/proc/" + strconv.Itoa(process.cmd.Process.Pid) + "/cmdline")
+		if err != nil {
+			t.Fatalf("reading live /proc argv: %v", err)
+		}
+		if len(cmdline) == 0 {
+			t.Fatal("live /proc argv is empty")
+		}
+		if !strings.Contains(string(cmdline), filepath.Base(binary)) || !strings.Contains(string(cmdline), "workspace") {
+			t.Errorf("live /proc argv does not identify the host: %q", cmdline)
+		}
+		if strings.Contains(string(cmdline), workspaceHostTestSecret) {
+			t.Errorf("process argv holds the credential: %q", cmdline)
+		}
+	})
 	if err := process.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatalf("signaling host: %v", err)
 	}
-	_ = process.waitExit(t, 15*time.Second)
+	exitErr := process.waitExit(t, 15*time.Second)
+	if code := hostProcessExitCode(exitErr); code != 0 {
+		t.Errorf("exit code after SIGTERM = %d, want 0; stderr: %s", code, process.stderrText())
+	}
 	stdoutLines, stderrLines := process.snapshot()
 	if strings.Contains(strings.Join(stdoutLines, "\n")+strings.Join(stderrLines, "\n"), workspaceHostTestSecret) {
 		t.Errorf("process output holds the credential: stdout=%q stderr=%q", stdoutLines, stderrLines)
-	}
-	if runtime.GOOS == "linux" {
-		cmdline, err := os.ReadFile("/proc/" + strconv.Itoa(process.cmd.Process.Pid) + "/cmdline")
-		if err == nil && strings.Contains(string(cmdline), workspaceHostTestSecret) {
-			t.Errorf("process argv holds the credential: %q", cmdline)
-		}
 	}
 }
 
@@ -468,19 +592,40 @@ func TestWorkspaceHostStartupAndSignalExit(t *testing.T) {
 			{"unknown extension", ".txt", "protected_paths:\n  - \"/tmp/**\"\n", ".yaml"},
 			{"bad yaml syntax", ".yaml", "protected_paths: [\n", "YAML"},
 			{"bad json syntax", ".json", "{\"protected_paths\":", "JSON"},
+			{"json duplicate protected_paths", ".json", `{"protected_paths":["/tmp/**"],"protected_paths":[]}`, "duplicate"},
+			{"json duplicate restrict masks invalid", ".json", `{"protected_paths":["/tmp/**"],"restrict":{"oops":1},"restrict":{"read":true}}`, "duplicate"},
+			{"json duplicate restrict member", ".json", `{"protected_paths":["/tmp/**"],"restrict":{"read":"oops","read":true}}`, "duplicate"},
+			{"json trailing document", ".json", `{"protected_paths":["/tmp/**"]}{"restrict":{"read":true}}`, "JSON"},
+			{"yaml second document", ".yaml", "protected_paths:\n  - \"/tmp/**\"\n---\ntools: {}\n", "document"},
+			{"yaml invalid trailing document", ".yaml", "protected_paths:\n  - \"/tmp/**\"\n---\ninvalid: [\n", "YAML"},
+			{"yaml trailing document marker", ".yaml", "protected_paths:\n  - \"/tmp/**\"\n---\n", "document"},
+			{"yaml null key", ".yaml", "protected_paths:\n  - \"/tmp/**\"\nnull: false\n", "string"},
+			{"yaml binary tag", ".yaml", "protected_paths:\n  - \"/tmp/**\"\n  - !!binary L3RtcA==\n", "binary"},
+			{"yaml merge key", ".yaml", "protected_paths: [\"/tmp/**\"]\nrestrict:\n  <<: {read: true}\n", "merge"},
+			{"yaml duplicate key", ".yaml", "protected_paths: [\"/tmp/**\"]\nrestrict:\n  read: true\n  read: false\n", "duplicate"},
+			{"toml duplicate key", ".toml", "protected_paths = [\"/tmp/**\"]\nprotected_paths = [\"/tmp/other/**\"]\n", "protected_paths"},
 		}
-		for _, tc := range cases {
+		binary := buildTheBinary(t, nil)
+		baseDir := t.TempDir()
+		for i, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				policyPath := writeHostTestFile(t, filepath.Join(t.TempDir(), "host-policy"+tc.ext), tc.body)
-				code, stderr, stdout := runCLIWithStdout(t, workspaceHostCLIArgs(unixListen, workspaceHostTestEnv, root, policyPath)...)
+				policyPath := writeHostTestFile(t, filepath.Join(baseDir, "policy-"+strconv.Itoa(i)+tc.ext), tc.body)
+				socket := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
+				listen := "unix://" + socket
+				code, stdoutLines, stderr := runWorkspaceHostRefusal(t, binary,
+					workspaceHostCLIArgs(listen, workspaceHostTestEnv, root, policyPath),
+					workspaceHostProcessEnv(workspaceHostTestEnv+"="+workspaceHostTestSecret))
 				if code != 2 {
 					t.Errorf("exit code = %d, want 2; stderr: %s", code, stderr)
 				}
 				if !strings.Contains(stderr, tc.want) {
 					t.Errorf("stderr = %q, want it to name %q", stderr, tc.want)
 				}
-				if strings.TrimSpace(stdout) != "" {
-					t.Errorf("stdout = %q, want empty", stdout)
+				if len(stdoutLines) != 0 {
+					t.Errorf("stdout = %q, want empty", stdoutLines)
+				}
+				if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+					t.Errorf("socket exists after refused policy: %v", err)
 				}
 			})
 		}
@@ -523,6 +668,7 @@ func TestWorkspaceHostStartupAndSignalExit(t *testing.T) {
 		if _, err := os.Stat("/dev/full"); err != nil {
 			t.Skip("no /dev/full on this platform")
 		}
+		requireWorkspaceHostContainment(t)
 		full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
 		if err != nil {
 			t.Skipf("opening /dev/full: %v", err)
@@ -531,12 +677,18 @@ func TestWorkspaceHostStartupAndSignalExit(t *testing.T) {
 		binary := buildTheBinary(t, nil)
 		socketPath := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
 		listen := "unix://" + socketPath
-		cmd := exec.Command(binary, workspaceHostCLIArgs(listen, workspaceHostTestEnv, root, policy)...)
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, workspaceHostCLIArgs(listen, workspaceHostTestEnv, root, policy)...)
 		cmd.Stdout = full
 		cmd.Env = workspaceHostProcessEnv(workspaceHostTestEnv + "=" + workspaceHostTestSecret)
 		var stderr syncBuffer
 		cmd.Stderr = &stderr
-		if err := cmd.Run(); err == nil {
+		err = cmd.Run()
+		if ctx.Err() != nil {
+			t.Fatalf("host did not exit within the timeout; stderr: %s", stderr.String())
+		}
+		if err == nil {
 			t.Fatal("the host started with a failing startup-line writer")
 		} else if code := hostProcessExitCode(err); code != 1 {
 			t.Errorf("exit code = %d, want 1; stderr: %s", code, stderr.String())
@@ -549,6 +701,64 @@ func TestWorkspaceHostStartupAndSignalExit(t *testing.T) {
 		}
 		if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
 			t.Errorf("socket exists after failed startup: %v", err)
+		}
+	})
+
+	t.Run("failed startup on closed stdout pipe", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("unix socket and SIGPIPE behavior are Unix-specific")
+		}
+		requireWorkspaceHostContainment(t)
+		binary := buildTheBinary(t, nil)
+		dir := shortWorkspaceHostDir(t)
+		socketPath := filepath.Join(dir, "ws.sock")
+		unrelated := filepath.Join(dir, "unrelated-keep")
+		if err := os.WriteFile(unrelated, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		listen := "unix://" + socketPath
+		readEnd, writeEnd, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := readEnd.Close(); err != nil {
+			t.Fatalf("closing pipe reader: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, workspaceHostCLIArgs(listen, workspaceHostTestEnv, root, policy)...)
+		cmd.Stdout = writeEnd
+		cmd.Env = workspaceHostProcessEnv(workspaceHostTestEnv + "=" + workspaceHostTestSecret)
+		var stderr syncBuffer
+		cmd.Stderr = &stderr
+		if err := cmd.Start(); err != nil {
+			_ = writeEnd.Close()
+			t.Fatalf("starting host with closed stdout pipe: %v", err)
+		}
+		if err := writeEnd.Close(); err != nil {
+			t.Fatalf("closing parent pipe writer: %v", err)
+		}
+		err = cmd.Wait()
+		if ctx.Err() != nil {
+			t.Fatalf("host did not exit within the timeout; stderr: %s", stderr.String())
+		}
+		if err == nil {
+			t.Fatal("host started with a closed stdout pipe")
+		}
+		if code := hostProcessExitCode(err); code != 1 {
+			t.Errorf("exit = %v (code %d), want exit code 1; stderr: %s", err, code, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "startup line") {
+			t.Errorf("stderr = %q, want it to name the startup line failure", stderr.String())
+		}
+		if strings.Contains(stderr.String(), workspaceHostTestSecret) {
+			t.Errorf("stderr holds the credential: %q", stderr.String())
+		}
+		if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
+			t.Errorf("socket exists after failed startup: %v", err)
+		}
+		if body, err := os.ReadFile(unrelated); err != nil || string(body) != "keep" {
+			t.Errorf("unrelated file = %q, %v; want it left alone", body, err)
 		}
 	})
 
@@ -698,6 +908,292 @@ func TestWorkspaceHostStartupAndSignalExit(t *testing.T) {
 			}
 		})
 	})
+}
+
+func parseWorkspaceHostOptions(t *testing.T, args ...string) (workspaceHostOptions, error) {
+	t.Helper()
+	inv, err := clicontract.Parse(pooApp(io.Discard), append([]string{"workspace", "host"}, args...))
+	if err != nil {
+		t.Fatalf("parsing workspace host flags: %v", err)
+	}
+	return workspaceHostOptionsFrom(inv)
+}
+
+func TestWorkspaceHostResolvesNamedPathsLikeTheOS(t *testing.T) {
+	base := t.TempDir()
+	work := filepath.Join(base, "work")
+	other := filepath.Join(base, "other")
+	sub := filepath.Join(other, "sub")
+	for _, dir := range []string{work, sub} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goodPolicy := writeHostTestFile(t, filepath.Join(other, "host.yaml"),
+		"protected_paths:\n  - \"/tmp/ok/**\"\n")
+	writeHostTestFile(t, filepath.Join(work, "host.yaml"),
+		"tools:\n  protected_paths: [\"/tmp/ok/**\"]\n")
+	if err := os.Symlink("../other/sub", filepath.Join(work, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(goodPolicy, filepath.Join(work, "policy.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	envName := "POO_STAGE9_PATH_TOKEN"
+	setHostTestEnv(t, envName, workspaceHostTestSecret, true)
+	listen := "unix://" + filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
+	wantOther := canonicalHostRoot(t, other)
+	wantWork := canonicalHostRoot(t, work)
+
+	t.Run("root symlink dotdot", func(t *testing.T) {
+		t.Chdir(work)
+		opts, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--root", "link/..", "--settings", goodPolicy)
+		if err != nil {
+			t.Fatalf("resolving link/..: %v", err)
+		}
+		if opts.root != wantOther {
+			t.Errorf("resolved root = %q, want the OS target %q", opts.root, wantOther)
+		}
+	})
+
+	t.Run("root missing component", func(t *testing.T) {
+		t.Chdir(work)
+		_, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--root", "missing/..", "--settings", goodPolicy)
+		if err == nil {
+			t.Fatal("a root with a missing component resolved as an existing directory")
+		}
+		if !strings.Contains(err.Error(), "root") {
+			t.Errorf("error = %v, want it to name the root", err)
+		}
+	})
+
+	t.Run("root plain symlink", func(t *testing.T) {
+		t.Chdir(work)
+		opts, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--root", "link", "--settings", goodPolicy)
+		if err != nil {
+			t.Fatalf("resolving symlink root: %v", err)
+		}
+		if opts.root != canonicalHostRoot(t, sub) {
+			t.Errorf("resolved root = %q, want %q", opts.root, canonicalHostRoot(t, sub))
+		}
+	})
+
+	t.Run("root omitted uses the current directory", func(t *testing.T) {
+		t.Chdir(work)
+		opts, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--settings", goodPolicy)
+		if err != nil {
+			t.Fatalf("resolving the current directory: %v", err)
+		}
+		if opts.root != wantWork {
+			t.Errorf("resolved root = %q, want the current directory %q", opts.root, wantWork)
+		}
+	})
+
+	t.Run("settings symlink dotdot", func(t *testing.T) {
+		t.Chdir(work)
+		opts, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--root", other, "--settings", "link/../host.yaml")
+		if err != nil {
+			t.Fatalf("loading link/../host.yaml: %v", err)
+		}
+		if !reflect.DeepEqual(opts.policy.ProtectedPaths, []string{"/tmp/ok/**"}) {
+			t.Errorf("loaded policy = %+v, want the policy the OS opens through link/..", opts.policy)
+		}
+	})
+
+	t.Run("settings plain symlink", func(t *testing.T) {
+		t.Chdir(work)
+		opts, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--root", other, "--settings", "policy.yaml")
+		if err != nil {
+			t.Fatalf("loading policy.yaml: %v", err)
+		}
+		if !reflect.DeepEqual(opts.policy.ProtectedPaths, []string{"/tmp/ok/**"}) {
+			t.Errorf("loaded policy = %+v, want the symlink target's policy", opts.policy)
+		}
+	})
+
+	t.Run("settings missing component", func(t *testing.T) {
+		t.Chdir(work)
+		_, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--root", other, "--settings", "missing/../host.yaml")
+		if err == nil {
+			t.Fatal("a settings path with a missing component loaded")
+		}
+		if !strings.Contains(err.Error(), "missing") {
+			t.Errorf("error = %v, want it to name the supplied path with the missing component", err)
+		}
+	})
+
+	t.Run("real host root matches OS resolution", func(t *testing.T) {
+		requireWorkspaceHostContainment(t)
+		binary := buildTheBinary(t, nil)
+		t.Chdir(work)
+		dir := shortWorkspaceHostDir(t)
+		socketPath := filepath.Join(dir, "ws.sock")
+		listen := "unix://" + socketPath
+		process := startWorkspaceHostProcess(t, binary,
+			workspaceHostCLIArgs(listen, envName, "link/..", "link/../host.yaml"),
+			workspaceHostProcessEnv(envName+"="+workspaceHostTestSecret))
+		line := process.waitForStartup(t, 15*time.Second)
+		addr := parseWorkspaceHostStartup(t, line, wantOther)
+		client := dialWorkspaceHost(t, addr, envName, workspaceHostTestSecret)
+		if info := client.Info(); info.Root != wantOther {
+			t.Errorf("host root = %q, want %q", info.Root, wantOther)
+		}
+		if err := process.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatalf("signaling host: %v", err)
+		}
+		exitErr := process.waitExit(t, 15*time.Second)
+		if code := hostProcessExitCode(exitErr); code != 0 {
+			t.Errorf("exit code = %d, want 0; stderr: %s", code, process.stderrText())
+		}
+		if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
+			t.Errorf("socket exists after shutdown: %v", err)
+		}
+	})
+}
+
+func TestWorkspaceHostRefusesControlCharactersInRoot(t *testing.T) {
+	base := t.TempDir()
+	good := filepath.Join(base, "root")
+	if err := os.MkdirAll(good, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	newline := filepath.Join(base, "a\nb")
+	if err := os.MkdirAll(newline, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(newline, link); err != nil {
+		t.Fatal(err)
+	}
+	policy := writeHostTestFile(t, filepath.Join(base, "host-policy.json"),
+		hostPolicyJSON(t, []string{filepath.Join(good, "secret.txt")}, nil))
+	envName := "POO_STAGE9_LF_TOKEN"
+
+	binary := buildTheBinary(t, nil)
+	checkRefused := func(t *testing.T, args []string, socketPath string) {
+		t.Helper()
+		code, stdoutLines, stderr := runWorkspaceHostRefusal(t, binary, args,
+			workspaceHostProcessEnv(envName+"="+workspaceHostTestSecret))
+		if code != 2 {
+			t.Errorf("exit code = %d, want 2; stderr: %s", code, stderr)
+		}
+		if !strings.Contains(stderr, "control") || !strings.Contains(stderr, "root") {
+			t.Errorf("stderr = %q, want a control-character root refusal", stderr)
+		}
+		if strings.Count(strings.TrimSuffix(stderr, "\n"), "\n") != 0 {
+			t.Errorf("stderr = %q, want the refusal on one line", stderr)
+		}
+		if len(stdoutLines) != 0 {
+			t.Errorf("stdout = %q, want empty", stdoutLines)
+		}
+		if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
+			t.Errorf("socket exists after refused root: %v", err)
+		}
+	}
+	shortSocket := func(t *testing.T) (string, string) {
+		t.Helper()
+		socketPath := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
+		return "unix://" + socketPath, socketPath
+	}
+	t.Run("direct argument", func(t *testing.T) {
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, workspaceHostCLIArgs(listen, envName, newline, policy), socketPath)
+	})
+	t.Run("resolved symlink", func(t *testing.T) {
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, workspaceHostCLIArgs(listen, envName, link, policy), socketPath)
+	})
+	t.Run("resolved cwd", func(t *testing.T) {
+		t.Chdir(newline)
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, []string{"workspace", "host", "--listen", listen, "--credential-env", envName, "--settings", policy}, socketPath)
+	})
+}
+
+func extractHostPolicyExampleYAMLFromHelp(t *testing.T, help string) string {
+	t.Helper()
+	lines := strings.Split(help, "\n")
+	start := -1
+	for i, line := range lines {
+		if line == "  protected_paths:" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		t.Fatalf("the help has no host-policy example:\n%s", help)
+	}
+	var out []string
+	for i := start; i < len(lines); i++ {
+		line := lines[i]
+		if !strings.HasPrefix(line, "  ") {
+			break
+		}
+		out = append(out, strings.TrimPrefix(line, "  "))
+	}
+	return strings.Join(out, "\n") + "\n"
+}
+
+func extractHostPolicyExampleYAMLFromDocs(t *testing.T) string {
+	t.Helper()
+	page, err := docs.Lookup("remote-workspaces")
+	if err != nil {
+		t.Fatalf("looking up the remote-workspaces docs page: %v", err)
+	}
+	const marker = "The host-policy file accepts exactly two top-level keys:"
+	index := strings.Index(page.Body, marker)
+	if index < 0 {
+		t.Fatalf("the remote-workspaces page has no host-policy example")
+	}
+	rest := page.Body[index+len(marker):]
+	const open = "```yaml\n"
+	fence := strings.Index(rest, open)
+	if fence < 0 {
+		t.Fatalf("the host-policy example is not a yaml block")
+	}
+	body := rest[fence+len(open):]
+	end := strings.Index(body, "\n```")
+	if end < 0 {
+		t.Fatalf("the host-policy yaml block is not closed")
+	}
+	return body[:end+1]
+}
+
+func TestWorkspaceHostPolicyExampleLoads(t *testing.T) {
+	code, stderr, help := runCLIWithStdout(t, "workspace", "host", "--help")
+	if code != 0 {
+		t.Fatalf("poo workspace host --help exited %d: %s", code, stderr)
+	}
+	examples := map[string]string{
+		"help": extractHostPolicyExampleYAMLFromHelp(t, help),
+		"docs": extractHostPolicyExampleYAMLFromDocs(t),
+	}
+	want := workspaceHostPolicy{
+		ProtectedPaths: []string{"~/.ssh/**", "/srv/project/**/.env"},
+		RestrictRead:   true,
+		RestrictGrep:   true,
+		RestrictEdit:   true,
+		RestrictWrite:  false,
+		RestrictPatch:  true,
+	}
+	for name, example := range examples {
+		t.Run(name, func(t *testing.T) {
+			if !strings.Contains(example, "/srv/project/**/.env") {
+				t.Errorf("the example does not use an absolute glob:\n%s", example)
+			}
+			if strings.Contains(example, "\"**/.env\"") {
+				t.Errorf("the example keeps the relative glob:\n%s", example)
+			}
+			path := writeHostTestFile(t, filepath.Join(t.TempDir(), "host-policy.yaml"), example)
+			policy, err := loadWorkspaceHostPolicy(path)
+			if err != nil {
+				t.Fatalf("the published host-policy example does not load: %v\n%s", err, example)
+			}
+			if !reflect.DeepEqual(policy, want) {
+				t.Errorf("loaded example policy = %+v, want %+v", policy, want)
+			}
+		})
+	}
 }
 
 func workspaceHostListen(t *testing.T, transport string) (listen, socketPath string) {
@@ -1014,6 +1510,19 @@ func TestWorkspaceHostPolicyFileFormats(t *testing.T) {
 			t.Errorf("loaded policy = %+v, want %+v", got, want)
 		}
 	})
+
+	t.Run("yaml scalar alias", func(t *testing.T) {
+		path := writeHostTestFile(t, filepath.Join(t.TempDir(), "host-policy.yaml"),
+			"protected_paths:\n  - \"/tmp/ok/**\"\nrestrict:\n  read: &flag true\n  grep: *flag\n")
+		got, err := loadWorkspaceHostPolicy(path)
+		if err != nil {
+			t.Fatalf("loadWorkspaceHostPolicy: %v", err)
+		}
+		want := workspaceHostPolicy{ProtectedPaths: []string{"/tmp/ok/**"}, RestrictRead: true, RestrictGrep: true}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("loaded policy = %+v, want %+v", got, want)
+		}
+	})
 }
 
 func TestWorkspaceHostPolicyRejects(t *testing.T) {
@@ -1037,10 +1546,30 @@ func TestWorkspaceHostPolicyRejects(t *testing.T) {
 		{"no protection", "host-policy.toml", "restrict = { read = false }\n", "at least one protection"},
 		{"control in glob", "host-policy.json", `{"protected_paths":["/tmp/\u0000/**"]}`, "protected_paths[0]"},
 		{"unknown extension", "host-policy.ini", "protected_paths=[\"/tmp/**\"]\n", ".yaml"},
+		{"json duplicate protected_paths", "host-policy.json", `{"protected_paths":["/tmp/ok/**"],"protected_paths":[]}`, "duplicate"},
+		{"json duplicate restrict masks invalid", "host-policy.json", `{"protected_paths":["/tmp/ok/**"],"restrict":{"oops":1},"restrict":{"read":true}}`, "duplicate"},
+		{"json duplicate restrict member", "host-policy.json", `{"protected_paths":["/tmp/ok/**"],"restrict":{"read":"oops","read":true}}`, "duplicate"},
+		{"json trailing document", "host-policy.json", `{"protected_paths":["/tmp/ok/**"]}{"restrict":{"read":true}}`, "trailing"},
+		{"json null key impossible", "host-policy.json", `{"protected_paths":["/tmp/ok/**"],"restrict":{"read":null}}`, "restrict.read"},
+		{"yaml second document", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\n---\ntools: {}\n", "document"},
+		{"yaml invalid trailing document", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\n---\ninvalid: [\n", "document"},
+		{"yaml trailing document marker", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\n---\n", "document"},
+		{"yaml null key", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\nnull: false\n", "string"},
+		{"yaml binary tag", "host-policy.yaml", "protected_paths:\n  - \"/tmp/ok/**\"\n  - !!binary L3RtcA==\n", "binary"},
+		{"yaml merge key", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\nrestrict:\n  <<: {read: true}\n", "merge"},
+		{"yaml duplicate key", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\nrestrict:\n  read: true\n  read: false\n", "duplicate"},
+		{"yaml duplicate top key", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\nprotected_paths: [\"/tmp/other/**\"]\n", "duplicate"},
+		{"yaml alias wrong type", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\nrestrict:\n  read: &flag \"true\"\n  grep: *flag\n", "must be a boolean"},
+		{"yaml alias binary tag", "host-policy.yaml", "protected_paths:\n  - \"/tmp/ok/**\"\n  - &raw !!binary L3RtcA==\n  - *raw\n", "binary"},
+		{"toml duplicate top key", "host-policy.toml", "protected_paths = [\"/tmp/ok/**\"]\nprotected_paths = [\"/tmp/other/**\"]\n", "protected_paths"},
+		{"toml duplicate restrict key", "host-policy.toml", "protected_paths = [\"/tmp/ok/**\"]\n[restrict]\nread = true\nread = false\n", "read"},
+		{"toml duplicate restrict table", "host-policy.toml", "protected_paths = [\"/tmp/ok/**\"]\n[restrict]\nread = true\n[restrict]\ngrep = true\n", "restrict"},
+		{"toml duplicate inline key", "host-policy.toml", "protected_paths = [\"/tmp/ok/**\"]\nrestrict = { read = true, read = false }\n", "read"},
 	}
-	for _, tc := range cases {
+	baseDir := t.TempDir()
+	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path := writeHostTestFile(t, filepath.Join(t.TempDir(), tc.file), tc.body)
+			path := writeHostTestFile(t, filepath.Join(baseDir, "policy-"+strconv.Itoa(i)+filepath.Ext(tc.file)), tc.body)
 			_, err := loadWorkspaceHostPolicy(path)
 			if err == nil {
 				t.Fatal("loadWorkspaceHostPolicy accepted an invalid policy")
