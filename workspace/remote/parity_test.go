@@ -504,7 +504,7 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		scenario := []pootest.Call{
 			integrationCall("c1", "bash", map[string]any{"command": "printf out; printf err >&2; exit 3"}),
 			integrationCall("c2", "read", map[string]any{"path": "missing.txt"}),
-			integrationCall("c3", "bash", map[string]any{"command": "true", "input": "never-read\n"}),
+			integrationCall("c3", "bash", map[string]any{"command": "true", "input": strings.Repeat("never-read\n", 1<<17)}),
 		}
 		for i := range scenario {
 			scenario[i].Arguments = addWorkspace(t, scenario[i].Arguments, "ws")
