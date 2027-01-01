@@ -393,6 +393,15 @@ type RemoteArgumenter interface {
 	RemoteArguments(args json.RawMessage) json.RawMessage
 }
 
+// LocalWorkspaceSurfaceTool is implemented by a tool whose process or file
+// effects depend on the session's local working directory and have no
+// remote workspace transport. The core refuses it before its local runner
+// when a remote workspace is selected by default or inherited.
+type LocalWorkspaceSurfaceTool interface {
+	// LocalWorkspaceSurface names the surface for the refusal.
+	LocalWorkspaceSurface() string
+}
+
 // AskSummaryer is implemented by a prepared call whose permission ask
 // must show something other than its summary.
 //

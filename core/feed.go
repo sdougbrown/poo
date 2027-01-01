@@ -233,6 +233,11 @@ type FeedSpec struct {
 	// parse. It is nil when the schema is the whole rule. The call runs
 	// before an instance starts, and its error is the model's refusal.
 	ValidateScope func(scope map[string]string) error
+	// WorkspaceDependent reports that the feed runs a local command in
+	// the session's working directory or reads workspace-relative files.
+	// Such a feed is refused before its local runner while a remote
+	// workspace is selected by default.
+	WorkspaceDependent bool
 	// ScriptFilter reports that the feed runs a filter of its own
 	// process: its records are screened before delivery, so a filter
 	// prompt the model would set on the instance has no place. A feed
@@ -797,7 +802,10 @@ func (s *Session) runFeed(f *feedState) {
 		err := s.runFeedAttempt(f, attempt)
 		outcome := s.feedOutcome(f, err)
 		var delay time.Duration
-		if outcome == FeedExited || outcome == FeedFailed {
+		if (outcome == FeedExited || outcome == FeedFailed) && !errors.Is(err, errWorkspaceRelativeRefused) {
+			// A workspace refusal is permanent for the session's selected
+			// default, so the attempt ends terminal instead of waiting to
+			// repeat the same refusal.
 			delay = s.feedDelay(time.Since(runAt), wait)
 		}
 		fault := feedFaultOf(err)
@@ -907,6 +915,11 @@ func (s *Session) runFeedAttempt(f *feedState, attempt int) (err error) {
 			err = fmt.Errorf("poo: the feed %q panicked: %v", f.name, r)
 		}
 	}()
+	if f.spec.WorkspaceDependent {
+		if err := s.refuseWorkspaceRelativeFeed(fmt.Sprintf("feed %q", f.name)); err != nil {
+			return fmt.Errorf("%s: %w", FeedsToolName, err)
+		}
+	}
 	return f.spec.Run(f.ctx, FeedIO{
 		Dir:       s.opts.WorkingDir,
 		SessionID: s.opts.SessionID,
@@ -1069,6 +1082,9 @@ func (s *Session) feedImageAttachments(feed string, image *FeedImage) ([]Attachm
 func (s *Session) readFeedImage(feed string, image *FeedImage) (Attachment, error) {
 	path := image.Path
 	if !filepath.IsAbs(path) {
+		if err := s.refuseWorkspaceRelativeFeed(fmt.Sprintf("the feed %q image %q", feed, image.Path)); err != nil {
+			return Attachment{}, fmt.Errorf("%s: %w", FeedsToolName, err)
+		}
 		path = filepath.Join(s.opts.WorkingDir, path)
 	}
 	file, err := os.Open(path)
@@ -1393,6 +1409,9 @@ func (s *Session) retireFaultReportLocked(origin Origin, attempt int) {
 func (s *Session) writeFeedFaultLog(f *feedState, attempt int, startedAt time.Time, stderr []byte) (string, error) {
 	dir := s.opts.SessionDir
 	if dir == "" {
+		if err := s.refuseWorkspaceRelativeFeed(fmt.Sprintf("the feed %q fault log", f.name)); err != nil {
+			return "", fmt.Errorf("%s: %w", FeedsToolName, err)
+		}
 		dir = s.opts.WorkingDir
 	}
 	path := filepath.Join(dir, feedFaultLogName(f.instance, attempt, startedAt))

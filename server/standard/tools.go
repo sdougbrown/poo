@@ -265,23 +265,21 @@ func offersTool(names []string, name string) bool {
 
 // linkedMCPLauncher returns the MCP launcher the command links.
 //
-// The launcher is the binary's one seam to the MCP client: the
-// settings and the profiles hold the declarations and the selection,
-// and this is what turns a selected server into a process a session
-// owns. It introduces itself with the binary's own version, and it
-// resolves a manifest's ${NAME} against the host environment, so an
-// explicit reference may reintroduce a variable the session scrubbed —
-// the operator's choice, and the one the launcher is told the scrub
-// rule for.
+// The launcher is the binary's one seam to the MCP client. The settings
+// and profiles hold the declarations and selection; the launcher turns a
+// selected server into a process a session owns. It introduces itself with
+// the binary's own version and resolves each manifest ${NAME} against the
+// host environment. An explicit reference may reintroduce an ordinary
+// scrubbed variable; the operator chose it, and the launcher is told the
+// scrub rule for that. A mandatory denied name never resolves.
 //
-// linkedLSPLauncher builds the locator a live session resolves
-// through. The manifest's ${NAME} resolves against the host
-// environment the same way an MCP server's does — an explicit
-// reference may reintroduce a variable the session scrubbed, the
-// operator's choice — and ${session:id} resolves to the session the
-// locator serves. The locator starts nothing here: a server launches
-// on the first codegraph call that needs it, and the session's close
-// stops what launched.
+// linkedLSPLauncher builds the locator a live session resolves through. The
+// manifest ${NAME} resolves against the host environment the way an MCP
+// server's does. An explicit reference may reintroduce an ordinary scrubbed
+// variable, and a mandatory denied name never resolves. The locator also
+// resolves ${session:id} to the session it serves. It starts nothing here; a
+// server launches on the first codegraph call that needs it, and the
+// session's close stops what launched.
 func linkedLSPLauncher() config.LSPLauncher {
 	hostEnv := exec.Lookup(os.Environ())
 	return func(ctx context.Context, launch config.LSPLaunchSelection) (config.LSPLocator, error) {

@@ -1,6 +1,7 @@
 package codegraph_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/lsp"
 	"github.com/sdougbrown/poo/tool/codegraph"
 )
 
@@ -126,5 +128,38 @@ func TestShadowPrepareUsesNoLocalFS(t *testing.T) {
 	}
 	if _, err := shadowGraph(t, "../outside", core.PrepareEnv{WorkingDir: hostRoot, Remote: true, RestrictRead: true}); err == nil || !strings.Contains(err.Error(), "outside the working directory: ../outside") {
 		t.Errorf("restrict error = %v, want the lexical relative spelling", err)
+	}
+}
+
+// remoteCountingLocator reports whether a local language server was
+// consulted for a remote call.
+type remoteCountingLocator struct {
+	calls int
+}
+
+func (l *remoteCountingLocator) SymbolAnswers(context.Context, string, string, string, string, string) ([]lsp.Answer, bool, string) {
+	l.calls++
+	return nil, false, "local server consulted"
+}
+func (l *remoteCountingLocator) Outline(context.Context, string, string, string) ([]lsp.Answer, bool, string) {
+	l.calls++
+	return nil, false, "local server consulted"
+}
+func (l *remoteCountingLocator) AnsweredExtensions() map[string]bool { return nil }
+
+func TestACallWithRemoteEnvDoesNotLaunchALanguageServer(t *testing.T) {
+	dir := t.TempDir()
+	locator := &remoteCountingLocator{}
+	tool := codegraph.New().WithLocator(locator)
+	env := core.PrepareEnv{WorkingDir: dir, Remote: true}
+	prep, err := tool.Prepare(json.RawMessage(`{"verb":"defs","symbol":"Foo"}`), env)
+	if err != nil {
+		t.Fatalf("shadow Prepare: %v", err)
+	}
+	if _, err := tool.Call(context.Background(), prep, core.ToolEnv{PrepareEnv: env}); err != nil {
+		t.Fatalf("remote-env Call: %v", err)
+	}
+	if locator.calls != 0 {
+		t.Errorf("the call consulted a local language server %d time(s), want none for remote env", locator.calls)
 	}
 }

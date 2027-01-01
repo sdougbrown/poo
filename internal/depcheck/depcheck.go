@@ -330,6 +330,9 @@ func (c Checker) rules() []rule {
 				m + "/ext/compact/pointer",
 				m + "/ext/compact/summary",
 				m + "/config",
+				// The workspace vocabulary the settings validate remote
+				// bindings through, without linking the client or host.
+				m + "/workspace/protocol",
 				// The settings package's models-file reader: one foreign
 				// format translated into the core vocabulary.
 				m + "/config/internal/piimport",
@@ -449,6 +452,7 @@ func (c Checker) rules() []rule {
 				m + "/ext/mcp/manifest",
 				m + "/ext/mcp/wire",
 				m + "/ext/skill",
+				m + "/workspace/protocol",
 				m + "/internal/caps",
 				m + "/internal/configdir",
 				m + "/internal/envelope",
@@ -502,6 +506,7 @@ func (c Checker) rules() []rule {
 			path: m + "/server/standard/sqlite",
 			allowed: []string{
 				m + "/config",
+				m + "/workspace/protocol",
 				m + "/config/internal/piimport",
 				m + "/config/profile",
 				m + "/core",

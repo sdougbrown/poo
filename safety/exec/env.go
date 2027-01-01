@@ -29,13 +29,17 @@ type Scrub struct {
 	// Set are the literal variables added to the environment, replacing
 	// a same-named entry the base held. They are applied after the
 	// scrub, so a name that is scrubbed as well still arrives — set,
-	// not inherited.
+	// not inherited — unless Deny names it.
 	Set map[string]string
+	// Deny are the names the rule refuses absolutely: removed from the
+	// base, removed from Set, and never supplied by the implicit editor
+	// defaults. Names may be restored by Set; Deny names may not.
+	Deny []string
 }
 
 // Empty reports whether the rules change nothing.
 func (s Scrub) Empty() bool {
-	return len(s.Names) == 0 && len(s.Globs) == 0 && len(s.Passthrough) == 0 && len(s.Set) == 0
+	return len(s.Names) == 0 && len(s.Globs) == 0 && len(s.Passthrough) == 0 && len(s.Set) == 0 && len(s.Deny) == 0
 }
 
 // ChildEnv returns the environment for the child process.
@@ -52,11 +56,11 @@ func ChildEnv(base []string, scrub []string) []string {
 
 // ScrubEnv builds a child environment from a base.
 //
-// The base loses every scrubbed name and every name a scrubbed glob
-// matches. With a passthrough list, the inherited environment holds
-// exactly the names on it. The set variables pass it and are added
-// regardless, in a sorted order that does not depend on the map's
-// iteration.
+// The base loses every scrubbed name, every denied name and every name a
+// scrubbed glob matches. With a passthrough list, the inherited
+// environment holds exactly the names on it. The set variables pass it
+// and are added regardless — except a denied name — in a sorted order
+// that does not depend on the map's iteration.
 //
 // A nil base means the parent's own environment.
 func ScrubEnv(base []string, scrub Scrub) []string {
@@ -74,7 +78,7 @@ func ScrubEnv(base []string, scrub Scrub) []string {
 		if keep != nil && !keep[name] {
 			continue
 		}
-		if scrubbed(name, scrub) {
+		if scrubbed(name, scrub) || denied(name, scrub) {
 			continue
 		}
 		if _, set := scrub.Set[name]; set {
@@ -83,6 +87,9 @@ func ScrubEnv(base []string, scrub Scrub) []string {
 		out = append(out, kv)
 	}
 	for _, name := range slices.Sorted(maps.Keys(scrub.Set)) {
+		if denied(name, scrub) {
+			continue
+		}
 		out = append(out, name+"="+scrub.Set[name])
 	}
 	return out
@@ -98,7 +105,8 @@ var editorDefaults = map[string]string{
 }
 
 // ChildEnvironment builds a tool child's environment: the editor
-// defaults underneath the operator's set and passthrough rules.
+// defaults underneath the operator's set and passthrough rules. A denied
+// name gets no editor default and no set value.
 func ChildEnvironment(base []string, scrub Scrub) []string {
 	set := make(map[string]string, len(editorDefaults)+len(scrub.Set))
 	for name, value := range editorDefaults {
@@ -136,6 +144,26 @@ func Lookup(environ []string) func(string) (string, bool) {
 	return func(name string) (string, bool) {
 		value, ok := values[name]
 		return value, ok
+	}
+}
+
+// FilterLookup wraps a host environment lookup so a denied name never
+// resolves through it. Ordinary scrubbed names still resolve, the way a
+// manifest's explicit reference may reintroduce a name the operator
+// scrubbed.
+func (s Scrub) FilterLookup(lookup func(string) (string, bool)) func(string) (string, bool) {
+	if len(s.Deny) == 0 || lookup == nil {
+		return lookup
+	}
+	deny := make(map[string]bool, len(s.Deny))
+	for _, name := range s.Deny {
+		deny[name] = true
+	}
+	return func(name string) (string, bool) {
+		if deny[name] {
+			return "", false
+		}
+		return lookup(name)
 	}
 }
 
@@ -231,6 +259,16 @@ func passthroughSet(names []string) map[string]bool {
 		set[name] = true
 	}
 	return set
+}
+
+// denied reports whether a variable name is denied outright.
+func denied(name string, scrub Scrub) bool {
+	for _, denied := range scrub.Deny {
+		if name == denied {
+			return true
+		}
+	}
+	return false
 }
 
 // scrubbed reports whether a variable name is scrubbed.

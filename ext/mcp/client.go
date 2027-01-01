@@ -133,12 +133,13 @@ type LaunchOptions struct {
 	Dir string
 	// HostEnv looks a variable up in the host environment, for a
 	// manifest's ${NAME} references. A nil HostEnv resolves no
-	// reference.
+	// reference. A denied name of Scrub never resolves through it.
 	HostEnv func(string) (string, bool)
 	// Scrub is the rule the host environment is scrubbed with. The
 	// servers run with the scrubbed environment plus the manifest's own
 	// entries. Explicit ${NAME} references resolve through HostEnv, so a
-	// manifest may reintroduce a name the rule scrubbed.
+	// manifest may reintroduce an ordinary scrubbed name; a denied name
+	// never resolves.
 	Scrub exec.Scrub
 	// Servers are the selected servers, in selection order. Nothing
 	// starts without one.
@@ -406,11 +407,12 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Group, error) {
 		done:      make(chan struct{}),
 	}
 	g.ctx, g.cancel = context.WithCancel(ctx)
+	hostEnv := opts.Scrub.FilterLookup(opts.HostEnv)
 	for _, server := range opts.Servers {
 		state := &serverState{
 			name:      server.Name,
 			decl:      server,
-			info:      launchInfo{opts.SessionID, opts.Dir, opts.HostEnv, opts.Scrub, clientVersion(opts.ClientVersion), timeout},
+			info:      launchInfo{opts.SessionID, opts.Dir, hostEnv, opts.Scrub, clientVersion(opts.ClientVersion), timeout},
 			watchDone: make(chan struct{}),
 		}
 		gen, err := g.nextGeneration(state)

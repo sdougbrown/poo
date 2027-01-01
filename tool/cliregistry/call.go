@@ -49,6 +49,11 @@ func NewCall(catalog *Catalog) *CallTool {
 	return &CallTool{catalog: catalog}
 }
 
+// LocalWorkspaceSurface reports that a CLI registry call runs a local
+// process in the session's working directory and has no remote workspace
+// transport.
+func (*CallTool) LocalWorkspaceSurface() string { return "the CLI registry" }
+
 // WithExecutor gives the tool the executor its commands run through.
 //
 // It is the executor bash uses, so a registered tool runs in the same

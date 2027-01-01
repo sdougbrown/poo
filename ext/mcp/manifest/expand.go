@@ -136,6 +136,21 @@ func referencePart(body string) (templatePart, error) {
 	return templatePart{kind: templateHost, text: name, defaultValue: value, hasDefault: hasDefault}, nil
 }
 
+// HostReferences returns the host environment variable names the template
+// reads, in the order they appear and without repeating a name.
+func (t Template) HostReferences() []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, part := range t.parts {
+		if part.kind != templateHost || seen[part.text] {
+			continue
+		}
+		seen[part.text] = true
+		names = append(names, part.text)
+	}
+	return names
+}
+
 // Source returns the value as the manifest wrote it: the literal text,
 // the references in the shape the manifest spells them, and a lone
 // dollar as the file wrote it, not doubled. A listing of the manifest's

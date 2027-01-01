@@ -657,9 +657,10 @@ func (t *nestedWorkspaceTool) Call(ctx context.Context, _ core.Prepared, env cor
 }
 
 type probeToolHook struct {
-	mu    sync.Mutex
-	errs  []error
-	probe []string
+	mu       sync.Mutex
+	errs     []error
+	probe    []string
+	contexts []core.HookContext
 }
 
 func (h *probeToolHook) BeforeTool(hctx core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {
@@ -670,6 +671,7 @@ func (h *probeToolHook) BeforeTool(hctx core.HookContext, info core.ToolCallInfo
 	h.mu.Lock()
 	h.errs = append(h.errs, err)
 	h.probe = append(h.probe, obs.Text)
+	h.contexts = append(h.contexts, hctx)
 	h.mu.Unlock()
 	if err != nil {
 		return core.ToolDecision{}, err
@@ -905,6 +907,11 @@ func TestNestedAndHookProbesFollowRemoteSelection(t *testing.T) {
 		hook.mu.Lock()
 		if len(hook.errs) != 1 || hook.errs[0] != nil {
 			t.Errorf("hook probe errs = %v", hook.errs)
+		}
+		if len(hook.contexts) != 1 || !hook.contexts[0].Remote ||
+			hook.contexts[0].WorkingDir != "/srv/remote/ws" ||
+			hook.contexts[0].Workspace == nil || hook.contexts[0].Workspace.Name != "ws" {
+			t.Errorf("hook contexts = %+v, want one remote context rooted at the workspace", hook.contexts)
 		}
 		hook.mu.Unlock()
 		if got := toolResults(sink, "bash"); len(got) != 1 || got[0].IsError {

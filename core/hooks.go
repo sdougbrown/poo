@@ -260,12 +260,21 @@ type HookContext struct {
 	// publishes the permission events. It is nil for the consumer's own
 	// hooks, which do not decide permissions.
 	Permissions PermissionReporter
-	// WorkingDir is the directory the session's tools work in.
+	// WorkingDir is the directory the session's tools work in. For a call
+	// that targets a remote workspace it is that workspace's effective
+	// root.
 	//
 	// A hook that judges a path reads it here: a session may name its
 	// own directory, so the setting a hook was built with is not the
 	// one the run works in.
 	WorkingDir string
+	// Remote reports that the call the hook judges targets a remote
+	// workspace. WorkingDir is then the workspace's effective root.
+	Remote bool
+	// Workspace is the sanitized resolved remote workspace for the call:
+	// its name, effective path, preset and description. It is nil for a
+	// local call and never carries connection metadata.
+	Workspace *WorkspaceProjection
 	// ReadOnlyTools runs a read-only tool over the session's own tools,
 	// for a hook that needs evidence about the tree.
 	//
@@ -361,6 +370,17 @@ type ToolCallInfo struct {
 	// RunningJobs lists the run's active bounded jobs when a wait-class
 	// call is evaluated by the permission policy.
 	RunningJobs []string
+}
+
+// cloneToolCallInfo copies the mutable parts of a call's hook info so one
+// hook cannot alter the arguments or workspace projection another hook sees.
+func cloneToolCallInfo(info ToolCallInfo) ToolCallInfo {
+	info.Arguments = cloneArguments(info.Arguments)
+	if info.Workspace != nil {
+		projection := *info.Workspace
+		info.Workspace = &projection
+	}
+	return info
 }
 
 // workspaceName returns the resolved remote workspace name, if any, for

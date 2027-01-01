@@ -180,3 +180,68 @@ func TestTheScopedResolverCarriesTheSubscriptionValues(t *testing.T) {
 		t.Error("a reference with no scope resolved")
 	}
 }
+
+// TestDeniedNamesCannotBeRebound covers the mandatory deny set. A denied
+// name is removed from the base. No Set entry or implicit editor default
+// brings it back, while ordinary set and pass-through names still arrive.
+func TestDeniedNamesCannotBeRebound(t *testing.T) {
+	base := []string{
+		"PATH=/usr/bin",
+		"POO_TEST_SECRET=secret",
+		"EDITOR=vim",
+		"VISUAL=vi",
+		"GIT_EDITOR=ed",
+	}
+	scrub := exec.Scrub{
+		Names: []string{"POO_TEST_SECRET"},
+		Deny:  []string{"POO_TEST_SECRET", "EDITOR", "VISUAL", "GIT_EDITOR"},
+		Set: map[string]string{
+			"POO_TEST_SECRET": "rebound",
+			"EDITOR":          "vi",
+			"POO_TEST_PAGER":  "cat",
+		},
+	}
+	for _, tc := range []struct {
+		name  string
+		build func([]string, exec.Scrub) []string
+	}{
+		{name: "scrub env", build: exec.ScrubEnv},
+		{name: "child environment", build: exec.ChildEnvironment},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.build(base, scrub)
+			joined := strings.Join(got, "\n")
+			for _, want := range []string{"PATH=/usr/bin", "POO_TEST_PAGER=cat"} {
+				if !strings.Contains(joined, want) {
+					t.Errorf("the environment %v lost %q", got, want)
+				}
+			}
+			for _, banned := range []string{"POO_TEST_SECRET=", "EDITOR=", "VISUAL=", "GIT_EDITOR="} {
+				if strings.Contains(joined, banned) {
+					t.Errorf("the environment %v rebound the denied name %q", got, banned)
+				}
+			}
+		})
+	}
+}
+
+// TestFilterLookupHidesOnlyDeniedNames covers the launcher lookup rule:
+// a mandatory denied name never resolves through a manifest template,
+// while an ordinary scrubbed name still does.
+func TestFilterLookupHidesOnlyDeniedNames(t *testing.T) {
+	values := map[string]string{"POO_TEST_DENIED": "secret", "POO_TEST_SCRUBBED": "launcher-credential"}
+	base := func(name string) (string, bool) {
+		value, ok := values[name]
+		return value, ok
+	}
+	filtered := exec.Scrub{Names: []string{"POO_TEST_SCRUBBED", "POO_TEST_DENIED"}, Deny: []string{"POO_TEST_DENIED"}}.FilterLookup(base)
+	if _, ok := filtered("POO_TEST_DENIED"); ok {
+		t.Error("the denied name resolved through the filtered lookup")
+	}
+	if got, ok := filtered("POO_TEST_SCRUBBED"); !ok || got != "launcher-credential" {
+		t.Errorf("the ordinary scrubbed name resolved to %q, %v; want the lookup's value", got, ok)
+	}
+	if got, ok := filtered("POO_TEST_OTHER"); ok {
+		t.Errorf("an unknown name resolved to %q, %v", got, ok)
+	}
+}

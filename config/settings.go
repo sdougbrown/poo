@@ -52,6 +52,11 @@ type Settings struct {
 	// Profile is the name of the profile a session is built from.
 	Profile  string                     `json:"profile,omitempty"`
 	Profiles map[string]ProfileSettings `json:"profiles,omitempty"`
+	// Workspaces are the session's workspace options when no profile block
+	// replaces them: local workspace enablement and presets, remote
+	// bindings and the default workspace. A profile block replaces the
+	// top-level block whole.
+	Workspaces *core.WorkspaceOptions `json:"workspaces,omitempty"`
 	// ProfilesFiles name the files that hold profile definitions, read as
 	// layers below the settings' own profiles. The settings' word on a
 	// profile name wins over a file's, and the first file that names one

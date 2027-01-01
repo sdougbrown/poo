@@ -677,3 +677,76 @@ func TestTheEvidenceClipsAMultiByteSummaryAndResult(t *testing.T) {
 		t.Errorf("the result kept %d byte(s) and valid UTF-8 is %t", len(payload.Result.Text), utf8.ValidString(payload.Result.Text))
 	}
 }
+
+// TestUnsupportedWorkspaceSurfaceRefusedBeforeLocalRunner covers the hook
+// command probe associated with a remote invocation. Its local runner is
+// never started. A read-only tool probe still runs through the remote seam.
+func TestUnsupportedWorkspaceSurfaceRefusedBeforeLocalRunner(t *testing.T) {
+	compiled := probeSpec(t, ContextSpec{Probes: []Probe{
+		{Name: "status", Command: []string{"sentinel-probe"}},
+	}})
+	hctx := core.HookContext{
+		Remote:      true,
+		WorkingDir:  "/srv/remote/api",
+		Workspace:   &core.WorkspaceProjection{Name: "api", Path: "/srv/remote/api"},
+		HistoryView: historyOf("context"),
+	}
+	executor := &fakeExecutor{start: func(context.Context, exec.Command, io.Writer) (exec.Process, error) {
+		return &fakeProcess{}, nil
+	}}
+	_, err := gatherState(context.Background(), compiled, hctx, PointData{}, ProbeEnv{Executor: executor})
+	if err == nil {
+		t.Fatal("the command probe ran for a remote invocation, want a refusal")
+	}
+	if failure := probeErrorOf(t, err); !strings.Contains(failure.Reason, `"api"`) ||
+		!strings.Contains(failure.Reason, "local command") {
+		t.Errorf("the probe refused with %q, want the probe and workspace named", failure.Reason)
+	}
+	if executor.started != 0 {
+		t.Errorf("the local command probe started %d command(s), want none", executor.started)
+	}
+	if !strings.Contains(err.Error(), "status") || !strings.Contains(err.Error(), `"api"`) {
+		t.Errorf("the refusal = %q, want the probe name and workspace", err.Error())
+	}
+
+	t.Run("a tool probe still routes through the caller", func(t *testing.T) {
+		compiled := probeSpec(t, ContextSpec{Probes: []Probe{
+			{Name: "hook_read", Tool: &ToolProbe{Name: "read", Args: json.RawMessage(`{"path":"hook.txt"}`)}},
+		}})
+		caller := &fakeCaller{call: func(context.Context, string, json.RawMessage) (core.HookToolObservation, error) {
+			return core.HookToolObservation{Text: "remote tool answer"}, nil
+		}}
+		hctx.ReadOnlyTools = caller
+		state, err := gatherState(context.Background(), compiled, hctx, PointData{}, ProbeEnv{Executor: executor})
+		if err != nil {
+			t.Fatalf("the read-only tool probe failed for a remote invocation: %v", err)
+		}
+		if caller.tool != "read" {
+			t.Errorf("the inherited tool probe called %q, want read", caller.tool)
+		}
+		if payload, ok := state.(statePayload); !ok || payload.Probes["hook_read"].Output != "remote tool answer" {
+			t.Errorf("the tool probe state = %+v, want the caller's remote answer", state)
+		}
+		if executor.started != 0 {
+			t.Errorf("the read-only tool probe started %d command(s), want none", executor.started)
+		}
+	})
+
+	t.Run("a local invocation still runs its command probe", func(t *testing.T) {
+		executor := &fakeExecutor{start: func(_ context.Context, _ exec.Command, out io.Writer) (exec.Process, error) {
+			out.Write([]byte("ok"))
+			return &fakeProcess{}, nil
+		}}
+		local := core.HookContext{WorkingDir: "/local/work", HistoryView: historyOf("context")}
+		state, err := gatherState(context.Background(), compiled, local, PointData{}, ProbeEnv{Executor: executor})
+		if err != nil {
+			t.Fatalf("a local command probe failed: %v", err)
+		}
+		if executor.started != 1 {
+			t.Errorf("the local probe started %d command(s), want 1", executor.started)
+		}
+		if payload, ok := state.(statePayload); !ok || payload.Probes["status"].Output != "ok" {
+			t.Errorf("local command probe state = %+v, want output ok", state)
+		}
+	})
+}

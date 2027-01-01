@@ -205,7 +205,16 @@ func (t *FeedsTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, erro
 	default:
 		return nil, InvalidArgsf("feeds: unknown action %q", action)
 	}
-	return prepareFeedSubscription(raw, env)
+	prepared, err := prepareFeedSubscription(raw, env)
+	if err != nil {
+		return nil, err
+	}
+	if t.session != nil {
+		if err := t.session.refuseWorkspaceSubscription(prepared); err != nil {
+			return nil, InvalidArgsf("%s: %v", FeedsToolName, err)
+		}
+	}
+	return prepared, nil
 }
 
 func prepareFeedSubscription(raw json.RawMessage, env PrepareEnv) (Prepared, error) {
@@ -351,6 +360,10 @@ func (t *FeedsTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolRes
 func (t *FeedsTool) subscribe(ctx context.Context, sub feedSubscription) (ToolResult, error) {
 	if sub.adHoc {
 		if err := t.session.checkAdHocSubscription(ctx, sub); err != nil {
+			return ToolResult{Text: fmt.Sprintf("%s: %v", FeedsToolName, err), IsError: true}, nil
+		}
+	} else if spec, ok := t.session.optionalFeeds[sub.feed]; ok && spec.WorkspaceDependent {
+		if err := t.session.refuseWorkspaceRelativeFeed(fmt.Sprintf("the feed %q", sub.feed)); err != nil {
 			return ToolResult{Text: fmt.Sprintf("%s: %v", FeedsToolName, err), IsError: true}, nil
 		}
 	}

@@ -15,19 +15,20 @@ import (
 
 func TestBuildOptionsCarryAllRuntimeFields(t *testing.T) {
 	opts := server.Options{
-		Settings:       &config.Settings{},
-		Overrides:      config.Overrides{Profile: "override"},
-		WorkingDir:     t.TempDir(),
-		DefaultProfile: "default",
-		UserPromptFile: "AGENTS.md",
-		Tools:          map[string]config.ToolFactory{"tool": func(config.ToolOptions) core.Tool { return nil }},
-		MCPLauncher:    func(context.Context, config.MCPLaunchSelection) (config.MCPRunning, error) { return nil, nil },
-		LSPLauncher:    func(context.Context, config.LSPLaunchSelection) (config.LSPLocator, error) { return nil, nil },
-		Executors:      &exec.Registry{},
-		Profiles:       []profile.Profile{{}},
-		Build:          core.BuildInfo{Name: "test"},
-		PromptFS:       fstest.MapFS{"base.md": {Data: []byte("custom prompt")}},
-		ObserveSocket:  func() (string, error) { return "", nil },
+		Settings:        &config.Settings{},
+		Overrides:       config.Overrides{Profile: "override"},
+		WorkingDir:      t.TempDir(),
+		DefaultProfile:  "default",
+		UserPromptFile:  "AGENTS.md",
+		Tools:           map[string]config.ToolFactory{"tool": func(config.ToolOptions) core.Tool { return nil }},
+		MCPLauncher:     func(context.Context, config.MCPLaunchSelection) (config.MCPRunning, error) { return nil, nil },
+		LSPLauncher:     func(context.Context, config.LSPLaunchSelection) (config.LSPLocator, error) { return nil, nil },
+		WorkspaceDialer: func(context.Context, core.WorkspaceTarget) (core.WorkspaceClient, error) { return nil, nil },
+		Executors:       &exec.Registry{},
+		Profiles:        []profile.Profile{{}},
+		Build:           core.BuildInfo{Name: "test"},
+		PromptFS:        fstest.MapFS{"base.md": {Data: []byte("custom prompt")}},
+		ObserveSocket:   func() (string, error) { return "", nil },
 	}
 	in, out := reflect.ValueOf(opts), reflect.ValueOf(opts.BuildOptions())
 	for i := range in.NumField() {

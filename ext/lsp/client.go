@@ -64,7 +64,8 @@ type Client struct {
 // LaunchOptions are the words a launch resolves: the session's own
 // id, for a template's ${session:id}, and the host environment a
 // ${NAME} reads. A nil HostEnv resolves no reference, so a manifest
-// that names one fails the launch.
+// that names one fails the launch. A denied name of the scrub rule never
+// resolves through HostEnv.
 type LaunchOptions struct {
 	// SessionID is the session the server runs for.
 	SessionID string
@@ -75,15 +76,17 @@ type LaunchOptions struct {
 
 // New starts the named server the manifest declares, in dir, with the
 // scrubbed host environment. The manifest's templates resolve here,
-// at launch, against the options' session and host.
+// at launch, against the options' session and host; a denied name of the
+// scrub rule never resolves.
 func New(ctx context.Context, server manifest.Server, dir string, scrub exec.Scrub, launch LaunchOptions) (*Client, error) {
-	command, err := server.Command.Resolve(launch.HostEnv, launch.SessionID)
+	hostEnv := scrub.FilterLookup(launch.HostEnv)
+	command, err := server.Command.Resolve(hostEnv, launch.SessionID)
 	if err != nil {
 		return nil, fmt.Errorf("lsp %s: %w", server.Name, err)
 	}
 	args := make([]string, 0, len(server.Args))
 	for _, arg := range server.Args {
-		resolved, err := arg.Resolve(launch.HostEnv, launch.SessionID)
+		resolved, err := arg.Resolve(hostEnv, launch.SessionID)
 		if err != nil {
 			return nil, fmt.Errorf("lsp %s: %w", server.Name, err)
 		}
