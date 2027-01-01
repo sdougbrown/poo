@@ -304,6 +304,7 @@ func pooApp(stdout io.Writer) *clicontract.App {
 				Long:        mcpLong,
 				Subcommands: []*clicontract.Command{mcpListCommand(stdout), mcpAddCommand(stdout), mcpRemoveCommand(stdout)},
 			},
+			workspaceCommand(stdout),
 			docsCommand(stdout),
 			schemaCommand(stdout),
 			{
