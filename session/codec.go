@@ -54,8 +54,10 @@ func (JSONLCodec) Encode(rec core.Record) ([]byte, error) {
 
 // Decode returns the record a line holds.
 func (JSONLCodec) Decode(line []byte) (core.Record, error) {
-	name, _, ok := recordPrefix(line)
-	if !ok {
+	name, _, _ := recordPrefix(line)
+	if recordTypes[name] == nil {
+		// An unknown name can also be a damaged line, and the two are
+		// different failures.
 		var envelope struct {
 			Record string `json:"record"`
 		}

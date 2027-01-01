@@ -152,3 +152,18 @@ func TestTheRecordPrefixRefusesOtherShapes(t *testing.T) {
 		t.Errorf("decoding a reordered line returned %v, %v", rec, err)
 	}
 }
+
+// TestADamagedLineIsNotAnUnknownRecord covers the two failures a decode
+// tells apart: a line that is not JSON, and a whole record with a name this
+// build does not know.
+func TestADamagedLineIsNotAnUnknownRecord(t *testing.T) {
+	for line, want := range map[string]string{
+		`{"record":"messagX","seq":2,"ts":"t",`: CodeCorruptLog,
+		`{"record":"messagX","seq":2,"ts":"t"}`: CodeCodecMismatch,
+	} {
+		_, err := NewCodec().Decode([]byte(line))
+		if code, _ := CodeOf(err); code != want {
+			t.Errorf("decoding %s failed with %q, want %q", line, code, want)
+		}
+	}
+}
