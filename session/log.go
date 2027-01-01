@@ -64,8 +64,8 @@ type Log struct {
 	partialWriteFault int
 	// writes counts the writes the log attempted. It is a test hook.
 	writes int
-	// beforeRollback runs before a partial write's bytes are rolled back,
-	// while the log's owner is not yet fenced. It is a test hook.
+	// beforeRollback runs before a partial write's bytes are rolled back.
+	// It is a test hook.
 	beforeRollback func()
 	// truncateFault makes a partial write's rollback fail. It is a test hook.
 	truncateFault error
@@ -165,14 +165,6 @@ func (l *Log) Path() string { return l.path }
 // sequence number and any partial bytes are cut back, so the next complete
 // record takes the next number and the file has no torn line.
 func (l *Log) Append(ctx context.Context, rec core.Record) error {
-	return l.append(ctx, rec, nil)
-}
-
-// append writes one record. A non-nil fence runs a partial write's rollback
-// under the caller's authority, so a stale opener cannot truncate a
-// successor's bytes; a rollback that cannot establish the authority fails
-// closed instead of mutating the file.
-func (l *Log) append(ctx context.Context, rec core.Record, fence func(func() error) error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.f == nil {
@@ -210,9 +202,9 @@ func (l *Log) append(ctx context.Context, rec core.Record, fence func(func() err
 		if err == nil {
 			err = errInjected
 		}
-		return l.failWrite(rec.Meta().Record, n, err, fence)
+		return l.failWrite(rec.Meta().Record, n, err)
 	}
-	if err := l.writeLine(b, rec.Meta().Record, fence); err != nil {
+	if err := l.writeLine(b, rec.Meta().Record); err != nil {
 		return err
 	}
 	l.seq = next
@@ -241,7 +233,7 @@ func (l *Log) poisonedError() error {
 }
 
 // writeLine appends one complete line and reports whether it was written.
-func (l *Log) writeLine(b []byte, label string, fence func(func() error) error) error {
+func (l *Log) writeLine(b []byte, label string) error {
 	n, err := l.f.Write(b)
 	if err == nil && n == len(b) {
 		return nil
@@ -249,14 +241,13 @@ func (l *Log) writeLine(b []byte, label string, fence func(func() error) error) 
 	if err == nil {
 		err = io.ErrShortWrite
 	}
-	return l.failWrite(label, n, err, fence)
+	return l.failWrite(label, n, err)
 }
 
 // failWrite handles a failed write. Partial bytes are cut back to the last
-// complete record, under the caller's authority fence when one is set. A log
-// whose partial bytes cannot be removed is closed so a later append cannot
-// extend a torn line; a reload repairs the suffix.
-func (l *Log) failWrite(label string, n int, err error, fence func(func() error) error) error {
+// complete record. A log whose partial bytes cannot be removed is closed so
+// a later append cannot extend a torn line; a reload repairs the suffix.
+func (l *Log) failWrite(label string, n int, err error) error {
 	writeErr := fmt.Errorf("session: writing %s: %w", label, err)
 	if n <= 0 {
 		return writeErr
@@ -264,34 +255,22 @@ func (l *Log) failWrite(label string, n int, err error, fence func(func() error)
 	if l.beforeRollback != nil {
 		l.beforeRollback()
 	}
-	rollback := func() error {
-		info, statErr := l.f.Stat()
-		if statErr != nil {
-			return statErr
-		}
-		target := info.Size() - int64(n)
-		if target < 0 {
-			target = 0
-		}
-		if l.truncateFault != nil {
-			return l.truncateFault
-		}
-		if truncErr := l.f.Truncate(target); truncErr != nil {
-			return truncErr
-		}
-		if _, seekErr := l.f.Seek(target, io.SeekStart); seekErr != nil {
-			return seekErr
-		}
-		return nil
+	info, statErr := l.f.Stat()
+	if statErr != nil {
+		return l.poisonWrite(writeErr, n, statErr)
 	}
-	var cleanupErr error
-	if fence != nil {
-		cleanupErr = fence(rollback)
-	} else {
-		cleanupErr = rollback()
+	target := info.Size() - int64(n)
+	if target < 0 {
+		target = 0
 	}
-	if cleanupErr != nil {
-		return l.poisonWrite(writeErr, n, cleanupErr)
+	if l.truncateFault != nil {
+		return l.poisonWrite(writeErr, n, l.truncateFault)
+	}
+	if truncErr := l.f.Truncate(target); truncErr != nil {
+		return l.poisonWrite(writeErr, n, truncErr)
+	}
+	if _, seekErr := l.f.Seek(target, io.SeekStart); seekErr != nil {
+		return l.poisonWrite(writeErr, n, seekErr)
 	}
 	return writeErr
 }
@@ -311,7 +290,7 @@ func (l *Log) poisonWrite(writeErr error, n int, cleanupErr error) error {
 //
 // The line is the record's own bytes, and seq is the record's sequence
 // number: a copied session keeps both, and the log continues from there.
-func (l *Log) appendLine(ctx context.Context, line []byte, seq int64, fence func(func() error) error) error {
+func (l *Log) appendLine(ctx context.Context, line []byte, seq int64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.f == nil {
@@ -323,7 +302,7 @@ func (l *Log) appendLine(ctx context.Context, line []byte, seq int64, fence func
 	b := make([]byte, 0, len(line)+1)
 	b = append(b, line...)
 	b = append(b, '\n')
-	if err := l.writeLine(b, "a copied record", fence); err != nil {
+	if err := l.writeLine(b, "a copied record"); err != nil {
 		return err
 	}
 	if seq > l.seq {

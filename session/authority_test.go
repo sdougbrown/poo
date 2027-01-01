@@ -593,11 +593,68 @@ func TestLifecycleWriteRecoversTheLiveSequenceAfterAZeroByteWrite(t *testing.T) 
 	})
 }
 
+// clockHold pauses a store's clock at a chosen call, so a test can hold an
+// operation at an existing record-clock boundary. The deadline on the wait
+// is the caller's hang protection.
+type clockHold struct {
+	clk     *testClock
+	mu      sync.Mutex
+	calls   int
+	holdAt  int
+	entered chan struct{}
+	release chan struct{}
+}
+
+// newClockHold returns a clock that pauses at the given call.
+func newClockHold(clk *testClock, holdAt int) *clockHold {
+	return &clockHold{
+		clk:     clk,
+		holdAt:  holdAt,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+// Now returns the clock's time, blocking at the configured call.
+func (c *clockHold) Now() time.Time {
+	c.mu.Lock()
+	c.calls++
+	hold := c.holdAt > 0 && c.calls == c.holdAt
+	c.mu.Unlock()
+	if hold {
+		close(c.entered)
+		<-c.release
+	}
+	return c.clk.Now()
+}
+
+// newStoreAtClock opens a store on dir with the given clock and ownership
+// mode.
+func newStoreAtClock(t *testing.T, dir string, now func() time.Time, leased bool) *FileStore {
+	t.Helper()
+	opts := []Option{WithClock(now)}
+	if leased {
+		opts = append(opts, WithLeaseOptions(LeaseOptions{
+			TTL:               50 * time.Millisecond,
+			HeartbeatInterval: time.Hour,
+			OwnerID:           "successor",
+		}))
+	}
+	store, err := NewStore(dir, opts...)
+	if err != nil {
+		t.Fatalf("opening the successor store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
 // TestStalePartialWriteRollbackDoesNotTruncateSuccessor covers a stale
-// predecessor's ordinary append: its partial bytes are rolled back only
-// under its own authority. A successor that took over the expired lease,
-// repaired the tail and synced session.closed keeps its complete file when
-// the predecessor returns.
+// predecessor's ordinary append paused at its partial write: the append holds
+// the owner fence, so a successor arriving after the lease expires is refused
+// with ErrSessionLocked while the rollback is outstanding. Once the
+// predecessor rolls its partial bytes back, the successor's retry closes the
+// session densely without the stale bytes or a duplicate close. A complete
+// prior write stays dense as a control.
 func TestStalePartialWriteRollbackDoesNotTruncateSuccessor(t *testing.T) {
 	ctx := context.Background()
 	for _, successor := range []struct {
@@ -607,7 +664,7 @@ func TestStalePartialWriteRollbackDoesNotTruncateSuccessor(t *testing.T) {
 		{"flock successor", false},
 		{"lease successor", true},
 	} {
-		t.Run(successor.name, func(t *testing.T) {
+		t.Run("partial write/"+successor.name, func(t *testing.T) {
 			dir := t.TempDir()
 			clk := &testClock{t: pruneNow}
 			pred := lifecycleStore(t, dir, clk, true)
@@ -618,6 +675,10 @@ func TestStalePartialWriteRollbackDoesNotTruncateSuccessor(t *testing.T) {
 				t.Fatalf("hibernating the session: %v", err)
 			}
 			path := pred.path("s1")
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the original log: %v", err)
+			}
 			log := pred.open.log
 			reached := make(chan struct{})
 			proceed := make(chan struct{})
@@ -639,37 +700,52 @@ func TestStalePartialWriteRollbackDoesNotTruncateSuccessor(t *testing.T) {
 
 			clk.Advance(time.Minute)
 			succ := lifecycleStore(t, dir, clk, successor.leased)
+			refused := make(chan error, 1)
+			go func() { refused <- succ.EndSession(ctx, "s1", "kill") }()
+			refuseErr := awaitRecording(t, refused, "the successor's kill during the held rollback")
+			if !errors.Is(refuseErr, ErrSessionLocked) {
+				t.Errorf("the successor's kill during the held rollback returned %v, want ErrSessionLocked", refuseErr)
+			}
+			duringBytes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the log during the held rollback: %v", err)
+			}
+			if bytes.Equal(duringBytes, original) {
+				t.Error("the partial write left no bytes before rollback, so the schedule did not pause a partial write")
+			}
+
+			release()
+			if err := awaitRecording(t, writeDone, "the stale ordinary append"); !errors.Is(err, errInjected) {
+				t.Errorf("the stale ordinary append returned %v, want the injected write failure", err)
+			} else if errors.Is(err, ErrLeaseLost) {
+				t.Errorf("the stale ordinary append returned %v, want its held fence to stay valid through rollback", err)
+			}
+			log.beforeRollback = nil
+			log.partialWriteFault = 0
+			afterRollback, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the log after the stale rollback: %v", err)
+			}
+			if !bytes.Equal(afterRollback, original) {
+				t.Fatalf("the stale rollback left the durable bytes at %d, want the original %d", len(afterRollback), len(original))
+			}
+
 			if err := succ.EndSession(ctx, "s1", "kill"); err != nil {
-				t.Fatalf("the successor's kill: %v", err)
+				t.Fatalf("the retried successor kill returned %v, want nil", err)
 			}
 			closedBytes, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatalf("reading the successor's log: %v", err)
 			}
 			recs := logRecords(t, path)
-			if got := recordNames(recs); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.closed"}) {
-				t.Fatalf("the successor's records are %v, want the create, hibernation and close", got)
-			}
-
-			release()
-			if err := awaitRecording(t, writeDone, "the stale ordinary append"); err == nil {
-				t.Fatal("the stale ordinary append succeeded after the lease expired")
-			} else if !errors.Is(err, ErrLeaseLost) {
-				t.Errorf("the stale ordinary append returned %v, want the lease lost", err)
-			}
-			after, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("reading the log after the stale rollback: %v", err)
-			}
-			if !bytes.Equal(after, closedBytes) {
-				t.Fatalf("the stale rollback changed the successor's durable bytes from %d to %d", len(closedBytes), len(after))
-			}
-			recs = logRecords(t, path)
 			if got := recordingSeqs(recs); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
-				t.Fatalf("the durable sequences after the stale rollback are %v, want [1 2 3]", got)
+				t.Errorf("the durable sequences are %v, want [1 2 3]", got)
+			}
+			if got := recordNames(recs); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.closed"}) {
+				t.Errorf("the durable records are %v, want the create, hibernation and close", got)
 			}
 			if got := closedCount(recs); got != 1 {
-				t.Errorf("the log holds %d closes after the stale rollback, want 1", got)
+				t.Errorf("the log holds %d closes, want 1", got)
 			}
 
 			other := lifecycleStore(t, dir, clk, successor.leased)
@@ -677,7 +753,63 @@ func TestStalePartialWriteRollbackDoesNotTruncateSuccessor(t *testing.T) {
 				t.Errorf("the ordinary load after the successful kill returned %v, want the closed refusal", err)
 			}
 			if err := pred.AppendLifecycle(ctx, closedRecord("retry")); err == nil {
-				t.Fatal("the stale predecessor's close confirmation succeeded")
+				t.Error("the stale predecessor's close confirmation succeeded")
+			} else if !errors.Is(err, ErrLeaseLost) {
+				t.Errorf("the stale predecessor's close confirmation returned %v, want ErrLeaseLost", err)
+			}
+			healthy := lifecycleStore(t, dir, clk, successor.leased)
+			if err := healthy.EndSession(ctx, "s1", "kill"); err != nil {
+				t.Fatalf("the healthy successor's confirmation returned %v, want nil", err)
+			}
+			healthyBytes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the log after the healthy confirmation: %v", err)
+			}
+			if !bytes.Equal(healthyBytes, closedBytes) {
+				t.Errorf("the healthy confirmation changed the durable bytes from %d to %d", len(closedBytes), len(healthyBytes))
+			}
+			if got := closedCount(logRecords(t, path)); got != 1 {
+				t.Errorf("the log holds %d closes after the healthy confirmation, want 1", got)
+			}
+		})
+
+		t.Run("complete prior write/"+successor.name, func(t *testing.T) {
+			dir := t.TempDir()
+			clk := &testClock{t: pruneNow}
+			pred := lifecycleStore(t, dir, clk, true)
+			if _, err := pred.Create(ctx, createdRecord("s1")); err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			if err := pred.AppendLifecycle(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Fatalf("hibernating the session: %v", err)
+			}
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "complete"}
+			if err := pred.Append(ctx, named); err != nil {
+				t.Fatalf("the complete ordinary append returned %v, want nil", err)
+			}
+			clk.Advance(time.Minute)
+			succ := lifecycleStore(t, dir, clk, successor.leased)
+			if err := succ.EndSession(ctx, "s1", "kill"); err != nil {
+				t.Fatalf("the successor's kill: %v", err)
+			}
+			path := pred.path("s1")
+			recs := logRecords(t, path)
+			if got := recordingSeqs(recs); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+				t.Errorf("the durable sequences are %v, want [1 2 3 4]", got)
+			}
+			if got := recordNames(recs); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.named", "session.closed"}) {
+				t.Errorf("the durable records are %v, want the create, hibernation, named and close", got)
+			}
+			if got := closedCount(recs); got != 1 {
+				t.Errorf("the log holds %d closes, want 1", got)
+			}
+			other := lifecycleStore(t, dir, clk, successor.leased)
+			if _, err := other.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+				t.Errorf("the ordinary load after the successful kill returned %v, want the closed refusal", err)
+			}
+			closedBytes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the closed log: %v", err)
 			}
 			healthy := lifecycleStore(t, dir, clk, successor.leased)
 			if err := healthy.EndSession(ctx, "s1", "kill"); err != nil {
@@ -695,6 +827,281 @@ func TestStalePartialWriteRollbackDoesNotTruncateSuccessor(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReviewTakeoverDuringInspection covers a stale ordinary append that
+// starts beside a successor's inspection of the clean hibernated log. The
+// successor holds the authority fence after inspecting the log, so the stale
+// append must be refused while it holds the fence and with ErrLeaseLost after
+// the successor finishes. A partial physical write would corrupt the
+// successor's close and a complete one would duplicate its sequence number.
+func TestReviewTakeoverDuringInspection(t *testing.T) {
+	ctx := context.Background()
+	for _, successor := range []struct {
+		name   string
+		leased bool
+		holdAt int
+	}{
+		{"flock successor", false, 2},
+		{"lease successor", true, 3},
+	} {
+		for _, write := range []struct {
+			name    string
+			partial bool
+		}{
+			{"partial write", true},
+			{"complete write", false},
+		} {
+			t.Run(successor.name+"/"+write.name, func(t *testing.T) {
+				dir := t.TempDir()
+				clk := &testClock{t: pruneNow}
+				pred := lifecycleStore(t, dir, clk, true)
+				if _, err := pred.Create(ctx, createdRecord("s1")); err != nil {
+					t.Fatalf("creating the session: %v", err)
+				}
+				if err := pred.AppendLifecycle(ctx, hibernatedRecord(testWakes()...)); err != nil {
+					t.Fatalf("hibernating the session: %v", err)
+				}
+				path := pred.path("s1")
+
+				hold := newClockHold(clk, successor.holdAt)
+				var holdReleaseOnce sync.Once
+				releaseHold := func() { holdReleaseOnce.Do(func() { close(hold.release) }) }
+				defer releaseHold()
+				succ := newStoreAtClock(t, dir, hold.Now, successor.leased)
+				clk.Advance(time.Minute)
+
+				succDone := make(chan error, 1)
+				go func() { succDone <- succ.EndSession(ctx, "s1", "kill") }()
+				awaitRecording(t, hold.entered, "the successor after inspection")
+				select {
+				case err := <-succDone:
+					t.Fatalf("the successor returned %v before its write boundary", err)
+				default:
+				}
+
+				log := pred.open.log
+				rollbackReached := make(chan struct{})
+				rollbackRelease := make(chan struct{})
+				var rollbackReleaseOnce sync.Once
+				releaseRollback := func() { rollbackReleaseOnce.Do(func() { close(rollbackRelease) }) }
+				defer releaseRollback()
+				var rollbackOnce sync.Once
+				log.beforeRollback = func() {
+					rollbackOnce.Do(func() {
+						close(rollbackReached)
+						<-rollbackRelease
+					})
+				}
+				if write.partial {
+					log.partialWriteFault = log.writes + 1
+				}
+				staleDone := make(chan error, 1)
+				stale := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "stale"}
+				go func() { staleDone <- pred.Append(ctx, stale) }()
+
+				var staleErr error
+				wrote := false
+				select {
+				case staleErr = <-staleDone:
+				case <-rollbackReached:
+					wrote = true
+				case <-time.After(10 * time.Second):
+					t.Fatal("hang protection: the stale ordinary append did not report or reach rollback within 10s")
+				}
+
+				// Let the successor finish its close before a stale partial
+				// write is released to its rollback, as a fenced predecessor.
+				releaseHold()
+				succErr := awaitRecording(t, succDone, "the successor's EndSession")
+				if wrote {
+					releaseRollback()
+					staleErr = awaitRecording(t, staleDone, "the stale ordinary append")
+				} else {
+					releaseRollback()
+				}
+				log.beforeRollback = nil
+				log.partialWriteFault = 0
+
+				closedBytes, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("reading the successor's durable bytes: %v", err)
+				}
+				retry := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "stale-retry"}
+				retryErr := pred.Append(ctx, retry)
+
+				if succErr != nil {
+					t.Errorf("the successor's EndSession returned %v, want nil", succErr)
+				}
+				if wrote {
+					t.Error("the stale ordinary append reached a partial physical write while the successor held its fence")
+				}
+				if staleErr == nil {
+					t.Error("the stale ordinary append returned nil, want the held fence's refusal")
+				} else if !errors.Is(staleErr, ErrSessionLocked) {
+					t.Errorf("the stale ordinary append returned %v, want ErrSessionLocked contention", staleErr)
+				}
+				if retryErr == nil {
+					t.Error("the stale retry after the successor returned nil, want ErrLeaseLost")
+				} else if !errors.Is(retryErr, ErrLeaseLost) {
+					t.Errorf("the stale retry after the successor returned %v, want ErrLeaseLost", retryErr)
+				}
+				if afterRetry, err := os.ReadFile(path); err != nil {
+					t.Fatalf("reading the log after the stale retry: %v", err)
+				} else if !bytes.Equal(afterRetry, closedBytes) {
+					t.Errorf("the stale retry changed the durable bytes from %d to %d", len(closedBytes), len(afterRetry))
+				}
+
+				recs := logRecords(t, path)
+				if got := recordingSeqs(recs); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+					t.Errorf("the durable sequences are %v, want [1 2 3]", got)
+				}
+				if got := recordNames(recs); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.closed"}) {
+					t.Errorf("the durable records are %v, want the create, hibernation and close", got)
+				}
+				if got := closedCount(recs); got != 1 {
+					t.Errorf("the durable history holds %d closes, want 1", got)
+				}
+				if closed, ok := recs[len(recs)-1].(*core.SessionClosedRecord); !ok || closed.Source != "kill" {
+					t.Errorf("the last durable record is %T, want the successor's session.closed", recs[len(recs)-1])
+				}
+
+				other := lifecycleStore(t, dir, clk, successor.leased)
+				if _, err := other.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+					t.Errorf("the ordinary load after the successor's close returned %v, want the closed refusal", err)
+				}
+				if err := pred.AppendLifecycle(ctx, closedRecord("retry")); err == nil {
+					t.Error("the stale predecessor's close confirmation succeeded")
+				} else if !errors.Is(err, ErrLeaseLost) {
+					t.Errorf("the stale predecessor's close confirmation returned %v, want ErrLeaseLost", err)
+				}
+				healthy := lifecycleStore(t, dir, clk, successor.leased)
+				if err := healthy.EndSession(ctx, "s1", "kill"); err != nil {
+					t.Errorf("the healthy successor's confirmation returned %v, want nil", err)
+				}
+				healthyBytes, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("reading the log after the healthy confirmation: %v", err)
+				}
+				if !bytes.Equal(healthyBytes, closedBytes) {
+					t.Errorf("the healthy confirmation changed the durable bytes from %d to %d", len(closedBytes), len(healthyBytes))
+				}
+				if got := closedCount(logRecords(t, path)); got != 1 {
+					t.Errorf("the durable history holds %d closes after the healthy confirmation, want 1", got)
+				}
+			})
+		}
+	}
+}
+
+// TestFlockMutationRefusesLiveLeaseAndClearsExpiredLease covers ordinary
+// flock mutations under mixed ownership: a clean flock load beside a live
+// lease still succeeds, while the subsequent ordinary Append or copied-record
+// appendLine refuses the live lease with ErrSessionLocked before writing
+// bytes. Under an expired lease the same mutation clears the expired lease so
+// its old authority cannot renew it.
+func TestFlockMutationRefusesLiveLeaseAndClearsExpiredLease(t *testing.T) {
+	ctx := context.Background()
+	mutations := []struct {
+		name  string
+		apply func(*FileStore) error
+	}{
+		{
+			name: "Append",
+			apply: func(s *FileStore) error {
+				return s.Append(ctx, &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "flock"})
+			},
+		},
+		{
+			name: "appendLine",
+			apply: func(s *FileStore) error {
+				rec := runStarted("r2")
+				rec.Seq = 5
+				rec.TS = "2026-10-20T00:00:00Z"
+				line, err := s.codec.Encode(rec)
+				if err != nil {
+					return err
+				}
+				return s.appendLine(ctx, line, rec.Meta().Seq)
+			},
+		},
+	}
+	t.Run("live lease", func(t *testing.T) {
+		for _, mutation := range mutations {
+			t.Run(mutation.name, func(t *testing.T) {
+				dir := t.TempDir()
+				path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+				clk := &testClock{t: pruneNow}
+				holder, err := AcquireLease(dir, "s1", LeaseOptions{
+					TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "holder", Now: clk.Now,
+				})
+				if err != nil {
+					t.Fatalf("acquiring the live lease: %v", err)
+				}
+				t.Cleanup(func() { holder.Release() })
+				store := lifecycleStore(t, dir, clk, false)
+				if _, err := store.Load(ctx, "s1"); err != nil {
+					t.Fatalf("the clean flock load beside a live lease returned %v, want success", err)
+				}
+				before, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("reading the log before the mutation: %v", err)
+				}
+				if err := mutation.apply(store); !errors.Is(err, ErrSessionLocked) {
+					t.Errorf("the flock %s beside a live lease returned %v, want ErrSessionLocked", mutation.name, err)
+				}
+				after, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatalf("reading the log after the refusal: %v", err)
+				}
+				if !bytes.Equal(after, before) {
+					t.Errorf("the refused flock %s changed the log bytes from %d to %d", mutation.name, len(before), len(after))
+				}
+				state, err := readLease(LeasePath(dir, "s1"))
+				if err != nil || state.OwnerID != "holder" {
+					t.Errorf("the refused flock %s changed the live lease to %+v, %v", mutation.name, state, err)
+				}
+			})
+		}
+	})
+	t.Run("expired lease cleared on mutation", func(t *testing.T) {
+		for _, mutation := range mutations {
+			t.Run(mutation.name, func(t *testing.T) {
+				dir := t.TempDir()
+				path := hibernatedSessionAt(t, dir, "s1", pruneNow.Add(-time.Hour), testWakes(), false)
+				clk := &testClock{t: pruneNow}
+				expired, err := AcquireLease(dir, "s1", LeaseOptions{
+					TTL: 50 * time.Millisecond, HeartbeatInterval: time.Hour, OwnerID: "expired", Now: clk.Now,
+				})
+				if err != nil {
+					t.Fatalf("acquiring the expired lease: %v", err)
+				}
+				t.Cleanup(func() { expired.Release() })
+				clk.Advance(time.Minute)
+				store := lifecycleStore(t, dir, clk, false)
+				if _, err := store.Load(ctx, "s1"); err != nil {
+					t.Fatalf("the clean flock load beside the expired lease returned %v, want success", err)
+				}
+				if _, err := os.Stat(LeasePath(dir, "s1")); err != nil {
+					t.Fatalf("the clean flock load removed the expired lease: %v", err)
+				}
+				if err := mutation.apply(store); err != nil {
+					t.Fatalf("the flock %s under an expired lease returned %v, want nil", mutation.name, err)
+				}
+				if _, err := os.Stat(LeasePath(dir, "s1")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("the flock %s left the expired lease in place: %v", mutation.name, err)
+				}
+				expired.heartbeatTick()
+				if err := expired.CheckHeld(); !errors.Is(err, ErrLeaseLost) {
+					t.Errorf("the expired authority after the flock %s returned %v, want ErrLeaseLost", mutation.name, err)
+				}
+				recs := logRecords(t, path)
+				if got := recordingSeqs(recs); !reflect.DeepEqual(got, []int64{1, 2, 3, 4, 5}) {
+					t.Errorf("the durable sequences after the flock %s are %v, want [1 2 3 4 5]", mutation.name, got)
+				}
+			})
+		}
+	})
 }
 
 // TestLogPartialWriteRollsBackAndKeepsSequenceDense covers a direct log write

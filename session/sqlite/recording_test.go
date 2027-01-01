@@ -1436,6 +1436,80 @@ func TestRecordingOutOfOrderFailedReadbackOverSQLite(t *testing.T) {
 	}
 }
 
+// TestReviewCloseSeenBeforeOwnReadFailure covers a fresh close whose readback
+// fails after an earlier operation's successful readback observed that close
+// as authoritative lifecycle progress on SQLite. The earlier operation
+// publishes its own outcome only, and the fresh close is still kept once with
+// its authoritative metadata.
+func TestReviewCloseSeenBeforeOwnReadFailure(t *testing.T) {
+	ctx := context.Background()
+	entries := []struct {
+		name  string
+		write func(*session.Recording, context.Context, core.Record) error
+	}{
+		{"AppendLifecycle", func(r *session.Recording, ctx context.Context, rec core.Record) error {
+			return r.AppendLifecycle(ctx, rec)
+		}},
+		{"Append", func(r *session.Recording, ctx context.Context, rec core.Record) error { return r.Append(ctx, rec) }},
+	}
+	for _, hEntry := range entries {
+		for _, cEntry := range entries {
+			t.Run(hEntry.name+"/"+cEntry.name, func(t *testing.T) {
+				_, store, rec := sqliteRecordingBase(t, ctx)
+				barrier := &sqliteRecordingBarrierStore{Store: store}
+				rec.Store = barrier
+
+				hibernateGate := newSQLiteRecordingGate()
+				barrier.setReadGate(hibernateGate)
+				hibernateDone := make(chan error, 1)
+				go func() { hibernateDone <- hEntry.write(rec, ctx, hibernatedRecord()) }()
+				awaitSQLiteRecording(t, hibernateGate.entered, "the hibernation readback barrier")
+
+				closeGate := newSQLiteRecordingGate()
+				closeGate.fail = errLifecycleInjected
+				barrier.setReadGate(closeGate)
+				closed := closedRecord("kill")
+				closeDone := make(chan error, 1)
+				go func() { closeDone <- cEntry.write(rec, ctx, closed) }()
+				awaitSQLiteRecording(t, closeGate.entered, "the closing readback barrier")
+
+				close(hibernateGate.release)
+				if err := awaitSQLiteRecording(t, hibernateDone, "the hibernation"); err != nil {
+					close(closeGate.release)
+					t.Fatalf("the hibernation returned %v, want nil", err)
+				}
+				if got := sqliteLifecycleSeqs(rec.Records()); !reflect.DeepEqual(got, []int64{2}) {
+					t.Errorf("the recording's lifecycle sequences before the close readback are %v, want [2]", got)
+				}
+
+				close(closeGate.release)
+				if err := awaitSQLiteRecording(t, closeDone, "the close with a failed readback"); err != nil {
+					t.Fatalf("the close with a failed readback returned %v, want nil", err)
+				}
+				durable, _, err := store.recordsFor(ctx, "s1")
+				if err != nil {
+					t.Fatalf("reading the durable records: %v", err)
+				}
+				if got := sqliteRecordingAllSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+					t.Fatalf("the durable sequences are %v, want [1 2 3]", got)
+				}
+				if got := sqliteClosedRecords(durable); got != 1 {
+					t.Errorf("the durable records hold %d closes, want 1", got)
+				}
+				cache := rec.Records()
+				if got := sqliteLifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+					t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
+				}
+				if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.hibernated", "session.closed"}) {
+					t.Errorf("the recorded records are %v, want hibernated then closed", got)
+				}
+				sqliteAssertRecordingMatchesDurable(t, "the recorded lifecycle", cache, durable, 2)
+				sqliteAssertRecordingMatchesDurable(t, "the recorded close", cache, durable, 3)
+			})
+		}
+	}
+}
+
 // TestRecordingEqualClockPreStampOverSQLite covers an equal clock across a
 // failed precommit and its retry on SQLite.
 func TestRecordingEqualClockPreStampOverSQLite(t *testing.T) {

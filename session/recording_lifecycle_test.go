@@ -2820,6 +2820,68 @@ func TestRecordingOutOfOrderFailedReadback(t *testing.T) {
 	}
 }
 
+// TestReviewCloseSeenBeforeOwnReadFailure covers a fresh close whose readback
+// fails after an earlier operation's successful readback observed that close
+// as authoritative lifecycle progress. The earlier operation publishes its
+// own outcome only, and the fresh close is still kept once with its
+// authoritative metadata.
+func TestReviewCloseSeenBeforeOwnReadFailure(t *testing.T) {
+	ctx := context.Background()
+	for _, hEntry := range recordingWriteEntries() {
+		for _, cEntry := range recordingWriteEntries() {
+			t.Run(hEntry.name+"/"+cEntry.name, func(t *testing.T) {
+				store, rec := newRecordingStore(t)
+				barrier := &recordingBarrierStore{FileStore: store}
+				rec.Store = barrier
+
+				hibernateGate := newRecordingGate()
+				barrier.setReadGate(hibernateGate)
+				hibernateDone := make(chan error, 1)
+				go func() { hibernateDone <- hEntry.write(rec, ctx, hibernatedRecord(testWakes()...)) }()
+				awaitRecording(t, hibernateGate.entered, "the hibernation readback barrier")
+
+				closeGate := newRecordingGate()
+				closeGate.fail = errInjected
+				barrier.setReadGate(closeGate)
+				closed := recordingClosed("2026-10-20T12:12:00Z", "kill")
+				closeDone := make(chan error, 1)
+				go func() { closeDone <- cEntry.write(rec, ctx, closed) }()
+				awaitRecording(t, closeGate.entered, "the closing readback barrier")
+
+				close(hibernateGate.release)
+				if err := awaitRecording(t, hibernateDone, "the hibernation"); err != nil {
+					close(closeGate.release)
+					t.Fatalf("the hibernation returned %v, want nil", err)
+				}
+				if got := lifecycleSeqs(rec.Records()); !reflect.DeepEqual(got, []int64{2}) {
+					t.Errorf("the recording's lifecycle sequences before the close readback are %v, want [2]", got)
+				}
+
+				close(closeGate.release)
+				if err := awaitRecording(t, closeDone, "the close with a failed readback"); err != nil {
+					t.Fatalf("the close with a failed readback returned %v, want nil", err)
+				}
+				durable := logRecords(t, store.path("s1"))
+				if got := recordingSeqs(durable); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+					t.Fatalf("the durable sequences are %v, want [1 2 3]", got)
+				}
+				if got := closedCount(durable); got != 1 {
+					t.Errorf("the durable history holds %d closes, want 1", got)
+				}
+				cache := rec.Records()
+				if got := lifecycleSeqs(cache); !reflect.DeepEqual(got, []int64{2, 3}) {
+					t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
+				}
+				if got := recordNames(cache); !reflect.DeepEqual(got, []string{"session.hibernated", "session.closed"}) {
+					t.Errorf("the recorded records are %v, want hibernated then closed", got)
+				}
+				assertRecordingMatchesDurable(t, "the recorded lifecycle", cache, durable, 2)
+				assertRecordingMatchesDurable(t, "the recorded close", cache, durable, 3)
+			})
+		}
+	}
+}
+
 // TestRecordingEqualClockPreStamp covers an equal clock across a failed write
 // and its retry: a successful authoritative reconciliation records the close
 // once, while an unreadable retry of the unchanged unseen pre-stamp still

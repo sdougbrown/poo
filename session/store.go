@@ -881,7 +881,11 @@ func (s *FileStore) decodeRecords(lines [][]byte) ([]core.Record, error) {
 // The record is written as one write of the line and its newline. A run's
 // boundaries, a run's resumption, and a side-effecting tool's start and
 // result, and service detachments are synced before append returns: records a
-// crash must not lose.
+// crash must not lose. The write, its required sync and any partial-write
+// rollback run under the session's authority fence, so a live or expired
+// lease is checked on the actual write: a flock owner refuses a live lease
+// and clears an expired one, and a lease owner validates its token and
+// expiry. A stale or contending writer is refused before bytes are written.
 func (s *FileStore) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -891,21 +895,18 @@ func (s *FileStore) Append(ctx context.Context, rec core.Record) error {
 	if IsLifecycleRecord(rec) {
 		return s.appendLifecycleLocked(ctx, s.open, rec)
 	}
-	if err := s.open.owner.CheckHeld(); err != nil {
-		return err
-	}
-	owner := s.open.owner
-	if err := s.open.log.append(ctx, rec, func(fn func() error) error {
-		return s.withOwnerFence(owner, fn)
-	}); err != nil {
-		return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
-	}
-	if NeedsSync(rec, s.open.tools) {
-		if err := s.open.log.Sync(ctx); err != nil {
-			return &Error{Code: CodeStoreError, Message: "syncing " + rec.Meta().Record, Err: err}
+	open := s.open
+	return s.withLifecycleFence(open.owner, open.id, func() error {
+		if err := open.log.Append(ctx, rec); err != nil {
+			return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
 		}
-	}
-	return nil
+		if NeedsSync(rec, open.tools) {
+			if err := open.log.Sync(ctx); err != nil {
+				return &Error{Code: CodeStoreError, Message: "syncing " + rec.Meta().Record, Err: err}
+			}
+		}
+		return nil
+	})
 }
 
 // AppendLifecycle appends one lifecycle record to the open session under the
@@ -1134,23 +1135,21 @@ func (s *FileStore) Flush(ctx context.Context) error {
 //
 // It is the write a fork uses. The copied records keep the sequence number
 // and timestamp they were recorded with, so the fork's history is the
-// source's.
+// source's. The write, its sequence publication and any partial-write
+// rollback run under the session's authority fence, like an ordinary append.
 func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
 		return &Error{Code: CodeStoreError, Message: "the store has no open session"}
 	}
-	if err := s.open.owner.CheckHeld(); err != nil {
-		return err
-	}
-	owner := s.open.owner
-	if err := s.open.log.appendLine(ctx, line, seq, func(fn func() error) error {
-		return s.withOwnerFence(owner, fn)
-	}); err != nil {
-		return &Error{Code: CodeStoreError, Message: "writing a copied record", Err: err}
-	}
-	return nil
+	open := s.open
+	return s.withLifecycleFence(open.owner, open.id, func() error {
+		if err := open.log.appendLine(ctx, line, seq); err != nil {
+			return &Error{Code: CodeStoreError, Message: "writing a copied record", Err: err}
+		}
+		return nil
+	})
 }
 
 // LifecycleAction says what appending a lifecycle record does to a log in a

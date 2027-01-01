@@ -299,8 +299,11 @@ func latestClosedRecord(recs []core.Record) core.Record {
 // record cannot name the store's tombstone. A pre-stamped record this call did
 // not stamp cannot be told apart from an earlier unsuccessful attempt. A held
 // record confirms only the authoritative lifecycle high-water, not a
-// historical record the recording already holds. A fresh close must follow
-// the high-water, independent of timestamp aggregation.
+// historical record the recording already holds. A fresh close is accepted
+// when it follows the high-water or matches it exactly by positive sequence
+// and event name, because an earlier reconciliation may already have observed
+// the close as authoritative progress without recording it. The check is
+// independent of timestamp aggregation.
 func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before recordStamp, readErr error) error {
 	if rec.Meta().Seq == 0 {
 		return readErr
@@ -313,13 +316,16 @@ func (r *Recording) reconcileLifecycleReadFailure(rec core.Record, before record
 		}
 		return readErr
 	}
-	if !before.establishedBy(rec) {
-		return readErr
-	}
-	if _, ok := rec.(*core.SessionClosedRecord); ok {
-		if !r.isAfterLifecycleProgressLocked(rec) {
+	fresh := before.establishedBy(rec)
+	if _, ok := rec.(*core.SessionClosedRecord); ok && fresh {
+		if !r.isAfterLifecycleProgressLocked(rec) && !r.isCurrentLifecycleLocked(rec) {
 			return readErr
 		}
+		r.recordLocked(rec)
+		return nil
+	}
+	if !fresh {
+		return readErr
 	}
 	r.recordLocked(rec)
 	return nil
