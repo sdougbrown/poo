@@ -1148,3 +1148,202 @@ func TestRemoteWorkspaceCancelPendingLateBodyCloseJoined(t *testing.T) {
 	}
 	awaitRemoteSignal(t, transport.closeFinished, "the late cancel body Close completion", 5*time.Second)
 }
+
+// checkBarrierContext delegates to a cancellable context and blocks the
+// selected Err check behind a bounded release gate, so a test can cancel
+// while the call is deciding whether to dispatch.
+type checkBarrierContext struct {
+	context.Context
+	checks      atomic.Int32
+	at          int32
+	entered     chan struct{}
+	release     chan struct{}
+	enteredOnce sync.Once
+	releaseOnce sync.Once
+}
+
+func newCheckBarrierContext(base context.Context, at int32) *checkBarrierContext {
+	return &checkBarrierContext{
+		Context: base,
+		at:      at,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (c *checkBarrierContext) Err() error {
+	if c.checks.Add(1) == c.at {
+		c.enteredOnce.Do(func() { close(c.entered) })
+		select {
+		case <-c.release:
+		case <-time.After(10 * time.Second):
+		}
+	}
+	return c.Context.Err()
+}
+
+func (c *checkBarrierContext) releaseCheck() {
+	c.releaseOnce.Do(func() { close(c.release) })
+}
+
+// routeCountTransport forwards requests to the live host while counting the
+// call and cancel routes that reach it.
+type routeCountTransport struct {
+	base    http.RoundTripper
+	mu      sync.Mutex
+	calls   int
+	cancels int
+}
+
+func newRouteCountTransport(base http.RoundTripper) *routeCountTransport {
+	return &routeCountTransport{base: base}
+}
+
+func (t *routeCountTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	switch r.URL.Path {
+	case protocol.RouteCall:
+		t.mu.Lock()
+		t.calls++
+		t.mu.Unlock()
+	case protocol.RouteCancel:
+		t.mu.Lock()
+		t.cancels++
+		t.mu.Unlock()
+	}
+	return t.base.RoundTrip(r)
+}
+
+func (t *routeCountTransport) counts() (calls, cancels int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.calls, t.cancels
+}
+
+func TestRemoteWorkspaceCancelCheckBoundary(t *testing.T) {
+	rejected := func(t *testing.T, at int32) {
+		t.Helper()
+		root := t.TempDir()
+		marker := filepath.Join(root, "probe-marker")
+		probe := &remoteProbeTool{name: "probe", marker: marker}
+		h := startStubHost(t, root, map[string]core.Tool{"probe": probe}, nil)
+		routes := newRouteCountTransport(hostBaseTransport(t, h))
+		client := dialRemoteWorkspaceWithTransport(t, h, routes)
+
+		base, cancelBase := context.WithCancel(context.Background())
+		defer cancelBase()
+		ctx := newCheckBarrierContext(base, at)
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(ctx, workspaceRequest(client, "probe", json.RawMessage(`{}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		awaitRemoteSignal(t, ctx.entered, "the cancellation check", 5*time.Second)
+		cancelBase()
+		ctx.releaseCheck()
+		out := awaitRemoteSignal(t, done, "the rejected call", 5*time.Second)
+		if !errors.Is(out.err, context.Canceled) {
+			t.Fatalf("rejected call error = %v, want context.Canceled", out.err)
+		}
+		calls, cancels := routes.counts()
+		if calls != 0 || cancels != 0 {
+			t.Fatalf("rejected call routes: calls=%d cancels=%d, want 0/0", calls, cancels)
+		}
+		if probe.prepared.Load() != 0 || probe.called.Load() != 0 {
+			t.Fatalf("rejected call prepared=%d called=%d, want 0/0", probe.prepared.Load(), probe.called.Load())
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("rejected call wrote its marker: %v", err)
+		}
+	}
+
+	t.Run("entry check cancels without requests", func(t *testing.T) { rejected(t, 1) })
+	t.Run("post-encode check cancels without requests", func(t *testing.T) { rejected(t, 2) })
+	t.Run("final check cancels without requests", func(t *testing.T) { rejected(t, 3) })
+
+	t.Run("dispatched cancellation sends one authenticated cancel", func(t *testing.T) {
+		infoBody := infoJSON("/root")
+		notFound := rawErrorResponse(t, "workspace host: call not found")
+		routeNotFound := rawErrorResponse(t, "workspace host: route not found")
+		callSeen := make(chan struct{})
+		var callOnce sync.Once
+		bodySeen := make(chan []byte, 1)
+		cancels := make(chan observedCancelRequest, 4)
+		var mu sync.Mutex
+		callCount, cancelCount := 0, 0
+		srv := startRawHTTPServer(t, func(rc *rawHTTPConn, req *http.Request) bool {
+			switch req.URL.Path {
+			case protocol.RouteInfo:
+				_, _ = io.Copy(io.Discard, req.Body)
+				_ = writeRawJSON(rc.conn, http.StatusOK, infoBody)
+				return true
+			case protocol.RouteCall:
+				mu.Lock()
+				callCount++
+				mu.Unlock()
+				callOnce.Do(func() { close(callSeen) })
+				data, _ := io.ReadAll(req.Body)
+				bodySeen <- data
+				return false
+			case protocol.RouteCancel:
+				obs := observeCancelRequest(req)
+				mu.Lock()
+				cancelCount++
+				mu.Unlock()
+				cancels <- obs
+				_ = writeRawJSON(rc.conn, http.StatusNotFound, notFound)
+				return false
+			default:
+				_ = writeRawJSON(rc.conn, http.StatusNotFound, routeNotFound)
+				return true
+			}
+		})
+		client := dialRawRemote(t, srv.addr, integrationDialer(integrationCredEnv, integrationCredential))
+		base, cancelBase := context.WithCancel(context.Background())
+		defer cancelBase()
+		ctx := newCheckBarrierContext(base, 3)
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(ctx, workspaceRequest(client, "read", json.RawMessage(`{"path":"a"}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		awaitRemoteSignal(t, ctx.entered, "the final dispatch check", 5*time.Second)
+		ctx.releaseCheck()
+		awaitRemoteSignal(t, callSeen, "the dispatched call headers", 5*time.Second)
+		cancelBase()
+		entry := awaitRemoteSignal(t, cancels, "the dispatched cancel POST", 5*time.Second)
+		if entry.method != http.MethodPost {
+			t.Fatalf("cancel method = %q, want POST", entry.method)
+		}
+		if entry.auth != protocol.AuthorizationHeader(integrationCredential) {
+			t.Fatalf("cancel authorization = %q, want the workspace credential", entry.auth)
+		}
+		if entry.decodeErr != nil {
+			t.Fatalf("decoding the cancel body: %v", entry.decodeErr)
+		}
+		if len(entry.callID) != 32 {
+			t.Fatalf("cancel call id = %q, want 32 hex characters", entry.callID)
+		}
+		if _, err := hex.DecodeString(entry.callID); err != nil {
+			t.Fatalf("cancel call id = %q, want hex: %v", entry.callID, err)
+		}
+		out := awaitRemoteSignal(t, done, "the cancelled dispatched call", 5*time.Second)
+		if !errors.Is(out.err, context.Canceled) {
+			t.Fatalf("dispatched cancel error = %v, want context.Canceled", out.err)
+		}
+		data := awaitRemoteSignal(t, bodySeen, "the server call body completion", 5*time.Second)
+		if len(data) != 0 {
+			t.Fatalf("dispatched cancellation sent %d tool body bytes", len(data))
+		}
+		mu.Lock()
+		calls, cancelsSeen := callCount, cancelCount
+		mu.Unlock()
+		if calls != 1 || cancelsSeen != 1 {
+			t.Fatalf("dispatched cancellation routes: calls=%d cancels=%d, want 1/1", calls, cancelsSeen)
+		}
+		select {
+		case extra := <-cancels:
+			t.Fatalf("duplicate cancel POST observed: %+v", extra)
+		default:
+		}
+	})
+}
