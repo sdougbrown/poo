@@ -16,6 +16,13 @@ import (
 // The store the package ships.
 var _ session.Store = (*Store)(nil)
 
+// The optional capabilities the store implements.
+var (
+	_ session.SessionEnder    = (*Store)(nil)
+	_ session.LifecycleWriter = (*Store)(nil)
+	_ session.SessionReopener = (*Store)(nil)
+)
+
 // The store names its directory, so the seam that asks a store where its
 // sessions live (session.StoreDir) answers for this one as for the file
 // store.
@@ -54,6 +61,18 @@ type Store struct {
 	// pruneAfterList runs after a prune reads the listing and before it
 	// takes a candidate's deletion authority. It is a test hook.
 	pruneAfterList func()
+	// lifecycleHooks are the seams the authority-fenced lifecycle write is
+	// tested at.
+	lifecycleHooks *session.LifecycleHooks
+	// lifecycleCommitFault makes a lifecycle write's transaction fail before
+	// it commits. It is a test hook.
+	lifecycleCommitFault error
+	// lifecycleAfterCommitFault makes a lifecycle write report a failure after
+	// its transaction committed. It is a test hook.
+	lifecycleAfterCommitFault error
+	// lifecycleReleaseFault makes EndSession report a failed authority release
+	// after the cleanup ran. It is a test hook.
+	lifecycleReleaseFault error
 }
 
 // openSession is a session the store has open.
@@ -471,6 +490,41 @@ func (s *Store) takeOwner(id string) (*LeaseAuthority, error) {
 // recovery is idempotent, so a load that failed partway is finished by
 // the next one, without writing a record twice.
 func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadOrdinary)
+}
+
+// Reopen explicitly reopens a closed session and loads it.
+//
+// It takes the session's lease once and reuses the shared load path on that
+// same authority. A closed log gets one session.reopened record committed
+// through the authority-fenced write transaction. The load continues with
+// the updated authoritative records. An active session is an ordinary load
+// without another record. A hibernated session follows the ordinary planned
+// restoration without an artificial reopen record. A retry after a lost
+// commit response continues from the committed state without writing a
+// second reopened event. A failure releases the lease and leaves the
+// committed durable state as it is.
+func (s *Store) Reopen(ctx context.Context, id string) (*session.Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadExplicitReopen)
+}
+
+// loadIntent is the internal intent of a load.
+//
+// Ordinary callers use Load; only Reopen carries the explicit reopen
+// intent. The unexported type keeps the intent unforgeable from outside
+// the package.
+type loadIntent int
+
+const (
+	// loadOrdinary is a normal load: a closed log is refused.
+	loadOrdinary loadIntent = iota
+	// loadExplicitReopen is an explicit reopen request: a closed log is
+	// reopened under the authority fence before the shared load path runs.
+	loadExplicitReopen
+)
+
+// loadWithIntent acquires the session's lease and loads it.
+func (s *Store) loadWithIntent(ctx context.Context, id string, intent loadIntent) (*session.Loaded, error) {
 	if err := session.ValidateID(id); err != nil {
 		return nil, err
 	}
@@ -484,7 +538,11 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := s.loadLocked(ctx, id, owner)
+	if err := owner.verifyCurrent(); err != nil {
+		owner.Release()
+		return nil, err
+	}
+	loaded, err := s.loadLocked(ctx, id, owner, intent)
 	if err != nil {
 		owner.Release()
 		return nil, err
@@ -494,8 +552,9 @@ func (s *Store) Load(ctx context.Context, id string) (*session.Loaded, error) {
 
 // loadLocked loads a session with the owner already taken.
 //
-// The owner is the caller's: a failure gives it up.
-func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority) (*session.Loaded, error) {
+// The owner is the caller's: a failure gives it up. The intent is internal:
+// only loadExplicitReopen may write a session.reopened record.
+func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority, intent loadIntent) (*session.Loaded, error) {
 	var metadataJSON string
 	err := s.db.QueryRowContext(ctx, `SELECT metadata_json FROM sessions WHERE id = ?`, id).Scan(&metadataJSON)
 	if err != nil {
@@ -519,9 +578,24 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 		return nil, &session.Error{Code: session.CodeCorruptLog, Message: "the log holds no session"}
 	}
 	if session.LifecycleOf(recs) == session.LifecycleClosed {
-		return nil, session.ErrSessionClosed
+		if intent != loadExplicitReopen {
+			return nil, session.ErrSessionClosed
+		}
+		if err := s.reopenClosedLoad(ctx, owner, id); err != nil {
+			return nil, err
+		}
+		recs, _, err = s.recordsFor(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if session.LifecycleOf(recs) == session.LifecycleClosed {
+			return nil, session.ErrSessionClosed
+		}
 	}
-	sink, err := s.makeSink(ctx, id)
+	if err := owner.verifyCurrent(); err != nil {
+		return nil, err
+	}
+	sink, err := s.makeSink(ctx, id, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -532,12 +606,18 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 	// finishes the job.
 	continuation, err := s.recovery.Resolve(ctx, sink, pending, meta.Mode, meta)
 	if err != nil {
+		if errors.Is(err, session.ErrLeaseLost) {
+			return nil, session.ErrLeaseLost
+		}
 		return nil, &session.Error{Code: session.CodeStoreError, Message: "recovering the session", Err: err}
 	}
 	// The records the session holds are the ones in the table, recovery
 	// included.
 	final, _, err := s.recordsFor(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := owner.verifyCurrent(); err != nil {
 		return nil, err
 	}
 	// The count is the number the session's records continue from: the
@@ -564,7 +644,7 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 
 // makeSink returns a sink that writes a session's recovery records to the
 // records table, continuing its numbering at the session's current count.
-func (s *Store) makeSink(ctx context.Context, id string) (core.RecordSink, error) {
+func (s *Store) makeSink(ctx context.Context, id string, owner *LeaseAuthority) (core.RecordSink, error) {
 	var count int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE session_id = ?`, id).Scan(&count); err != nil {
 		return nil, err
@@ -575,6 +655,7 @@ func (s *Store) makeSink(ctx context.Context, id string) (core.RecordSink, error
 		codec: s.codec,
 		now:   s.now,
 		seq:   int64(count),
+		owner: owner,
 	}, nil
 }
 
@@ -585,6 +666,7 @@ type recordSink struct {
 	codec session.Codec
 	now   func() time.Time
 	seq   int64
+	owner *LeaseAuthority
 }
 
 // Append writes one record.
@@ -592,9 +674,17 @@ func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	r.seq++
+	if r.owner == nil {
+		return session.ErrLeaseLost
+	}
+	r.owner.fenceMu.Lock()
+	defer r.owner.fenceMu.Unlock()
+	if r.owner.isLost() {
+		return session.ErrLeaseLost
+	}
+	next := r.seq + 1
 	at := r.now()
-	core.Stamp(rec, r.seq, at)
+	core.Stamp(rec, next, at)
 	line, err := r.codec.Encode(rec)
 	if err != nil {
 		return err
@@ -604,16 +694,21 @@ func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := r.owner.checkInTx(tx); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
 		r.id, rec.Meta().Record, string(line), at.Format(time.RFC3339Nano)); err != nil {
-		tx.Rollback()
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, at.Format(time.RFC3339Nano), r.id); err != nil {
-		tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.seq = next
+	return nil
 }
 
 // Flush pushes the records out.
@@ -628,11 +723,16 @@ func (r *recordSink) Flush(ctx context.Context) error {
 // The record is written as one transaction. A run's boundaries, a run's
 // resumption, and a side-effecting tool's start and result are synced
 // before the append returns: those are the records a crash must not lose.
+// A lifecycle record goes through the authority-fenced lifecycle write
+// path instead.
 func (s *Store) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
 		return &session.Error{Code: session.CodeStoreError, Message: "the store has no open session"}
+	}
+	if session.IsLifecycleRecord(rec) {
+		return s.appendLifecycleLocked(ctx, s.open, rec)
 	}
 	if err := s.open.owner.CheckHeld(); err != nil {
 		return err
@@ -671,6 +771,234 @@ func (s *Store) Append(ctx context.Context, rec core.Record) error {
 		s.open.syncs++
 	}
 	return nil
+}
+
+// AppendLifecycle appends one lifecycle record to the open session under the
+// authority the opening already holds.
+//
+// The record is validated against the session's latest lifecycle state.
+// It is written and committed while the lease authority's fence and the write
+// transaction are held. The call never releases the authority. A store
+// without an open session refuses the write.
+func (s *Store) AppendLifecycle(ctx context.Context, rec core.Record) error {
+	if !session.IsLifecycleRecord(rec) {
+		return &session.Error{Code: session.CodeStoreError, Message: rec.Meta().Record + " is not a lifecycle record"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open == nil {
+		return &session.Error{Code: session.CodeStoreError, Message: "the store has no open session"}
+	}
+	return s.appendLifecycleLocked(ctx, s.open, rec)
+}
+
+// appendLifecycleLocked validates and writes a lifecycle record through the
+// authority-fenced lifecycle path. The caller holds the store's lock and the
+// store has an open session.
+func (s *Store) appendLifecycleLocked(ctx context.Context, open *openSession, rec core.Record) error {
+	s.lifecycleFenceHook()
+	seq, err := s.lifecycleWriteTx(ctx, open.owner, open.id, func(current session.Lifecycle, _ int, _ time.Time) (core.Record, error) {
+		action, err := session.CheckLifecycleAppend(current, rec)
+		if err != nil {
+			return nil, err
+		}
+		if action == session.LifecycleAlreadyClosed {
+			return nil, nil
+		}
+		return rec, nil
+	})
+	if seq > 0 {
+		open.seq = seq + 1
+		open.syncs++
+	}
+	return err
+}
+
+// EndSession closes a stored session under the store's lease authority.
+//
+// The store takes the session's lease and inspects its records in the same
+// write transaction that validates the lease. When the latest lifecycle
+// record is session.hibernated, it commits a session.closed record. A log
+// whose latest lifecycle record is already session.closed is confirmed. It is
+// not appended twice. Any other lifecycle is refused with ErrSessionNotFound.
+// A session another opener holds is refused with ErrSessionLocked. The lease
+// is released on every path. A durable close blocks ordinary revival until an
+// explicit reopen.
+func (s *Store) EndSession(ctx context.Context, id, source string) error {
+	if err := session.ValidateID(id); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner, err := s.takeOwner(id)
+	if err != nil {
+		return err
+	}
+	s.lifecycleFenceHook()
+	_, opErr := s.lifecycleWriteTx(ctx, owner, id, func(current session.Lifecycle, _ int, nowT time.Time) (core.Record, error) {
+		switch current {
+		case session.LifecycleClosed:
+			return nil, nil
+		case session.LifecycleHibernated:
+			return &core.SessionClosedRecord{
+				RecordMeta: core.NewRecordMeta("session.closed"),
+				At:         nowT.UTC().Format(time.RFC3339Nano),
+				Source:     source,
+			}, nil
+		default:
+			return nil, session.ErrSessionNotFound
+		}
+	})
+	releaseErr := owner.Release()
+	if releaseErr == nil && s.lifecycleReleaseFault != nil {
+		releaseErr = s.lifecycleReleaseFault
+	}
+	return joinLifecycleResult(opErr, releaseErr)
+}
+
+// reopenClosedLoad appends one session.reopened record for a closed session
+// through the authority-fenced write transaction. It keeps the owner across
+// the transition and the load that follows it.
+//
+// A transaction that finds the session already reopened confirms the
+// committed state without appending a second event. Any other lifecycle is
+// no longer closed and refuses the reopen before writing.
+func (s *Store) reopenClosedLoad(ctx context.Context, owner *LeaseAuthority, id string) error {
+	s.lifecycleFenceHook()
+	_, err := s.lifecycleWriteTx(ctx, owner, id, func(current session.Lifecycle, _ int, nowT time.Time) (core.Record, error) {
+		switch current {
+		case session.LifecycleClosed:
+			return &core.SessionReopenedRecord{
+				RecordMeta: core.NewRecordMeta("session.reopened"),
+				At:         nowT.UTC().Format(time.RFC3339Nano),
+			}, nil
+		case session.LifecycleReopened:
+			return nil, nil
+		default:
+			return nil, &session.Error{Code: session.CodeStoreError, Message: "the session is not closed"}
+		}
+	})
+	return err
+}
+
+// lifecycleWriteTx is the store's one authority-fenced lifecycle write path.
+//
+// It holds the owner's fence and one immediate transaction. Inside that
+// transaction it validates the persisted lease token and expiry. It reads the
+// session's latest lifecycle record and next sequence. It appends the record
+// the chooser returns, or confirms the existing state when the chooser returns
+// nil. Then it commits. It returns the appended record's sequence number, or
+// zero when nothing was appended.
+func (s *Store) lifecycleWriteTx(ctx context.Context, owner *LeaseAuthority, id string, choose func(session.Lifecycle, int, time.Time) (core.Record, error)) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	owner.fenceMu.Lock()
+	defer owner.fenceMu.Unlock()
+	if owner.isLost() {
+		return 0, session.ErrLeaseLost
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if err := owner.checkInTx(tx); err != nil {
+		return 0, err
+	}
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ?`, id).Scan(&exists); err != nil {
+		return 0, err
+	}
+	if exists == 0 {
+		return 0, session.ErrSessionNotFound
+	}
+	recs, _, err := s.readRecordsIn(ctx, tx, id, nil)
+	if err != nil {
+		return 0, err
+	}
+	if len(recs) == 0 {
+		return 0, &session.Error{Code: session.CodeCorruptLog, Message: "the log holds no session"}
+	}
+	nowT := s.now()
+	rec, err := choose(session.LifecycleOf(recs), len(recs), nowT)
+	if err != nil {
+		return 0, err
+	}
+	if rec == nil {
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	seq := int64(len(recs)) + 1
+	core.Stamp(rec, seq, nowT)
+	line, err := s.codec.Encode(rec)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
+		id, rec.Meta().Record, string(line), nowT.Format(time.RFC3339Nano)); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, nowT.Format(time.RFC3339Nano), id); err != nil {
+		return 0, err
+	}
+	s.lifecycleCommitHook()
+	if s.lifecycleCommitFault != nil {
+		return 0, s.lifecycleCommitFault
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if s.lifecycleAfterCommitFault != nil {
+		return seq, s.lifecycleAfterCommitFault
+	}
+	return seq, nil
+}
+
+// SetLifecycleHooks installs the store's lifecycle-write hooks and returns a
+// function that removes them.
+func (s *Store) SetLifecycleHooks(hooks *session.LifecycleHooks) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.lifecycleHooks
+	s.lifecycleHooks = hooks
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.lifecycleHooks = prev
+	}
+}
+
+// lifecycleFenceHook runs the BeforeLifecycleFence hook, when set.
+//
+// The caller holds the store's lock.
+func (s *Store) lifecycleFenceHook() {
+	if s.lifecycleHooks != nil && s.lifecycleHooks.BeforeLifecycleFence != nil {
+		s.lifecycleHooks.BeforeLifecycleFence()
+	}
+}
+
+// lifecycleCommitHook runs the BeforeLifecycleCommit hook, when set.
+//
+// The caller holds the store's lock.
+func (s *Store) lifecycleCommitHook() {
+	if s.lifecycleHooks != nil && s.lifecycleHooks.BeforeLifecycleCommit != nil {
+		s.lifecycleHooks.BeforeLifecycleCommit()
+	}
+}
+
+// joinLifecycleResult combines a lifecycle operation's failure with the
+// failure of releasing its authority.
+func joinLifecycleResult(opErr, releaseErr error) error {
+	if opErr == nil {
+		return releaseErr
+	}
+	if releaseErr == nil {
+		return opErr
+	}
+	return errors.Join(opErr, releaseErr)
 }
 
 // LeaseLost is the channel that closes when the open session's lease is

@@ -95,10 +95,70 @@ type Store interface {
 	Close() error
 }
 
+// SessionEnder is an optional store capability: ending a stored session
+// under the store's authority.
+//
+// A store that keeps sessions on disk implements it. An ephemeral store
+// does not: there is nothing durable to end.
+type SessionEnder interface {
+	// EndSession writes and syncs session.closed under the store's own
+	// authority. The session must be hibernated, or already closed for a
+	// durability confirmation.
+	//
+	// A closed log is refused by every ordinary load until an explicit
+	// reopen. A session whose latest lifecycle record is neither
+	// session.hibernated nor session.closed is refused with
+	// ErrSessionNotFound. A session another opener holds is refused with
+	// ErrSessionLocked and is left untouched. The close is durable before
+	// EndSession returns nil.
+	//
+	// A failure can leave the record written while its durability or cleanup
+	// is unconfirmed. A retry reads the authoritative records and confirms
+	// the one tombstone. It does not append another. A visible session.closed
+	// refuses every ordinary load, even when the kill returned an error.
+	EndSession(ctx context.Context, id, source string) error
+}
+
+// LifecycleWriter is an optional opening capability: appending a lifecycle
+// record through the authority the opening already holds.
+//
+// It is how a caller writes session.hibernated, session.restored or
+// session.closed while it still owns the session. The caller does not
+// reacquire the authority or write through a core session. The store
+// validates the opening's authority under the backend's fence before the
+// record is synced or committed. It never releases the authority. The
+// writer refuses session.reopened: only the explicit reopen operation
+// writes that record.
+type LifecycleWriter interface {
+	// AppendLifecycle appends one lifecycle record (session.hibernated,
+	// session.restored or session.closed) to the open session and syncs or
+	// commits it. A record that would repeat a complete session.closed
+	// tombstone is not appended again: the existing tombstone's durability
+	// is confirmed and nil is returned. A generic write of session.reopened
+	// is refused.
+	AppendLifecycle(ctx context.Context, rec core.Record) error
+}
+
+// SessionReopener is an optional store capability: explicitly reopening a
+// closed session through the shared load path.
+type SessionReopener interface {
+	// Reopen acquires the store's authority once and reuses the normal load
+	// path on that authority. A closed log gets one durable
+	// session.reopened record before the load continues. An active session
+	// is an ordinary load. A hibernated session follows the ordinary
+	// planned restoration. A retry after a committed response was lost
+	// continues from the committed state without a second record. A store
+	// that cannot reopen reports unsupported instead of falling back.
+	Reopen(ctx context.Context, id string) (*Loaded, error)
+}
+
 // The stores the package ships.
 var (
-	_ Store = (*FileStore)(nil)
-	_ Store = (*Memory)(nil)
+	_ Store           = (*FileStore)(nil)
+	_ Store           = (*Memory)(nil)
+	_ SessionEnder    = (*FileStore)(nil)
+	_ LifecycleWriter = (*FileStore)(nil)
+	_ SessionReopener = (*FileStore)(nil)
 )
 
 // FileStore is the file-backed store: one JSONL file per session.
@@ -137,6 +197,21 @@ type FileStore struct {
 	// pruneAfterList runs after a prune reads the listing and before it
 	// takes a candidate's authority. It is a test hook.
 	pruneAfterList func()
+	// lifecycleHooks are the seams the authority-fenced lifecycle write is
+	// tested at.
+	lifecycleHooks *LifecycleHooks
+	// lifecycleSyncFault makes a lifecycle sync fail after its record is
+	// written. It is a test hook.
+	lifecycleSyncFault error
+	// lifecycleCloseFault makes closing the lifecycle log report a failure
+	// after the durable record is synced. It is a test hook.
+	lifecycleCloseFault error
+	// lifecycleReleaseFault makes EndSession report a failed authority
+	// release after the cleanup ran. It is a test hook.
+	lifecycleReleaseFault error
+	// readFault makes ReadRecords report a read failure before it syncs the
+	// retained chain. It is a test hook.
+	readFault error
 }
 
 // openSession is a session the store has open.
@@ -467,6 +542,41 @@ func (s *FileStore) Metadata(ctx context.Context, id string) (Metadata, error) {
 // that failed partway is finished by the next one, without writing a
 // record twice.
 func (s *FileStore) Load(ctx context.Context, id string) (*Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadOrdinary)
+}
+
+// Reopen explicitly reopens a closed session and loads it.
+//
+// It takes the session's authority once and reuses the shared load path on
+// that same authority. A closed log gets one session.reopened record,
+// written and synced under the authority fence. The load continues with the
+// updated authoritative records. An active session is an ordinary load
+// without another record. A hibernated session follows the ordinary planned
+// restoration without an artificial reopen record. A visible reopened
+// record whose earlier sync failed is confirmed durable before a retry
+// succeeds. A failure releases the authority and leaves the committed
+// durable state as it is.
+func (s *FileStore) Reopen(ctx context.Context, id string) (*Loaded, error) {
+	return s.loadWithIntent(ctx, id, loadExplicitReopen)
+}
+
+// loadIntent is the internal intent of a load.
+//
+// Ordinary callers use Load; only Reopen carries the explicit reopen
+// intent. The unexported type keeps the intent unforgeable from outside
+// the package.
+type loadIntent int
+
+const (
+	// loadOrdinary is a normal load: a closed log is refused.
+	loadOrdinary loadIntent = iota
+	// loadExplicitReopen is an explicit reopen request: a closed log is
+	// reopened under the authority fence before the shared load path runs.
+	loadExplicitReopen
+)
+
+// loadWithIntent acquires the session's authority and loads it.
+func (s *FileStore) loadWithIntent(ctx context.Context, id string, intent loadIntent) (*Loaded, error) {
 	if err := ValidateID(id); err != nil {
 		return nil, err
 	}
@@ -480,7 +590,15 @@ func (s *FileStore) Load(ctx context.Context, id string) (*Loaded, error) {
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := s.loadLocked(ctx, id, owner)
+	if intent == loadExplicitReopen {
+		// An explicit reopen uses the authority fence on every lifecycle
+		// state. It refuses a live lease instead of loading beside it.
+		if err := s.withLifecycleFence(owner, id, func() error { return nil }); err != nil {
+			owner.Release()
+			return nil, err
+		}
+	}
+	loaded, err := s.loadLocked(ctx, id, owner, intent)
 	if err != nil {
 		owner.Release()
 		return nil, err
@@ -488,22 +606,67 @@ func (s *FileStore) Load(ctx context.Context, id string) (*Loaded, error) {
 	return loaded, nil
 }
 
+// verifyLoadOwner checks that the load's owner is still the session's
+// authority. A lease that expired or was superseded fails the load before
+// recovery writes or a loaded session is returned.
+func (s *FileStore) verifyLoadOwner(owner sessionOwner) error {
+	switch o := owner.(type) {
+	case *LeaseAuthority:
+		return o.withFence(func() error { return nil })
+	case *Authority:
+		return o.CheckHeld()
+	default:
+		return &Error{Code: CodeStoreError, Message: "the session's authority is unknown"}
+	}
+}
+
 // loadLocked loads a session with the owner already taken.
 //
-// The owner is the caller's: a failure gives it up.
-func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwner) (*Loaded, error) {
+// The owner is the caller's: a failure gives it up. The intent is internal:
+// only loadExplicitReopen may write a session.reopened record.
+func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwner, intent loadIntent) (*Loaded, error) {
 	path := s.path(id)
 	_, recs, torn, meta, err := s.inspectLog(path)
 	if err != nil {
 		return nil, err
 	}
-	if LifecycleOf(recs) == LifecycleClosed {
-		return nil, ErrSessionClosed
+	recoveredTail := torn
+	lifecycle := LifecycleOf(recs)
+	if lifecycle == LifecycleClosed {
+		if intent != loadExplicitReopen {
+			return nil, ErrSessionClosed
+		}
+		if err := s.ensureExplicitReopen(ctx, id, owner, path); err != nil {
+			return nil, err
+		}
+		_, recs, torn, meta, err = s.inspectLog(path)
+		if err != nil {
+			return nil, err
+		}
+		if LifecycleOf(recs) == LifecycleClosed {
+			return nil, ErrSessionClosed
+		}
+	} else if lifecycle == LifecycleReopened && intent == loadExplicitReopen {
+		if err := s.ensureExplicitReopen(ctx, id, owner, path); err != nil {
+			return nil, err
+		}
+	}
+	// The explicit reopen repaired any incomplete tail. The recovered tail
+	// keeps that report and a later torn read.
+	torn = torn || recoveredTail
+	if err := s.verifyLoadOwner(owner); err != nil {
+		return nil, err
 	}
 	// A torn tail is recovered only by an accepted, non-closed load: the
-	// bytes before the refusal stay as they were.
+	// bytes before the refusal stay as they were. The repair is a mutation
+	// of the log, so it takes the mixed-authority lifecycle fence: a flock
+	// load refuses a live lease and clears an expired one before it cuts
+	// the tail, and a lease load validates its token and expiry.
 	if torn {
-		if _, _, err := s.readLog(path, true); err != nil {
+		if err := s.withLifecycleFence(owner, id, func() error {
+			_, _, err := s.readLog(path, true)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -513,26 +676,30 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		return nil, &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
 	}
 	log.appendFault = s.appendFault
+	if err := s.verifyLoadOwner(owner); err != nil {
+		return nil, s.closeLoadLog(log, err)
+	}
 	// The recovery resolves the session's pending operations. A durable
 	// session's are planned instead, so its run continues. A failure
 	// partway leaves the log with what it wrote, and the next load
 	// finishes the job.
-	continuation, err := s.recover(ctx, log, pendingOf(id, recs), Mode(created.Mode), meta)
+	continuation, err := s.recover(ctx, owner, id, log, pendingOf(id, recs), Mode(created.Mode), meta)
 	if err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
 	}
 	// The records the session holds are the ones on disk, recovery
-	// included.
-	final, _, err := s.readLog(path, true)
+	// included. The read does not mutate the log: a stale owner has no
+	// repair left to make.
+	final, _, err := s.readLog(path, false)
 	if err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
 	}
 	recs, err = s.decodeRecords(final)
 	if err != nil {
-		log.Close()
-		return nil, err
+		return nil, s.closeLoadLog(log, err)
+	}
+	if err := s.verifyLoadOwner(owner); err != nil {
+		return nil, s.closeLoadLog(log, err)
 	}
 
 	s.open = &openSession{
@@ -598,16 +765,68 @@ func (s *FileStore) inspectLog(path string) (lines [][]byte, recs []core.Record,
 // for every other session: those settle what is pending.
 //
 // The recovery appends only what is missing, so it is idempotent: a
-// recovery that failed partway is finished by the next load.
-func (s *FileStore) recover(ctx context.Context, log *Log, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
-	continuation, err := s.recovery.Resolve(ctx, log, pending, mode, meta)
+// recovery that failed partway is finished by the next load. The policy
+// writes through a sink whose actual append takes the mixed-authority
+// lifecycle fence, while flush and the final sync keep their owner fence so
+// a clean flock load beside a live lease still syncs without writing. A
+// stale owner cannot write or sync over a successor.
+func (s *FileStore) recover(ctx context.Context, owner sessionOwner, id string, log *Log, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
+	sink := &authoritySink{store: s, owner: owner, id: id, log: log}
+	continuation, err := s.recovery.Resolve(ctx, sink, pending, mode, meta)
 	if err != nil {
+		if errors.Is(err, ErrLeaseLost) {
+			return nil, ErrLeaseLost
+		}
+		if errors.Is(err, ErrSessionLocked) {
+			return nil, ErrSessionLocked
+		}
 		return nil, &Error{Code: CodeStoreError, Message: "recovering the session", Err: err}
 	}
-	if err := log.Sync(ctx); err != nil {
+	if err := s.withOwnerFence(owner, func() error { return log.Sync(ctx) }); err != nil {
+		if errors.Is(err, ErrLeaseLost) {
+			return nil, ErrLeaseLost
+		}
+		if errors.Is(err, ErrSessionLocked) {
+			return nil, ErrSessionLocked
+		}
 		return nil, &Error{Code: CodeStoreError, Message: "syncing the session", Err: err}
 	}
 	return continuation, nil
+}
+
+// authoritySink writes recovery records through the session's owner fence.
+//
+// Each actual append takes the mixed-authority lifecycle fence, so a flock
+// recovery refuses a live lease or clears an expired one before it writes,
+// and a lease recovery validates its token and expiry. Flush validates the
+// owner under its own authority, and the policy never receives the raw log.
+type authoritySink struct {
+	store *FileStore
+	owner sessionOwner
+	id    string
+	log   *Log
+}
+
+// Append writes one record while the owner is validated under the mixed
+// lifecycle fence.
+func (s *authoritySink) Append(ctx context.Context, rec core.Record) error {
+	return s.store.withLifecycleFence(s.owner, s.id, func() error { return s.log.Append(ctx, rec) })
+}
+
+// Flush pushes buffered records out while the owner is validated under its
+// own authority.
+func (s *authoritySink) Flush(ctx context.Context) error {
+	return s.store.withOwnerFence(s.owner, func() error { return s.log.Flush(ctx) })
+}
+
+// closeLoadLog closes the log of a failed load without syncing it, joining
+// any close failure with the load's failure.
+func (s *FileStore) closeLoadLog(log *Log, opErr error) error {
+	closeErr := log.closeFile()
+	if closeErr != nil {
+		closeErr = &Error{Code: CodeStoreError, Message: "closing " + log.Path(), Err: closeErr}
+	}
+	return joinLifecycleResult(opErr, closeErr)
 }
 
 // readLog reads a session's records.
@@ -662,25 +881,219 @@ func (s *FileStore) decodeRecords(lines [][]byte) ([]core.Record, error) {
 // The record is written as one write of the line and its newline. A run's
 // boundaries, a run's resumption, and a side-effecting tool's start and
 // result, and service detachments are synced before append returns: records a
-// crash must not lose.
+// crash must not lose. The write, its required sync and any partial-write
+// rollback run under the session's authority fence, so a live or expired
+// lease is checked on the actual write: a flock owner refuses a live lease
+// and clears an expired one, and a lease owner validates its token and
+// expiry. A stale or contending writer is refused before bytes are written.
 func (s *FileStore) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
 		return &Error{Code: CodeStoreError, Message: "the store has no open session"}
 	}
-	if err := s.open.owner.CheckHeld(); err != nil {
+	if IsLifecycleRecord(rec) {
+		return s.appendLifecycleLocked(ctx, s.open, rec)
+	}
+	open := s.open
+	return s.withLifecycleFence(open.owner, open.id, func() error {
+		if err := open.log.Append(ctx, rec); err != nil {
+			return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
+		}
+		if NeedsSync(rec, open.tools) {
+			if err := open.log.Sync(ctx); err != nil {
+				return &Error{Code: CodeStoreError, Message: "syncing " + rec.Meta().Record, Err: err}
+			}
+		}
+		return nil
+	})
+}
+
+// AppendLifecycle appends one lifecycle record to the open session under the
+// authority the opening already holds.
+//
+// The record is validated against the session's latest lifecycle state,
+// written and synced while the authority's fence is held, and never releases
+// the authority. A store without an open session refuses the write.
+func (s *FileStore) AppendLifecycle(ctx context.Context, rec core.Record) error {
+	if !IsLifecycleRecord(rec) {
+		return &Error{Code: CodeStoreError, Message: rec.Meta().Record + " is not a lifecycle record"}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open == nil {
+		return &Error{Code: CodeStoreError, Message: "the store has no open session"}
+	}
+	return s.appendLifecycleLocked(ctx, s.open, rec)
+}
+
+// EndSession closes a stored session under the store's authority.
+//
+// The store takes the session's authority and inspects its records without
+// recovering them. When the latest lifecycle record is session.hibernated, it
+// writes and syncs a session.closed record. A log whose latest lifecycle
+// record is already session.closed is synced and confirmed. It is not
+// appended twice. Any other lifecycle is refused with ErrSessionNotFound. A
+// session another opener holds is refused with ErrSessionLocked. The
+// authority is released on every path. A durable close blocks ordinary
+// revival until an explicit reopen.
+func (s *FileStore) EndSession(ctx context.Context, id, source string) error {
+	if err := ValidateID(id); err != nil {
 		return err
 	}
-	if err := s.open.log.Append(ctx, rec); err != nil {
-		return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner, err := s.takeOwner(id)
+	if err != nil {
+		return err
 	}
-	if NeedsSync(rec, s.open.tools) {
-		if err := s.open.log.Sync(ctx); err != nil {
-			return &Error{Code: CodeStoreError, Message: "syncing " + rec.Meta().Record, Err: err}
+	opErr := s.endSessionWithOwner(ctx, id, source, owner)
+	releaseErr := owner.Release()
+	if releaseErr == nil && s.lifecycleReleaseFault != nil {
+		releaseErr = s.lifecycleReleaseFault
+	}
+	return joinLifecycleResult(opErr, releaseErr)
+}
+
+// endSessionWithOwner runs the fenced part of EndSession with the owner
+// already taken.
+func (s *FileStore) endSessionWithOwner(ctx context.Context, id, source string, owner sessionOwner) error {
+	path := s.path(id)
+	s.lifecycleFenceHook()
+	return s.withLifecycleFence(owner, id, func() error {
+		_, recs, torn, _, err := s.inspectLog(path)
+		if err != nil {
+			return err
 		}
+		switch LifecycleOf(recs) {
+		case LifecycleClosed:
+			return s.syncExistingClosed(ctx, path, int64(len(recs)))
+		case LifecycleHibernated:
+			// A torn tail is not a record. It is cut away under the fence
+			// before the tombstone is appended, so the new line starts a
+			// fresh record at the next sequence number.
+			if torn {
+				if _, _, err := s.readLog(path, true); err != nil {
+					return err
+				}
+			}
+			log, err := openLog(path, int64(len(recs)), s.now)
+			if err != nil {
+				return &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
+			}
+			nowT := s.now()
+			rec := &core.SessionClosedRecord{
+				RecordMeta: core.NewRecordMeta("session.closed"),
+				At:         nowT.UTC().Format(time.RFC3339Nano),
+				Source:     source,
+			}
+			if err := s.appendLifecycleRecord(ctx, log, rec); err != nil {
+				return s.closeLifecycleCleanup(log, err)
+			}
+			return s.closeLifecycleLog(log)
+		default:
+			return ErrSessionNotFound
+		}
+	})
+}
+
+// syncExistingClosed establishes the durability of an existing tombstone
+// under the fence without appending another record.
+func (s *FileStore) syncExistingClosed(ctx context.Context, path string, recs int64) error {
+	return s.syncExistingLifecycle(ctx, path, recs, "session.closed")
+}
+
+// syncExistingLifecycle syncs an existing complete lifecycle record under the
+// fence without appending another record.
+func (s *FileStore) syncExistingLifecycle(ctx context.Context, path string, recs int64, name string) error {
+	log, err := openLog(path, recs, s.now)
+	if err != nil {
+		return &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
 	}
-	return nil
+	if err := s.syncLifecycleLog(ctx, log, name); err != nil {
+		return s.closeLifecycleCleanup(log, err)
+	}
+	return s.closeLifecycleLog(log)
+}
+
+// ensureExplicitReopen handles the reopen record for an explicit reopen under
+// the authority fence.
+//
+// A closed log gets one session.reopened record at the next complete
+// sequence. It cuts only an incomplete tail under the fence before the
+// append. A visible session.reopened record whose earlier sync may have
+// failed is synced and confirmed before a retry succeeds. Any other
+// lifecycle is left to the shared load path. An active session is an
+// ordinary load. A hibernated session is planned restoration without a
+// reopen record.
+func (s *FileStore) ensureExplicitReopen(ctx context.Context, id string, owner sessionOwner, path string) error {
+	s.lifecycleFenceHook()
+	return s.withLifecycleFence(owner, id, func() error {
+		_, recs, torn, _, err := s.inspectLog(path)
+		if err != nil {
+			return err
+		}
+		switch LifecycleOf(recs) {
+		case LifecycleClosed:
+			if torn {
+				if _, _, err := s.readLog(path, true); err != nil {
+					return err
+				}
+			}
+			log, err := openLog(path, int64(len(recs)), s.now)
+			if err != nil {
+				return &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
+			}
+			nowT := s.now()
+			rec := &core.SessionReopenedRecord{
+				RecordMeta: core.NewRecordMeta("session.reopened"),
+				At:         nowT.UTC().Format(time.RFC3339Nano),
+			}
+			if err := s.appendLifecycleRecord(ctx, log, rec); err != nil {
+				return s.closeLifecycleCleanup(log, err)
+			}
+			return s.closeLifecycleLog(log)
+		case LifecycleReopened:
+			return s.syncExistingLifecycle(ctx, path, int64(len(recs)), "session.reopened")
+		default:
+			return nil
+		}
+	})
+}
+
+// appendLifecycleLocked validates and appends a lifecycle record through the
+// authority fence. The caller holds the store's lock and the store has an
+// open session. Inspection is nonmutating, and only an accepted record may
+// cut a torn tail, reconcile the live sequence, confirm a complete close or
+// append.
+func (s *FileStore) appendLifecycleLocked(ctx context.Context, open *openSession, rec core.Record) error {
+	s.lifecycleFenceHook()
+	return s.withLifecycleFence(open.owner, open.id, func() error {
+		if err := open.log.poisonedError(); err != nil {
+			return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
+		}
+		_, recs, torn, _, err := s.inspectLog(open.path)
+		if err != nil {
+			return err
+		}
+		action, err := CheckLifecycleAppend(LifecycleOf(recs), rec)
+		if err != nil {
+			return err
+		}
+		if torn {
+			if _, _, err := s.readLog(open.path, true); err != nil {
+				return err
+			}
+		}
+		// Reconcile the live sequence with the complete records the log
+		// holds. A lifecycle write that failed before its bytes reached the
+		// file then does not leave a gap in the numbering.
+		open.log.setSeq(int64(len(recs)))
+		if action == LifecycleAlreadyClosed {
+			return s.syncLifecycleLog(ctx, open.log, rec.Meta().Record)
+		}
+		return s.appendLifecycleRecord(ctx, open.log, rec)
+	})
 }
 
 // LeaseLost is the channel that closes when the open session's lease is
@@ -722,20 +1135,136 @@ func (s *FileStore) Flush(ctx context.Context) error {
 //
 // It is the write a fork uses. The copied records keep the sequence number
 // and timestamp they were recorded with, so the fork's history is the
-// source's.
+// source's. The write, its sequence publication and any partial-write
+// rollback run under the session's authority fence, like an ordinary append.
 func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
 		return &Error{Code: CodeStoreError, Message: "the store has no open session"}
 	}
-	if err := s.open.owner.CheckHeld(); err != nil {
-		return err
+	open := s.open
+	return s.withLifecycleFence(open.owner, open.id, func() error {
+		if err := open.log.appendLine(ctx, line, seq); err != nil {
+			return &Error{Code: CodeStoreError, Message: "writing a copied record", Err: err}
+		}
+		return nil
+	})
+}
+
+// LifecycleAction says what appending a lifecycle record does to a log in a
+// given lifecycle state.
+type LifecycleAction int
+
+const (
+	// LifecycleWrite appends the record.
+	LifecycleWrite LifecycleAction = iota
+	// LifecycleAlreadyClosed means the log already ends in session.closed.
+	// The record is not appended again. The caller confirms the existing
+	// tombstone's durability under its authority.
+	LifecycleAlreadyClosed
+)
+
+// IsLifecycleRecord reports whether rec names or holds one of the lifecycle
+// records: session.hibernated, session.restored, session.closed or
+// session.reopened.
+//
+// The event name is reserved whatever Go type carries it. A record of
+// another kind cannot bypass the lifecycle guard with a lifecycle event in
+// its metadata.
+func IsLifecycleRecord(rec core.Record) bool {
+	switch rec.(type) {
+	case *core.SessionHibernatedRecord, *core.SessionRestoredRecord, *core.SessionClosedRecord, *core.SessionReopenedRecord:
+		return true
 	}
-	if err := s.open.log.appendLine(ctx, line, seq); err != nil {
-		return &Error{Code: CodeStoreError, Message: "writing a copied record", Err: err}
+	return isLifecycleEventName(rec.Meta().Record)
+}
+
+// isLifecycleEventName reports whether name is one of the lifecycle event
+// names.
+func isLifecycleEventName(name string) bool {
+	switch name {
+	case "session.hibernated", "session.restored", "session.closed", "session.reopened":
+		return true
 	}
-	return nil
+	return false
+}
+
+// canonicalLifecycleEvent returns the event name a lifecycle Go type
+// carries.
+func canonicalLifecycleEvent(rec core.Record) (string, bool) {
+	switch rec.(type) {
+	case *core.SessionHibernatedRecord:
+		return "session.hibernated", true
+	case *core.SessionRestoredRecord:
+		return "session.restored", true
+	case *core.SessionClosedRecord:
+		return "session.closed", true
+	case *core.SessionReopenedRecord:
+		return "session.reopened", true
+	}
+	return "", false
+}
+
+// CheckLifecycleAppend validates a lifecycle record against a session's
+// latest lifecycle state and says whether to append it.
+//
+// The record's Go type and its metadata event name must be the canonical
+// pair: a hibernation record names session.hibernated, a restore names
+// session.restored, a close names session.closed and a reopen names
+// session.reopened. A mismatch is refused before any transition or
+// confirmation, so a wrong event cannot persist. A hibernation is allowed
+// from an open, restored or reopened session. A restore requires a
+// hibernated session. A close is allowed after hibernation or a restore.
+// Repeating a complete close confirms the existing one instead of appending
+// twice. A closed session refuses every other lifecycle write with
+// ErrSessionClosed. A generic write of session.reopened is refused. Only the
+// explicit reopen operation writes it. A lifecycle event name carried by a
+// record of another kind is refused like any other invalid lifecycle write.
+func CheckLifecycleAppend(current Lifecycle, rec core.Record) (LifecycleAction, error) {
+	event, ok := canonicalLifecycleEvent(rec)
+	if !ok {
+		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "not a lifecycle record"}
+	}
+	if rec.Meta().Record != event {
+		return LifecycleWrite, &Error{
+			Code:    CodeStoreError,
+			Message: event + " cannot carry the event " + rec.Meta().Record,
+		}
+	}
+	if event == "session.reopened" {
+		return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.reopened requires an explicit reopen"}
+	}
+	switch rec.(type) {
+	case *core.SessionHibernatedRecord:
+		switch current {
+		case LifecycleOpen, LifecycleRestored, LifecycleReopened:
+			return LifecycleWrite, nil
+		case LifecycleClosed:
+			return LifecycleWrite, ErrSessionClosed
+		default:
+			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "the session is already hibernated"}
+		}
+	case *core.SessionRestoredRecord:
+		switch current {
+		case LifecycleHibernated:
+			return LifecycleWrite, nil
+		case LifecycleClosed:
+			return LifecycleWrite, ErrSessionClosed
+		default:
+			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.restored requires a hibernated session"}
+		}
+	case *core.SessionClosedRecord:
+		switch current {
+		case LifecycleHibernated, LifecycleRestored:
+			return LifecycleWrite, nil
+		case LifecycleClosed:
+			return LifecycleAlreadyClosed, nil
+		default:
+			return LifecycleWrite, &Error{Code: CodeStoreError, Message: "session.closed requires a hibernated or restored session"}
+		}
+	}
+	return LifecycleWrite, &Error{Code: CodeStoreError, Message: "not a lifecycle record"}
 }
 
 // Lifecycle is the latest lifecycle state a session log records.
@@ -1252,6 +1781,11 @@ func (s *FileStore) ReadRecords(ctx context.Context) ([]core.Record, error) {
 		return nil, &Error{Code: CodeStoreError, Message: "the store has no open session"}
 	}
 	if err := ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return nil, &Error{Code: CodeStoreError, Message: "reading the retained chain", Err: err}
+	}
+	if s.readFault != nil {
+		err := s.readFault
 		s.mu.Unlock()
 		return nil, &Error{Code: CodeStoreError, Message: "reading the retained chain", Err: err}
 	}

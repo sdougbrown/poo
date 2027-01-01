@@ -83,6 +83,31 @@ func LeaseLocked(path string, now time.Time) (bool, error) {
 	return now.Before(state.ExpiresAt), nil
 }
 
+// takeOverLease clears an expired lease under the flock authority.
+//
+// The flock holder has the session's exclusive lock, so no lease critical
+// section runs beside it. A live lease belongs to another opener and refuses
+// the takeover with ErrSessionLocked. An expired lease is the predecessor's:
+// removing it makes the predecessor's next renewal, release or fence find no
+// lease and lose the authority, instead of renewing the expired token past
+// the takeover.
+func takeOverLease(path string, now time.Time) error {
+	state, err := readLease(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if now.Before(state.ExpiresAt) {
+		return ErrSessionLocked
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // LeaseOptions configures a lease.
 type LeaseOptions struct {
 	// TTL is how long a lease lasts before it expires.
@@ -132,6 +157,11 @@ type LeaseAuthority struct {
 	lostOnce sync.Once
 	stopOnce sync.Once
 	mu       sync.Mutex
+	// fenceMu serializes this authority's own critical sections on the
+	// lease flock: renewal, release and a lifecycle write. A slow sync
+	// therefore does not collide with the heartbeat's renewal. Other
+	// openers are excluded by the lease flock itself.
+	fenceMu  sync.Mutex
 	released bool
 	warning  string
 	// tickHook is called at the top of heartbeatTick. It is a test hook:
@@ -247,6 +277,42 @@ func (a *LeaseAuthority) LeaseLost() <-chan struct{} {
 	return a.lost
 }
 
+// withFence runs fn while the lease on disk still carries this authority's
+// token and has not expired.
+//
+// The lease flock is held from the validation until fn returns, so a takeover
+// cannot interleave with the write fn performs, including its sync. A lease
+// that is lost, taken over or expired fences the authority and returns
+// ErrLeaseLost.
+func (a *LeaseAuthority) withFence(fn func() error) error {
+	if a == nil {
+		return ErrLeaseLost
+	}
+	a.fenceMu.Lock()
+	defer a.fenceMu.Unlock()
+	if a.isLost() {
+		return ErrLeaseLost
+	}
+	f, err := takeLeaseFlock(a.lockPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	state, err := readLease(a.path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			a.markLost()
+			return ErrLeaseLost
+		}
+		return err
+	}
+	if state.Token != a.token || !a.now().Before(state.ExpiresAt) {
+		a.markLost()
+		return ErrLeaseLost
+	}
+	return fn()
+}
+
 // Release gives the authority up.
 //
 // The lease is removed only when the lease on disk carries this
@@ -284,6 +350,8 @@ func (a *LeaseAuthority) Release() error {
 		return nil
 	}
 
+	a.fenceMu.Lock()
+	defer a.fenceMu.Unlock()
 	f, err := takeLeaseFlock(a.lockPath)
 	if err != nil {
 		return err
@@ -349,6 +417,11 @@ func (a *LeaseAuthority) heartbeatTick() {
 	if hook != nil {
 		hook()
 	}
+	if a.isLost() {
+		return
+	}
+	a.fenceMu.Lock()
+	defer a.fenceMu.Unlock()
 	if a.isLost() {
 		return
 	}

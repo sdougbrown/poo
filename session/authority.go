@@ -1,11 +1,14 @@
 package session
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/sdougbrown/poo/core"
 )
 
 // The mode the lock file is created with.
@@ -149,4 +152,163 @@ func Locked(path string) (bool, error) {
 	// free.
 	_ = unlock(f)
 	return false, nil
+}
+
+// LifecycleHooks are the seams an authority-fenced lifecycle write is tested
+// at.
+//
+// A hook runs at a named boundary and blocks the caller until it returns.
+// The hooks are exported because a caller that tests a kill racing a wake or
+// a hibernate needs the same boundaries on a real store. A hook runs while the
+// store holds its own lock, so it must not call back into that store.
+type LifecycleHooks struct {
+	// BeforeLifecycleFence runs after the writer holds its authority and
+	// before it enters the fence that validates it: the lease flock or the
+	// write transaction. A test can expire and take over the lease here.
+	BeforeLifecycleFence func()
+	// BeforeLifecycleSync runs after a file lifecycle record is written and
+	// before the file is synced, while the fence is held.
+	BeforeLifecycleSync func()
+	// BeforeLifecycleCommit runs after a SQLite lifecycle row is written and
+	// before the transaction commits, while the write lock is held.
+	BeforeLifecycleCommit func()
+}
+
+// SetLifecycleHooks installs the store's lifecycle-write hooks and returns a
+// function that removes them.
+func (s *FileStore) SetLifecycleHooks(hooks *LifecycleHooks) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.lifecycleHooks
+	s.lifecycleHooks = hooks
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.lifecycleHooks = prev
+	}
+}
+
+// lifecycleFenceHook runs the BeforeLifecycleFence hook, when set.
+//
+// The caller holds the store's lock.
+func (s *FileStore) lifecycleFenceHook() {
+	if s.lifecycleHooks != nil && s.lifecycleHooks.BeforeLifecycleFence != nil {
+		s.lifecycleHooks.BeforeLifecycleFence()
+	}
+}
+
+// lifecycleSyncHook runs the BeforeLifecycleSync hook, when set.
+//
+// The caller holds the store's lock.
+func (s *FileStore) lifecycleSyncHook() {
+	if s.lifecycleHooks != nil && s.lifecycleHooks.BeforeLifecycleSync != nil {
+		s.lifecycleHooks.BeforeLifecycleSync()
+	}
+}
+
+// withLifecycleFence runs fn while the session's authority is validated under
+// the backend's fence.
+//
+// The flock authority holds its exclusive lock for the owner's life, refuses
+// another live lease, and clears an expired one so its owner cannot renew it
+// past the takeover. The lease authority holds the lease flock and validates
+// the persisted token and expiry for the whole of fn, including its sync.
+func (s *FileStore) withLifecycleFence(owner sessionOwner, id string, fn func() error) error {
+	switch o := owner.(type) {
+	case *Authority:
+		if err := o.CheckHeld(); err != nil {
+			return err
+		}
+		if err := takeOverLease(LeasePath(s.dir, id), s.now()); err != nil {
+			if errors.Is(err, ErrSessionLocked) {
+				return ErrSessionLocked
+			}
+			return &Error{Code: CodeStoreError, Message: "taking over " + LeasePath(s.dir, id), Err: err}
+		}
+		return fn()
+	case *LeaseAuthority:
+		return o.withFence(fn)
+	default:
+		return &Error{Code: CodeStoreError, Message: "the session's authority is unknown"}
+	}
+}
+
+// withOwnerFence runs fn while the session's owner is validated under its
+// authority's fence.
+//
+// The lease authority holds the lease flock and validates the persisted
+// token and expiry for the whole of fn. The flock authority holds its lock
+// for the store's life, so it validates its held state without the mixed
+// lifecycle exclusion: recovery flush and the final load sync use it,
+// while actual log mutations take withLifecycleFence.
+func (s *FileStore) withOwnerFence(owner sessionOwner, fn func() error) error {
+	switch o := owner.(type) {
+	case *Authority:
+		if err := o.CheckHeld(); err != nil {
+			return err
+		}
+		return fn()
+	case *LeaseAuthority:
+		return o.withFence(fn)
+	default:
+		return &Error{Code: CodeStoreError, Message: "the session's authority is unknown"}
+	}
+}
+
+// appendLifecycleRecord writes rec to log and syncs it while the fence is
+// held.
+func (s *FileStore) appendLifecycleRecord(ctx context.Context, log *Log, rec core.Record) error {
+	if err := log.Append(ctx, rec); err != nil {
+		return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
+	}
+	return s.syncLifecycleLog(ctx, log, rec.Meta().Record)
+}
+
+// syncLifecycleLog syncs the log under the fence.
+func (s *FileStore) syncLifecycleLog(ctx context.Context, log *Log, name string) error {
+	s.lifecycleSyncHook()
+	if s.lifecycleSyncFault != nil {
+		return &Error{Code: CodeStoreError, Message: "syncing " + name, Err: s.lifecycleSyncFault}
+	}
+	if err := log.Sync(ctx); err != nil {
+		return &Error{Code: CodeStoreError, Message: "syncing " + name, Err: err}
+	}
+	return nil
+}
+
+// closeLifecycleCleanup closes a lifecycle log after a failed write or sync
+// without syncing it, joining any close failure with the operation's failure.
+func (s *FileStore) closeLifecycleCleanup(log *Log, opErr error) error {
+	closeErr := log.closeFile()
+	if closeErr == nil && s.lifecycleCloseFault != nil {
+		closeErr = s.lifecycleCloseFault
+	}
+	if closeErr != nil {
+		closeErr = &Error{Code: CodeStoreError, Message: "closing " + log.Path(), Err: closeErr}
+	}
+	return joinLifecycleResult(opErr, closeErr)
+}
+
+// closeLifecycleLog closes a synced lifecycle log.
+func (s *FileStore) closeLifecycleLog(log *Log) error {
+	err := log.Close()
+	if err == nil && s.lifecycleCloseFault != nil {
+		err = s.lifecycleCloseFault
+	}
+	if err != nil {
+		return &Error{Code: CodeStoreError, Message: "closing " + log.Path(), Err: err}
+	}
+	return nil
+}
+
+// joinLifecycleResult combines a lifecycle operation's failure with the
+// failure of releasing its authority.
+func joinLifecycleResult(opErr, releaseErr error) error {
+	if opErr == nil {
+		return releaseErr
+	}
+	if releaseErr == nil {
+		return opErr
+	}
+	return errors.Join(opErr, releaseErr)
 }

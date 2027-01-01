@@ -138,8 +138,8 @@ func TestHibernatedSessionListingProjectsStateAndWakes(t *testing.T) {
 		t.Errorf("the closed session is projected as %+v, want closed with no wakes", got)
 	}
 
-	if err := store.Append(ctx, reopenedRecord()); err != nil {
-		t.Fatalf("appending the reopen: %v", err)
+	if _, err := store.Reopen(ctx, "s1"); err != nil {
+		t.Fatalf("reopening the session: %v", err)
 	}
 	listings, err = store.List(ctx)
 	if err != nil {
