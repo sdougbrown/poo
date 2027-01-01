@@ -232,9 +232,15 @@ func (h *Host) beginCall(callID string, cancel context.CancelCauseFunc) (func(),
 	if _, duplicate := h.activeByID[callID]; duplicate {
 		return nil, errCallIDActive
 	}
+	now := time.Now()
+	h.pruneCallIDsLocked(now)
 	entry := &activeCall{cancel: cancel}
 	h.activeByID[callID] = entry
 	h.activeCalls++
+	if _, pending := h.pendingCancels[callID]; pending {
+		delete(h.pendingCancels, callID)
+		cancel(context.Canceled)
+	}
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
@@ -242,6 +248,7 @@ func (h *Host) beginCall(callID string, cancel context.CancelCauseFunc) (func(),
 			if h.activeByID[callID] == entry {
 				delete(h.activeByID, callID)
 			}
+			h.completedIDs = rememberCallID(h.completedIDs, callID, time.Now())
 			h.activeCalls--
 			if h.activeCalls == 0 && h.activeZero != nil {
 				close(h.activeZero)

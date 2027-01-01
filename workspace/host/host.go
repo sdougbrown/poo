@@ -82,6 +82,8 @@ type Host struct {
 	activeByID       map[string]*activeCall
 	activeCalls      int
 	activeZero       chan struct{}
+	completedIDs     map[string]time.Time
+	pendingCancels   map[string]time.Time
 
 	closeMu   sync.Mutex
 	closing   bool
@@ -92,6 +94,13 @@ type Host struct {
 const (
 	authRequiredMessage = "workspace host: authentication required"
 	defaultCloseTimeout = 10 * time.Second
+	// callIDMemoryTTL bounds how long a completed call id and a cancel
+	// for a not-yet-registered id are remembered, so a cancel racing
+	// registration stops the late call while an unrelated reused id is
+	// not affected forever.
+	callIDMemoryTTL = 30 * time.Second
+	// callIDMemoryCap bounds each remembered call-id set.
+	callIDMemoryCap = 1024
 )
 
 var (
@@ -495,13 +504,61 @@ func (h *Host) handleCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	h.callMu.Lock()
 	entry := h.activeByID[req.CallID]
-	h.callMu.Unlock()
 	if entry == nil {
+		now := time.Now()
+		h.pruneCallIDsLocked(now)
+		// An id that never registered may be a call still in transit: a
+		// bounded reservation stops that call when it reaches admission.
+		// A completed call's id stays reusable.
+		if _, completed := h.completedIDs[req.CallID]; !completed {
+			h.pendingCancels = rememberCallID(h.pendingCancels, req.CallID, now)
+		}
+		h.callMu.Unlock()
 		writeError(w, http.StatusNotFound, "workspace host: call not found")
 		return
 	}
+	h.callMu.Unlock()
 	entry.cancel(context.Canceled)
 	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// pruneCallIDsLocked drops remembered call ids older than the memory window.
+func (h *Host) pruneCallIDsLocked(now time.Time) {
+	for id, at := range h.completedIDs {
+		if now.Sub(at) > callIDMemoryTTL {
+			delete(h.completedIDs, id)
+		}
+	}
+	for id, at := range h.pendingCancels {
+		if now.Sub(at) > callIDMemoryTTL {
+			delete(h.pendingCancels, id)
+		}
+	}
+}
+
+// rememberCallID records one call id, bounded by TTL and capacity.
+func rememberCallID(m map[string]time.Time, id string, now time.Time) map[string]time.Time {
+	if m == nil {
+		m = make(map[string]time.Time)
+	}
+	for key, at := range m {
+		if now.Sub(at) > callIDMemoryTTL {
+			delete(m, key)
+		}
+	}
+	for len(m) >= callIDMemoryCap {
+		oldest := ""
+		var oldestAt time.Time
+		for key, at := range m {
+			if oldest == "" || at.Before(oldestAt) {
+				oldest = key
+				oldestAt = at
+			}
+		}
+		delete(m, oldest)
+	}
+	m[id] = now
+	return m
 }
 
 func (h *Host) effectiveRoot(bindingPath string) (string, error) {

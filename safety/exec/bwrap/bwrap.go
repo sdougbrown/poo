@@ -391,7 +391,7 @@ func (e *Executor) start(ctx context.Context, c pooexec.Command, out io.Writer) 
 	}
 	cmd.ExtraFiles = []*os.File{statusW, jsonW, parentR, envR}
 
-	if err := cmd.Start(); err != nil {
+	closeLaunch := func() {
 		pr.Close()
 		pw.Close()
 		if errW != nil {
@@ -409,6 +409,15 @@ func (e *Executor) start(ctx context.Context, c pooexec.Command, out io.Writer) 
 		if stdin != nil {
 			stdin.Abort()
 		}
+	}
+	// Preparation above can be slow, so the context is checked again at the
+	// launch boundary: an ended context starts no launcher at all.
+	if err := ctx.Err(); err != nil {
+		closeLaunch()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		closeLaunch()
 		return nil, err
 	}
 	// The parent's copies of the write ends are closed, so the pipes
