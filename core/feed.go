@@ -1627,6 +1627,7 @@ func (s *Session) cancelFeed(instanceID string) error {
 		break
 	}
 	if writeIt {
+		s.feedUnsubscribeSeamHook()
 		err := s.writeFeedUnsubscribed(f)
 		s.mu.Lock()
 		f.unsubscribing = false

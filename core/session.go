@@ -261,6 +261,10 @@ type Session struct {
 	// the view and its event is published. It is nil unless a test installs
 	// one.
 	deliveredSeam func()
+	// feedUnsubscribeSeam is the seam a feed cancellation holds at after
+	// deciding its unsubscribe and before registering the record write. It
+	// is nil unless a test installs one.
+	feedUnsubscribeSeam func()
 	// jobQueued is signalled when a job result is queued.
 	jobQueued chan struct{}
 	// jobCtx is the session's job context. The jobs run under it, so
