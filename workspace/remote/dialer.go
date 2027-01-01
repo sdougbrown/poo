@@ -32,6 +32,8 @@ var (
 	ErrUnreachable    = errors.New("workspace host is unreachable")
 	ErrProtocol       = errors.New("workspace host returned an invalid response")
 	ErrTooLarge       = errors.New("workspace host response is too large")
+	// ErrClientClosed reports a call attempted or aborted after Close.
+	ErrClientClosed = errors.New("workspace client is closed")
 )
 
 // ResponseError is a non-success HTTP answer with a sanitized message.
@@ -54,6 +56,8 @@ type Dialer struct {
 	// Transport, redirects and cookies are never shared between bindings.
 	Client        *http.Client
 	testTransport http.RoundTripper
+	cancelGrace   time.Duration
+	cancelTimeout time.Duration
 }
 
 // NewDialer returns a Dialer with the default environment lookup and
@@ -145,6 +149,8 @@ func (d *Dialer) Dial(ctx context.Context, target core.WorkspaceTarget) (core.Wo
 		credentialEnv: target.CredentialEnv,
 		info:          info,
 		httpClient:    httpClient,
+		cancelGrace:   d.cancelGrace,
+		cancelTimeout: d.cancelTimeout,
 	}, nil
 }
 
@@ -176,10 +182,11 @@ func (d *Dialer) transport(addr protocol.Address) *http.Transport {
 			}
 			return dialer.DialContext(ctx, "tcp", addr.Target)
 		},
-		DisableCompression:  true,
-		MaxIdleConns:        8,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     90 * time.Second,
+		DisableCompression:    true,
+		MaxIdleConns:          8,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: expectContinueTimeout,
 	}
 }
 
@@ -277,6 +284,8 @@ var boundedHostRefusals = map[string]struct{}{
 	"workspace host: request body too large":                      {},
 	"workspace host: invalid request body":                        {},
 	"workspace host: call not found":                              {},
+	"workspace host: call id is already active":                   {},
+	"workspace host: host is shutting down":                       {},
 }
 
 func mapRefusal(message, workspace, tool string, status int) string {

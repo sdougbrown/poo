@@ -16,3 +16,15 @@ func SetCloseTimeoutForTest(h *Host, timeout time.Duration) {
 func ContainmentExecutorForTest(h *Host) safeexec.Executor {
 	return h.executor
 }
+
+// SetMergePolicyHookForTest installs a hook that runs at the start of each
+// request policy merge.
+func SetMergePolicyHookForTest(h *Host, hook func()) {
+	h.mergePolicyHook = hook
+}
+
+// SetPrepareEnvHookForTest installs a hook that runs while each request
+// preparation environment is built.
+func SetPrepareEnvHookForTest(h *Host, hook func()) {
+	h.prepareEnvHook = hook
+}

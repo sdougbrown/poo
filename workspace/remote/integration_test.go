@@ -171,10 +171,12 @@ func startIntegrationSession(t *testing.T, opts core.Options) *core.Session {
 
 func runIntegrationSession(t *testing.T, s *core.Session, prompt string) core.Result {
 	t.Helper()
-	if _, err := s.Prompt(context.Background(), prompt); err != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := s.Prompt(ctx, prompt); err != nil {
 		t.Fatalf("Prompt(%q): %v", prompt, err)
 	}
-	res, err := s.Wait(context.Background())
+	res, err := s.Wait(ctx)
 	if err != nil {
 		t.Fatalf("Wait(%q): %v", prompt, err)
 	}
@@ -316,22 +318,67 @@ func (c *captureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		c.infoReqs++
 		c.mu.Unlock()
 	case protocol.RouteCall:
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			return nil, err
+		record := func(body []byte) {
+			var call protocol.CallRequest
+			decoded := protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &call) == nil
+			c.mu.Lock()
+			c.callReqs++
+			if decoded {
+				c.requests = append(c.requests, call)
+			}
+			c.mu.Unlock()
 		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		var call protocol.CallRequest
-		decoded := protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &call) == nil
-		c.mu.Lock()
-		c.callReqs++
-		if decoded {
-			c.requests = append(c.requests, call)
-		}
-		c.mu.Unlock()
+		r.Body = newRecordingRequestBody(r.Body, r.ContentLength, record)
 	}
 	return c.base.RoundTrip(r)
 }
+
+// recordingRequestBody records a request body as the underlying transport
+// streams it, so wrapping transports preserve Expect: 100-continue gating.
+type recordingRequestBody struct {
+	inner    io.ReadCloser
+	expected int64
+	mu       sync.Mutex
+	buf      bytes.Buffer
+	fired    bool
+	onDone   func([]byte)
+}
+
+func newRecordingRequestBody(inner io.ReadCloser, expected int64, onDone func([]byte)) *recordingRequestBody {
+	return &recordingRequestBody{inner: inner, expected: expected, onDone: onDone}
+}
+
+func (b *recordingRequestBody) Read(p []byte) (int, error) {
+	n, err := b.inner.Read(p)
+	if n > 0 {
+		b.mu.Lock()
+		b.buf.Write(p[:n])
+		var data []byte
+		if !b.fired && b.expected > 0 && int64(b.buf.Len()) >= b.expected {
+			b.fired = true
+			data = append([]byte(nil), b.buf.Bytes()...)
+		}
+		b.mu.Unlock()
+		if data != nil {
+			b.onDone(data)
+		}
+	}
+	if err == io.EOF {
+		b.mu.Lock()
+		var data []byte
+		if !b.fired {
+			b.fired = true
+			data = append([]byte(nil), b.buf.Bytes()...)
+		}
+		b.mu.Unlock()
+		if data != nil {
+			b.onDone(data)
+		}
+	}
+	return n, err
+}
+
+func (b *recordingRequestBody) Close() error { return b.inner.Close() }
 
 func (c *captureTransport) close() { c.base.CloseIdleConnections() }
 

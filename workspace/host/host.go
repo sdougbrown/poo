@@ -73,13 +73,25 @@ type Host struct {
 	socketPath     string
 	socketInfo     os.FileInfo
 	closeTimeout   time.Duration
+	// mergePolicyHook is an optional test seam run at the start of each
+	// request policy merge.
+	mergePolicyHook func()
+	// prepareEnvHook is an optional test seam run while each request
+	// preparation environment is built.
+	prepareEnvHook func()
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
 
-	callMu      sync.Mutex
-	activeCalls int
-	activeZero  chan struct{}
+	callMu               sync.Mutex
+	admissionStopped     bool
+	activeByID           map[[sha256.Size]byte]*activeCall
+	activeCalls          int
+	activeZero           chan struct{}
+	unresolved           int
+	admissionSeq         uint64
+	admissionLostThrough uint64
+	admissionLatest      map[[sha256.Size]byte]uint64
 
 	closeMu   sync.Mutex
 	closing   bool
@@ -90,13 +102,36 @@ type Host struct {
 const (
 	authRequiredMessage = "workspace host: authentication required"
 	defaultCloseTimeout = 10 * time.Second
+	// callAdmissionDigestCap bounds how many fixed-size call-id digests
+	// the host remembers for cancellations that arrive while admissions
+	// are still unresolved. Once the budget is exceeded the oldest digest
+	// is evicted and admissions whose tickets predate that sequence fail
+	// closed.
+	callAdmissionDigestCap = 1024
 )
 
 var (
-	errPathInvalid = errors.New("workspace host: requested path is invalid")
-	errPathMissing = errors.New("workspace host: requested path is not an existing directory")
-	errPathOutside = errors.New("workspace host: requested path is outside the host root")
+	errPathInvalid      = errors.New("workspace host: requested path is invalid")
+	errPathMissing      = errors.New("workspace host: requested path is not an existing directory")
+	errPathOutside      = errors.New("workspace host: requested path is outside the host root")
+	errCallIDActive     = errors.New("workspace host: call id is already active")
+	errHostShuttingDown = errors.New("workspace host: host is shutting down")
 )
+
+// activeCall is one registered call's cancellation owner.
+type activeCall struct {
+	cancel context.CancelCauseFunc
+}
+
+// admissionTicket tracks one call request still decoding its body before
+// it can be promoted to an active call. Tickets are anonymous: cancellation
+// evidence is recorded against the call id digest and applies only to
+// admissions that started before the cancellation sequence.
+type admissionTicket struct {
+	host     *Host
+	startSeq uint64
+	released bool
+}
 
 // New validates the configuration, binds the listener and returns a host
 // ready to serve.
@@ -309,21 +344,42 @@ func (h *Host) shutdown(ctx context.Context) error {
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	// End every in-flight call's execution context before draining: the
+	// Stop admission and cancel every active call before draining: the
 	// containment teardown runs under that cancellation.
+	h.stopAdmissionAndCancel()
 	h.baseCancel()
-	shutdownErr := h.server.Shutdown(ctx)
-	if shutdownErr != nil {
+	var shutdownErr error
+	if waitErr := h.waitActiveCalls(ctx); waitErr != nil {
+		shutdownErr = waitErr
+	}
+	// Shutdown drains the handlers and closes idle connections; at the
+	// deadline force-close whatever is left.
+	if err := h.server.Shutdown(ctx); err != nil {
+		if shutdownErr == nil {
+			shutdownErr = err
+		}
 		_ = h.server.Close()
 	}
 	if err := h.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) && shutdownErr == nil {
 		shutdownErr = err
 	}
-	if waitErr := h.waitActiveCalls(ctx); waitErr != nil && shutdownErr == nil {
-		shutdownErr = waitErr
-	}
 	h.removeSocket()
 	return shutdownErr
+}
+
+// stopAdmissionAndCancel stops new calls from starting and cancels every
+// call already registered.
+func (h *Host) stopAdmissionAndCancel() {
+	h.callMu.Lock()
+	h.admissionStopped = true
+	cancels := make([]context.CancelCauseFunc, 0, len(h.activeByID))
+	for _, entry := range h.activeByID {
+		cancels = append(cancels, entry.cancel)
+	}
+	h.callMu.Unlock()
+	for _, cancel := range cancels {
+		cancel(context.Canceled)
+	}
 }
 
 func (h *Host) removeSocket() {
@@ -397,12 +453,21 @@ func (h *Host) handleCall(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
+	// The ticket exists before the first body read: for an Expect:
+	// 100-continue request the host publishes 100 only from that read, so
+	// every call body the client sends has an unresolved admission.
+	ticket := h.beginAdmission()
+	defer ticket.release()
 	var req protocol.CallRequest
 	if !decodeBody(w, r, &req) {
 		return
 	}
 	if req.Version != protocol.Version {
 		writeError(w, http.StatusBadRequest, "workspace host: unsupported protocol version")
+		return
+	}
+	if req.CallID == "" {
+		writeError(w, http.StatusBadRequest, "workspace host: call id is required")
 		return
 	}
 	if req.Workspace == "" {
@@ -431,7 +496,7 @@ func (h *Host) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: the effective root changed since the handshake", boundedLabel(req.Workspace)))
 		return
 	}
-	h.serveCall(w, r, req, tool, root)
+	h.serveCall(w, r, req, tool, root, ticket)
 }
 
 func callRootRefusal(err error) string {
@@ -459,7 +524,95 @@ func (h *Host) handleCancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "workspace host: call id is required")
 		return
 	}
-	writeError(w, http.StatusNotFound, "workspace host: call not found")
+	digest := sha256.Sum256([]byte(req.CallID))
+	h.callMu.Lock()
+	entry := h.activeByID[digest]
+	if entry == nil {
+		h.recordCancelledAdmissionLocked(digest)
+		h.callMu.Unlock()
+		writeError(w, http.StatusNotFound, "workspace host: call not found")
+		return
+	}
+	h.callMu.Unlock()
+	entry.cancel(context.Canceled)
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// beginAdmission starts an unresolved admission before the request body is
+// read. Its start sequence scopes cancellation evidence to this admission.
+func (h *Host) beginAdmission() *admissionTicket {
+	h.callMu.Lock()
+	defer h.callMu.Unlock()
+	ticket := &admissionTicket{host: h, startSeq: h.admissionSeq}
+	h.unresolved++
+	return ticket
+}
+
+func (t *admissionTicket) release() {
+	h := t.host
+	h.callMu.Lock()
+	t.releaseLocked(h)
+	h.callMu.Unlock()
+}
+
+func (t *admissionTicket) releaseLocked(h *Host) {
+	if t.released {
+		return
+	}
+	t.released = true
+	h.unresolved--
+	if h.unresolved == 0 {
+		h.admissionLatest = nil
+		h.admissionLostThrough = 0
+	}
+}
+
+// recordCancelledAdmissionLocked records a 404 cancel while at least one
+// admission is unresolved. Only the call-id digest is kept. Refreshing an
+// existing digest never evicts another; a new digest at capacity evicts the
+// oldest sequence and advances the failure boundary.
+func (h *Host) recordCancelledAdmissionLocked(digest [sha256.Size]byte) {
+	if h.unresolved == 0 {
+		return
+	}
+	if h.admissionLatest == nil {
+		h.admissionLatest = make(map[[sha256.Size]byte]uint64)
+	}
+	h.admissionSeq++
+	if _, ok := h.admissionLatest[digest]; ok {
+		h.admissionLatest[digest] = h.admissionSeq
+		return
+	}
+	if len(h.admissionLatest) >= callAdmissionDigestCap {
+		var evictKey [sha256.Size]byte
+		var evictSeq uint64
+		first := true
+		for key, seq := range h.admissionLatest {
+			if first || seq < evictSeq {
+				evictKey, evictSeq, first = key, seq, false
+			}
+		}
+		delete(h.admissionLatest, evictKey)
+		if evictSeq > h.admissionLostThrough {
+			h.admissionLostThrough = evictSeq
+		}
+	}
+	h.admissionLatest[digest] = h.admissionSeq
+}
+
+// admissionCancelledLocked reports whether cancellation evidence recorded
+// after the admission started applies to it. Evicting a digest advances
+// lostThrough to the evicted sequence, so only tickets with
+// startSeq < lostThrough fail closed: the host cannot tell whether their
+// cancellation was the evicted one. A ticket whose startSeq is at or past
+// lostThrough survives even if it was open at eviction. Eviction never
+// affects an unrelated active owner or a future admission.
+func (h *Host) admissionCancelledLocked(digest [sha256.Size]byte, startSeq uint64) bool {
+	if h.admissionLostThrough > startSeq {
+		return true
+	}
+	seq, ok := h.admissionLatest[digest]
+	return ok && seq > startSeq
 }
 
 func (h *Host) effectiveRoot(bindingPath string) (string, error) {
