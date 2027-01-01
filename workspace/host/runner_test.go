@@ -2009,7 +2009,7 @@ func TestHostRequestMetadataReachesTheTool(t *testing.T) {
 		SleepWaitThresholdMS:       250,
 		RunningJobs:                []string{"j1"},
 	}
-	settings := protocol.Settings{BashTimeoutS: 7, BashTimeoutMS: 333, ObservationCapChars: 111, ReadOutputCapChars: 222}
+	settings := protocol.Settings{BashTimeoutS: 7, BashTimeoutNS: 1500500000, ObservationCapChars: 111, ReadOutputCapChars: 222}
 	call := protocol.Call{SessionID: "s1", RunID: "r1", Handle: "h1", JobID: "j1", Service: true, Inputs: []string{"image", "audio"}}
 	requestEnv := []string{"FOO=bar"}
 	caller.call("capture", map[string]any{"x": 1}, func(f *callFields) {
@@ -2056,7 +2056,7 @@ func TestHostRequestMetadataReachesTheTool(t *testing.T) {
 	if !slices.Equal(env.Model.Inputs, []core.Modality{core.ModalityImage, core.ModalityAudio}) {
 		t.Fatalf("model inputs = %v", env.Model.Inputs)
 	}
-	if env.Settings.BashTimeoutS != 7 || env.Settings.BashTimeoutMS != 333 || env.Settings.ObservationCapChars != 111 || env.Settings.ReadOutputCapChars != 222 {
+	if env.Settings.BashTimeoutS != 7 || env.Settings.BashTimeoutNS != 1500500000 || env.Settings.ObservationCapChars != 111 || env.Settings.ReadOutputCapChars != 222 {
 		t.Fatalf("settings = %+v", env.Settings)
 	}
 	if !env.FinalEnv {

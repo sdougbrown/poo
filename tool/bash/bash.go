@@ -647,8 +647,8 @@ func resolveTimeout(requested time.Duration, settings core.ToolSettings, tool ti
 	switch {
 	case settings.BashTimeoutS > 0:
 		configured = time.Duration(settings.BashTimeoutS) * time.Second
-	case settings.BashTimeoutMS > 0:
-		configured = time.Duration(settings.BashTimeoutMS) * time.Millisecond
+	case settings.BashTimeoutNS > 0:
+		configured = time.Duration(settings.BashTimeoutNS)
 	case tool > 0:
 		configured = tool
 	}
@@ -678,14 +678,10 @@ func (t *Tool) ForegroundTimeout(in core.Prepared, settings core.ToolSettings) t
 
 // RemoteSettings returns the settings a remote host runs a Bash call with.
 // The session's configured timeout wins over the tool instance's own; a
-// tool timeout the session does not override travels in milliseconds.
+// tool timeout the session does not override travels in nanoseconds.
 func (t *Tool) RemoteSettings(settings core.ToolSettings) core.ToolSettings {
-	if settings.BashTimeoutS <= 0 && settings.BashTimeoutMS <= 0 && t.Timeout > 0 {
-		ms := t.Timeout / time.Millisecond
-		if t.Timeout%time.Millisecond != 0 {
-			ms++
-		}
-		settings.BashTimeoutMS = int64(ms)
+	if settings.BashTimeoutS <= 0 && settings.BashTimeoutNS <= 0 && t.Timeout > 0 {
+		settings.BashTimeoutNS = int64(t.Timeout)
 	}
 	if t.ObservationCap > 0 {
 		settings.ObservationCapChars = t.ObservationCap

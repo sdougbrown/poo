@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -1009,7 +1010,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 			SleepWaitThreshold:         1500 * time.Millisecond,
 			RunningJobs:                []string{"j1"},
 		},
-		Settings:  core.ToolSettings{BashTimeoutS: 30, BashTimeoutMS: 2500, ObservationCapChars: 100, ReadOutputCapChars: 200},
+		Settings:  core.ToolSettings{BashTimeoutS: 30, BashTimeoutNS: 1500500000, ObservationCapChars: 100, ReadOutputCapChars: 200},
 		SessionID: "s1",
 		RunID:     "r1",
 		Handle:    "h1",
@@ -1029,6 +1030,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 		t.Fatalf("attachments = %+v", result.Attachments)
 	}
 	req.Env = nil
+	req.Settings.BashTimeoutNS = math.MaxInt64
 	if _, err := client.Call(context.Background(), req); err != nil {
 		t.Fatalf("second Call: %v", err)
 	}
@@ -1046,8 +1048,11 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 		len(first.Policy.ReadRoots) != 1 || len(first.Policy.RunningJobs) != 1 {
 		t.Fatalf("policy = %+v", first.Policy)
 	}
-	if first.Settings.BashTimeoutS != 30 || first.Settings.BashTimeoutMS != 2500 || first.Settings.ObservationCapChars != 100 || first.Settings.ReadOutputCapChars != 200 {
+	if first.Settings.BashTimeoutS != 30 || first.Settings.BashTimeoutNS != 1500500000 || first.Settings.ObservationCapChars != 100 || first.Settings.ReadOutputCapChars != 200 {
 		t.Fatalf("settings = %+v", first.Settings)
+	}
+	if decoded[1].Settings.BashTimeoutNS != math.MaxInt64 {
+		t.Fatalf("second settings = %+v, want the maximum duration", decoded[1].Settings)
 	}
 	if first.Call.SessionID != "s1" || first.Call.RunID != "r1" || first.Call.Handle != "h1" ||
 		first.Call.JobID != "j1" || !first.Call.Service || len(first.Call.Inputs) != 2 {

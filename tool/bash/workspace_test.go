@@ -2,8 +2,10 @@ package bash_test
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
@@ -155,6 +157,54 @@ func TestRemotePreparedTimeoutsMatchLocal(t *testing.T) {
 	}
 	if got, want := tool.JobTimeout(remote, settings), tool.JobTimeout(local, settings); got != want {
 		t.Errorf("remote job timeout = %v, want local %v", got, want)
+	}
+}
+
+// TestRemoteTimeoutRoundTripPreservesDuration covers the timeout a client
+// conveys to a remote host: fractional nanoseconds, the largest duration and
+// a shorter call argument all resolve as they do locally.
+func TestRemoteTimeoutRoundTripPreservesDuration(t *testing.T) {
+	const fractional = 1500500000 * time.Nanosecond
+	const maximum = time.Duration(math.MaxInt64)
+	for _, tc := range []struct {
+		name string
+		tool time.Duration
+		raw  string
+		want time.Duration
+	}{
+		{"fractional milliseconds", fractional, `{"command":"true"}`, fractional},
+		{"shorter call argument", fractional, `{"command":"true","timeout":1000}`, time.Second},
+		{"maximum duration", maximum, `{"command":"true"}`, maximum},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &bash.Tool{Timeout: tc.tool}
+			host := bash.New()
+			local, err := client.Prepare([]byte(tc.raw), core.PrepareEnv{WorkingDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			remote, err := host.Prepare([]byte(tc.raw), core.PrepareEnv{WorkingDir: "/srv/root", Remote: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := client.ForegroundTimeout(local, core.ToolSettings{}); got != tc.want {
+				t.Errorf("local timeout = %v, want %v", got, tc.want)
+			}
+			settings := client.RemoteSettings(core.ToolSettings{})
+			if settings.BashTimeoutNS != int64(tc.tool) {
+				t.Errorf("remote settings timeout = %d, want %d", settings.BashTimeoutNS, int64(tc.tool))
+			}
+			if got := host.ForegroundTimeout(remote, settings); got != tc.want {
+				t.Errorf("remote timeout = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	session := &bash.Tool{Timeout: fractional}
+	if got := session.RemoteSettings(core.ToolSettings{BashTimeoutS: 2}); got.BashTimeoutS != 2 || got.BashTimeoutNS != 0 {
+		t.Errorf("session seconds timeout changed: %+v", got)
+	}
+	if got := session.RemoteSettings(core.ToolSettings{BashTimeoutNS: int64(2 * time.Second)}); got.BashTimeoutNS != int64(2*time.Second) {
+		t.Errorf("session nanosecond timeout changed: %+v", got)
 	}
 }
 

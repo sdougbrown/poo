@@ -219,10 +219,10 @@ type ToolSettings struct {
 	// BashTimeoutS is the bash tool's timeout for a call, and the ceiling
 	// on a call's own `timeout`.
 	BashTimeoutS int
-	// BashTimeoutMS is the bash tool's timeout in milliseconds. It carries
+	// BashTimeoutNS is the bash tool's timeout in nanoseconds. It carries
 	// a tool instance's own timeout to a remote host and is used when
 	// BashTimeoutS is zero.
-	BashTimeoutMS int64
+	BashTimeoutNS int64
 	// ObservationCapChars is the cap on the observation shown to the model.
 	ObservationCapChars int
 	// ReadOutputCapChars is the cap on the read tool's output.

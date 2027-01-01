@@ -173,7 +173,7 @@ type Policy struct {
 // Settings are the tool settings the call runs with.
 type Settings struct {
 	BashTimeoutS        int   `json:"bash_timeout_s,omitempty"`
-	BashTimeoutMS       int64 `json:"bash_timeout_ms,omitempty"`
+	BashTimeoutNS       int64 `json:"bash_timeout_ns,omitempty"`
 	ObservationCapChars int   `json:"observation_cap_chars,omitempty"`
 	ReadOutputCapChars  int   `json:"read_output_cap_chars,omitempty"`
 }

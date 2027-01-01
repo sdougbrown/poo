@@ -202,7 +202,7 @@ func (h *Host) toolEnv(req protocol.CallRequest, prepareEnv core.PrepareEnv) cor
 		Model:      core.ModelInfo{Inputs: inputs},
 		Settings: core.ToolSettings{
 			BashTimeoutS:        req.Settings.BashTimeoutS,
-			BashTimeoutMS:       req.Settings.BashTimeoutMS,
+			BashTimeoutNS:       req.Settings.BashTimeoutNS,
 			ObservationCapChars: req.Settings.ObservationCapChars,
 			ReadOutputCapChars:  req.Settings.ReadOutputCapChars,
 		},

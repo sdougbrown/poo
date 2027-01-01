@@ -3,6 +3,7 @@ package bash
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -27,8 +28,11 @@ func TestResolveTimeout(t *testing.T) {
 		{"configured default", 0, core.ToolSettings{BashTimeoutS: 3}, 0, 3 * time.Second},
 		{"tool timeout is the ceiling", 5 * time.Minute, core.ToolSettings{}, time.Second, time.Second},
 		{"settings beat the tool", 0, core.ToolSettings{BashTimeoutS: 3}, time.Second, 3 * time.Second},
-		{"millisecond timeout is the ceiling", 5 * time.Minute, core.ToolSettings{BashTimeoutMS: 1500}, 0, 1500 * time.Millisecond},
-		{"seconds beat the millisecond timeout", 5 * time.Minute, core.ToolSettings{BashTimeoutS: 2, BashTimeoutMS: 500}, 0, 2 * time.Second},
+		{"nanosecond timeout is the ceiling", 5 * time.Minute, core.ToolSettings{BashTimeoutNS: 1500500000}, 0, 1500500000 * time.Nanosecond},
+		{"call below the nanosecond ceiling", time.Second, core.ToolSettings{BashTimeoutNS: 1500500000}, 0, time.Second},
+		{"maximum duration is the ceiling", 0, core.ToolSettings{BashTimeoutNS: math.MaxInt64}, 0, time.Duration(math.MaxInt64)},
+		{"negative nanosecond timeout is unset", 0, core.ToolSettings{BashTimeoutNS: -1}, time.Second, time.Second},
+		{"seconds beat the nanosecond timeout", 5 * time.Minute, core.ToolSettings{BashTimeoutS: 2, BashTimeoutNS: int64(500 * time.Millisecond)}, 0, 2 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := resolveTimeout(tc.requested, tc.settings, tc.tool); got != tc.want {
