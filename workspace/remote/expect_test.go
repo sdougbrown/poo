@@ -465,7 +465,7 @@ func (h *preHandlerHoldTransport) RoundTrip(r *http.Request) (*http.Response, er
 			h.expectHeader <- r.Header.Get("Expect")
 			close(h.held)
 			<-h.release
-			clone := r.Clone(context.Background())
+			clone := r.Clone(context.WithoutCancel(r.Context()))
 			resp, err := h.base.RoundTrip(clone)
 			h.forwardedErr <- err
 			return resp, err
@@ -488,43 +488,347 @@ func (h *preHandlerHoldTransport) RoundTrip(r *http.Request) (*http.Response, er
 }
 
 func TestRemoteWorkspacePreHandlerCancelOvertakeGate(t *testing.T) {
-	root := t.TempDir()
-	marker := filepath.Join(root, "probe-marker")
-	probe := &remoteProbeTool{name: "probe", marker: marker}
-	h := startStubHost(t, root, map[string]core.Tool{"probe": probe}, nil)
-	base := hostBaseTransport(t, h)
-	transport := newPreHandlerHoldTransport(base)
-	t.Cleanup(transport.releaseNow)
-	client := dialRemoteWorkspaceWithTransport(t, h, transport)
+	t.Run("healthy held call completes", func(t *testing.T) {
+		root := t.TempDir()
+		marker := filepath.Join(root, "probe-marker")
+		probe := &remoteProbeTool{name: "probe", marker: marker}
+		h := startStubHost(t, root, map[string]core.Tool{"probe": probe}, nil)
+		base := hostBaseTransport(t, h)
+		transport := newPreHandlerHoldTransport(base)
+		t.Cleanup(transport.releaseNow)
+		client := dialRemoteWorkspaceWithTransport(t, h, transport)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(ctx, workspaceRequest(client, "probe", json.RawMessage(`{}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		expect := awaitRemoteSignal(t, transport.expectHeader, "the held healthy call Expect header", 5*time.Second)
+		if expect != "100-continue" {
+			t.Fatalf("held healthy call Expect header = %q, want 100-continue", expect)
+		}
+		transport.releaseNow()
+		if err := awaitRemoteSignal(t, transport.forwardedErr, "the forwarded healthy held request", 10*time.Second); err != nil {
+			t.Fatalf("forwarded healthy held request error: %v", err)
+		}
+		out := awaitRemoteSignal(t, done, "the healthy held call", 10*time.Second)
+		if out.err != nil {
+			t.Fatalf("healthy held call error: %v", out.err)
+		}
+		if out.res.Text != "probe-ran" {
+			t.Fatalf("healthy held call result = %+v, want probe-ran", out.res)
+		}
+		if probe.prepared.Load() != 1 || probe.called.Load() != 1 {
+			t.Fatalf("healthy held call prepared=%d called=%d, want 1/1", probe.prepared.Load(), probe.called.Load())
+		}
+		if content, err := os.ReadFile(marker); err != nil || string(content) != "called" {
+			t.Fatalf("healthy held call marker = %q, %v; want called", content, err)
+		}
+	})
+
+	t.Run("cancelled overtake runs no tool and a later call succeeds", func(t *testing.T) {
+		root := t.TempDir()
+		marker := filepath.Join(root, "probe-marker")
+		probe := &remoteProbeTool{name: "probe", marker: marker}
+		h := startStubHost(t, root, map[string]core.Tool{"probe": probe}, nil)
+		base := hostBaseTransport(t, h)
+		transport := newPreHandlerHoldTransport(base)
+		t.Cleanup(transport.releaseNow)
+		client := dialRemoteWorkspaceWithTransport(t, h, transport)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(ctx, workspaceRequest(client, "probe", json.RawMessage(`{}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		expect := awaitRemoteSignal(t, transport.expectHeader, "the held call Expect header", 5*time.Second)
+		if expect != "100-continue" {
+			t.Fatalf("held call Expect header = %q, want 100-continue", expect)
+		}
+		cancel()
+		status := awaitRemoteSignal(t, transport.cancelStatuses, "the overtaking cancel status", 5*time.Second)
+		if status != http.StatusNotFound {
+			t.Fatalf("overtaking cancel status = %d, want 404", status)
+		}
+		transport.releaseNow()
+		_ = awaitRemoteSignal(t, transport.forwardedErr, "the released held request", 10*time.Second)
+		out := awaitRemoteSignal(t, done, "the cancelled overtaken call", 5*time.Second)
+		if !errors.Is(out.err, context.Canceled) {
+			t.Fatalf("overtaken call error = %v, want context.Canceled", out.err)
+		}
+		if probe.prepared.Load() != 0 || probe.called.Load() != 0 {
+			t.Fatalf("overtaken call ran the tool: prepared=%d called=%d", probe.prepared.Load(), probe.called.Load())
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("overtaken call wrote its marker: %v", err)
+		}
+
+		control := callRemoteBounded(t, client, "the healthy call after the cancelled overtake", workspaceRequest(client, "probe", json.RawMessage(`{}`)))
+		if control.err != nil {
+			t.Fatalf("healthy call after the cancelled overtake: %v", control.err)
+		}
+		if control.res.Text != "probe-ran" {
+			t.Fatalf("healthy call after the cancelled overtake result = %+v, want probe-ran", control.res)
+		}
+		if probe.prepared.Load() != 1 || probe.called.Load() != 1 {
+			t.Fatalf("healthy call after the cancelled overtake prepared=%d called=%d, want 1/1", probe.prepared.Load(), probe.called.Load())
+		}
+		if content, err := os.ReadFile(marker); err != nil || string(content) != "called" {
+			t.Fatalf("healthy call after the cancelled overtake marker = %q, %v; want called", content, err)
+		}
+	})
+}
+
+type bodyReadSignalTransport struct {
+	base     http.RoundTripper
+	readSeen chan struct{}
+	once     sync.Once
+}
+
+func (t *bodyReadSignalTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == protocol.RouteCall {
+		r.Body = &signalReadBody{
+			inner:  r.Body,
+			onRead: func() { t.once.Do(func() { close(t.readSeen) }) },
+		}
+	}
+	return t.base.RoundTrip(r)
+}
+
+type signalReadBody struct {
+	inner  io.ReadCloser
+	onRead func()
+	once   sync.Once
+}
+
+func (b *signalReadBody) Read(p []byte) (int, error) {
+	b.once.Do(b.onRead)
+	return b.inner.Read(p)
+}
+
+func (b *signalReadBody) Close() error { return b.inner.Close() }
+
+func TestRemoteWorkspaceCancelInsideTransportFallback(t *testing.T) {
+	infoBody := infoJSON("/root")
+	notFound := rawErrorResponse(t, "workspace host: call not found")
+	routeNotFound := rawErrorResponse(t, "workspace host: route not found")
+	headers := make(chan string, 1)
+	cancelStatus := make(chan int, 2)
+	bodySeen := make(chan []byte, 1)
+	var callOnce sync.Once
+	var cancelMu sync.Mutex
+	cancels := 0
+	srv := startRawHTTPServer(t, func(rc *rawHTTPConn, req *http.Request) bool {
+		switch req.URL.Path {
+		case protocol.RouteInfo:
+			_, _ = io.Copy(io.Discard, req.Body)
+			_ = writeRawJSON(rc.conn, http.StatusOK, infoBody)
+			return true
+		case protocol.RouteCall:
+			callOnce.Do(func() { headers <- req.Header.Get("Expect") })
+			data, _ := io.ReadAll(req.Body)
+			bodySeen <- data
+			return false
+		case protocol.RouteCancel:
+			_, _ = io.Copy(io.Discard, req.Body)
+			cancelMu.Lock()
+			cancels++
+			cancelMu.Unlock()
+			cancelStatus <- http.StatusNotFound
+			_ = writeRawJSON(rc.conn, http.StatusNotFound, notFound)
+			return false
+		default:
+			_ = writeRawJSON(rc.conn, http.StatusNotFound, routeNotFound)
+			return true
+		}
+	})
+	signaler := &bodyReadSignalTransport{
+		base:     rawDialTransport(srv.addr, time.Second),
+		readSeen: make(chan struct{}),
+	}
+	d := integrationDialer(integrationCredEnv, integrationCredential)
+	remote.SetTestTransport(d, signaler)
+	client := dialRawRemote(t, srv.addr, d)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan callOutcome, 1)
 	go func() {
-		res, err := client.Call(ctx, workspaceRequest(client, "probe", json.RawMessage(`{}`)))
+		res, err := client.Call(ctx, workspaceRequest(client, "read", json.RawMessage(`{"path":"a"}`)))
 		done <- callOutcome{res: res, err: err}
 	}()
-	expect := awaitRemoteSignal(t, transport.expectHeader, "the held call Expect header", 5*time.Second)
+	expect := awaitRemoteSignal(t, headers, "the call request headers", 5*time.Second)
 	if expect != "100-continue" {
-		t.Fatalf("held call Expect header = %q, want 100-continue", expect)
+		t.Fatalf("call Expect header = %q, want 100-continue", expect)
 	}
+	awaitRemoteSignal(t, signaler.readSeen, "the transport fallback body read", 5*time.Second)
 	cancel()
-	status := awaitRemoteSignal(t, transport.cancelStatuses, "the overtaking cancel status", 5*time.Second)
+	status := awaitRemoteSignal(t, cancelStatus, "the fallback cancel response", 5*time.Second)
 	if status != http.StatusNotFound {
-		t.Fatalf("overtaking cancel status = %d, want 404", status)
+		t.Fatalf("fallback cancel status = %d, want 404", status)
 	}
-	transport.releaseNow()
-	_ = awaitRemoteSignal(t, transport.forwardedErr, "the released held request", 10*time.Second)
-	out := awaitRemoteSignal(t, done, "the cancelled overtaken call", 5*time.Second)
+	out := awaitRemoteSignal(t, done, "the cancelled fallback call", 5*time.Second)
 	if !errors.Is(out.err, context.Canceled) {
-		t.Fatalf("overtaken call error = %v, want context.Canceled", out.err)
+		t.Fatalf("fallback cancel error = %v, want context.Canceled", out.err)
 	}
-	if probe.prepared.Load() != 0 || probe.called.Load() != 0 {
-		t.Fatalf("overtaken call ran the tool: prepared=%d called=%d", probe.prepared.Load(), probe.called.Load())
+	data := awaitRemoteSignal(t, bodySeen, "the server call body completion", 5*time.Second)
+	if len(data) != 0 {
+		t.Fatalf("the cancelled fallback call sent %d tool body bytes", len(data))
 	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("overtaken call wrote its marker: %v", err)
+	cancelMu.Lock()
+	got := cancels
+	cancelMu.Unlock()
+	if got != 1 {
+		t.Fatalf("cancel POST count = %d, want 1", got)
 	}
+}
+
+type handshakeDeadlineServer struct {
+	srv          *rawHTTPServer
+	headerAt     chan time.Time
+	expectHeader chan string
+	bodyCh       chan []byte
+	approvalDone chan struct{}
+}
+
+func startHandshakeDeadlineServer(t *testing.T, approvalDelay time.Duration) *handshakeDeadlineServer {
+	t.Helper()
+	callBody := rawCallResponse(t)
+	infoBody := infoJSON("/root")
+	routeNotFound := rawErrorResponse(t, "workspace host: route not found")
+	hs := &handshakeDeadlineServer{
+		headerAt:     make(chan time.Time, 1),
+		expectHeader: make(chan string, 1),
+		bodyCh:       make(chan []byte, 1),
+		approvalDone: make(chan struct{}, 1),
+	}
+	hs.srv = startRawHTTPServer(t, func(rc *rawHTTPConn, req *http.Request) bool {
+		switch req.URL.Path {
+		case protocol.RouteInfo:
+			_, _ = io.Copy(io.Discard, req.Body)
+			_ = writeRawJSON(rc.conn, http.StatusOK, infoBody)
+			return true
+		case protocol.RouteCall:
+			hs.headerAt <- time.Now()
+			hs.expectHeader <- req.Header.Get("Expect")
+			bodyRead := make(chan []byte, 1)
+			go func() {
+				data, _ := io.ReadAll(req.Body)
+				bodyRead <- data
+			}()
+			if approvalDelay > 0 {
+				timer := time.NewTimer(approvalDelay)
+				select {
+				case <-timer.C:
+				case <-rc.stop:
+					timer.Stop()
+				}
+				_, _ = rc.conn.Write([]byte("HTTP/1.1 100 Continue\r\n\r\n"))
+				hs.approvalDone <- struct{}{}
+			}
+			select {
+			case data := <-bodyRead:
+				hs.bodyCh <- data
+				if len(data) > 0 {
+					_ = writeRawJSON(rc.conn, http.StatusOK, callBody)
+				}
+			case <-rc.stop:
+				_ = rc.conn.Close()
+				hs.bodyCh <- <-bodyRead
+			}
+			return false
+		default:
+			_ = writeRawJSON(rc.conn, http.StatusNotFound, routeNotFound)
+			return true
+		}
+	})
+	return hs
+}
+
+func TestRemoteWorkspaceExpectContinueHandshakeDeadline(t *testing.T) {
+	t.Run("approval at 1.5s succeeds", func(t *testing.T) {
+		t.Parallel()
+		const approval = 1500 * time.Millisecond
+		hs := startHandshakeDeadlineServer(t, approval)
+		client := dialRawRemote(t, hs.srv.addr, integrationDialer(integrationCredEnv, integrationCredential))
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(context.Background(), workspaceRequest(client, "read", json.RawMessage(`{"path":"a"}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		headerAt := awaitRemoteSignal(t, hs.headerAt, "the call headers", 5*time.Second)
+		if expect := awaitRemoteSignal(t, hs.expectHeader, "the call Expect header", 5*time.Second); expect != "100-continue" {
+			t.Fatalf("call Expect header = %q, want 100-continue", expect)
+		}
+		out := awaitRemoteSignal(t, done, "the 1.5s-approved call", 10*time.Second)
+		if out.err != nil {
+			t.Fatalf("1.5s-approved call error: %v", out.err)
+		}
+		if out.res.Text != "approved" {
+			t.Fatalf("1.5s-approved result = %+v, want approved", out.res)
+		}
+		if elapsed := time.Since(headerAt); elapsed < approval {
+			t.Fatalf("approved call completed in %v, before the %v approval", elapsed, approval)
+		}
+		body := awaitRemoteSignal(t, hs.bodyCh, "the approved call body", 5*time.Second)
+		if len(body) == 0 {
+			t.Fatal("approved call sent no body after 100 Continue")
+		}
+	})
+
+	t.Run("silence fails at the 5s pre-body deadline", func(t *testing.T) {
+		t.Parallel()
+		hs := startHandshakeDeadlineServer(t, 0)
+		client := dialRawRemote(t, hs.srv.addr, integrationDialer(integrationCredEnv, integrationCredential))
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(context.Background(), workspaceRequest(client, "read", json.RawMessage(`{"path":"a"}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		headerAt := awaitRemoteSignal(t, hs.headerAt, "the call headers", 5*time.Second)
+		out := awaitRemoteSignal(t, done, "the silent-server call", 8*time.Second)
+		elapsed := time.Since(headerAt)
+		if out.err == nil || !errors.Is(out.err, remote.ErrProtocol) {
+			t.Fatalf("silent-server call error = %v, want ErrProtocol", out.err)
+		}
+		if elapsed < 4*time.Second || elapsed > 5700*time.Millisecond {
+			t.Fatalf("silent-server failure took %v, want about 5s from the headers", elapsed)
+		}
+		body := awaitRemoteSignal(t, hs.bodyCh, "the silent-server body read", 5*time.Second)
+		if len(body) != 0 {
+			t.Fatalf("silent-server call sent %d body bytes", len(body))
+		}
+	})
+
+	t.Run("late approval at 5.5s is refused without a body", func(t *testing.T) {
+		t.Parallel()
+		const approval = 5500 * time.Millisecond
+		hs := startHandshakeDeadlineServer(t, approval)
+		client := dialRawRemote(t, hs.srv.addr, integrationDialer(integrationCredEnv, integrationCredential))
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(context.Background(), workspaceRequest(client, "read", json.RawMessage(`{"path":"a"}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		headerAt := awaitRemoteSignal(t, hs.headerAt, "the call headers", 5*time.Second)
+		out := awaitRemoteSignal(t, done, "the late-approval call", 8*time.Second)
+		elapsed := time.Since(headerAt)
+		if out.err == nil || !errors.Is(out.err, remote.ErrProtocol) {
+			t.Fatalf("late-approval call error = %v, want ErrProtocol", out.err)
+		}
+		if elapsed > 5700*time.Millisecond {
+			t.Fatalf("late-approval call failed after %v, want the 5s pre-body deadline", elapsed)
+		}
+		awaitRemoteSignal(t, hs.approvalDone, "the late 100 Continue attempt", 5*time.Second)
+		body := awaitRemoteSignal(t, hs.bodyCh, "the late-approval body read", 5*time.Second)
+		if len(body) != 0 {
+			t.Fatalf("late-approval call sent %d body bytes after the deadline", len(body))
+		}
+	})
 }
 
 type lateCloseGateBody struct {

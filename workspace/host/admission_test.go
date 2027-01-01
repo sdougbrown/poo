@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -409,5 +411,102 @@ func TestHostCancelAdmissionValidationErrorReleasesTicket(t *testing.T) {
 	}
 	if tool.prepared.Load() != 1 || tool.called.Load() != 1 {
 		t.Fatalf("after validation error prepared=%d called=%d, want 1/1", tool.prepared.Load(), tool.called.Load())
+	}
+}
+
+func startAdmissionHostWithPolicyMergeHook(t *testing.T, tool core.Tool, hook func()) hostCaller {
+	t.Helper()
+	root := canonicalDir(t)
+	cfg := hostConfig(t, root)
+	cfg.Tools = map[string]core.Tool{tool.Spec().Name: tool}
+	listen, _ := platformListen(t)
+	cfg.Listen = listen
+	h, err := host.New(cfg)
+	if err != nil {
+		if errors.Is(err, host.ErrContainmentUnavailable) {
+			skipOrFailContainment(t, err)
+		}
+		t.Fatalf("host.New: %v", err)
+	}
+	host.SetMergePolicyHookForTest(h, hook)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- h.Serve(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("Serve: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("Serve did not stop")
+		}
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer closeCancel()
+		_ = h.Close(closeCtx)
+	})
+	client := rawHTTPClient(t, h.Addr())
+	base := httpBase(t, h.Addr())
+	return newCaller(t, client, base, "")
+}
+
+func TestHostCancelDuringPolicyMergeSkipsPrepare(t *testing.T) {
+	tool := &admissionTool{name: "fake"}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enterOnce sync.Once
+	var releaseOnce sync.Once
+	releaseHook := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseHook)
+	caller := startAdmissionHostWithPolicyMergeHook(t, tool, func() {
+		first := false
+		enterOnce.Do(func() { first = true })
+		if first {
+			close(entered)
+			<-release
+		}
+	})
+
+	callID := "during-merge"
+	replies := startHostCall(t, caller, callFields{
+		Workspace:    "ws",
+		Tool:         "fake",
+		Arguments:    json.RawMessage(`{}`),
+		ExpectedRoot: caller.expectedRoot,
+		CallID:       callID,
+	})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call did not enter policy merge")
+	}
+	status, message := postHostCancel(t, caller.client, caller.base, callID)
+	if status != http.StatusOK {
+		t.Fatalf("cancel during policy merge = %d %q, want 200", status, message)
+	}
+	releaseHook()
+	reply := awaitReply(t, replies, 5*time.Second)
+	parsed := parseCallReply(t, reply.status, reply.data, reply.err)
+	if parsed.status != http.StatusOK || !parsed.result.IsError {
+		t.Fatalf("cancelled merge reply = %+v, want a cancelled error result", parsed)
+	}
+	if !strings.Contains(parsed.result.Text, "context canceled") {
+		t.Fatalf("cancelled merge error text = %q, want context canceled", parsed.result.Text)
+	}
+	if tool.prepared.Load() != 0 || tool.called.Load() != 0 {
+		t.Fatalf("cancelled policy merge call prepared=%d called=%d, want 0/0", tool.prepared.Load(), tool.called.Load())
+	}
+
+	healthy := caller.call("fake", map[string]any{}, func(f *callFields) { f.CallID = "healthy-after-merge" }).ok(t)
+	if healthy.Text != "admission-ok" {
+		t.Fatalf("healthy call after merge cancel result = %q, want admission-ok", healthy.Text)
+	}
+	reused := caller.call("fake", map[string]any{}, func(f *callFields) { f.CallID = callID }).ok(t)
+	if reused.Text != "admission-ok" {
+		t.Fatalf("reused call after merge cancel result = %q, want admission-ok", reused.Text)
+	}
+	if tool.prepared.Load() != 2 || tool.called.Load() != 2 {
+		t.Fatalf("post-cancel calls prepared=%d called=%d, want 2/2", tool.prepared.Load(), tool.called.Load())
 	}
 }
