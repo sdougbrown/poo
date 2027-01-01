@@ -3520,3 +3520,320 @@ func TestHibernateBlocksReSubscribeAgainstStoppingSupervisor(t *testing.T) {
 		}
 	})
 }
+
+// TestHibernateStartsReplacementAfterUnsubscribeCompletion covers a
+// subscription racing the completion of a timer's unsubscribe. The
+// cancellation retires its marker and stops its incarnation in one step,
+// so the subscription cannot record feed.subscribed against the cancelled
+// incarnation: it waits for the supervisor to exit, starts a replacement
+// with its own durable record, and the replacement's armed wake agrees
+// with the committed hibernation.
+func TestHibernateStartsReplacementAfterUnsubscribeCompletion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		clock := newHibernateTimerClock(at)
+		sink := newLifecycleSink()
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink),
+			core.WithOpening("logged"), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+		origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"})
+		if err != nil || !started {
+			t.Fatalf("SubscribeFeed = %v, %v", started, err)
+		}
+		if wait := clock.awaitWait(t); wait != 5*time.Minute {
+			t.Fatalf("timer waits %s, want 5m", wait)
+		}
+		awaitEligible(t, s)
+
+		entered, release := make(chan struct{}), make(chan struct{})
+		var enteredOnce, releaseOnce sync.Once
+		releaseHook := func() { releaseOnce.Do(func() { close(release) }) }
+		defer releaseHook()
+		defer core.SetFeedUnsubscribeDoneSeam(s, func() {
+			enteredOnce.Do(func() { close(entered) })
+			<-release
+		})()
+
+		cancelled := make(chan error, 1)
+		go func() { cancelled <- s.CancelJob(origin) }()
+		awaitSignal(t, entered, "the unsubscribe completion")
+
+		type subscribeResult struct {
+			started bool
+			err     error
+		}
+		resub := make(chan subscribeResult, 1)
+		go func() {
+			_, started, err := core.SubscribeFeedWithPrompt(s, core.TimerFeedName,
+				map[string]string{"schedule": "5m"}, &core.FeedFilterPrompt{})
+			resub <- subscribeResult{started: started, err: err}
+		}()
+		res := awaitSignal(t, resub, "the re-subscription at the unsubscribe completion")
+		if res.err != nil || !res.started {
+			t.Fatalf("SubscribeFeed = (%v, %v) at the unsubscribe completion, want a started replacement", res.started, res.err)
+		}
+
+		names := sink.Names()
+		subscribed, unsubscribed, secondSubscribed := 0, -1, -1
+		for i, name := range names {
+			switch name {
+			case "feed.subscribed":
+				subscribed++
+				if subscribed == 2 {
+					secondSubscribed = i
+				}
+			case "feed.unsubscribed":
+				if unsubscribed < 0 {
+					unsubscribed = i
+				}
+			}
+		}
+		if subscribed != 2 || unsubscribed < 0 || secondSubscribed < 0 || unsubscribed > secondSubscribed {
+			t.Fatalf("records = %v, want feed.unsubscribed before the replacement's feed.subscribed", names)
+		}
+
+		releaseHook()
+		if err := awaitSignal(t, cancelled, "the cancellation"); err != nil {
+			t.Fatalf("CancelJob: %v", err)
+		}
+		if wait := awaitSignal(t, clock.waits, "the replacement timer to arm"); wait != 5*time.Minute {
+			t.Fatalf("replacement timer waits %s, want 5m", wait)
+		}
+		if got := sink.count("feed.started"); got != 2 {
+			t.Fatalf("feed.started records = %d, want 2 with a replacement supervisor", got)
+		}
+		state := awaitEligible(t, s)
+		wantAt := at.Add(5 * time.Minute).Format(time.RFC3339Nano)
+		if len(state.Wakes) != 1 || state.Wakes[0].Kind != core.WakeKindTimer || state.Wakes[0].At != wantAt {
+			t.Fatalf("wakes after the replacement = %+v, want one timer at %s", state.Wakes, wantAt)
+		}
+		if _, err := s.Hibernate(context.Background()); err != nil {
+			t.Fatalf("Hibernate: %v", err)
+		}
+		recs := sink.lifecycleRecords()
+		if len(recs) != 1 {
+			t.Fatalf("lifecycle records = %d, want 1", len(recs))
+		}
+		hibernated, ok := recs[0].(*core.SessionHibernatedRecord)
+		if !ok || !slices.Equal(hibernated.Wakes, state.Wakes) {
+			t.Fatalf("hibernated record = %+v, want the committed timer wake %+v", recs[0], state.Wakes)
+		}
+	})
+}
+
+// timerStopGate holds one timer arm's stop callback until the test
+// releases it, so a cancelled supervisor's exit can be ordered against a
+// subscription.
+type timerStopGate struct {
+	entered     chan struct{}
+	release     chan struct{}
+	enterOnce   sync.Once
+	releaseOnce sync.Once
+}
+
+func (g *timerStopGate) stop() {
+	g.enterOnce.Do(func() { close(g.entered) })
+	<-g.release
+}
+
+func (g *timerStopGate) let() {
+	g.releaseOnce.Do(func() { close(g.release) })
+}
+
+// heldTimerClock is a timer clock whose every arm records its wait and a
+// stop gate the test releases.
+type heldTimerClock struct {
+	at    time.Time
+	waits chan time.Duration
+	gates chan *timerStopGate
+	mu    sync.Mutex
+	all   []*timerStopGate
+}
+
+func newHeldTimerClock(at time.Time) *heldTimerClock {
+	return &heldTimerClock{
+		at:    at,
+		waits: make(chan time.Duration, 8),
+		gates: make(chan *timerStopGate, 8),
+	}
+}
+
+func (c *heldTimerClock) Now() time.Time { return c.at }
+
+func (c *heldTimerClock) After(d time.Duration) (<-chan time.Time, func()) {
+	gate := &timerStopGate{entered: make(chan struct{}), release: make(chan struct{})}
+	c.mu.Lock()
+	c.all = append(c.all, gate)
+	c.mu.Unlock()
+	c.waits <- d
+	c.gates <- gate
+	return make(chan time.Time, 1), gate.stop
+}
+
+// releaseAll releases every stop gate this clock handed out, so a session
+// close after the test does not wait on a held callback.
+func (c *heldTimerClock) releaseAll() {
+	c.mu.Lock()
+	gates := append([]*timerStopGate(nil), c.all...)
+	c.mu.Unlock()
+	for _, gate := range gates {
+		gate.let()
+	}
+}
+
+// TestHibernateWaitsForEachStoppingIncarnation covers two subscriptions
+// reaching the same stopped timer: a delayed subscriber awaits the stopped
+// incarnation's supervisor, the first re-arms a replacement, and that
+// replacement is cancelled while its supervisor is stopping. The delayed
+// subscriber must wait for the replacement's supervisor to exit rather
+// than record a prompt-only subscription against the stopping incarnation,
+// and then start a real replacement whose durable record, timer and
+// committed wake agree.
+func TestHibernateWaitsForEachStoppingIncarnation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		clock := newHeldTimerClock(at)
+		defer clock.releaseAll()
+		sink := newLifecycleSink()
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink),
+			core.WithOpening("logged"), core.WithFeeds(core.TimerFeedForTest(clock.Now, clock.After)))
+		origin, started, err := core.SubscribeFeed(s, core.TimerFeedName, map[string]string{"schedule": "5m"})
+		if err != nil || !started {
+			t.Fatalf("SubscribeFeed = %v, %v", started, err)
+		}
+		if wait := awaitSignal(t, clock.waits, "the first timer arm"); wait != 5*time.Minute {
+			t.Fatalf("first timer waits %s, want 5m", wait)
+		}
+		firstGate := awaitSignal(t, clock.gates, "the first timer's stop gate")
+		firstGate.let()
+		awaitEligible(t, s)
+
+		if err := s.CancelJob(origin); err != nil {
+			t.Fatalf("CancelJob: %v", err)
+		}
+		waitForSink(t, sink.recordingSink, "the first timer's unsubscribe and end", func() bool {
+			return sink.count("feed.unsubscribed") == 1 && sink.count("feed.ended") == 1
+		})
+		synctest.Wait()
+
+		held, release := make(chan struct{}), make(chan struct{})
+		var heldOnce, releaseOnce sync.Once
+		releaseHook := func() { releaseOnce.Do(func() { close(release) }) }
+		defer releaseHook()
+		calls := 0
+		var callsMu sync.Mutex
+		defer core.SetFeedSubscribeWaitSeam(s, func() {
+			callsMu.Lock()
+			calls++
+			n := calls
+			callsMu.Unlock()
+			if n == 1 {
+				heldOnce.Do(func() { close(held) })
+				<-release
+			}
+		})()
+
+		type subscribeResult struct {
+			started bool
+			err     error
+		}
+		delayed := make(chan subscribeResult, 1)
+		go func() {
+			_, started, err := core.SubscribeFeedWithPrompt(s, core.TimerFeedName,
+				map[string]string{"schedule": "5m"}, &core.FeedFilterPrompt{})
+			delayed <- subscribeResult{started: started, err: err}
+		}()
+		awaitSignal(t, held, "the delayed subscriber's wait on the stopped incarnation")
+		synctest.Wait()
+
+		// The first subscriber re-arms the stopped incarnation.
+		if _, firstStarted, err := core.SubscribeFeedWithPrompt(s, core.TimerFeedName,
+			map[string]string{"schedule": "5m"}, &core.FeedFilterPrompt{}); err != nil || !firstStarted {
+			t.Fatalf("first re-subscription = (%v, %v), want started", firstStarted, err)
+		}
+		if wait := awaitSignal(t, clock.waits, "the replacement timer arm"); wait != 5*time.Minute {
+			t.Fatalf("replacement timer waits %s, want 5m", wait)
+		}
+		replacementGate := awaitSignal(t, clock.gates, "the replacement timer's stop gate")
+
+		// The replacement is cancelled while its supervisor stops.
+		if err := s.CancelJob(origin); err != nil {
+			t.Fatalf("CancelJob of the replacement: %v", err)
+		}
+		awaitSignal(t, replacementGate.entered, "the replacement supervisor's stop callback")
+		if state := s.HibernateState(); state.Eligible {
+			t.Fatalf("state while the replacement supervisor stops = %+v, want ineligible", state)
+		}
+		if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrNotHibernatable) {
+			t.Fatalf("Hibernate while the replacement supervisor stops = %v, want ErrNotHibernatable", err)
+		}
+		if got := sink.count("session.hibernated"); got != 0 {
+			t.Fatalf("session.hibernated records = %d, want 0", got)
+		}
+
+		// The delayed subscriber retries before the replacement's
+		// supervisor exits: it must wait rather than record a prompt-only
+		// subscription against the stopping incarnation.
+		releaseHook()
+		synctest.Wait()
+		select {
+		case res := <-delayed:
+			t.Fatalf("the delayed subscriber returned (%v, %v) while the replacement supervisor stopped, want a wait", res.started, res.err)
+		default:
+		}
+		if got := sink.count("feed.subscribed"); got != 2 {
+			t.Fatalf("feed.subscribed records = %d while the replacement supervisor stops, want 2", got)
+		}
+		if got := sink.count("feed.unsubscribed"); got != 2 {
+			t.Fatalf("feed.unsubscribed records = %d, want 2", got)
+		}
+
+		// Once the replacement supervisor exits, the delayed subscriber
+		// starts a real replacement with its own durable record.
+		replacementGate.let()
+		res := awaitSignal(t, delayed, "the delayed subscriber's replacement")
+		if res.err != nil || !res.started {
+			t.Fatalf("the delayed subscriber = (%v, %v), want a started replacement", res.started, res.err)
+		}
+		if wait := awaitSignal(t, clock.waits, "the delayed replacement timer arm"); wait != 5*time.Minute {
+			t.Fatalf("delayed replacement timer waits %s, want 5m", wait)
+		}
+		thirdGate := awaitSignal(t, clock.gates, "the delayed replacement timer's stop gate")
+		thirdGate.let()
+
+		names := sink.Names()
+		subscribed, unsubscribed := 0, 0
+		lastSubscribed, lastUnsubscribed := -1, -1
+		for i, name := range names {
+			switch name {
+			case "feed.subscribed":
+				subscribed++
+				lastSubscribed = i
+			case "feed.unsubscribed":
+				unsubscribed++
+				lastUnsubscribed = i
+			}
+		}
+		if subscribed != 3 || unsubscribed != 2 || lastUnsubscribed > lastSubscribed {
+			t.Fatalf("records = %v, want the delayed replacement's feed.subscribed after the last feed.unsubscribed", names)
+		}
+		if got := sink.count("feed.started"); got != 3 {
+			t.Fatalf("feed.started records = %d, want 3", got)
+		}
+		state := awaitEligible(t, s)
+		wantAt := at.Add(5 * time.Minute).Format(time.RFC3339Nano)
+		if len(state.Wakes) != 1 || state.Wakes[0].Kind != core.WakeKindTimer || state.Wakes[0].At != wantAt {
+			t.Fatalf("wakes after the delayed replacement = %+v, want one timer at %s", state.Wakes, wantAt)
+		}
+		if _, err := s.Hibernate(context.Background()); err != nil {
+			t.Fatalf("Hibernate: %v", err)
+		}
+		recs := sink.lifecycleRecords()
+		if len(recs) != 1 {
+			t.Fatalf("lifecycle records = %d, want 1", len(recs))
+		}
+		hibernated, ok := recs[0].(*core.SessionHibernatedRecord)
+		if !ok || !slices.Equal(hibernated.Wakes, state.Wakes) {
+			t.Fatalf("hibernated record = %+v, want the committed timer wake %+v", recs[0], state.Wakes)
+		}
+	})
+}

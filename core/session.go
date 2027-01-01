@@ -265,6 +265,14 @@ type Session struct {
 	// deciding its unsubscribe and before registering the record write. It
 	// is nil unless a test installs one.
 	feedUnsubscribeSeam func()
+	// feedUnsubscribeDoneSeam is the seam a feed cancellation holds at once
+	// its successful unsubscribe completion is applied to the incarnation.
+	// It is nil unless a test installs one.
+	feedUnsubscribeDoneSeam func()
+	// feedSubscribeWaitSeam is the seam a subscription holds at after it
+	// awaited a stopping incarnation's supervisor and before it retries. It
+	// is nil unless a test installs one.
+	feedSubscribeWaitSeam func()
 	// jobQueued is signalled when a job result is queued.
 	jobQueued chan struct{}
 	// jobCtx is the session's job context. The jobs run under it, so

@@ -1653,6 +1653,7 @@ func (s *Session) cancelFeed(instanceID string) error {
 			// it on again as if the unsubscribe never happened.
 			return err
 		}
+		s.feedUnsubscribeDoneSeamHook()
 	}
 	s.mu.Lock()
 	f, ok = s.feeds[instanceID]
@@ -1950,6 +1951,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			s.mu.Unlock()
 			<-done
 			waited = true
+			s.feedSubscribeWaitSeamHook()
 			continue
 		}
 		started := true
