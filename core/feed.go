@@ -1645,36 +1645,60 @@ func (s *Session) cancelFeed(instanceID string) error {
 		s.feedUnsubscribeSeamHook()
 		err := s.writeFeedUnsubscribed(f)
 		s.mu.Lock()
-		s.finishFeedUnsubscribeLocked(f, unsub, err)
-		s.mu.Unlock()
 		if err != nil {
+			s.finishFeedUnsubscribeLocked(f, unsub, err)
+			s.mu.Unlock()
 			// The log cannot say the instance let go, so the session does not
 			// stop it behind the record's back: a durable session would take
 			// it on again as if the unsubscribe never happened.
 			return err
 		}
+		// The unsubscribe is on the log. Retiring its completion and
+		// stopping this incarnation are one critical section, so a
+		// subscription woken by the completion finds the incarnation
+		// cancelled instead of runnable.
+		current, found := s.feeds[instanceID]
+		result := ErrUnknownJob
+		if found && current.incarnation == incarnation {
+			// A re-arm replaced the incarnation this cancellation decided
+			// against: the unsubscribe finished, and nothing here may touch
+			// the replacement.
+			result = s.cancelFeedIncarnationLocked(current)
+		}
+		s.retireFeedUnsubscribeLocked(f, unsub)
+		s.noteHibernateChangeLocked()
+		s.mu.Unlock()
 		s.feedUnsubscribeDoneSeamHook()
+		return result
 	}
 	s.mu.Lock()
 	f, ok = s.feeds[instanceID]
 	if !ok || f.incarnation != incarnation {
-		// A re-arm replaced the incarnation this cancellation decided
-		// against: the unsubscribe finished, and nothing here may touch the
-		// replacement.
 		s.mu.Unlock()
 		return ErrUnknownJob
 	}
+	result := s.cancelFeedIncarnationLocked(f)
+	s.noteHibernateChangeLocked()
+	s.mu.Unlock()
+	return result
+}
+
+// cancelFeedIncarnationLocked stops one incarnation of a cancelled feed.
+//
+// The caller holds the session's lock and has checked that the instance
+// is the incarnation the cancellation decided against. The remaining
+// checks and the cancellation are one step, so the incarnation never
+// looks runnable once its unsubscribe completed in the same critical
+// section.
+func (s *Session) cancelFeedIncarnationLocked(f *feedState) error {
 	if f.status == feedStopped {
 		// The instance stopped while its unsubscribe was being written:
 		// there is nothing left to cancel, and the completed mutation no
 		// longer blocks eligibility.
 		f.letGo = false
-		s.noteHibernateChangeLocked()
-		s.mu.Unlock()
 		return ErrUnknownJob
 	}
 	if f.cancelled {
-		s.mu.Unlock()
 		return ErrUnknownJob
 	}
 	if f.status == feedSuspended {
@@ -1692,9 +1716,23 @@ func (s *Session) cancelFeed(instanceID string) error {
 	// A runner may be slow to return, and a cancelled feed already counts
 	// as no wake source.
 	s.noteWakeSourceLostLocked()
-	s.noteHibernateChangeLocked()
-	s.mu.Unlock()
 	return nil
+}
+
+// retireFeedUnsubscribeLocked clears one incarnation's successful
+// in-flight unsubscribe marker and wakes every subscription waiting for
+// it.
+//
+// The caller holds the session's lock, and must note the blocker change
+// itself once the whole transition is applied, so the notified state never
+// shows a completed unsubscribe beside an incarnation that still looks
+// runnable.
+func (s *Session) retireFeedUnsubscribeLocked(f *feedState, unsub chan struct{}) {
+	if f.unsubscribing == unsub {
+		f.unsubscribing = nil
+		f.unsubscribed = true
+	}
+	close(unsub)
 }
 
 // finishFeedUnsubscribeLocked retires one incarnation's in-flight
@@ -1900,10 +1938,10 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 	}
 	instance := feedInstanceLabel(spec.Name, values, sub.end)
 	id := string(FeedOrigin(instance))
-	// waited reports that this call has already waited for the instance's
-	// stop to land, so the loop re-arms it rather than waiting again for a
-	// signal that already came.
-	waited := false
+	// waitedIncarnation is the incarnation whose supervisor exit this call
+	// has already awaited, so a retry re-arms that stopped incarnation and
+	// waits again only for a later one that is stopping.
+	var waitedIncarnation uint64
 
 	for {
 		s.mu.Lock()
@@ -1942,21 +1980,23 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			<-unsub
 			continue
 		}
-		if known && (f.ending || f.cancelled) && !waited {
+		if known && (f.ending || f.cancelled) && f.incarnation != waitedIncarnation {
 			// The instance is stopping: its end condition was reached or
 			// its cancellation landed, and its supervisor closes done when
 			// it exits. Waiting for that makes this call a re-arm rather
-			// than one that reaches a stopping incarnation.
+			// than one that reaches a stopping incarnation, and a second
+			// stopping incarnation is awaited again.
 			done := f.done
+			incarnation := f.incarnation
 			s.mu.Unlock()
 			<-done
-			waited = true
+			waitedIncarnation = incarnation
 			s.feedSubscribeWaitSeamHook()
 			continue
 		}
 		started := true
 		switch {
-		case known && f.status != feedStopped && f.status != feedSuspended:
+		case known && !f.cancelled && f.status != feedStopped && f.status != feedSuspended:
 			// The instance is there and running: the call reaches it, and the
 			// prompt below is the whole of what it changes.
 			started = false
