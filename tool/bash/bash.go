@@ -357,11 +357,11 @@ func (p *prepared) ResolvedArguments() json.RawMessage {
 	return p.CanonicalKey()
 }
 
-// RemoteArguments returns the effective arguments to send to a remote
-// host: the normalized, stripped arguments with any saved script
-// replaced by the source text Prepare resolved. Other fields — args,
-// input, timeout and description — stay as they were, and the
-// replacement cannot restore a field the core stripped from the call.
+// RemoteArguments returns the effective arguments for a remote host.
+// It keeps the normalized, stripped arguments and replaces only the
+// saved script with the source text Prepare resolved. The args, input,
+// timeout and description fields stay as they were. The replacement
+// never restores a field the core stripped from the call.
 func (p *prepared) RemoteArguments(args json.RawMessage) json.RawMessage {
 	if p.script == nil {
 		return args

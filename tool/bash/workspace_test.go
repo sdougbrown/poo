@@ -82,9 +82,8 @@ func TestRemoteWorkspaceProjectionInSummaryAndEvidence(t *testing.T) {
 }
 
 // TestRemoteSavedScriptPreservesArguments covers the arguments a remote
-// Bash call sends: the normalized, stripped object with only saved
-// replaced by the resolved source, keeping args, stdin, timeout and
-// description.
+// Bash call sends. Only the saved script is replaced by the resolved
+// source; args, stdin, timeout and description stay as they were.
 func TestRemoteSavedScriptPreservesArguments(t *testing.T) {
 	resolver := scriptEnv{"deploy": {
 		Name: "deploy", Engine: core.ScriptEngineBash, Revision: 3, Sha256: "abc",
@@ -137,8 +136,8 @@ func TestRemoteSavedScriptPreservesArguments(t *testing.T) {
 }
 
 // TestRemotePreparedTimeoutsMatchLocal covers the timeout bounds a remote
-// Bash call resolves: the foreground bound and configured ceiling, and the
-// job bound the call asks for, match the local preparation.
+// Bash call resolves. The foreground bound, configured ceiling and job
+// bound match the local preparation.
 func TestRemotePreparedTimeoutsMatchLocal(t *testing.T) {
 	tool := bash.New()
 	raw := []byte(`{"command":"sleep 3","timeout":120000}`)
