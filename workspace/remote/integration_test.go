@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,12 +54,34 @@ func remoteSessionEnv() []string {
 	return []string{"PATH=" + os.Getenv("PATH"), "LANG=C"}
 }
 
+// shortSocketDir returns a uniquely named directory for a test socket and
+// removes it when the test ends. testing.T.TempDir embeds the test name,
+// which can push a Unix socket address past the platform length limit
+// under a long temporary directory.
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	const budget = 100
+	for _, root := range []string{os.TempDir(), "/tmp"} {
+		dir, err := os.MkdirTemp(root, "poo-ws-")
+		if err != nil {
+			continue
+		}
+		if len(filepath.Join(dir, "ws.sock")) <= budget {
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			return dir
+		}
+		_ = os.RemoveAll(dir)
+	}
+	t.Fatal("no short temporary directory for a workspace socket")
+	return ""
+}
+
 // startIntegrationHost starts a real workspace host serving the full remote tool set,
 // including Bash, over the given listen address (unix when empty).
 func startIntegrationHost(t *testing.T, listen, root, credentialName, credential string, edit func(*host.Config)) *host.Host {
 	t.Helper()
 	if listen == "" {
-		listen = (&url.URL{Scheme: "unix", Path: filepath.Join(t.TempDir(), "ws.sock")}).String()
+		listen = (&url.URL{Scheme: "unix", Path: filepath.Join(shortSocketDir(t), "ws.sock")}).String()
 	}
 	cfg := host.Config{
 		Listen:        listen,
@@ -290,13 +313,70 @@ func (c *captureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func (c *captureTransport) close() { c.base.CloseIdleConnections() }
 
-func integrationDialerWithTransport(t *testing.T, hostAddr, credEnv, credential string) (*remote.Dialer, *captureTransport) {
+// dialCapture records the workspace targets a test dialer receives and the
+// protocol traffic sent to each target address. Every address gets its own
+// transport, so traffic reaches the address the target selected instead of a
+// fixed host.
+type dialCapture struct {
+	mu      sync.Mutex
+	targets []core.WorkspaceTarget
+	byAddr  map[string]*captureTransport
+}
+
+func newDialCapture() *dialCapture {
+	return &dialCapture{byAddr: map[string]*captureTransport{}}
+}
+
+func (c *dialCapture) recordTarget(target core.WorkspaceTarget) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.targets = append(c.targets, target)
+}
+
+func (c *dialCapture) targetsSnapshot() []core.WorkspaceTarget {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]core.WorkspaceTarget(nil), c.targets...)
+}
+
+func (c *dialCapture) transportFor(t *testing.T, address string) *captureTransport {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ct, ok := c.byAddr[address]; ok {
+		return ct
+	}
+	ct := newCaptureTransport(t, address)
+	c.byAddr[address] = ct
+	t.Cleanup(ct.close)
+	return ct
+}
+
+func (c *dialCapture) captureAt(address string) *captureTransport {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.byAddr[address]
+}
+
+// capturingDialer builds a workspace dialer that records each target and
+// routes it to that target's own address over a capturing transport.
+func capturingDialer(t *testing.T, credentials map[string]string, capture *dialCapture) core.WorkspaceDialer {
 	t.Helper()
-	capture := newCaptureTransport(t, hostAddr)
-	d := integrationDialer(credEnv, credential)
-	remote.SetTestTransport(d, capture)
-	t.Cleanup(capture.close)
-	return d, capture
+	return func(ctx context.Context, target core.WorkspaceTarget) (core.WorkspaceClient, error) {
+		capture.recordTarget(target)
+		d := &remote.Dialer{LookupEnv: lookupEnv(credentials)}
+		if _, err := protocol.ParseAddress(target.Address); err == nil {
+			remote.SetTestTransport(d, capture.transportFor(t, target.Address))
+		}
+		return d.Dial(ctx, target)
+	}
+}
+
+func integrationDialerWithTransport(t *testing.T, hostAddr, credEnv, credential string) (core.WorkspaceDialer, *captureTransport) {
+	t.Helper()
+	capture := newDialCapture()
+	ct := capture.transportFor(t, hostAddr)
+	d := capturingDialer(t, map[string]string{credEnv: credential}, capture)
+	return d, ct
 }
 
 func TestRemoteWorkspaceBashThenReadSeesFile(t *testing.T) {
@@ -488,8 +568,11 @@ func TestRemoteWorkspaceSavedScriptRunsOnHost(t *testing.T) {
 	runIntegrationSession(t, s, "saved script on host")
 
 	bash := integrationResults(sink, "bash")
-	if len(bash) != 1 || bash[0].IsError || !strings.Contains(bash[0].Text, "rev2:a b:$(echo bad)") {
-		t.Fatalf("bash result = %+v text=%q scriptResults=%+v, want the saved script output", bash, bash[0].Text, integrationResults(sink, "scripts"))
+	if len(bash) != 1 {
+		t.Fatalf("bash results = %+v, want one; scriptResults=%+v", bash, integrationResults(sink, "scripts"))
+	}
+	if bash[0].IsError || !strings.Contains(bash[0].Text, "rev2:a b:$(echo bad)") {
+		t.Fatalf("bash result = %+v text=%q scriptResults=%+v, want the saved script output", bash[0], bash[0].Text, integrationResults(sink, "scripts"))
 	}
 	reads := integrationResults(sink, "read")
 	if len(reads) != 1 || reads[0].IsError || !strings.Contains(reads[0].Text, "rev2:a b:$(echo bad)") {

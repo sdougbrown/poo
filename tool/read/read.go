@@ -92,6 +92,15 @@ func New(opts ...Option) *Tool {
 	return t
 }
 
+// RemoteSettings returns the settings a remote host runs a read call with.
+// A tool instance's output cap wins over the session's, as it does locally.
+func (t *Tool) RemoteSettings(settings core.ToolSettings) core.ToolSettings {
+	if t.OutputCap > 0 {
+		settings.ReadOutputCapChars = t.OutputCap
+	}
+	return settings
+}
+
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
 	description := "Read a range of lines from a file."

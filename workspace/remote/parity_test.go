@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/tool/bash"
+	"github.com/sdougbrown/poo/tool/grep"
+	"github.com/sdougbrown/poo/tool/read"
 )
 
 var parityTargetNames = map[string]bool{
@@ -72,7 +75,7 @@ func runParity(t *testing.T, files map[string]string, scenario []pootest.Call, t
 	remoteSink := pootest.NewSink()
 	localOpts := integrationOptions(t, localTr, localSink, localRoot, localWS, nil)
 	d, capture := integrationDialerWithTransport(t, h.Addr(), integrationCredEnv, integrationCredential)
-	remoteOpts := integrationOptions(t, remoteTr, remoteSink, t.TempDir(), remoteWS, d.Dial)
+	remoteOpts := integrationOptions(t, remoteTr, remoteSink, t.TempDir(), remoteWS, d)
 	if tweak != nil {
 		tweak(&localOpts)
 		tweak(&remoteOpts)
@@ -111,18 +114,49 @@ func (p parityRun) compare(t *testing.T, tool string, localCount, remoteCount in
 		t.Fatalf("%s results local=%d remote=%d, want %d/%d", tool, len(localResults), len(remoteResults), localCount, remoteCount)
 	}
 	for i := range localResults {
-		l, r := localResults[i], remoteResults[i]
-		if l.IsError != r.IsError {
-			t.Errorf("%s[%d] IsError local=%v remote=%v\n local=%q\n remote=%q", tool, i, l.IsError, r.IsError, l.Text, r.Text)
-		}
-		if lt, rt := p.normalize(l.Text), p.normalize(r.Text); lt != rt {
-			t.Errorf("%s[%d] text differs:\n local=%q\n remote=%q", tool, i, lt, rt)
-		}
-		if ls, rs := p.normalize(string(l.Structured)), p.normalize(string(r.Structured)); ls != rs {
-			t.Errorf("%s[%d] structured differs:\n local=%s\n remote=%s", tool, i, ls, rs)
-		}
+		p.compareOne(t, fmt.Sprintf("%s[%d]", tool, i), localResults[i], remoteResults[i])
 	}
 	return localResults, remoteResults
+}
+
+func (p parityRun) compareOne(t *testing.T, label string, local, remote *core.ToolResultRecord) {
+	t.Helper()
+	if local.IsError != remote.IsError {
+		t.Errorf("%s IsError local=%v remote=%v\n local=%q\n remote=%q", label, local.IsError, remote.IsError, local.Text, remote.Text)
+	}
+	if lt, rt := p.normalize(local.Text), p.normalize(remote.Text); lt != rt {
+		t.Errorf("%s text differs:\n local=%q\n remote=%q", label, lt, rt)
+	}
+	if ls, rs := p.normalize(string(local.Structured)), p.normalize(string(remote.Structured)); ls != rs {
+		t.Errorf("%s structured differs:\n local=%s\n remote=%s", label, ls, rs)
+	}
+}
+
+func (p parityRun) assertTimeoutParity(t *testing.T, local, remote *core.ToolResultRecord, wantAfter string) {
+	t.Helper()
+	if local == nil || remote == nil {
+		t.Fatal("missing bash timeout results")
+	}
+	localFields := envelopeFields(t, local.Structured)
+	remoteFields := envelopeFields(t, remote.Structured)
+	for _, key := range []string{"returncode", "timed_out", "output"} {
+		if string(localFields[key]) != string(remoteFields[key]) {
+			t.Errorf("timeout %s local=%s remote=%s", key, localFields[key], remoteFields[key])
+		}
+	}
+	if string(localFields["timed_out"]) != "true" || string(remoteFields["timed_out"]) != "true" {
+		t.Errorf("timeout outcome local=%s remote=%s, want both timed out", localFields["timed_out"], remoteFields["timed_out"])
+	}
+	if string(remoteFields["returncode"]) != "null" {
+		t.Errorf("remote timeout returncode = %s, want null", remoteFields["returncode"])
+	}
+	localHint, remoteHint := envelopeHint(t, localFields), envelopeHint(t, remoteFields)
+	if !strings.Contains(localHint, "Command timed out after") || !strings.Contains(remoteHint, "Command timed out after") {
+		t.Errorf("timeout hints local=%q remote=%q", localHint, remoteHint)
+	}
+	if wantAfter != "" && !strings.Contains(remoteHint, "after "+wantAfter) {
+		t.Errorf("remote timeout hint = %q, want after %s", remoteHint, wantAfter)
+	}
 }
 
 func (p parityRun) expectPosts(t *testing.T, scenario []pootest.Call) {
@@ -176,6 +210,9 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		p := runParity(t, nil, scenario, nil)
 		p.compare(t, "bash", 1, 1)
 		p.expectPosts(t, scenario)
+		if p.capture.requests[0].Policy.Background {
+			t.Errorf("foreground call policy Background = true, want false")
+		}
 		if got := lastResultText(p.remoteSink, "bash"); !strings.Contains(got, "alias-ok") {
 			t.Errorf("remote result lacks alias output: %q", got)
 		}
@@ -301,6 +338,93 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		p.expectPosts(t, scenario)
 	})
 
+	t.Run("tool instance limits", func(t *testing.T) {
+		long := strings.Repeat("line of text\n", 30)
+		matches := strings.Repeat("needle line of text\n", 30)
+		scenario := []pootest.Call{
+			integrationCall("c1", "bash", map[string]any{"command": "sleep 3"}),
+			integrationCall("c2", "bash", map[string]any{"command": "printf '%0120d' 0"}),
+			integrationCall("c3", "read", map[string]any{"path": "long.txt"}),
+			integrationCall("c4", "grep", map[string]any{"pattern": "needle", "path": "matches.txt"}),
+		}
+		for i := range scenario {
+			scenario[i].Arguments = addWorkspace(t, scenario[i].Arguments, "ws")
+		}
+		p := runParity(t, map[string]string{"long.txt": long, "matches.txt": matches}, scenario, func(opts *core.Options) {
+			tools := opts.Tools
+			tools["bash"] = &bash.Tool{Timeout: 1500 * time.Millisecond, ObservationCap: 80}
+			tools["read"] = &read.Tool{OutputCap: 60}
+			tools["grep"] = &grep.Tool{ObservationCap: 80}
+			opts.Tools = tools
+		})
+		p.expectPosts(t, scenario)
+		localBash := integrationResults(p.localSink, "bash")
+		remoteBash := integrationResults(p.remoteSink, "bash")
+		if len(localBash) != 2 || len(remoteBash) != 2 {
+			t.Fatalf("bash results local=%d remote=%d, want 2/2", len(localBash), len(remoteBash))
+		}
+		p.assertTimeoutParity(t, localBash[0], remoteBash[0], "1.5s")
+		p.compareOne(t, "bash capped output", localBash[1], remoteBash[1])
+		if fields := envelopeFields(t, remoteBash[1].Structured); len(fields["elided_chars"]) == 0 {
+			t.Errorf("remote bash output was not capped: %s", remoteBash[1].Structured)
+		}
+		localRead := integrationResults(p.localSink, "read")
+		remoteRead := integrationResults(p.remoteSink, "read")
+		if len(localRead) != 1 || len(remoteRead) != 1 {
+			t.Fatalf("read results local=%d remote=%d, want 1/1", len(localRead), len(remoteRead))
+		}
+		p.compareOne(t, "read capped output", localRead[0], remoteRead[0])
+		if !strings.Contains(remoteRead[0].Text, "capped") {
+			t.Errorf("remote read output was not capped: %q", remoteRead[0].Text)
+		}
+		p.compare(t, "grep", 1, 1)
+	})
+
+	t.Run("tool instance limits override session settings", func(t *testing.T) {
+		long := strings.Repeat("line of text\n", 30)
+		matches := strings.Repeat("needle line of text\n", 30)
+		scenario := []pootest.Call{
+			integrationCall("c1", "bash", map[string]any{"command": "sleep 3"}),
+			integrationCall("c2", "bash", map[string]any{"command": "printf '%0120d' 0"}),
+			integrationCall("c3", "read", map[string]any{"path": "long.txt"}),
+			integrationCall("c4", "grep", map[string]any{"pattern": "needle", "path": "matches.txt"}),
+		}
+		for i := range scenario {
+			scenario[i].Arguments = addWorkspace(t, scenario[i].Arguments, "ws")
+		}
+		p := runParity(t, map[string]string{"long.txt": long, "matches.txt": matches}, scenario, func(opts *core.Options) {
+			opts.Settings.BashTimeoutS = 1
+			opts.Settings.ObservationCapChars = 80
+			opts.Settings.ReadOutputCapChars = 80
+			tools := opts.Tools
+			tools["bash"] = &bash.Tool{Timeout: 2 * time.Second, ObservationCap: 20}
+			tools["read"] = &read.Tool{OutputCap: 20}
+			tools["grep"] = &grep.Tool{ObservationCap: 20}
+			opts.Tools = tools
+		})
+		p.expectPosts(t, scenario)
+		localBash := integrationResults(p.localSink, "bash")
+		remoteBash := integrationResults(p.remoteSink, "bash")
+		if len(localBash) != 2 || len(remoteBash) != 2 {
+			t.Fatalf("bash results local=%d remote=%d, want 2/2", len(localBash), len(remoteBash))
+		}
+		p.assertTimeoutParity(t, localBash[0], remoteBash[0], "1s")
+		p.compareOne(t, "bash capped output", localBash[1], remoteBash[1])
+		if fields := envelopeFields(t, remoteBash[1].Structured); len(fields["elided_chars"]) == 0 {
+			t.Errorf("remote bash output was not capped: %s", remoteBash[1].Structured)
+		}
+		localRead := integrationResults(p.localSink, "read")
+		remoteRead := integrationResults(p.remoteSink, "read")
+		if len(localRead) != 1 || len(remoteRead) != 1 {
+			t.Fatalf("read results local=%d remote=%d, want 1/1", len(localRead), len(remoteRead))
+		}
+		p.compareOne(t, "read capped output", localRead[0], remoteRead[0])
+		if !strings.Contains(remoteRead[0].Text, "capped") {
+			t.Errorf("remote read output was not capped: %q", remoteRead[0].Text)
+		}
+		p.compare(t, "grep", 1, 1)
+	})
+
 	t.Run("grep across files is one request", func(t *testing.T) {
 		files := map[string]string{
 			"a.txt": "needle one\n",
@@ -400,6 +524,9 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		if call.Call.JobID == "" || call.Call.Service {
 			t.Errorf("remote job call metadata = %+v, want a job id and Service false", call.Call)
 		}
+		if !call.Policy.Background {
+			t.Errorf("remote job policy Background = false, want true")
+		}
 		var sent map[string]json.RawMessage
 		if err := json.Unmarshal(call.Arguments, &sent); err != nil {
 			t.Fatalf("decoding remote job arguments: %v", err)
@@ -449,8 +576,76 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		if len(p.capture.requests) != 1 {
 			t.Fatalf("remote service calls = %d, want one", len(p.capture.requests))
 		}
-		if call := p.capture.requests[0]; call.Call.JobID == "" || !call.Call.Service {
+		call := p.capture.requests[0]
+		if call.Call.JobID == "" || !call.Call.Service {
 			t.Errorf("remote service call metadata = %+v, want a job id and Service true", call.Call)
+		}
+		if !call.Policy.Background {
+			t.Errorf("remote service policy Background = false, want true")
+		}
+		if hasArgument(t, call.Arguments, "background") {
+			t.Errorf("remote service arguments carry stripped background: %s", call.Arguments)
+		}
+	})
+
+	t.Run("preparation policy snapshot", func(t *testing.T) {
+		scenario := []pootest.Call{
+			integrationCall("c1", "bash", map[string]any{"command": "sleep 0.5", "background": true}),
+			integrationCall("c2", "bash", map[string]any{"command": "printf fg > fg.out"}),
+		}
+		for i := range scenario {
+			scenario[i].Arguments = addWorkspace(t, scenario[i].Arguments, "ws")
+		}
+		p := runParity(t, nil, scenario, func(opts *core.Options) {
+			opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := p.local.WaitJobs(ctx); err != nil {
+			t.Fatalf("local WaitJobs: %v", err)
+		}
+		if err := p.remote.WaitJobs(ctx); err != nil {
+			t.Fatalf("remote WaitJobs: %v", err)
+		}
+		p.expectPosts(t, scenario)
+		if len(p.capture.requests) != 2 {
+			t.Fatalf("remote calls = %d, want a job and a foreground call", len(p.capture.requests))
+		}
+		jobIdx, fgIdx := -1, -1
+		for i, req := range p.capture.requests {
+			if req.Call.JobID != "" {
+				if jobIdx >= 0 {
+					t.Fatalf("remote calls carry two job ids: %+v and %+v", p.capture.requests[jobIdx].Call, req.Call)
+				}
+				jobIdx = i
+				continue
+			}
+			if fgIdx >= 0 {
+				t.Fatalf("remote calls carry two foreground requests: %+v and %+v", p.capture.requests[fgIdx].Call, req.Call)
+			}
+			fgIdx = i
+		}
+		if jobIdx < 0 || fgIdx < 0 {
+			t.Fatalf("remote calls job=%d foreground=%d, want one of each", jobIdx, fgIdx)
+		}
+		jobReq, fgReq := p.capture.requests[jobIdx], p.capture.requests[fgIdx]
+		if !jobReq.Policy.Background {
+			t.Errorf("job policy Background = false, want true")
+		}
+		if len(jobReq.Policy.RunningJobs) != 0 {
+			t.Errorf("job policy RunningJobs = %v, want the empty preparation snapshot", jobReq.Policy.RunningJobs)
+		}
+		if fgReq.Call.JobID != "" {
+			t.Errorf("foreground job id = %q, want empty", fgReq.Call.JobID)
+		}
+		if fgReq.Policy.Background {
+			t.Errorf("foreground policy Background = true, want false")
+		}
+		if len(fgReq.Policy.RunningJobs) != 1 || fgReq.Policy.RunningJobs[0] != jobReq.Call.JobID {
+			t.Errorf("foreground policy RunningJobs = %v, want [%s]", fgReq.Policy.RunningJobs, jobReq.Call.JobID)
+		}
+		if hasArgument(t, jobReq.Arguments, "background") || hasArgument(t, fgReq.Arguments, "background") {
+			t.Errorf("remote arguments carry stripped background: job=%s fg=%s", jobReq.Arguments, fgReq.Arguments)
 		}
 	})
 
@@ -480,7 +675,7 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		}
 		h := startIntegrationHost(t, "", hostRoot, integrationCredEnv, integrationCredential, nil)
 		d, capture := integrationDialerWithTransport(t, h.Addr(), integrationCredEnv, integrationCredential)
-		client, err := d.Dial(context.Background(), core.WorkspaceTarget{Name: "ws", Address: h.Addr(), CredentialEnv: integrationCredEnv})
+		client, err := d(context.Background(), core.WorkspaceTarget{Name: "ws", Address: h.Addr(), CredentialEnv: integrationCredEnv})
 		if err != nil {
 			t.Fatalf("Dial: %v", err)
 		}
@@ -566,4 +761,14 @@ func envelopeHint(t *testing.T, fields map[string]json.RawMessage) string {
 		t.Fatalf("decoding bash hint: %v", err)
 	}
 	return hint
+}
+
+func hasArgument(t *testing.T, raw json.RawMessage, name string) bool {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("decoding arguments %s: %v", raw, err)
+	}
+	_, ok := fields[name]
+	return ok
 }

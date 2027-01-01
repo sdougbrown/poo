@@ -102,6 +102,10 @@ type remoteCall struct {
 	Preset      map[string]string
 	Projection  WorkspaceProjection
 	Client      WorkspaceClient
+	// Background and RunningJobs are the preparation-time policy metadata
+	// the remote host prepares the call with.
+	Background  bool
+	RunningJobs []string
 }
 
 // workspaceClientDial is one in-flight or finished dial for a target. The

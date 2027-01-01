@@ -1009,7 +1009,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 			SleepWaitThreshold:         1500 * time.Millisecond,
 			RunningJobs:                []string{"j1"},
 		},
-		Settings:  core.ToolSettings{BashTimeoutS: 30, ObservationCapChars: 100, ReadOutputCapChars: 200},
+		Settings:  core.ToolSettings{BashTimeoutS: 30, BashTimeoutMS: 2500, ObservationCapChars: 100, ReadOutputCapChars: 200},
 		SessionID: "s1",
 		RunID:     "r1",
 		Handle:    "h1",
@@ -1046,7 +1046,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 		len(first.Policy.ReadRoots) != 1 || len(first.Policy.RunningJobs) != 1 {
 		t.Fatalf("policy = %+v", first.Policy)
 	}
-	if first.Settings.BashTimeoutS != 30 || first.Settings.ObservationCapChars != 100 || first.Settings.ReadOutputCapChars != 200 {
+	if first.Settings.BashTimeoutS != 30 || first.Settings.BashTimeoutMS != 2500 || first.Settings.ObservationCapChars != 100 || first.Settings.ReadOutputCapChars != 200 {
 		t.Fatalf("settings = %+v", first.Settings)
 	}
 	if first.Call.SessionID != "s1" || first.Call.RunID != "r1" || first.Call.Handle != "h1" ||

@@ -16,17 +16,19 @@ func TestResolveTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		requested time.Duration
-		settings  int
+		settings  core.ToolSettings
 		tool      time.Duration
 		want      time.Duration
 	}{
-		{"unconfigured call", 5 * time.Minute, 0, 0, 5 * time.Minute},
-		{"unconfigured default", 0, 0, 0, DefaultTimeout},
-		{"configured call below", 2 * time.Second, 3, 0, 2 * time.Second},
-		{"configured is the ceiling", 5 * time.Minute, 3, 0, 3 * time.Second},
-		{"configured default", 0, 3, 0, 3 * time.Second},
-		{"tool timeout is the ceiling", 5 * time.Minute, 0, time.Second, time.Second},
-		{"settings beat the tool", 0, 3, time.Second, 3 * time.Second},
+		{"unconfigured call", 5 * time.Minute, core.ToolSettings{}, 0, 5 * time.Minute},
+		{"unconfigured default", 0, core.ToolSettings{}, 0, DefaultTimeout},
+		{"configured call below", 2 * time.Second, core.ToolSettings{BashTimeoutS: 3}, 0, 2 * time.Second},
+		{"configured is the ceiling", 5 * time.Minute, core.ToolSettings{BashTimeoutS: 3}, 0, 3 * time.Second},
+		{"configured default", 0, core.ToolSettings{BashTimeoutS: 3}, 0, 3 * time.Second},
+		{"tool timeout is the ceiling", 5 * time.Minute, core.ToolSettings{}, time.Second, time.Second},
+		{"settings beat the tool", 0, core.ToolSettings{BashTimeoutS: 3}, time.Second, 3 * time.Second},
+		{"millisecond timeout is the ceiling", 5 * time.Minute, core.ToolSettings{BashTimeoutMS: 1500}, 0, 1500 * time.Millisecond},
+		{"seconds beat the millisecond timeout", 5 * time.Minute, core.ToolSettings{BashTimeoutS: 2, BashTimeoutMS: 500}, 0, 2 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := resolveTimeout(tc.requested, tc.settings, tc.tool); got != tc.want {

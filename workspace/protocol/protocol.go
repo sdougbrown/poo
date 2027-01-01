@@ -172,9 +172,10 @@ type Policy struct {
 
 // Settings are the tool settings the call runs with.
 type Settings struct {
-	BashTimeoutS        int `json:"bash_timeout_s,omitempty"`
-	ObservationCapChars int `json:"observation_cap_chars,omitempty"`
-	ReadOutputCapChars  int `json:"read_output_cap_chars,omitempty"`
+	BashTimeoutS        int   `json:"bash_timeout_s,omitempty"`
+	BashTimeoutMS       int64 `json:"bash_timeout_ms,omitempty"`
+	ObservationCapChars int   `json:"observation_cap_chars,omitempty"`
+	ReadOutputCapChars  int   `json:"read_output_cap_chars,omitempty"`
 }
 
 // Call carries the call's session and job identity.

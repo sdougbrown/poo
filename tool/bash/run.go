@@ -96,10 +96,14 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	if runCtx.Err() != nil {
 		return stopped(runCtx), nil
 	}
+	childEnv := env.Env
+	if !env.FinalEnv {
+		childEnv = t.childEnv(env.Env)
+	}
 	c := exec.Command{
 		Argv: exec.BashCall(command, args),
 		Dir:  env.WorkingDir,
-		Env:  t.childEnv(env.Env),
+		Env:  childEnv,
 	}
 	if !env.DisableBackgroundShorthand {
 		if _, name, _ := backgroundStatement(command); name == "setsid" {

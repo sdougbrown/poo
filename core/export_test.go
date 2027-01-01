@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -336,4 +337,15 @@ func (s *Session) WaitFeedSupervisorForTest(id string) {
 	done := s.feeds[id].done
 	s.mu.Unlock()
 	<-done
+}
+
+// WorkspaceTargetNamesForTest lists the tools core treats as workspace
+// targets, sorted.
+func WorkspaceTargetNamesForTest() []string {
+	names := make([]string, 0, len(workspaceTargets))
+	for name := range workspaceTargets {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }

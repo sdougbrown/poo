@@ -68,6 +68,16 @@ type Tool struct {
 // New returns a grep tool.
 func New() *Tool { return &Tool{} }
 
+// RemoteSettings returns the settings a remote host runs a grep call with.
+// A tool instance's observation cap wins over the session's, as it does
+// locally.
+func (t *Tool) RemoteSettings(settings core.ToolSettings) core.ToolSettings {
+	if t.ObservationCap > 0 {
+		settings.ObservationCapChars = t.ObservationCap
+	}
+	return settings
+}
+
 // Spec describes the tool.
 func (t *Tool) Spec() core.ToolSpec {
 	return core.ToolSpec{

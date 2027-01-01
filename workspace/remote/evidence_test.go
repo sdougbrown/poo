@@ -3,17 +3,21 @@ package remote_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/tool/bash"
+	"github.com/sdougbrown/poo/workspace/host"
 )
 
 type evidenceHook struct {
@@ -28,6 +32,33 @@ func (h *evidenceHook) BeforeTool(hctx core.HookContext, info core.ToolCallInfo)
 	h.infos = append(h.infos, info)
 	h.contexts = append(h.contexts, hctx)
 	return core.Allow(), nil
+}
+
+// argvRecordingExecutor wraps a real executor and records every child
+// command it launches, so a test can observe the launch argv directly.
+type argvRecordingExecutor struct {
+	base pooexec.Executor
+	mu   sync.Mutex
+	argv [][]string
+}
+
+func (e *argvRecordingExecutor) Name() string { return e.base.Name() }
+
+func (e *argvRecordingExecutor) Start(ctx context.Context, command pooexec.Command, out io.Writer) (pooexec.Process, error) {
+	e.mu.Lock()
+	e.argv = append(e.argv, slices.Clone(command.Argv))
+	e.mu.Unlock()
+	return e.base.Start(ctx, command, out)
+}
+
+func (e *argvRecordingExecutor) argvs() [][]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([][]string, len(e.argv))
+	for i, argv := range e.argv {
+		out[i] = slices.Clone(argv)
+	}
+	return out
 }
 
 type manualCompactor struct{}
@@ -148,7 +179,7 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	presetValue := "remote-preset-sentinel-5e2d"
 	sentinels := []string{addressToken, "unix://", envName, secret, presetValue}
 
-	sockDir := filepath.Join(t.TempDir(), addressToken)
+	sockDir := filepath.Join(shortSocketDir(t), addressToken)
 	if err := os.MkdirAll(sockDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +206,8 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 		integrationCall("c5", "workspaces", map[string]any{"action": "inspect", "name": "api"}),
 	)...)
 	sink := pootest.NewSink()
-	opts := integrationOptions(t, tr, sink, localDir, ws, integrationDialer(envName, secret).Dial)
+	captures := newDialCapture()
+	opts := integrationOptions(t, tr, sink, localDir, ws, capturingDialer(t, map[string]string{envName: secret}, captures))
 	opts.BeforeTool = []core.BeforeToolHook{hook}
 	opts.Compactor = manualCompactor{}
 	original := startIntegrationSession(t, opts)
@@ -212,19 +244,25 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	if notices == 0 {
 		t.Error("no workspace notice reached the model")
 	}
-	list := lastResultText(sink, "workspaces")
-	if !strings.Contains(list, "api") || !strings.Contains(list, "remote") || !strings.Contains(list, "default") {
-		t.Errorf("workspaces list = %q, want the sanitized remote binding", list)
-	}
 	results := integrationResults(sink, "workspaces")
 	if len(results) != 2 {
 		t.Fatalf("workspaces results = %d, want 2", len(results))
 	}
-	for _, r := range results {
-		assertNoSentinels(t, "list/inspect", r.Text, sentinels)
+	listText, inspectText := results[0].Text, results[1].Text
+	assertNoSentinels(t, "workspace list", listText, sentinels)
+	assertNoSentinels(t, "workspace inspect", inspectText, sentinels)
+	for _, want := range []string{"Saved workspaces:", "api", "remote", "default"} {
+		if !strings.Contains(listText, want) {
+			t.Errorf("workspaces list = %q, want %q", listText, want)
+		}
 	}
-	if !strings.Contains(results[1].Text, "api tree") || !strings.Contains(results[1].Text, "preset: dev") {
-		t.Errorf("inspect = %q, want description and preset", results[1].Text)
+	for _, want := range []string{"api", "remote", "default", "api tree", "preset: dev"} {
+		if !strings.Contains(inspectText, want) {
+			t.Errorf("workspace inspect = %q, want %q", inspectText, want)
+		}
+	}
+	if strings.Contains(inspectText, "Saved workspaces:") {
+		t.Errorf("inspect = %q, want a single workspace line", inspectText)
 	}
 
 	// Saved-script evidence carries the sanitized projection and the root.
@@ -233,12 +271,19 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 		t.Errorf("bash evidence = %s, want sanitized workspace metadata", evText)
 	}
 
-	// Compaction rebuilds the notice and keeps every surface clean.
+	// Compaction rebuilds the notice and keeps every surface clean. Only
+	// requests made after the compaction boundary are scanned for the rebuilt
+	// notice.
+	boundary := len(tr.Requests())
 	if _, err := original.Compact(context.Background(), core.CompactOptions{}); err != nil {
 		t.Fatalf("Compact: %v", err)
 	}
 	runIntegrationSession(t, original, "after compaction")
 	afterRequests := tr.Requests()
+	if len(afterRequests) <= boundary {
+		t.Fatalf("model requests = %d, want at least one after the compaction boundary %d", len(afterRequests), boundary)
+	}
+	afterRequests = afterRequests[boundary:]
 	assertNoSentinels(t, "requests after compaction", requestText(afterRequests), sentinels)
 	compactNotices := 0
 	for _, req := range afterRequests {
@@ -261,10 +306,19 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	// surface.
 	records := append([]core.Record{integrationSessionHeader(t, opts)}, sink.Records()...)
 	_, decoded := codecRecords(t, records)
+	oldCapture := captures.captureAt(listen)
+	if oldCapture == nil {
+		t.Fatal("the original session never contacted the old host")
+	}
+	oldCalls, oldInfo := len(oldCapture.requests), oldCapture.infoReqs
+	if oldCalls != 2 || oldInfo != 1 {
+		t.Errorf("old host contacts = %d calls/%d handshakes, want 2/1", oldCalls, oldInfo)
+	}
 	if err := original.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	newSock := filepath.Join(t.TempDir(), "ws.sock")
+	targetsBefore := len(captures.targetsSnapshot())
+	newSock := filepath.Join(shortSocketDir(t), "ws.sock")
 	newListen := (&url.URL{Scheme: "unix", Path: newSock}).String()
 	newHostRoot := t.TempDir()
 	writeTestFile(t, filepath.Join(newHostRoot, "after.txt"), "new-host-content")
@@ -283,8 +337,8 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 		integrationCall("r1", "read", map[string]any{"workspace": "api", "path": "after.txt"}),
 	)...)
 	newSink := pootest.NewSink()
-	newDialer, capture := integrationDialerWithTransport(t, newHost.Addr(), newEnv, newSecret)
-	restoreOpts := integrationOptions(t, newTr, newSink, localDir, newWS, newDialer.Dial)
+	newDial := capturingDialer(t, map[string]string{newEnv: newSecret}, captures)
+	restoreOpts := integrationOptions(t, newTr, newSink, localDir, newWS, newDial)
 	restoreOpts.BeforeTool = []core.BeforeToolHook{hook}
 	restored, _, err := core.Restore(restoreOpts, decoded)
 	if err != nil {
@@ -302,8 +356,25 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	if got := readTestFile(t, filepath.Join(hostRoot, "probe.txt")); got != "remote-probe-content" {
 		t.Errorf("old host tree changed: %q", got)
 	}
-	if len(capture.requests) != 1 || capture.infoReqs != 1 {
-		t.Errorf("new host calls=%d info=%d, want one call and one handshake; old records text=%q", len(capture.requests), capture.infoReqs, recordText)
+	restoredTargets := captures.targetsSnapshot()[targetsBefore:]
+	if len(restoredTargets) != 1 {
+		t.Fatalf("restored dials = %d, want one: %+v", len(restoredTargets), restoredTargets)
+	}
+	if restoredTargets[0].Address != newHost.Addr() || restoredTargets[0].CredentialEnv != newEnv {
+		t.Errorf("restored dial target = %+v, want the new host binding", restoredTargets[0])
+	}
+	newCapture := captures.captureAt(newHost.Addr())
+	if newCapture == nil {
+		t.Fatal("the restored session never contacted the new host")
+	}
+	if len(newCapture.requests) != 1 || newCapture.infoReqs != 1 {
+		t.Errorf("new host calls=%d info=%d, want one call and one handshake; old records text=%q", len(newCapture.requests), newCapture.infoReqs, recordText)
+	}
+	if len(newCapture.requests) == 1 && newCapture.requests[0].Tool != "read" {
+		t.Errorf("new host call tool = %q, want read", newCapture.requests[0].Tool)
+	}
+	if len(oldCapture.requests) != oldCalls || oldCapture.infoReqs != oldInfo {
+		t.Errorf("old host contacted after restore: calls=%d info=%d, want %d/%d", len(oldCapture.requests), oldCapture.infoReqs, oldCalls, oldInfo)
 	}
 	recordTexts(t, newSink, newSentinels)
 	assertNoSentinels(t, "restored requests", requestText(newTr.Requests()), newSentinels)
@@ -315,8 +386,13 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 func TestCredentialNeverInArgvTranscriptOrRecords(t *testing.T) {
 	envName := "POO_S6_SECRET_ENV_SENTINEL"
 	secret := "remote-credential-value-sentinel-8c4a1f"
+	recorder := &argvRecordingExecutor{base: bash.NewLocal()}
 	hostRoot := t.TempDir()
-	h := startIntegrationHost(t, "", hostRoot, envName, secret, nil)
+	h := startIntegrationHost(t, "", hostRoot, envName, secret, func(cfg *host.Config) {
+		tools := remoteHostTools()
+		tools["bash"] = bash.New(bash.WithExecutor(recorder))
+		cfg.Tools = tools
+	})
 	ws := &core.WorkspaceOptions{
 		Remotes: map[string]core.RemoteWorkspace{
 			"api": {Address: h.Addr(), CredentialEnv: envName},
@@ -348,6 +424,15 @@ func TestCredentialNeverInArgvTranscriptOrRecords(t *testing.T) {
 	if len(bash) != 1 || bash[0].IsError || !strings.Contains(bash[0].Text, "credential-ok") {
 		t.Fatalf("bash result = %+v", bash)
 	}
+	launches := recorder.argvs()
+	if len(launches) != 1 {
+		t.Fatalf("observed bash launches = %d, want 1", len(launches))
+	}
+	joinedArgv := strings.Join(launches[0], "\x00")
+	if !strings.Contains(joinedArgv, "credential-ok") {
+		t.Errorf("observed bash argv = %q, want the command", launches[0])
+	}
+	assertNoSentinels(t, "bash child argv", joinedArgv, sentinels)
 	read := integrationResults(sink, "read")
 	if len(read) != 1 || !read[0].IsError || !strings.Contains(read[0].Text, "missing.txt") {
 		t.Fatalf("read result = %+v, want the error result without the secret", read)
@@ -382,7 +467,7 @@ func TestRemoteBashChildEnvironmentIsolation(t *testing.T) {
 	)...)
 	sink := pootest.NewSink()
 	dialer, capture := integrationDialerWithTransport(t, h.Addr(), clientEnv, sharedSecret)
-	opts := integrationOptions(t, tr, sink, t.TempDir(), ws, dialer.Dial)
+	opts := integrationOptions(t, tr, sink, t.TempDir(), ws, dialer)
 	opts.Env = append(opts.Env, "KEEP=keep-value", clientEnv+"="+sharedSecret, hostEnv+"="+hostPlaceholder)
 	opts.Tools = remoteSessionTools()
 	opts.Tools["bash"] = bash.New(bash.WithScrub(bash.Scrub{Deny: []string{clientEnv}}))
@@ -390,8 +475,11 @@ func TestRemoteBashChildEnvironmentIsolation(t *testing.T) {
 	runIntegrationSession(t, s, "child env isolation")
 
 	bash := integrationResults(sink, "bash")
-	if len(bash) != 1 || bash[0].IsError || !strings.Contains(bash[0].Text, "keep-value|unset|unset") {
-		t.Fatalf("bash result = %+v text=%q isError=%v, want scrubbed child environment", bash, bash[0].Text, bash[0].IsError)
+	if len(bash) != 1 {
+		t.Fatalf("bash results = %+v, want one", bash)
+	}
+	if bash[0].IsError || !strings.Contains(bash[0].Text, "keep-value|unset|unset") {
+		t.Fatalf("bash result = %+v text=%q isError=%v, want scrubbed child environment", bash[0], bash[0].Text, bash[0].IsError)
 	}
 	for _, bad := range []string{sharedSecret, hostPlaceholder} {
 		if strings.Contains(bash[0].Text, bad) {
@@ -406,4 +494,78 @@ func TestRemoteBashChildEnvironmentIsolation(t *testing.T) {
 		t.Errorf("wire env carries the client credential: %v", capture.requests[0].Env)
 	}
 	recordTexts(t, sink, []string{sharedSecret, hostPlaceholder})
+}
+
+func TestRemoteBashUsesFinalChildEnvironment(t *testing.T) {
+	t.Run("custom and denied editor names", func(t *testing.T) {
+		hostRoot := t.TempDir()
+		h := startIntegrationHost(t, "", hostRoot, integrationCredEnv, integrationCredential, nil)
+		ws := &core.WorkspaceOptions{
+			Remotes: map[string]core.RemoteWorkspace{
+				"api": {Address: h.Addr(), CredentialEnv: integrationCredEnv},
+			},
+			Default: "api",
+		}
+		tr := integrationTransport(integrationTurns(
+			integrationCall("c1", "bash", map[string]any{
+				"command": `printf '%s|%s|%s' "${EDITOR-unset}" "${GIT_EDITOR-unset}" "${VISUAL-unset}"`,
+			}),
+		)...)
+		sink := pootest.NewSink()
+		opts := integrationOptions(t, tr, sink, t.TempDir(), ws, integrationDialer(integrationCredEnv, integrationCredential).Dial)
+		opts.Env = append(remoteSessionEnv(), "EDITOR=inherited-editor", "GIT_EDITOR=inherited-git", "VISUAL=inherited-visual")
+		opts.Tools = remoteSessionTools()
+		opts.Tools["bash"] = bash.New(bash.WithScrub(bash.Scrub{
+			Set:  map[string]string{"EDITOR": "client-editor", "GIT_EDITOR": "client-git"},
+			Deny: []string{"VISUAL"},
+		}))
+		s := startIntegrationSession(t, opts)
+		runIntegrationSession(t, s, "final child environment")
+		bashResults := integrationResults(sink, "bash")
+		if len(bashResults) != 1 || bashResults[0].IsError {
+			t.Fatalf("bash results = %+v", bashResults)
+		}
+		if got := bashResults[0].Text; !strings.Contains(got, "client-editor|client-git|unset") {
+			t.Errorf("remote bash output = %q, want client-editor|client-git|unset", got)
+		}
+		if strings.Contains(bashResults[0].Text, "inherited-") {
+			t.Errorf("remote bash output carries an inherited editor value: %q", bashResults[0].Text)
+		}
+	})
+
+	t.Run("host credential overlapping an editor default", func(t *testing.T) {
+		clientEnv := "POO_REMOTE_CLIENT_CRED"
+		sharedSecret := "remote-editor-credential-sentinel"
+		hostRoot := t.TempDir()
+		h := startIntegrationHost(t, "", hostRoot, "EDITOR", sharedSecret, nil)
+		ws := &core.WorkspaceOptions{
+			Remotes: map[string]core.RemoteWorkspace{
+				"api": {Address: h.Addr(), CredentialEnv: clientEnv},
+			},
+			Default: "api",
+		}
+		tr := integrationTransport(integrationTurns(
+			integrationCall("c1", "bash", map[string]any{
+				"command": `printf '%s|%s' "${EDITOR-unset}" "${GIT_EDITOR-unset}"`,
+			}),
+		)...)
+		sink := pootest.NewSink()
+		opts := integrationOptions(t, tr, sink, t.TempDir(), ws, integrationDialer(clientEnv, sharedSecret).Dial)
+		opts.Tools = remoteSessionTools()
+		opts.Tools["bash"] = bash.New(bash.WithScrub(bash.Scrub{
+			Set: map[string]string{"EDITOR": "client-editor", "GIT_EDITOR": "client-git"},
+		}))
+		s := startIntegrationSession(t, opts)
+		runIntegrationSession(t, s, "host credential editor")
+		bashResults := integrationResults(sink, "bash")
+		if len(bashResults) != 1 || bashResults[0].IsError {
+			t.Fatalf("bash results = %+v", bashResults)
+		}
+		if got := bashResults[0].Text; !strings.Contains(got, "unset|client-git") {
+			t.Errorf("remote bash output = %q, want unset|client-git", got)
+		}
+		if strings.Contains(bashResults[0].Text, sharedSecret) || strings.Contains(bashResults[0].Text, "client-editor") {
+			t.Errorf("remote bash output leaks a credential or removed editor: %q", bashResults[0].Text)
+		}
+	})
 }

@@ -514,12 +514,29 @@ func TestWorkspaceSchemaMatchesTargets(t *testing.T) {
 		"bash": true, "read": true, "edit": true, "write": true,
 		"grep": true, "codegraph": true, "patch": true,
 	}
+	actual := map[string]bool{}
+	for _, name := range core.WorkspaceTargetNamesForTest() {
+		actual[name] = true
+		if !want[name] {
+			t.Errorf("workspaceTargets gained %q; add it to this test's tool fixture and expectation", name)
+		}
+	}
+	for name := range want {
+		if !actual[name] {
+			t.Errorf("workspaceTargets lost %q", name)
+		}
+	}
 	tools := map[string]core.Tool{
 		"bash": bash.New(), "read": read.New(), "edit": edit.New(),
 		"write": write.New(), "grep": grep.New(), "codegraph": codegraph.New(),
 		"patch": patch.New(), "echo": &echoTool{},
 	}
 	order := []string{"bash", "read", "edit", "write", "grep", "codegraph", "patch", "echo"}
+	for name := range want {
+		if _, ok := tools[name]; !ok {
+			t.Fatalf("workspace target %q has no tool in this test's fixture", name)
+		}
+	}
 	for _, enabled := range []bool{false, true} {
 		tr := scripted([]fakeResponse{{text: "done"}})
 		opts := testOptions(t, tr, &echoTool{}, &recordingSink{})

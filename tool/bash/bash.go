@@ -642,11 +642,13 @@ func requestedJobTimeout(ms *float64) time.Duration {
 // bound: it is the default, and a call's own timeout may shorten it but
 // never pass it. With nothing configured, a call may ask for up to
 // MaxCallTimeout, and DefaultTimeout applies when it asks for none.
-func resolveTimeout(requested time.Duration, settings int, tool time.Duration) time.Duration {
+func resolveTimeout(requested time.Duration, settings core.ToolSettings, tool time.Duration) time.Duration {
 	configured := time.Duration(0)
 	switch {
-	case settings > 0:
-		configured = time.Duration(settings) * time.Second
+	case settings.BashTimeoutS > 0:
+		configured = time.Duration(settings.BashTimeoutS) * time.Second
+	case settings.BashTimeoutMS > 0:
+		configured = time.Duration(settings.BashTimeoutMS) * time.Millisecond
 	case tool > 0:
 		configured = tool
 	}
@@ -671,7 +673,24 @@ func (t *Tool) ForegroundTimeout(in core.Prepared, settings core.ToolSettings) t
 	if !ok {
 		return 0
 	}
-	return resolveTimeout(p.timeout, settings.BashTimeoutS, t.Timeout)
+	return resolveTimeout(p.timeout, settings, t.Timeout)
+}
+
+// RemoteSettings returns the settings a remote host runs a Bash call with.
+// The session's configured timeout wins over the tool instance's own; a
+// tool timeout the session does not override travels in milliseconds.
+func (t *Tool) RemoteSettings(settings core.ToolSettings) core.ToolSettings {
+	if settings.BashTimeoutS <= 0 && settings.BashTimeoutMS <= 0 && t.Timeout > 0 {
+		ms := t.Timeout / time.Millisecond
+		if t.Timeout%time.Millisecond != 0 {
+			ms++
+		}
+		settings.BashTimeoutMS = int64(ms)
+	}
+	if t.ObservationCap > 0 {
+		settings.ObservationCapChars = t.ObservationCap
+	}
+	return settings
 }
 
 // JobTimeout returns the job bound the call asked for.
@@ -725,7 +744,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			env.Env = exec.ScrubEnv(env.Env, exec.Scrub{Set: p.workspaceEnv})
 		}
 	}
-	timeout := resolveTimeout(p.timeout, env.Settings.BashTimeoutS, t.Timeout)
+	timeout := resolveTimeout(p.timeout, env.Settings, t.Timeout)
 
 	cap := t.ObservationCap
 	if cap <= 0 {

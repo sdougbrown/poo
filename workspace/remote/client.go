@@ -160,6 +160,7 @@ func policyFrom(env core.PrepareEnv) protocol.Policy {
 func settingsFrom(s core.ToolSettings) protocol.Settings {
 	return protocol.Settings{
 		BashTimeoutS:        s.BashTimeoutS,
+		BashTimeoutMS:       s.BashTimeoutMS,
 		ObservationCapChars: s.ObservationCapChars,
 		ReadOutputCapChars:  s.ReadOutputCapChars,
 	}
