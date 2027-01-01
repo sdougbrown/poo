@@ -50,6 +50,16 @@ func parityFiles(t *testing.T, roots []string, files map[string]string) {
 // real remote host workspace with identical tools and settings.
 func runParity(t *testing.T, files map[string]string, scenario []pootest.Call, tweak func(*core.Options)) parityRun {
 	t.Helper()
+	p := prepareParity(t, files, scenario, tweak)
+	runParitySessions(t, p)
+	return p
+}
+
+// prepareParity builds the local and remote session pair for a parity row.
+// The roots, the host and the sessions exist; neither session has run yet, so
+// a caller can install a guard before the first wait begins.
+func prepareParity(t *testing.T, files map[string]string, scenario []pootest.Call, tweak func(*core.Options)) parityRun {
+	t.Helper()
 	localRoot := t.TempDir()
 	hostRoot := t.TempDir()
 	parityFiles(t, []string{localRoot, hostRoot}, files)
@@ -90,12 +100,37 @@ func runParity(t *testing.T, files map[string]string, scenario []pootest.Call, t
 	}
 	local := startIntegrationSession(t, localOpts)
 	remote := startIntegrationSession(t, remoteOpts)
-	runIntegrationSession(t, local, "parity")
-	runIntegrationSession(t, remote, "parity")
 	return parityRun{
 		localSink: localSink, remoteSink: remoteSink, localTr: localTr, remoteTr: remoteTr,
 		capture: capture, localRoot: localRoot, hostRoot: hostRoot, local: local, remote: remote,
 	}
+}
+
+func runParitySessions(t *testing.T, p parityRun) {
+	t.Helper()
+	runIntegrationSession(t, p.local, "parity")
+	runIntegrationSession(t, p.remote, "parity")
+}
+
+// runParitySessionsWithContext runs both parity sessions under one bounded
+// context, so a test-installed guard covers Prompt and Wait as well as the
+// job waits that follow.
+func runParitySessionsWithContext(ctx context.Context, p parityRun) error {
+	for _, session := range []struct {
+		name string
+		s    *core.Session
+	}{{"local", p.local}, {"remote", p.remote}} {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if _, err := session.s.Prompt(ctx, "parity"); err != nil {
+			return fmt.Errorf("%s Prompt: %w", session.name, err)
+		}
+		if _, err := session.s.Wait(ctx); err != nil {
+			return fmt.Errorf("%s Wait: %w", session.name, err)
+		}
+	}
+	return nil
 }
 
 func (p parityRun) normalize(text string) string {
@@ -597,10 +632,11 @@ func TestLocalRemoteParityTable(t *testing.T) {
 		for i := range scenario {
 			scenario[i].Arguments = addWorkspace(t, scenario[i].Arguments, "ws")
 		}
-		p := runParity(t, nil, scenario, func(opts *core.Options) {
+		p := prepareParity(t, nil, scenario, func(opts *core.Options) {
 			opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		const guard = 10 * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), guard)
 		var releaseOnce sync.Once
 		release := func() {
 			releaseOnce.Do(func() {
@@ -620,6 +656,13 @@ func TestLocalRemoteParityTable(t *testing.T) {
 			cancel()
 			<-released
 		}()
+		runErr := runParitySessionsWithContext(ctx, p)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("foreground marker %q was not written within %s; released both roots to stop the background job: %v", gate, guard, runErr)
+		}
+		if runErr != nil {
+			t.Fatalf("running parity sessions: %v", runErr)
+		}
 		if err := p.local.WaitJobs(ctx); err != nil {
 			t.Fatalf("local WaitJobs: %v", err)
 		}
