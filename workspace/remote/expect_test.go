@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -685,6 +686,209 @@ func TestRemoteWorkspaceCancelInsideTransportFallback(t *testing.T) {
 	if got != 1 {
 		t.Fatalf("cancel POST count = %d, want 1", got)
 	}
+}
+
+// delayedAfterContext forwards Done and Err to the caller while delaying the
+// context.AfterFunc handoff behind a release gate. A caller can therefore
+// observe cancellation before its callback is allowed to start.
+type delayedAfterContext struct {
+	base      context.Context
+	done      chan struct{}
+	gate      chan struct{}
+	afterDone chan struct{}
+
+	releaseOnce sync.Once
+	mu          sync.Mutex
+	stopped     bool
+	started     bool
+}
+
+func newDelayedAfterContext(base context.Context) *delayedAfterContext {
+	c := &delayedAfterContext{
+		base:      base,
+		done:      make(chan struct{}),
+		gate:      make(chan struct{}),
+		afterDone: make(chan struct{}),
+	}
+	go func() {
+		<-base.Done()
+		close(c.done)
+	}()
+	return c
+}
+
+func (c *delayedAfterContext) Deadline() (time.Time, bool) { return c.base.Deadline() }
+func (c *delayedAfterContext) Done() <-chan struct{}       { return c.done }
+func (c *delayedAfterContext) Err() error                  { return c.base.Err() }
+func (c *delayedAfterContext) Value(key any) any           { return c.base.Value(key) }
+
+func (c *delayedAfterContext) AfterFunc(f func()) func() bool {
+	go func() {
+		defer close(c.afterDone)
+		<-c.base.Done()
+		<-c.gate
+		c.mu.Lock()
+		if c.stopped {
+			c.mu.Unlock()
+			return
+		}
+		c.started = true
+		c.mu.Unlock()
+		f()
+	}()
+	return func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.started {
+			return false
+		}
+		c.stopped = true
+		return true
+	}
+}
+
+func (c *delayedAfterContext) release() {
+	c.releaseOnce.Do(func() { close(c.gate) })
+}
+
+func (c *delayedAfterContext) callbackStarted() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.started
+}
+
+type observedCancelRequest struct {
+	method    string
+	auth      string
+	callID    string
+	decodeErr error
+}
+
+func observeCancelRequest(req *http.Request) observedCancelRequest {
+	body, _ := io.ReadAll(req.Body)
+	var payload protocol.CancelRequest
+	decodeErr := protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &payload)
+	return observedCancelRequest{
+		method:    req.Method,
+		auth:      req.Header.Get(protocol.HeaderAuthorization),
+		callID:    payload.CallID,
+		decodeErr: decodeErr,
+	}
+}
+
+type delayedCancelFixture struct {
+	srv      *rawHTTPServer
+	bodySeen chan []byte
+	cancels  chan observedCancelRequest
+}
+
+func startDelayedCancelServer(t *testing.T, hangCancel bool) *delayedCancelFixture {
+	t.Helper()
+	infoBody := infoJSON("/root")
+	notFound := rawErrorResponse(t, "workspace host: call not found")
+	routeNotFound := rawErrorResponse(t, "workspace host: route not found")
+	f := &delayedCancelFixture{
+		bodySeen: make(chan []byte, 1),
+		cancels:  make(chan observedCancelRequest, 16),
+	}
+	f.srv = startRawHTTPServer(t, func(rc *rawHTTPConn, req *http.Request) bool {
+		switch req.URL.Path {
+		case protocol.RouteInfo:
+			_, _ = io.Copy(io.Discard, req.Body)
+			_ = writeRawJSON(rc.conn, http.StatusOK, infoBody)
+			return true
+		case protocol.RouteCall:
+			data, _ := io.ReadAll(req.Body)
+			f.bodySeen <- data
+			return false
+		case protocol.RouteCancel:
+			f.cancels <- observeCancelRequest(req)
+			if hangCancel {
+				<-rc.stop
+				return false
+			}
+			_ = writeRawJSON(rc.conn, http.StatusNotFound, notFound)
+			return false
+		default:
+			_ = writeRawJSON(rc.conn, http.StatusNotFound, routeNotFound)
+			return true
+		}
+	})
+	return f
+}
+
+func exerciseDelayedPropagationCancel(t *testing.T, f *delayedCancelFixture, tweak func(*remote.Dialer)) {
+	t.Helper()
+	signaler := &bodyReadSignalTransport{
+		base:     rawDialTransport(f.srv.addr, time.Second),
+		readSeen: make(chan struct{}),
+	}
+	d := integrationDialer(integrationCredEnv, integrationCredential)
+	remote.SetTestTransport(d, signaler)
+	if tweak != nil {
+		tweak(d)
+	}
+	client := dialRawRemote(t, f.srv.addr, d)
+
+	base, cancelBase := context.WithCancelCause(context.Background())
+	defer cancelBase(nil)
+	ctx := newDelayedAfterContext(base)
+	t.Cleanup(ctx.release)
+	done := make(chan callOutcome, 1)
+	go func() {
+		res, err := client.Call(ctx, workspaceRequest(client, "read", json.RawMessage(`{"path":"a"}`)))
+		done <- callOutcome{res: res, err: err}
+	}()
+	awaitRemoteSignal(t, signaler.readSeen, "the transport fallback body read", 5*time.Second)
+	cancelBase(context.DeadlineExceeded)
+	out := awaitRemoteSignal(t, done, "the delayed-propagation call", 5*time.Second)
+	if !errors.Is(out.err, context.DeadlineExceeded) {
+		t.Fatalf("delayed-propagation call error = %v, want context.DeadlineExceeded", out.err)
+	}
+	entry := awaitRemoteSignal(t, f.cancels, "the authenticated cancel POST", 5*time.Second)
+	if entry.method != http.MethodPost {
+		t.Fatalf("cancel method = %q, want POST", entry.method)
+	}
+	if entry.auth != protocol.AuthorizationHeader(integrationCredential) {
+		t.Fatalf("cancel authorization = %q, want the workspace credential", entry.auth)
+	}
+	if entry.decodeErr != nil {
+		t.Fatalf("decoding the cancel body: %v", entry.decodeErr)
+	}
+	if len(entry.callID) != 32 {
+		t.Fatalf("cancel call id = %q, want 32 hex characters", entry.callID)
+	}
+	if _, err := hex.DecodeString(entry.callID); err != nil {
+		t.Fatalf("cancel call id = %q, want hex: %v", entry.callID, err)
+	}
+	data := awaitRemoteSignal(t, f.bodySeen, "the server call body completion", 5*time.Second)
+	if len(data) != 0 {
+		t.Fatalf("delayed-propagation call sent %d tool body bytes", len(data))
+	}
+	ctx.release()
+	awaitRemoteSignal(t, ctx.afterDone, "the delayed AfterFunc handoff", 5*time.Second)
+	if ctx.callbackStarted() {
+		t.Fatal("the delayed cancel callback started after the watcher was stopped")
+	}
+	select {
+	case extra := <-f.cancels:
+		t.Fatalf("duplicate cancel POST observed: %+v", extra)
+	default:
+	}
+}
+
+func TestRemoteWorkspaceCancelDelayedPropagation(t *testing.T) {
+	t.Run("live server receives one authenticated cancel", func(t *testing.T) {
+		f := startDelayedCancelServer(t, false)
+		exerciseDelayedPropagationCancel(t, f, nil)
+	})
+
+	t.Run("hanging cancel transport stays bounded", func(t *testing.T) {
+		f := startDelayedCancelServer(t, true)
+		exerciseDelayedPropagationCancel(t, f, func(d *remote.Dialer) {
+			remote.SetCancelTimingForTest(d, 400*time.Millisecond, 250*time.Millisecond)
+		})
+	})
 }
 
 type handshakeDeadlineServer struct {
