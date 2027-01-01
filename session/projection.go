@@ -217,6 +217,16 @@ type scanned struct {
 	lastActivity time.Time
 }
 
+// summarized reports whether a summary reads more of a record than its name
+// and timestamp. The names are the ones add has a case for.
+func summarized(record string) bool {
+	switch record {
+	case "session.created", "run.started", "run.settled", "session.named":
+		return true
+	}
+	return false
+}
+
 // add reads one record into the scan.
 func (s *scanned) add(line summaryLine) {
 	switch line.Record {
