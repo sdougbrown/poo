@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -45,7 +46,14 @@ func remoteSessionTools() map[string]core.Tool {
 }
 
 func remoteHostTools() map[string]core.Tool {
-	return remoteSessionTools()
+	return map[string]core.Tool{
+		"read":      read.New(),
+		"write":     write.New(),
+		"edit":      edit.New(),
+		"grep":      grep.New(),
+		"patch":     patch.New(),
+		"codegraph": codegraph.New(),
+	}
 }
 
 var remoteToolOrder = []string{"read", "write", "edit", "grep", "patch", "codegraph", "bash"}
@@ -83,7 +91,11 @@ func shortSocketDir(t *testing.T, suffix ...string) string {
 func startIntegrationHost(t *testing.T, listen, root, credentialName, credential string, edit func(*host.Config)) *host.Host {
 	t.Helper()
 	if listen == "" {
-		listen = (&url.URL{Scheme: "unix", Path: filepath.Join(shortSocketDir(t), "ws.sock")}).String()
+		if runtime.GOOS == "windows" {
+			listen = startupListen(runtime.GOOS, "")
+		} else {
+			listen = startupListen(runtime.GOOS, filepath.Join(shortSocketDir(t), "ws.sock"))
+		}
 	}
 	cfg := host.Config{
 		Listen:        listen,
@@ -95,13 +107,15 @@ func startIntegrationHost(t *testing.T, listen, root, credentialName, credential
 			}
 			return "", false
 		},
-		Tools: remoteHostTools(),
 	}
 	if edit != nil {
 		edit(&cfg)
 	}
 	h, err := host.New(cfg)
 	if err != nil {
+		if errors.Is(err, host.ErrContainmentUnavailable) {
+			skipOrFailContainment(t, err)
+		}
 		t.Fatalf("host.New: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

@@ -79,6 +79,10 @@ jobs:
 
       - name: Test
         id: tests
+        env:
+          # This lane installs bubblewrap and requires the real host
+          # containment cases; a missing backend fails instead of skipping.
+          POO_REQUIRE_CONTAINMENT: "1"
         run: go test -race -count=1 ./...
 
       # Only this test reads the executor override. The other profiles and

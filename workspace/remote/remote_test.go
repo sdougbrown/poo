@@ -13,8 +13,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -66,15 +68,46 @@ func dialerFor(lookup func(string) (string, bool)) *remote.Dialer {
 	return d
 }
 
+const requireContainmentEnv = "POO_REQUIRE_CONTAINMENT"
+
+// skipOrFailContainment reports an unavailable containment backend. A
+// provisioned lane sets requireContainmentEnv to require the real host cases;
+// local development gets a visible skip.
+func skipOrFailContainment(t *testing.T, err error) {
+	t.Helper()
+	if os.Getenv(requireContainmentEnv) != "" {
+		t.Fatalf("containment is required by %s but unavailable: %v", requireContainmentEnv, err)
+	}
+	t.Skipf("skip: host containment is unavailable on this host: %v", err)
+}
+
+// startupListen returns a listen address valid on goos. Windows has no Unix
+// socket path form, so startup checks there use a loopback TCP address
+// instead of a drive-qualified unix path.
+func startupListen(goos, unixSocketPath string) string {
+	if goos == "windows" {
+		return "tcp://127.0.0.1:0"
+	}
+	return (&url.URL{Scheme: "unix", Path: unixSocketPath}).String()
+}
+
 func startUnixHost(t *testing.T, root, credentialName, credential string) *host.Host {
 	t.Helper()
-	return startUnixHostAt(t, filepath.Join(t.TempDir(), "ws.sock"), root, credentialName, credential)
+	return startHostAtListen(t, startupListen(runtime.GOOS, filepath.Join(t.TempDir(), "ws.sock")), root, credentialName, credential)
 }
 
 func startUnixHostAt(t *testing.T, socketPath, root, credentialName, credential string) *host.Host {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket paths are unavailable on Windows")
+	}
+	return startHostAtListen(t, startupListen(runtime.GOOS, socketPath), root, credentialName, credential)
+}
+
+func startHostAtListen(t *testing.T, listen, root, credentialName, credential string) *host.Host {
+	t.Helper()
 	h, err := host.New(host.Config{
-		Listen:        (&url.URL{Scheme: "unix", Path: socketPath}).String(),
+		Listen:        listen,
 		Root:          root,
 		CredentialEnv: credentialName,
 		LookupEnv: func(name string) (string, bool) {
@@ -85,6 +118,9 @@ func startUnixHostAt(t *testing.T, socketPath, root, credentialName, credential 
 		},
 	})
 	if err != nil {
+		if errors.Is(err, host.ErrContainmentUnavailable) {
+			skipOrFailContainment(t, err)
+		}
 		t.Fatalf("host.New: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -105,6 +141,79 @@ func startUnixHostAt(t *testing.T, socketPath, root, credentialName, credential 
 		_ = h.Close(closeCtx)
 	})
 	return h
+}
+
+// TestStartupListenAddressAvoidsWindowsDrivePath simulates Windows-format
+// input on any host: a drive-qualified temp path must not be turned into an
+// unix address that fails before the host can refuse containment.
+func TestStartupListenAddressAvoidsWindowsDrivePath(t *testing.T) {
+	const windowsPath = `C:\Users\runner\AppData\Local\Temp\ws.sock`
+	windowsListen := startupListen("windows", windowsPath)
+	addr, err := protocol.ParseAddress(windowsListen)
+	if err != nil {
+		t.Fatalf("windows listen address %q: %v", windowsListen, err)
+	}
+	if addr.Scheme != "tcp" || addr.Target != "127.0.0.1:0" {
+		t.Fatalf("windows listen address = %+v, want loopback tcp", addr)
+	}
+	linuxListen := startupListen("linux", "/tmp/ws.sock")
+	addr, err = protocol.ParseAddress(linuxListen)
+	if err != nil || addr.Scheme != "unix" || addr.Target != "/tmp/ws.sock" {
+		t.Fatalf("linux listen address %q = %+v (%v)", linuxListen, addr, err)
+	}
+}
+
+const remoteContainmentRequirementHelperEnv = "POO_TEST_REMOTE_CONTAINMENT_REQUIREMENT_HELPER"
+
+// TestRemoteContainmentRequirementHelper covers the provisioned-lane
+// requirement: with the requirement variable set, an unavailable containment
+// backend fails the helper; with it unset, the helper reports a visible skip.
+func TestRemoteContainmentRequirementHelper(t *testing.T) {
+	if os.Getenv(remoteContainmentRequirementHelperEnv) == "1" {
+		skipOrFailContainment(t, host.ErrContainmentUnavailable)
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("test binary: %v", err)
+	}
+	run := func(t *testing.T, required bool) (string, error) {
+		t.Helper()
+		env := make([]string, 0, len(os.Environ())+2)
+		for _, entry := range os.Environ() {
+			name, _, ok := strings.Cut(entry, "=")
+			if ok && (name == remoteContainmentRequirementHelperEnv || name == requireContainmentEnv) {
+				continue
+			}
+			env = append(env, entry)
+		}
+		env = append(env, remoteContainmentRequirementHelperEnv+"=1")
+		if required {
+			env = append(env, requireContainmentEnv+"=1")
+		}
+		cmd := exec.Command(exe, "-test.run=^TestRemoteContainmentRequirementHelper$", "-test.v")
+		cmd.Env = env
+		output, runErr := cmd.CombinedOutput()
+		return string(output), runErr
+	}
+	t.Run("required fails", func(t *testing.T) {
+		output, runErr := run(t, true)
+		if runErr == nil {
+			t.Fatalf("helper skipped instead of failing when %s is set: %s", requireContainmentEnv, output)
+		}
+		if !strings.Contains(output, "containment is required") {
+			t.Fatalf("failure did not name the containment requirement: %s", output)
+		}
+	})
+	t.Run("unset skips visibly", func(t *testing.T) {
+		output, runErr := run(t, false)
+		if runErr != nil {
+			t.Fatalf("helper failed instead of skipping when %s is unset: %s", requireContainmentEnv, output)
+		}
+		if !strings.Contains(output, "SKIP") || !strings.Contains(output, "host containment is unavailable") {
+			t.Fatalf("helper did not report a visible skip: %s", output)
+		}
+	})
 }
 
 func fakeServer(t *testing.T, handler http.HandlerFunc) string {
@@ -257,7 +366,7 @@ func TestRemoteWorkspaceAuthFailureNamesWorkspace(t *testing.T) {
 	}
 	defer client.Close()
 	wantRoot, _ := filepath.EvalSymlinks(sub)
-	if got := client.Info(); got.Root != wantRoot || !slices.Equal(got.Tools, []string{"codegraph", "edit", "grep", "patch", "read", "write"}) {
+	if got := client.Info(); got.Root != wantRoot || !slices.Equal(got.Tools, []string{"bash", "codegraph", "edit", "grep", "patch", "read", "write"}) {
 		t.Fatalf("Info = %+v, want root %q and the standard file tools", got, wantRoot)
 	}
 	t.Run("session calls fail naming the workspace", func(t *testing.T) {

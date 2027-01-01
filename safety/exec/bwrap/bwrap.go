@@ -60,10 +60,9 @@ const (
 	// parentFD is the descriptor the helper watches for the executor's
 	// death.
 	parentFD = 5
-	// statusFDEnv names the descriptor for the helper.
-	statusFDEnv = "POO_BWRAP_STATUS_FD"
-	// parentFDEnv names the parent-death descriptor for the helper.
-	parentFDEnv = "POO_BWRAP_PARENT_FD"
+	// payloadEnvFD is the descriptor the executor writes the payload
+	// environment to; the helper reads it inside containment.
+	payloadEnvFD = 6
 	// helperArg is the first argument the helper is invoked with.
 	helperArg = "__poo_bwrap_helper__"
 	// helperPath is where the helper is bound inside the sandbox.
@@ -72,6 +71,15 @@ const (
 	// the host has one.
 	resolveBind = "/run/systemd/resolve"
 )
+
+// launcherEnv returns the fixed, host-controlled environment for the
+// trusted launcher and helper. It never includes the caller's request
+// environment or the host process environment: the payload environment
+// travels separately on payloadEnvFD and is installed only inside
+// containment.
+func launcherEnv() []string {
+	return append([]string{"PATH=/usr/bin:/bin"}, raceLauncherEnv()...)
+}
 
 // ReadyTimeout bounds the wait for bubblewrap's startup gate: a
 // launcher that has not released the namespace child within it has
@@ -119,13 +127,20 @@ type Options struct {
 
 // Executor runs a command in a bubblewrap sandbox.
 type Executor struct {
+	// initialized reports that New constructed the executor and its startup
+	// probe succeeded. A zero-value or nil executor never claims containment.
+	initialized bool
 	// gateTimeout bounds the startup gate's wait; tests bound it short.
 	gateTimeout time.Duration
 	binary      string
-	opts        Options
+	// opts is the effective configuration frozen when New built the
+	// executor: caller-owned bind slices and the network value are copied,
+	// and the default read-only binds are captured at that moment.
+	opts Options
 
-	// masksMu guards the expansion cache. The binds do not change, so
-	// a bind's expansion is computed once and reused by every command.
+	// masksMu guards the read-only bind expansion cache: immutable
+	// system binds under the executor's configured masker may be reused,
+	// while the writable root and any per-call masker are always fresh.
 	masksMu   sync.Mutex
 	maskCache map[string][]string
 }
@@ -138,8 +153,12 @@ type Executor struct {
 // this executor must not run its commands unconfined instead.
 func New(opts Options) (*Executor, error) {
 	binary := opts.Binary
-	if binary == "" {
-		found, err := exec.LookPath("bwrap")
+	if binary == "" || !strings.ContainsRune(binary, filepath.Separator) {
+		name := binary
+		if name == "" {
+			name = "bwrap"
+		}
+		found, err := exec.LookPath(name)
 		if err != nil {
 			return nil, &UnavailableError{
 				Detail: "bubblewrap is not installed",
@@ -148,17 +167,63 @@ func New(opts Options) (*Executor, error) {
 		}
 		binary = found
 	}
-	if err := probe(binary, opts); err != nil {
+	if !filepath.IsAbs(binary) {
+		abs, err := filepath.Abs(binary)
+		if err != nil {
+			return nil, &UnavailableError{
+				Detail: "bubblewrap cannot create the sandbox's namespaces",
+				Err:    err,
+			}
+		}
+		binary = abs
+	}
+	effective := freezeOptions(opts)
+	if len(effective.ROBinds) == 0 {
+		effective.ROBinds = append([]string(nil), DefaultROBinds...)
+	}
+	executor := &Executor{binary: binary, opts: effective, maskCache: map[string][]string{}, gateTimeout: ReadyTimeout}
+	if err := executor.probe(); err != nil {
 		return nil, &UnavailableError{
-			Detail: "bubblewrap cannot create the sandbox's namespaces",
+			Detail: "bubblewrap cannot run the sandbox's strict launch path",
 			Err:    err,
 		}
 	}
-	return &Executor{binary: binary, opts: opts, maskCache: map[string][]string{}, gateTimeout: ReadyTimeout}, nil
+	executor.initialized = true
+	return executor, nil
+}
+
+// freezeOptions copies the effective launch options so later changes to the
+// caller's bind slices or network value do not change the executor.
+func freezeOptions(opts Options) Options {
+	frozen := Options{
+		Binary: opts.Binary,
+		Masker: opts.Masker,
+	}
+	if opts.Network != nil {
+		value := *opts.Network
+		frozen.Network = &value
+	}
+	if len(opts.ROBinds) > 0 {
+		frozen.ROBinds = append([]string(nil), opts.ROBinds...)
+	}
+	if len(opts.RWBinds) > 0 {
+		frozen.RWBinds = append([]string(nil), opts.RWBinds...)
+	}
+	return frozen
 }
 
 // Name is the executor's name.
 func (e *Executor) Name() string { return Name }
+
+// Capabilities reports that the sandbox owns the whole process tree and
+// never detaches a command from its call. An executor that did not come from
+// a successful New reports no containment boundary.
+func (e *Executor) Capabilities() pooexec.Capabilities {
+	if e == nil || !e.initialized {
+		return pooexec.Capabilities{Detach: false, ProcessTree: pooexec.ProcessTreeUnsupported}
+	}
+	return pooexec.Capabilities{Detach: false, ProcessTree: pooexec.ProcessTreeEnforced}
+}
 
 // Start runs the command in a sandbox.
 //
@@ -173,6 +238,14 @@ func (e *Executor) Name() string { return Name }
 // A context that has already ended starts nothing: Start returns
 // its error and no sandbox.
 func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) (pooexec.Process, error) {
+	if e == nil || !e.initialized {
+		return nil, &UnavailableError{Detail: "the executor was not initialized by New"}
+	}
+	return e.start(ctx, c, out)
+}
+
+// start is the launch path shared by Start and the construction probe.
+func (e *Executor) start(ctx context.Context, c pooexec.Command, out io.Writer) (pooexec.Process, error) {
 	if len(c.Argv) == 0 {
 		return nil, errors.New("bwrap: the command has no arguments")
 	}
@@ -190,24 +263,37 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 		}
 		c.Dir = dir
 	}
-	args, err := e.args(c)
+	callMasker := pooexec.MaskerFromContext(ctx)
+	masker := e.opts.Masker
+	cacheRO := callMasker == nil
+	if callMasker != nil {
+		if masker == nil {
+			masker = callMasker
+		} else {
+			masker = composedMasker{masker, callMasker}
+		}
+	}
+	args, err := e.args(c, masker, cacheRO)
 	if err != nil {
 		return nil, err
+	}
+	payloadEnv := c.Env
+	if payloadEnv == nil {
+		payloadEnv = launcherEnv()
+	}
+	encodedEnv, err := json.Marshal(payloadEnv)
+	if err != nil {
+		return nil, fmt.Errorf("bwrap: encoding the payload environment: %w", err)
 	}
 
 	cmd := exec.Command(e.binary, args...)
 	cmd.Dir = c.Dir
 	// A nil Stdin makes the sandbox read from the null device.
 	cmd.Stdin = nil
-	// The helper's descriptors are added to the command's environment; a
-	// nil environment means the caller's own.
-	env := c.Env
-	if env == nil {
-		env = os.Environ()
-	}
-	cmd.Env = append(append([]string(nil), env...),
-		fmt.Sprintf("%s=%d", statusFDEnv, statusFD),
-		fmt.Sprintf("%s=%d", parentFDEnv, parentFD))
+	// The trusted launcher gets only the minimal host-controlled
+	// environment. The payload environment travels on its own descriptor
+	// and is installed by the helper inside containment.
+	cmd.Env = launcherEnv()
 	// The sandbox runs in its own process group, so the whole group can
 	// be signalled at once, and on Linux the parent-death signal ties
 	// bubblewrap to poo.
@@ -244,6 +330,21 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 		jsonW.Close()
 		return nil, err
 	}
+	// The payload environment pipe carries the final environment into
+	// the sandbox without putting it in the launcher's environment or
+	// argv.
+	envR, envW, err := os.Pipe()
+	if err != nil {
+		pr.Close()
+		pw.Close()
+		statusR.Close()
+		statusW.Close()
+		jsonR.Close()
+		jsonW.Close()
+		parentR.Close()
+		parentW.Close()
+		return nil, err
+	}
 	cmd.Stdout = pw
 	cmd.Stderr = pw
 	var errPr, errW *os.File
@@ -258,6 +359,8 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 			jsonW.Close()
 			parentR.Close()
 			parentW.Close()
+			envR.Close()
+			envW.Close()
 			return nil, err
 		}
 		cmd.Stderr = errW
@@ -280,11 +383,13 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 			jsonW.Close()
 			parentR.Close()
 			parentW.Close()
+			envR.Close()
+			envW.Close()
 			return nil, err
 		}
 		cmd.Stdin = stdin.Reader()
 	}
-	cmd.ExtraFiles = []*os.File{statusW, jsonW, parentR}
+	cmd.ExtraFiles = []*os.File{statusW, jsonW, parentR, envR}
 
 	if err := cmd.Start(); err != nil {
 		pr.Close()
@@ -299,6 +404,8 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 		jsonW.Close()
 		parentR.Close()
 		parentW.Close()
+		envR.Close()
+		envW.Close()
 		if stdin != nil {
 			stdin.Abort()
 		}
@@ -313,6 +420,11 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 	statusW.Close()
 	jsonW.Close()
 	parentR.Close()
+	envR.Close()
+	go func() {
+		_, _ = envW.Write(encodedEnv)
+		_ = envW.Close()
+	}()
 	if stdin != nil {
 		stdin.CloseReader()
 	}
@@ -431,7 +543,7 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 }
 
 // args returns the bubblewrap arguments for a command.
-func (e *Executor) args(c pooexec.Command) ([]string, error) {
+func (e *Executor) args(c pooexec.Command, masker Masker, cacheRO bool) ([]string, error) {
 	helper, err := helperExecutable()
 	if err != nil {
 		return nil, err
@@ -475,7 +587,7 @@ func (e *Executor) args(c pooexec.Command) ([]string, error) {
 	for _, path := range e.opts.RWBinds {
 		args = append(args, "--bind", path, path)
 	}
-	masks, err := e.masks(c.Dir)
+	masks, err := e.masks(c.Dir, masker, cacheRO)
 	if err != nil {
 		return nil, err
 	}
@@ -509,12 +621,35 @@ func helperExecutable() (string, error) {
 	return resolved, nil
 }
 
-// roBinds returns the host paths the sandbox mounts read-only.
+// roBinds returns the frozen read-only binds captured at construction.
 func (e *Executor) roBinds() []string {
-	if len(e.opts.ROBinds) > 0 {
-		return e.opts.ROBinds
+	return e.opts.ROBinds
+}
+
+// composedMasker expands every masker it holds, so a per-call masker adds to
+// the executor's configured protections instead of replacing them.
+type composedMasker []Masker
+
+func (m composedMasker) Expand(root string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, masker := range m {
+		if masker == nil {
+			continue
+		}
+		paths, err := masker.Expand(root)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			if path == "" || seen[path] {
+				continue
+			}
+			seen[path] = true
+			out = append(out, path)
+		}
 	}
-	return DefaultROBinds
+	return out, nil
 }
 
 // masks returns the arguments that hide the protected paths.
@@ -525,11 +660,11 @@ func (e *Executor) roBinds() []string {
 // in the sandbox at all, so there is nothing to mask. The masker is asked
 // about every bind, not only the working directory, so protected paths in
 // read-only and read-write binds are masked too.
-func (e *Executor) masks(root string) ([][]string, error) {
-	if e.opts.Masker == nil {
+func (e *Executor) masks(root string, masker Masker, cacheRO bool) ([][]string, error) {
+	if masker == nil {
 		return nil, nil
 	}
-	paths, err := e.expandBinds(root)
+	paths, err := e.expandBinds(root, masker, cacheRO)
 	if err != nil {
 		return nil, err
 	}
@@ -605,30 +740,44 @@ func (e *Executor) isBind(path, root string) bool {
 
 // expandBinds returns the protected paths the sandbox's binds reach.
 //
-// A bind's expansion is computed once and reused: the binds do not change
-// between commands, and walking a large read-only bind for every command
-// would cost more than the sandbox itself. The working directory is the
-// other root, and a session that changes it gets a new expansion.
-func (e *Executor) expandBinds(root string) ([]string, error) {
-	roots := make([]string, 0, len(e.roBinds())+len(e.opts.RWBinds)+2)
-	roots = append(roots, root)
-	roots = append(roots, e.roBinds()...)
-	roots = append(roots, e.opts.RWBinds...)
-	roots = append(roots, resolveBind)
+// Only the immutable read-only binds under the executor's configured
+// masker are cached. The writable working root and read-write binds are
+// expanded fresh for every command, and a per-call masker is never cached:
+// workspace contents change and request policies differ between calls.
+func (e *Executor) expandBinds(root string, masker Masker, cacheRO bool) ([]string, error) {
+	type bindExpansion struct {
+		dir    string
+		cached bool
+	}
+	binds := make([]bindExpansion, 0, len(e.roBinds())+len(e.opts.RWBinds)+2)
+	binds = append(binds, bindExpansion{dir: root})
+	for _, dir := range e.roBinds() {
+		binds = append(binds, bindExpansion{dir: dir, cached: cacheRO})
+	}
+	for _, dir := range e.opts.RWBinds {
+		binds = append(binds, bindExpansion{dir: dir})
+	}
+	binds = append(binds, bindExpansion{dir: resolveBind, cached: cacheRO})
 
 	var out []string
-	for _, dir := range roots {
-		if dir == "" {
+	for _, bind := range binds {
+		if bind.dir == "" {
 			continue
 		}
-		paths, ok := e.cachedMasks(dir)
+		paths := []string(nil)
+		ok := false
+		if bind.cached {
+			paths, ok = e.cachedMasks(bind.dir)
+		}
 		if !ok {
-			expanded, err := e.opts.Masker.Expand(dir)
+			expanded, err := masker.Expand(bind.dir)
 			if err != nil {
-				return nil, fmt.Errorf("bwrap: expanding the protected paths under %s: %w", dir, err)
+				return nil, fmt.Errorf("bwrap: expanding the protected paths under %s: %w", bind.dir, err)
 			}
 			paths = append([]string(nil), expanded...)
-			e.cacheMasks(dir, paths)
+			if bind.cached {
+				e.cacheMasks(bind.dir, paths)
+			}
 		}
 		out = append(out, paths...)
 	}
@@ -647,6 +796,9 @@ func (e *Executor) cachedMasks(dir string) ([]string, bool) {
 func (e *Executor) cacheMasks(dir string, paths []string) {
 	e.masksMu.Lock()
 	defer e.masksMu.Unlock()
+	if e.maskCache == nil {
+		e.maskCache = map[string][]string{}
+	}
 	e.maskCache[dir] = paths
 }
 
@@ -685,32 +837,35 @@ func underAny(dirs []string, path string) bool {
 	return false
 }
 
-// probe checks that the binary can create the namespaces the sandbox
-// needs and mount the bind the executor was configured with.
-//
-// The check runs a trivial command in a sandbox with the executor's own
-// binds. A host that does not allow unprivileged user namespaces fails
-// here, and so does a read-write bind that does not exist: the executor is
-// never handed out with a bind the sandbox cannot make.
-func probe(binary string, opts Options) error {
+// probe checks that the configured binary can run the actual strict launch
+// path: the PID-1 helper, the status channels, the parent watch, the working
+// root mount and the executor's options. A backend that only supports a
+// trivial /bin/true sandbox fails here, before a listener can bind.
+func (e *Executor) probe() error {
+	dir, err := os.MkdirTemp("", "poo-bwrap-probe-")
+	if err != nil {
+		return fmt.Errorf("creating the probe working directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
 	defer cancel()
-	args := []string{"--unshare-all"}
-	ro := opts.ROBinds
-	if len(ro) == 0 {
-		ro = DefaultROBinds
-	}
-	for _, dir := range ro {
-		args = append(args, "--ro-bind-try", dir, dir)
-	}
-	for _, dir := range opts.RWBinds {
-		args = append(args, "--bind", dir, dir)
-	}
-	args = append(args, "--", "/bin/true")
-	cmd := exec.CommandContext(ctx, binary, args...)
-	out, err := cmd.CombinedOutput()
+	process, err := e.start(ctx, pooexec.Command{
+		Argv: []string{"/bin/true"},
+		Dir:  dir,
+		Env:  []string{},
+	}, io.Discard)
 	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		return err
+	}
+	code, waitErr := process.Wait()
+	if waitErr != nil {
+		return waitErr
+	}
+	if process.Stopped() {
+		return errors.New("the probe sandbox was stopped before it finished")
+	}
+	if code != 0 {
+		return fmt.Errorf("the probe command exited with code %d", code)
 	}
 	return nil
 }

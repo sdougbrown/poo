@@ -695,7 +695,7 @@ func (s *Session) startJob(run *runState, turn int, handle string, plan callPlan
 	} else {
 		job.output = &jobOutput{}
 	}
-	if plan.service && s.canDetachTools[tool] {
+	if plan.service && plan.remote == nil && s.canDetachTools[tool] {
 		job.detach = &jobDetachState{ready: make(chan struct{}), done: make(chan struct{})}
 	}
 	s.jobs[jobID] = job

@@ -191,12 +191,31 @@ type Detacher interface {
 	LaunchDetached(ctx context.Context, c Command, opts DetachedOptions) (DetachedResult, error)
 }
 
+// ProcessTreeGuarantee reports how an executor ends the processes a
+// command starts.
+type ProcessTreeGuarantee uint8
+
+const (
+	// ProcessTreeUnsupported reports that the executor makes no whole-tree
+	// teardown guarantee.
+	ProcessTreeUnsupported ProcessTreeGuarantee = iota
+	// ProcessTreeGroup reports that teardown covers the command's process
+	// group; a descendant that leaves the group can survive.
+	ProcessTreeGroup
+	// ProcessTreeEnforced reports an OS-enforced execution boundary whose
+	// teardown ends every descendant, including one that left the process
+	// group or session.
+	ProcessTreeEnforced
+)
+
 // Capabilities reports what an Executor supports beyond running a command.
 type Capabilities struct {
 	// Detach reports that the executor permits detaching: a detached
 	// launch, or a service promoted out of the session lifetime when the
 	// executor also implements ServiceStarter.
 	Detach bool
+	// ProcessTree reports the executor's whole-tree teardown guarantee.
+	ProcessTree ProcessTreeGuarantee
 }
 
 // CapabilityReporter is optionally implemented by an Executor that reports
@@ -232,6 +251,26 @@ func CapabilitiesOf(e Executor) Capabilities {
 type Masker interface {
 	// Expand returns the protected paths at or under root.
 	Expand(root string) ([]string, error)
+}
+
+// maskerContextKey keeps a per-call masker on the execution context.
+type maskerContextKey struct{}
+
+// WithMasker attaches a per-call protected-path masker to ctx. A sandboxed
+// executor uses it for that call instead of its configured masker, so a host
+// can apply the effective policy of one request without mutating shared
+// executor options.
+func WithMasker(ctx context.Context, masker Masker) context.Context {
+	if masker == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, maskerContextKey{}, masker)
+}
+
+// MaskerFromContext returns the per-call masker attached to ctx, or nil.
+func MaskerFromContext(ctx context.Context) Masker {
+	masker, _ := ctx.Value(maskerContextKey{}).(Masker)
+	return masker
 }
 
 // Options are what a constructor is given.

@@ -1324,7 +1324,7 @@ func (s *Session) recordJobReceipt(owner *callOwner, turn int, plan callPlan, jo
 	text := fmt.Sprintf(StartedText, jobID, call.Name)
 	if plan.service {
 		text = fmt.Sprintf(`Started service %s (%s). It stops when the session closes. Stop it with jobs(action="cancel", job=%q).`, jobID, call.Name, jobID)
-		if s.canDetachTools[call.Name] {
+		if plan.remote == nil && s.canDetachTools[call.Name] {
 			text += fmt.Sprintf(` To keep it running after close, use jobs(action="detach", job=%q).`, jobID)
 		}
 	} else if plan.shorthand != nil {

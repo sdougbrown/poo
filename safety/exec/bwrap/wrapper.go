@@ -9,8 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -23,7 +21,7 @@ import (
 // It re-execs the running binary, because a separate helper binary would
 // have to be installed beside every poo build.
 func init() {
-	if len(os.Args) < 2 || os.Args[1] != helperArg || os.Getenv(statusFDEnv) == "" {
+	if len(os.Args) < 2 || os.Args[1] != helperArg {
 		return
 	}
 	os.Exit(runHelper())
@@ -31,20 +29,26 @@ func init() {
 
 // runHelper runs the command and reports its wait status.
 func runHelper() int {
-	fd, err := strconv.Atoi(os.Getenv(statusFDEnv))
-	if err != nil || fd < 3 {
-		fmt.Fprintf(os.Stderr, "poo bwrap helper: bad status file descriptor %q\n", os.Getenv(statusFDEnv))
+	status := os.NewFile(uintptr(statusFD), "bwrap-status")
+	if status == nil {
+		fmt.Fprint(os.Stderr, "poo bwrap helper: the status descriptor is unavailable\n")
 		return 127
 	}
-	status := os.NewFile(uintptr(fd), "bwrap-status")
 	// The command must not be able to write its own status: it would be
 	// reporting on itself. The descriptor is closed when the command is
 	// executed.
-	syscall.CloseOnExec(fd)
+	syscall.CloseOnExec(statusFD)
 	// Bubblewrap's status descriptor is the helper's too. The command has
 	// no business with it.
 	syscall.CloseOnExec(jsonStatusFD)
 	_ = syscall.Close(jsonStatusFD)
+
+	payloadEnv, err := readPayloadEnv()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "poo bwrap helper: %v\n", err)
+		writeStatus(status, statusReport{Exit: intPtr(127)})
+		return 127
+	}
 
 	argv := os.Args[2:]
 	if len(argv) == 0 {
@@ -69,7 +73,9 @@ func runHelper() int {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	cmd.Env = withoutEnv(os.Environ(), statusFDEnv)
+	// The final payload environment was supplied on its own descriptor
+	// inside containment. It is never the launcher's or the host's own.
+	cmd.Env = payloadEnv
 	// The command gets a process group of its own, so the helper can
 	// signal the whole tree with one call.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -121,6 +127,29 @@ func runHelper() int {
 	}
 }
 
+// readPayloadEnv reads the final payload environment from its descriptor.
+// The encoding is a JSON array of NAME=value entries; an empty array is the
+// explicit empty environment, never a nil environment.
+func readPayloadEnv() ([]string, error) {
+	file := os.NewFile(uintptr(payloadEnvFD), "poo-payload-env")
+	if file == nil {
+		return nil, fmt.Errorf("the payload environment descriptor is unavailable")
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return nil, fmt.Errorf("reading the payload environment: %w", err)
+	}
+	var env []string
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("decoding the payload environment: %w", err)
+	}
+	if env == nil {
+		env = []string{}
+	}
+	return env, nil
+}
+
 // watchParent reports the executor's death.
 //
 // The executor holds the write end of a pipe whose read end this process
@@ -129,16 +158,12 @@ func runHelper() int {
 // watch then never fires.
 func watchParent() <-chan struct{} {
 	gone := make(chan struct{})
-	fd, err := strconv.Atoi(os.Getenv(parentFDEnv))
-	if err != nil || fd < 3 {
-		return gone
-	}
-	file := os.NewFile(uintptr(fd), "bwrap-parent")
+	file := os.NewFile(uintptr(parentFD), "bwrap-parent")
 	if file == nil {
 		return gone
 	}
 	// The command has no business with the descriptors.
-	syscall.CloseOnExec(fd)
+	syscall.CloseOnExec(parentFD)
 	go func() {
 		defer file.Close()
 		if _, err := io.Copy(io.Discard, file); err == nil {
@@ -176,25 +201,6 @@ func writeStatus(status *os.File, report statusReport) {
 		_, _ = status.Write(append(raw, '\n'))
 	}
 	_ = status.Close()
-}
-
-// withoutEnv returns an environment without the named variables.
-func withoutEnv(env []string, names ...string) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		name, _, _ := strings.Cut(kv, "=")
-		drop := false
-		for _, dropName := range names {
-			if name == dropName {
-				drop = true
-				break
-			}
-		}
-		if !drop {
-			out = append(out, kv)
-		}
-	}
-	return out
 }
 
 // intPtr returns a pointer to a copy of an int.

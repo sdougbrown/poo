@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	pooexec "github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/workspace/host"
@@ -43,6 +45,10 @@ type argvRecordingExecutor struct {
 }
 
 func (e *argvRecordingExecutor) Name() string { return e.base.Name() }
+
+func (e *argvRecordingExecutor) Capabilities() pooexec.Capabilities {
+	return pooexec.CapabilitiesOf(e.base)
+}
 
 func (e *argvRecordingExecutor) Start(ctx context.Context, command pooexec.Command, out io.Writer) (pooexec.Process, error) {
 	e.mu.Lock()
@@ -173,6 +179,9 @@ func hookEvidenceText(t *testing.T, hook *evidenceHook) string {
 }
 
 func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Unix socket address sentinel needs a Unix socket path")
+	}
 	addressToken := "remote-address-sentinel-4f8e2c"
 	envName := "POO_S6_ENV_SENTINEL_7D9A"
 	secret := "remote-secret-sentinel-3b1c9e2d7f"
@@ -389,7 +398,11 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 func TestCredentialNeverInArgvTranscriptOrRecords(t *testing.T) {
 	envName := "POO_S6_SECRET_ENV_SENTINEL"
 	secret := "remote-credential-value-sentinel-8c4a1f"
-	recorder := &argvRecordingExecutor{base: bash.NewLocal()}
+	base, err := bwrap.New(bwrap.Options{})
+	if err != nil {
+		skipOrFailContainment(t, err)
+	}
+	recorder := &argvRecordingExecutor{base: base}
 	hostRoot := t.TempDir()
 	h := startIntegrationHost(t, "", hostRoot, envName, secret, func(cfg *host.Config) {
 		tools := remoteHostTools()

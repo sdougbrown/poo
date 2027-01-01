@@ -111,10 +111,10 @@
 //     core package and the workspace protocol, for it is the optional
 //     client a binary links only through the standard composition
 //   - the workspace/host package may import the standard library, the
-//     core package, the workspace protocol, the executor and protect
-//     packages and the workspace-dependent tools it serves, for it is
-//     the optional serving side a binary links only through the standard
-//     composition
+//     core package, the workspace protocol, the executor, the strict
+//     bubblewrap containment executor and protect packages and the
+//     workspace-dependent tools it serves, for it is the optional serving
+//     side a binary links only through the standard composition
 //
 // The import graph comes from "go list -e -deps -json", and the toolchain
 // decides what counts as the standard library. The rules cover each checked
@@ -301,16 +301,17 @@ func (c Checker) rules() []rule {
 		// protocol vocabulary, and no tool, executor or UI package.
 		{path: m + "/workspace/remote", allowed: []string{m + "/core", m + "/workspace/protocol"}},
 		// The optional workspace host: the core contracts, the protocol
-		// vocabulary, the executor and protected-path packages, and the
-		// workspace-dependent tools it serves.
+		// vocabulary, the executor, strict bubblewrap containment executor
+		// and protected-path packages, and the workspace-dependent tools it
+		// serves.
 		{path: m + "/workspace/host", allowed: []string{
 			m + "/core", m + "/core/prompt", m + "/workspace/protocol",
-			m + "/safety/exec", m + "/safety/protect",
+			m + "/safety/exec", m + "/safety/exec/bwrap", m + "/safety/protect",
 			m + "/tool/bash", m + "/tool/read", m + "/tool/write", m + "/tool/edit",
 			m + "/tool/grep", m + "/tool/patch", m + "/tool/codegraph", m + "/tool/outline",
 			m + "/ext/lsp", m + "/internal/caps", m + "/internal/diff",
-			m + "/internal/fileio", m + "/internal/jsonutil", m + "/internal/tokenize",
-			m + "/provider/embed",
+			m + "/internal/envelope", m + "/internal/fileio", m + "/internal/jsonutil",
+			m + "/internal/tokenize", m + "/provider/embed",
 		}, external: true},
 		// The client itself: it launches the declared servers with the
 		// environment the exec package's rules scrub, and it wraps the
