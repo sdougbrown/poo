@@ -3,6 +3,7 @@ package core_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,8 +17,8 @@ import (
 )
 
 // commandProbeHook builds a real before-tool hook whose context carries a
-// command probe, so a session test observes whether the probe started an
-// executor before the call was refused.
+// command probe. A session test uses it to observe whether the probe
+// started an executor before the call was refused.
 func commandProbeHook(t *testing.T, executor pooexec.Executor) core.BeforeToolHook {
 	t.Helper()
 	allow := &hook.Action{Kind: hook.ActionAllow}
@@ -54,6 +55,147 @@ func workspaceRemoteOptions() *core.WorkspaceOptions {
 			"api": {Address: "unix:///tmp/poo-api.sock", CredentialEnv: "POO_KEY"},
 		},
 		Default: "api",
+	}
+}
+
+// TestRefusedWorkspaceFeedsAreTerminal covers an automatic feed that the
+// remote workspace refuses before its runner. The refusal ends the attempt
+// once, names the feed and workspace, and schedules no restart. The feed
+// leaves the job list and the wake sources.
+func TestRefusedWorkspaceFeedsAreTerminal(t *testing.T) {
+	t.Run("restart-enabled configured feed", func(t *testing.T) {
+		local := t.TempDir()
+		var started atomic.Int32
+		sink := &recordingSink{}
+		opts := testOptions(t, scripted([]fakeResponse{{text: "done"}}), &echoTool{}, sink)
+		opts.WorkingDir = local
+		opts.WorkspaceDialer = (&fakeRemoteDialer{}).Dial
+		opts.Workspaces = workspaceRemoteOptions()
+		s := newTestSession(t, opts,
+			core.WithFeeds(core.FeedSpec{
+				Name:               "watch",
+				Restart:            true,
+				WorkspaceDependent: true,
+				Run: func(context.Context, core.FeedIO) error {
+					started.Add(1)
+					return nil
+				},
+			}),
+			core.WithConstructionBarrier(func(s *core.Session) {
+				core.SetFeedRestartDelay(s, func(time.Duration, time.Duration) time.Duration {
+					return time.Hour
+				})
+			}))
+
+		waitForSink(t, sink, "the refused feed attempt to end", func() bool {
+			return len(feedEnds(sink)) >= 1
+		})
+		ends := feedEnds(sink)
+		if len(ends) != 1 {
+			t.Fatalf("the feed wrote %d feed.ended records, want 1", len(ends))
+		}
+		if ends[0].Outcome != core.FeedFailed {
+			t.Errorf("the attempt ended %q, want %q", ends[0].Outcome, core.FeedFailed)
+		}
+		for _, want := range []string{core.FeedsToolName, `"watch"`, `"api"`} {
+			if !strings.Contains(ends[0].Error, want) {
+				t.Errorf("the refusal %q does not name %q", ends[0].Error, want)
+			}
+		}
+		if ends[0].RestartInMS != 0 {
+			t.Errorf("the refused attempt schedules a restart in %dms, want none", ends[0].RestartInMS)
+		}
+		if got := started.Load(); got != 0 {
+			t.Errorf("the refused runner started %d time(s), want none", got)
+		}
+		if got := len(feedStarts(sink)); got != 1 {
+			t.Errorf("the refused feed started %d attempts, want 1", got)
+		}
+		if jobs := s.Jobs(); len(jobs) != 0 {
+			t.Errorf("the refused feed is still listed as a job: %+v", jobs)
+		}
+	})
+
+	t.Run("refused feed is not a wake source", func(t *testing.T) {
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{feedsCall("y1", `{"action":"yield"}`)}},
+			{text: "nothing to wait for"},
+		})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkingDir = t.TempDir()
+		opts.WorkspaceDialer = (&fakeRemoteDialer{}).Dial
+		opts.Workspaces = workspaceRemoteOptions()
+		s := newTestSession(t, opts, core.WithFeeds(
+			core.TimerFeed(),
+			core.FeedSpec{
+				Name:               "watch",
+				Restart:            true,
+				WorkspaceDependent: true,
+				Run: func(context.Context, core.FeedIO) error {
+					t.Error("the refused feed runner started")
+					return nil
+				},
+			},
+		))
+
+		waitForSink(t, sink, "the refused feed attempt to end", func() bool {
+			return len(feedEnds(sink)) >= 1
+		})
+		if jobs := s.Jobs(); len(jobs) != 0 {
+			t.Fatalf("the refused feed is still listed as a job: %+v", jobs)
+		}
+		if res := runBounded(t, s, "wait"); res.Reason != core.ReasonEndTurn {
+			t.Fatalf("feeds yield settled %s, want end_turn", res.Reason)
+		}
+		results := toolResults(sink, core.FeedsToolName)
+		if len(results) != 1 || !results[0].IsError || !strings.Contains(results[0].Text, "nothing can wake this run") {
+			t.Fatalf("feeds yield result = %+v, want a refusal naming the missing wake source", results)
+		}
+		if got := len(feedStarts(sink)); got != 1 {
+			t.Errorf("the refused feed started %d attempts, want 1", got)
+		}
+	})
+}
+
+// TestWorkspaceFaultLogFallbackRefusesLocalWrite covers the working
+// directory fault-log fallback. A filter fault with no session directory
+// writes nothing locally under a remote default. The report says the
+// diagnostics are not on disk.
+func TestWorkspaceFaultLogFallbackRefusesLocalWrite(t *testing.T) {
+	local := t.TempDir()
+	sink := &recordingSink{}
+	opts := testOptions(t, scripted([]fakeResponse{{text: "done"}}), &echoTool{}, sink)
+	opts.WorkingDir = local
+	opts.WorkspaceDialer = (&fakeRemoteDialer{}).Dial
+	opts.Workspaces = workspaceRemoteOptions()
+	newTestSession(t, opts, core.WithFeeds(core.FeedSpec{
+		Name:   "mail",
+		OnIdle: core.OnIdleWake,
+		Run:    faultedFeed,
+	}))
+
+	waitForSink(t, sink, "the fault report to reach the chat model", func() bool {
+		_, _, ok := deliveredMessage(sink)
+		return ok
+	})
+	text, _, _ := deliveredMessage(sink)
+	if strings.Contains(text, ` log="`) {
+		t.Errorf("the report %q names a fault log written in the working directory", text)
+	}
+	if !strings.Contains(text, "could not be written") {
+		t.Errorf("the report %q does not say the diagnostics are missing", text)
+	}
+	entries, err := os.ReadDir(local)
+	if err != nil {
+		t.Fatalf("reading the working directory: %v", err)
+	}
+	if len(entries) != 0 {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Errorf("the fault-log fallback wrote in the local working directory: %v", names)
 	}
 }
 

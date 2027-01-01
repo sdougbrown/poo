@@ -1,6 +1,14 @@
 package core
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+// errWorkspaceRelativeRefused marks a refusal that stays true while the
+// session selects a remote workspace by default. A feed supervisor treats
+// the refusal as terminal instead of retrying the same attempt.
+var errWorkspaceRelativeRefused = errors.New("unsupported with remote workspace")
 
 // workspaceDisposition says how a tool or process surface behaves when a
 // remote workspace is selected.
@@ -128,7 +136,7 @@ func (s *Session) refuseWorkspaceRelativeFeed(what string) error {
 	if !remote {
 		return nil
 	}
-	return fmt.Errorf("%s is unsupported with remote workspace %q", what, name)
+	return fmt.Errorf("%s is %w %q", what, errWorkspaceRelativeRefused, name)
 }
 
 // refuseWorkspaceSubscription returns the refusal for a prepared feed

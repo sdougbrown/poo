@@ -802,7 +802,10 @@ func (s *Session) runFeed(f *feedState) {
 		err := s.runFeedAttempt(f, attempt)
 		outcome := s.feedOutcome(f, err)
 		var delay time.Duration
-		if outcome == FeedExited || outcome == FeedFailed {
+		if (outcome == FeedExited || outcome == FeedFailed) && !errors.Is(err, errWorkspaceRelativeRefused) {
+			// A workspace refusal is permanent for the session's selected
+			// default, so the attempt ends terminal instead of waiting to
+			// repeat the same refusal.
 			delay = s.feedDelay(time.Since(runAt), wait)
 		}
 		fault := feedFaultOf(err)
