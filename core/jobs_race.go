@@ -1,6 +1,9 @@
 package core
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // raceWaitBudget bounds the job-race waiter's wait. It is its own
 // constant: the record-write budget is the finalization's, and a test
@@ -82,6 +85,11 @@ type JobRaceHooks struct {
 	// that finalizes the run here is the same window on the resumed
 	// path.
 	BeforeResumeGate func()
+	// JobTimeoutTrigger, when set, arms a job's timeout instead of
+	// time.AfterFunc. It returns the stop function. A test uses it to
+	// trigger the timeout at a boundary it controls, so timeout
+	// ordering never races a loaded runner's startup.
+	JobTimeoutTrigger func(d time.Duration, cancel context.CancelCauseFunc) (stop func())
 }
 
 // WaitForResult blocks until a job result is queued, and reports that

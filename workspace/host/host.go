@@ -77,9 +77,11 @@ type Host struct {
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
 
-	callMu      sync.Mutex
-	activeCalls int
-	activeZero  chan struct{}
+	callMu           sync.Mutex
+	admissionStopped bool
+	activeByID       map[string]*activeCall
+	activeCalls      int
+	activeZero       chan struct{}
 
 	closeMu   sync.Mutex
 	closing   bool
@@ -93,10 +95,17 @@ const (
 )
 
 var (
-	errPathInvalid = errors.New("workspace host: requested path is invalid")
-	errPathMissing = errors.New("workspace host: requested path is not an existing directory")
-	errPathOutside = errors.New("workspace host: requested path is outside the host root")
+	errPathInvalid      = errors.New("workspace host: requested path is invalid")
+	errPathMissing      = errors.New("workspace host: requested path is not an existing directory")
+	errPathOutside      = errors.New("workspace host: requested path is outside the host root")
+	errCallIDActive     = errors.New("workspace host: call id is already active")
+	errHostShuttingDown = errors.New("workspace host: host is shutting down")
 )
+
+// activeCall is one registered call's cancellation owner.
+type activeCall struct {
+	cancel context.CancelCauseFunc
+}
 
 // New validates the configuration, binds the listener and returns a host
 // ready to serve.
@@ -309,21 +318,42 @@ func (h *Host) shutdown(ctx context.Context) error {
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	// End every in-flight call's execution context before draining: the
+	// Stop admission and cancel every active call before draining: the
 	// containment teardown runs under that cancellation.
+	h.stopAdmissionAndCancel()
 	h.baseCancel()
-	shutdownErr := h.server.Shutdown(ctx)
-	if shutdownErr != nil {
+	var shutdownErr error
+	if waitErr := h.waitActiveCalls(ctx); waitErr != nil {
+		shutdownErr = waitErr
+	}
+	// Shutdown drains the handlers and closes idle connections; at the
+	// deadline force-close whatever is left.
+	if err := h.server.Shutdown(ctx); err != nil {
+		if shutdownErr == nil {
+			shutdownErr = err
+		}
 		_ = h.server.Close()
 	}
 	if err := h.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) && shutdownErr == nil {
 		shutdownErr = err
 	}
-	if waitErr := h.waitActiveCalls(ctx); waitErr != nil && shutdownErr == nil {
-		shutdownErr = waitErr
-	}
 	h.removeSocket()
 	return shutdownErr
+}
+
+// stopAdmissionAndCancel stops new calls from starting and cancels every
+// call already registered.
+func (h *Host) stopAdmissionAndCancel() {
+	h.callMu.Lock()
+	h.admissionStopped = true
+	cancels := make([]context.CancelCauseFunc, 0, len(h.activeByID))
+	for _, entry := range h.activeByID {
+		cancels = append(cancels, entry.cancel)
+	}
+	h.callMu.Unlock()
+	for _, cancel := range cancels {
+		cancel(context.Canceled)
+	}
 }
 
 func (h *Host) removeSocket() {
@@ -405,6 +435,10 @@ func (h *Host) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "workspace host: unsupported protocol version")
 		return
 	}
+	if req.CallID == "" {
+		writeError(w, http.StatusBadRequest, "workspace host: call id is required")
+		return
+	}
 	if req.Workspace == "" {
 		writeError(w, http.StatusBadRequest, "workspace host: workspace name is required")
 		return
@@ -459,7 +493,15 @@ func (h *Host) handleCancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "workspace host: call id is required")
 		return
 	}
-	writeError(w, http.StatusNotFound, "workspace host: call not found")
+	h.callMu.Lock()
+	entry := h.activeByID[req.CallID]
+	h.callMu.Unlock()
+	if entry == nil {
+		writeError(w, http.StatusNotFound, "workspace host: call not found")
+		return
+	}
+	entry.cancel(context.Canceled)
+	writeJSON(w, http.StatusOK, struct{}{})
 }
 
 func (h *Host) effectiveRoot(bindingPath string) (string, error) {

@@ -7,11 +7,24 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/workspace/protocol"
+)
+
+const (
+	// cancelRequestTimeout bounds the independent /v1/cancel request.
+	cancelRequestTimeout = 5 * time.Second
+	// cancelFlushGrace bounds how long the original response is drained
+	// after cancellation before its transport is aborted. It covers the
+	// process-group teardown's two KillGrace windows plus margin and stays
+	// compatible with the session close record budget.
+	cancelFlushGrace = 5 * time.Second
 )
 
 // Client is an authenticated connection to one remote workspace host.
@@ -23,6 +36,18 @@ type Client struct {
 	credentialEnv string
 	info          core.WorkspaceInfo
 	httpClient    *http.Client
+	cancelGrace   time.Duration
+	cancelTimeout time.Duration
+
+	mu     sync.Mutex
+	closed bool
+	active map[*activeCall]struct{}
+}
+
+// activeCall is one in-flight call's transport and cancellation watcher.
+type activeCall struct {
+	abort     context.CancelFunc
+	stopWatch context.CancelFunc
 }
 
 const bashToolName = "bash"
@@ -76,7 +101,31 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 		}
 		return core.ToolResult{}, fmt.Errorf("remote workspace %q: %w", c.name, ErrProtocol)
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL(c.addr, protocol.RouteCall), bytes.NewReader(body))
+	transportCtx, transportCancel := context.WithCancel(context.Background())
+	watchCtx, watchCancel := context.WithCancel(context.Background())
+	active := &activeCall{abort: transportCancel, stopWatch: watchCancel}
+	if err := c.registerCall(active); err != nil {
+		transportCancel()
+		watchCancel()
+		return core.ToolResult{}, c.closedError()
+	}
+	defer c.unregisterCall(active)
+
+	callDone := make(chan struct{})
+	callbackDone := make(chan struct{})
+	stopWatcher := context.AfterFunc(ctx, func() {
+		defer close(callbackDone)
+		c.cancelRemoteCall(watchCtx, callID, transportCancel, callDone)
+	})
+	defer func() {
+		close(callDone)
+		watchCancel()
+		if !stopWatcher() {
+			<-callbackDone
+		}
+	}()
+
+	httpReq, err := http.NewRequestWithContext(transportCtx, http.MethodPost, endpointURL(c.addr, protocol.RouteCall), bytes.NewReader(body))
 	if err != nil {
 		return core.ToolResult{}, fmt.Errorf("remote workspace %q: %w", c.name, ErrProtocol)
 	}
@@ -87,15 +136,32 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	httpReq.Header.Set("Accept", protocol.ContentTypeJSON)
 	resp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return core.ToolResult{}, mapTransportError(c.name, err)
+		return core.ToolResult{}, c.transportError(ctx, err)
 	}
 	defer resp.Body.Close()
-	data, err := readLimited(resp, protocol.MaxResponseBytes)
-	if err != nil {
-		if errors.Is(err, protocol.ErrTooLarge) {
+	data, readErr := readLimited(resp, protocol.MaxResponseBytes)
+	if readErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return core.ToolResult{}, c.cancelledError(ctxErr)
+		}
+		if c.isClosed() {
+			return core.ToolResult{}, c.closedError()
+		}
+		if errors.Is(readErr, protocol.ErrTooLarge) {
 			return core.ToolResult{}, fmt.Errorf("remote workspace %q: %w", c.name, ErrTooLarge)
 		}
-		return core.ToolResult{}, mapTransportError(c.name, err)
+		return core.ToolResult{}, mapTransportError(c.name, readErr)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			if result, ok := c.decodeResult(data); ok {
+				return result, c.cancelledError(ctxErr)
+			}
+		}
+		return core.ToolResult{}, c.cancelledError(ctxErr)
+	}
+	if c.isClosed() {
+		return core.ToolResult{}, c.closedError()
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return core.ToolResult{}, responseError(c.name, req.Workspace, req.Tool, resp, data)
@@ -111,8 +177,136 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	return resultFrom(answer.Result), nil
 }
 
-// Close releases the client's idle connections.
+// decodeResult parses a successful response kept while cancellation raced
+// the response, so partial output is returned with the cancellation cause.
+func (c *Client) decodeResult(data []byte) (core.ToolResult, bool) {
+	var answer protocol.CallResponse
+	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &answer); err != nil {
+		return core.ToolResult{}, false
+	}
+	containsCredential, err := resultContainsCredential(answer.Result, c.credential)
+	if err != nil || containsCredential {
+		return core.ToolResult{}, false
+	}
+	return resultFrom(answer.Result), true
+}
+
+func (c *Client) transportError(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return c.cancelledError(ctxErr)
+	}
+	if c.isClosed() {
+		return c.closedError()
+	}
+	return mapTransportError(c.name, err)
+}
+
+func (c *Client) cancelledError(err error) error {
+	return fmt.Errorf("remote workspace %q: %w", c.name, err)
+}
+
+func (c *Client) closedError() error {
+	return fmt.Errorf("remote workspace %q: %w", c.name, ErrClientClosed)
+}
+
+func (c *Client) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+func (c *Client) registerCall(call *activeCall) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrClientClosed
+	}
+	if c.active == nil {
+		c.active = make(map[*activeCall]struct{})
+	}
+	c.active[call] = struct{}{}
+	return nil
+}
+
+func (c *Client) unregisterCall(call *activeCall) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.active, call)
+}
+
+// cancelRemoteCall sends one authenticated bounded cancel under an
+// independent context and keeps the original transport alive for a bounded
+// flush grace. An unacknowledged cancel aborts the pending request at once
+// so a cancelled call can never start afterward.
+func (c *Client) cancelRemoteCall(watchCtx context.Context, callID string, abort context.CancelFunc, callDone <-chan struct{}) {
+	grace := c.cancelGrace
+	if grace <= 0 {
+		grace = cancelFlushGrace
+	}
+	timeout := c.cancelTimeout
+	if timeout <= 0 {
+		timeout = cancelRequestTimeout
+	}
+	cancelCtx, cancelCancel := context.WithTimeout(watchCtx, timeout)
+	defer cancelCancel()
+	expired := make(chan struct{})
+	timer := time.AfterFunc(grace, func() {
+		abort()
+		c.httpClient.CloseIdleConnections()
+		cancelCancel()
+		close(expired)
+	})
+	defer timer.Stop()
+	if !c.sendCancel(cancelCtx, callID) {
+		abort()
+		return
+	}
+	select {
+	case <-callDone:
+	case <-expired:
+	case <-watchCtx.Done():
+	}
+}
+
+func (c *Client) sendCancel(ctx context.Context, callID string) bool {
+	body, err := protocol.Encode(protocol.CancelRequest{CallID: callID}, protocol.MaxRequestBytes)
+	if err != nil {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL(c.addr, protocol.RouteCancel), bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.GetBody = nil
+	req.Header.Set(protocol.HeaderAuthorization, protocol.AuthorizationHeader(c.credential))
+	req.Header.Set("Content-Type", protocol.ContentTypeJSON)
+	req.Header.Set("Accept", protocol.ContentTypeJSON)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, protocol.MaxResponseBytes+1))
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// Close aborts active call transports, refuses later calls, and closes
+// idle connections.
 func (c *Client) Close() error {
+	c.mu.Lock()
+	alreadyClosed := c.closed
+	c.closed = true
+	calls := make([]*activeCall, 0, len(c.active))
+	if !alreadyClosed {
+		for call := range c.active {
+			calls = append(calls, call)
+		}
+	}
+	c.mu.Unlock()
+	for _, call := range calls {
+		call.stopWatch()
+		call.abort()
+	}
 	c.httpClient.CloseIdleConnections()
 	return nil
 }

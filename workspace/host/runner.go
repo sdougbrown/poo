@@ -165,27 +165,44 @@ func (p effectivePolicy) prepareEnv(root string) core.PrepareEnv {
 // host tree with per-request environments. A Prepare or Call error becomes a
 // model-visible error result; policy and root failures are host errors.
 func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.CallRequest, tool core.Tool, root string) {
+	callCtx, cancelCall := context.WithCancelCause(r.Context())
+	defer cancelCall(nil)
+	release, err := h.beginCall(req.CallID, cancelCall)
+	if err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, errHostShuttingDown) {
+			status = http.StatusServiceUnavailable
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	defer release()
 	policy, err := h.mergePolicy(req.Policy)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: %s", boundedLabel(req.Workspace), err.Error()))
 		return
 	}
-	release := h.beginCall(req.CallID)
-	defer release()
-	callCtx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	stop := context.AfterFunc(h.baseCtx, func() { cancelCall(context.Canceled) })
+	defer stop()
+	if callCtx.Err() != nil {
+		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(callCancelled(callCtx))})
+		return
+	}
 	if len(policy.protectedPaths) > 0 {
 		callCtx = safeexec.WithMasker(callCtx, policy.protected)
 	}
-	stop := context.AfterFunc(h.baseCtx, cancel)
-	defer stop()
 	prepareEnv := policy.prepareEnv(root)
 	prepared, err := tool.Prepare(req.Arguments, prepareEnv)
 	if err != nil {
 		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(err)})
 		return
 	}
-	result, err := tool.Call(callCtx, prepared, h.toolEnv(req, prepareEnv))
+	env := h.toolEnv(req, prepareEnv)
+	if callCtx.Err() != nil {
+		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(callCancelled(callCtx))})
+		return
+	}
+	result, err := tool.Call(callCtx, prepared, env)
 	if err != nil {
 		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(err)})
 		return
@@ -193,18 +210,38 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 	writeJSON(w, http.StatusOK, protocol.CallResponse{Result: resultFrom(result)})
 }
 
-// beginCall is the CallID registration hook for the cancellation owner that
-// tracks active calls. The runner registers each call's ID before any tool
-// preparation and releases it on every exit.
-func (h *Host) beginCall(callID string) func() {
-	_ = callID
+func callCancelled(ctx context.Context) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return context.Canceled
+}
+
+// beginCall registers the call's cancellation owner before any tool
+// preparation or start and refuses a duplicate active ID or a call admitted
+// during shutdown. The returned release unregisters the call on every exit.
+func (h *Host) beginCall(callID string, cancel context.CancelCauseFunc) (func(), error) {
 	h.callMu.Lock()
+	defer h.callMu.Unlock()
+	if h.admissionStopped {
+		return nil, errHostShuttingDown
+	}
+	if h.activeByID == nil {
+		h.activeByID = make(map[string]*activeCall)
+	}
+	if _, duplicate := h.activeByID[callID]; duplicate {
+		return nil, errCallIDActive
+	}
+	entry := &activeCall{cancel: cancel}
+	h.activeByID[callID] = entry
 	h.activeCalls++
-	h.callMu.Unlock()
 	var once sync.Once
-	return func() {
+	release := func() {
 		once.Do(func() {
 			h.callMu.Lock()
+			if h.activeByID[callID] == entry {
+				delete(h.activeByID, callID)
+			}
 			h.activeCalls--
 			if h.activeCalls == 0 && h.activeZero != nil {
 				close(h.activeZero)
@@ -213,6 +250,7 @@ func (h *Host) beginCall(callID string) func() {
 			h.callMu.Unlock()
 		})
 	}
+	return release, nil
 }
 
 // waitActiveCalls waits for every registered call to finish its teardown,

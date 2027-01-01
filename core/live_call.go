@@ -359,6 +359,12 @@ func (s *Session) armJobTimeout(cancel context.CancelCauseFunc) (stop func()) {
 }
 
 func (s *Session) armTimeout(d time.Duration, cancel context.CancelCauseFunc) (stop func()) {
+	s.mu.Lock()
+	hooks := s.raceHooks
+	s.mu.Unlock()
+	if hooks != nil && hooks.JobTimeoutTrigger != nil {
+		return hooks.JobTimeoutTrigger(d, cancel)
+	}
 	timer := time.AfterFunc(d, func() { cancel(context.DeadlineExceeded) })
 	return func() { timer.Stop() }
 }
