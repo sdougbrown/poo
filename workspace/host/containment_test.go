@@ -757,9 +757,11 @@ func TestHostEffectivePolicyReachesContainment(t *testing.T) {
 		caller := newCaller(t, client, base, "")
 		command := "cat alpha.secret 2>/dev/null; printf '|'; cat beta.secret 2>/dev/null"
 		alphaFields := helperCallFields(t, caller, command, func(f *callFields) {
+			f.CallID = "alpha-call"
 			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "alpha.secret")}}
 		})
 		betaFields := helperCallFields(t, caller, command, func(f *callFields) {
+			f.CallID = "beta-call"
 			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "beta.secret")}}
 		})
 		alphaReplies := startHostCall(t, caller, alphaFields)

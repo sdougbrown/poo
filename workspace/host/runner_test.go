@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -527,29 +528,22 @@ func TestHostOwnsMandatoryPolicy(t *testing.T) {
 
 	t.Run("concurrent isolation", func(t *testing.T) {
 		protectPub := protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "pub", "readable.txt")}}
-		bodyA, err := callFields{
-			Workspace:    "ws",
-			Tool:         "read",
-			Arguments:    argsJSON(t, map[string]any{"path": "pub/readable.txt"}),
-			ExpectedRoot: caller.expectedRoot,
-			Policy:       &protectPub,
-			CallID:       "call-a",
-		}.body()
-		if err != nil {
-			t.Fatal(err)
-		}
-		bodyB, err := callFields{
-			Workspace:    "ws",
-			Tool:         "read",
-			Arguments:    argsJSON(t, map[string]any{"path": "pub/readable.txt"}),
-			ExpectedRoot: caller.expectedRoot,
-			CallID:       "call-b",
-		}.body()
-		if err != nil {
-			t.Fatal(err)
-		}
 		const workers = 6
 		const iterations = 8
+		var seq atomic.Int64
+		bodyFor := func(protected bool) ([]byte, error) {
+			fields := callFields{
+				Workspace:    "ws",
+				Tool:         "read",
+				Arguments:    argsJSON(t, map[string]any{"path": "pub/readable.txt"}),
+				ExpectedRoot: caller.expectedRoot,
+				CallID:       fmt.Sprintf("call-%d", seq.Add(1)),
+			}
+			if protected {
+				fields.Policy = &protectPub
+			}
+			return fields.body()
+		}
 		start := make(chan struct{})
 		errCh := make(chan error, workers*iterations*2)
 		var wg sync.WaitGroup
@@ -559,7 +553,12 @@ func TestHostOwnsMandatoryPolicy(t *testing.T) {
 				defer wg.Done()
 				<-start
 				for range iterations {
-					status, data, err := callBytes(client, base, bodyA)
+					body, err := bodyFor(true)
+					if err != nil {
+						errCh <- err
+						return
+					}
+					status, data, err := callBytes(client, base, body)
 					if err != nil {
 						errCh <- err
 						return
@@ -587,7 +586,12 @@ func TestHostOwnsMandatoryPolicy(t *testing.T) {
 				defer wg.Done()
 				<-start
 				for range iterations {
-					status, data, err := callBytes(client, base, bodyB)
+					body, err := bodyFor(false)
+					if err != nil {
+						errCh <- err
+						return
+					}
+					status, data, err := callBytes(client, base, body)
 					if err != nil {
 						errCh <- err
 						return
@@ -1503,26 +1507,18 @@ func TestHostAppliesPolicyPerRequest(t *testing.T) {
 	caller := newCaller(t, client, base, "")
 
 	protectPub := protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "pub", "readable.txt")}}
-	protectedBody, err := callFields{
-		Workspace:    "ws",
-		Tool:         "read",
-		Arguments:    argsJSON(t, map[string]any{"path": "pub/readable.txt"}),
-		ExpectedRoot: caller.expectedRoot,
-		Policy:       &protectPub,
-		CallID:       "protected",
-	}.body()
-	if err != nil {
-		t.Fatal(err)
-	}
-	plainBody, err := callFields{
-		Workspace:    "ws",
-		Tool:         "read",
-		Arguments:    argsJSON(t, map[string]any{"path": "pub/readable.txt"}),
-		ExpectedRoot: caller.expectedRoot,
-		CallID:       "plain",
-	}.body()
-	if err != nil {
-		t.Fatal(err)
+	bodyFor := func(protected bool, callID string) ([]byte, error) {
+		fields := callFields{
+			Workspace:    "ws",
+			Tool:         "read",
+			Arguments:    argsJSON(t, map[string]any{"path": "pub/readable.txt"}),
+			ExpectedRoot: caller.expectedRoot,
+			CallID:       callID,
+		}
+		if protected {
+			fields.Policy = &protectPub
+		}
+		return fields.body()
 	}
 	const rounds = 12
 	start := make(chan struct{})
@@ -1530,11 +1526,17 @@ func TestHostAppliesPolicyPerRequest(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range rounds {
 		if i%2 == 0 {
+			callID := fmt.Sprintf("protected-%d", i)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				<-start
-				status, data, err := callBytes(client, base, protectedBody)
+				body, err := bodyFor(true, callID)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				status, data, err := callBytes(client, base, body)
 				if err != nil {
 					errCh <- err
 					return
@@ -1554,11 +1556,17 @@ func TestHostAppliesPolicyPerRequest(t *testing.T) {
 			}()
 			continue
 		}
+		callID := fmt.Sprintf("plain-%d", i)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			status, data, err := callBytes(client, base, plainBody)
+			body, err := bodyFor(false, callID)
+			if err != nil {
+				errCh <- err
+				return
+			}
+			status, data, err := callBytes(client, base, body)
 			if err != nil {
 				errCh <- err
 				return
