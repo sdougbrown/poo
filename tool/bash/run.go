@@ -3,9 +3,11 @@ package bash
 import (
 	"context"
 	"errors"
-	"mvdan.cc/sh/v3/syntax"
+	"os"
 	"strings"
 	"time"
+
+	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/sdougbrown/poo/core"
 
@@ -85,7 +87,7 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 	executor := t.executor()
 
 	runCtx := ctx
-	if env.JobID == "" {
+	if env.JobID == "" && !env.Service {
 		var cancel context.CancelFunc
 		runCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -120,8 +122,11 @@ func (t *Tool) run(ctx context.Context, command string, args []string, input *st
 			return launchDetached(runCtx, c, detacher)
 		}
 	}
-	if starter, ok := executor.(exec.ServiceStarter); env.Service && ok {
-		return runService(runCtx, c, starter, env)
+	if env.Service {
+		if starter, ok := executor.(exec.ServiceStarter); ok {
+			return runService(runCtx, c, starter, env)
+		}
+		return runContainedService(runCtx, c, executor, env)
 	}
 	spill := !env.RestrictRead && executor.Name() == "local"
 	buf := newCommandCapture(spill)
@@ -173,35 +178,83 @@ func processResult(runCtx context.Context, proc exec.Process, buf, errBuf *comma
 	return res
 }
 
-// Replace the shell in-place so the service keeps the PID named by Detach.
-func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter, env core.ToolEnv) (result, error) {
-	command := c.Argv[2]
+// serviceCommand is a parsed foreground nohup service command.
+type serviceCommand struct {
+	command    string
+	stmt       *syntax.Stmt
+	start, end uint
+	verbEnd    uint
+	stdout     bool
+	stderr     bool
+}
+
+// parseServiceCommand recognizes the single foreground nohup service shape.
+func parseServiceCommand(command string) (*serviceCommand, error) {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
 	if err != nil || len(file.Stmts) != 1 {
-		return result{}, core.InvalidArgsf("bash: expected a single nohup service")
+		return nil, core.InvalidArgsf("bash: expected a single nohup service")
 	}
 	stmt := file.Stmts[0]
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || len(call.Args) == 0 || call.Args[0].Lit() != "nohup" || stmt.Background {
-		return result{}, core.InvalidArgsf("bash: expected a foreground nohup command")
+		return nil, core.InvalidArgsf("bash: expected a foreground nohup command")
 	}
-	start := call.Args[0].Pos().Offset()
-	end := serviceMergeOffset(stmt, call)
 	stdout, stderr := outputRedirects(stmt)
+	return &serviceCommand{
+		command: command,
+		stmt:    stmt,
+		start:   call.Args[0].Pos().Offset(),
+		end:     serviceMergeOffset(stmt, call),
+		verbEnd: call.Args[0].End().Offset(),
+		stdout:  stdout,
+		stderr:  stderr,
+	}, nil
+}
+
+// rewrite replaces the shell with the service command, keeping the caller's
+// redirections and optional end-of-command text after the added suffix.
+// A generated stdout redirect lands right after the nohup command word, so
+// an existing stderr redirection sees the redirected stdout.
+func (s *serviceCommand) rewrite(prefix, stdoutRedirect string) string {
+	suffix := ""
+	if !s.stderr {
+		suffix = " 2>&1"
+	}
+	if stdoutRedirect == "" {
+		return s.command[:s.start] + prefix + s.command[s.start:s.end] + suffix + s.command[s.end:]
+	}
+	return s.command[:s.start] + prefix + s.command[s.start:s.verbEnd] + stdoutRedirect + s.command[s.verbEnd:s.end] + suffix + s.command[s.end:]
+}
+
+func serviceLogStartOffset(dir, path string) int64 {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return 0
+	}
+	defer root.Close()
+	info, err := root.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	return info.Size()
+}
+
+// Replace the shell in-place so the service keeps the PID named by Detach.
+func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter, env core.ToolEnv) (result, error) {
+	service, err := parseServiceCommand(c.Argv[2])
+	if err != nil {
+		return result{}, err
+	}
 	opts := exec.ServiceOptions{}
-	if !stdout {
+	if !service.stdout {
 		opts.StdoutFile = "nohup.out"
 	}
-	merge := ""
-	if !stderr {
-		merge = " 2>&1"
-	}
-	c.Argv[2] = command[:start] + serviceExecPrefix + command[start:end] + merge + command[end:]
+	c.Argv[2] = service.rewrite(serviceExecPrefix, "")
 	_, local := starter.(*Local)
 	inspect := local && env.SetInspect != nil && !env.RestrictRead
 	log, startOffset := opts.StdoutFile, int64(0)
 	if inspect && log == "" {
-		log, startOffset = serviceLogRedirect(c.Dir, stmt)
+		log, startOffset = serviceLogRedirect(c.Dir, service.stmt)
 	}
 	proc, err := starter.StartService(ctx, c, opts)
 	if err != nil {
@@ -223,6 +276,45 @@ func runService(ctx context.Context, c exec.Command, starter exec.ServiceStarter
 	res := processResult(ctx, proc, captureText(""), captureText(""), code, waitErr)
 	if opts.StdoutFile != "" && !proc.Stopped() && (res.exitCode == nil || *res.exitCode != 0) {
 		res.stderr = captureText("Service log: " + opts.StdoutFile)
+	}
+	return res, nil
+}
+
+// runContainedService runs a service through a containment-capable executor
+// that does not implement ServiceStarter. The same normalization, default
+// log and no-input rule apply, and there is no detach path: the call's
+// context owns the service and its containment boundary until teardown.
+func runContainedService(ctx context.Context, c exec.Command, executor exec.Executor, env core.ToolEnv) (result, error) {
+	service, err := parseServiceCommand(c.Argv[2])
+	if err != nil {
+		return result{}, err
+	}
+	stdoutRedirect := ""
+	log, startOffset := "", int64(0)
+	if !service.stdout {
+		stdoutRedirect = " >>nohup.out"
+		log = "nohup.out"
+		startOffset = serviceLogStartOffset(c.Dir, log)
+	} else if env.SetInspect != nil && !env.RestrictRead {
+		log, startOffset = serviceLogRedirect(c.Dir, service.stmt)
+	}
+	c.Argv[2] = service.rewrite(serviceExecPrefix, stdoutRedirect)
+	c.Stdin = nil
+	if env.SetInspect != nil && !env.RestrictRead && log != "" {
+		env.SetInspect(log, func(limit int) (string, int64) { return serviceLogTail(c.Dir, log, startOffset, limit) })
+	}
+	buf := newCommandCapture(false)
+	errBuf := newCommandCapture(false)
+	proc, err := executor.Start(ctx, c, buf)
+	if err != nil {
+		buf.finish(false)
+		errBuf.finish(false)
+		return result{}, err
+	}
+	code, waitErr := proc.Wait()
+	res := processResult(ctx, proc, buf, errBuf, code, waitErr)
+	if !service.stdout && !proc.Stopped() && (res.exitCode == nil || *res.exitCode != 0) {
+		res.stderr = captureText("Service log: nohup.out")
 	}
 	return res, nil
 }

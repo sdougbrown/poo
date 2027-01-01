@@ -99,10 +99,11 @@ func (s *Session) detachJob(ctx context.Context, jobID string, modelFacing bool)
 	}
 	ds := job.detach
 	service, tool := job.service, job.tool
+	remote := job.remote != nil
 	canDetach := s.canDetachTools[tool]
 	s.mu.Unlock()
 	if !service || ds == nil {
-		if modelFacing && service && !canDetach {
+		if modelFacing && service && (!canDetach || remote) {
 			return "", InvalidArgsf("%s", ErrDetachUnsupported)
 		}
 		return "", ErrJobNotDetachable

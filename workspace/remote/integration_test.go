@@ -45,13 +45,20 @@ func remoteSessionTools() map[string]core.Tool {
 }
 
 func remoteHostTools() map[string]core.Tool {
-	return remoteSessionTools()
+	return map[string]core.Tool{
+		"read":      read.New(),
+		"write":     write.New(),
+		"edit":      edit.New(),
+		"grep":      grep.New(),
+		"patch":     patch.New(),
+		"codegraph": codegraph.New(),
+	}
 }
 
 var remoteToolOrder = []string{"read", "write", "edit", "grep", "patch", "codegraph", "bash"}
 
 func remoteSessionEnv() []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "LANG=C"}
+	return append([]string{"PATH=" + os.Getenv("PATH"), "LANG=C"}, raceEnv()...)
 }
 
 // shortSocketDir returns a uniquely named directory for a test socket and
@@ -95,7 +102,6 @@ func startIntegrationHost(t *testing.T, listen, root, credentialName, credential
 			}
 			return "", false
 		},
-		Tools: remoteHostTools(),
 	}
 	if edit != nil {
 		edit(&cfg)

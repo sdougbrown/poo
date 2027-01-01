@@ -26,7 +26,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
+	safeexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/protect"
+	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/workspace/protocol"
 )
 
@@ -64,9 +66,17 @@ type Host struct {
 	credentialEnv  string
 	credentialHash [sha256.Size]byte
 	policy         hostPolicy
+	executor       safeexec.Executor
 	socketPath     string
 	socketInfo     os.FileInfo
 	closeTimeout   time.Duration
+
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
+
+	callMu      sync.Mutex
+	activeCalls int
+	activeZero  chan struct{}
 
 	closeMu   sync.Mutex
 	closing   bool
@@ -117,14 +127,45 @@ func New(cfg Config) (*Host, error) {
 	if !ok || credential == "" {
 		return nil, fmt.Errorf("workspace host: credential environment variable %q is unset or empty", cfg.CredentialEnv)
 	}
+	var executor safeexec.Executor
 	tools := cfg.Tools
 	if tools == nil {
-		tools = standardTools()
+		executor, err = defaultContainment(policy.protected)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateContainment(executor); err != nil {
+			return nil, err
+		}
+		tools = standardTools(executor)
+	} else {
+		suppliedContainment := false
+		for name, tool := range tools {
+			if err := validateSuppliedBash(name, tool); err != nil {
+				return nil, err
+			}
+			if _, ok := tool.(*bash.Tool); ok {
+				suppliedContainment = true
+			}
+		}
+		if !suppliedContainment {
+			selected, selectErr := defaultContainment(policy.protected)
+			if selectErr != nil {
+				return nil, selectErr
+			}
+			if err := validateContainment(selected); err != nil {
+				return nil, err
+			}
+		}
 	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	h := &Host{
 		root:          resolvedRoot,
 		credentialEnv: cfg.CredentialEnv,
 		policy:        policy,
+		executor:      executor,
+		baseCtx:       baseCtx,
+		baseCancel:    baseCancel,
 		tools:         make([]string, 0, len(tools)),
 		linked:        make(map[string]core.Tool, len(tools)),
 		closeTimeout:  defaultCloseTimeout,
@@ -249,12 +290,18 @@ func (h *Host) shutdown(ctx context.Context) error {
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
+	// End every in-flight call's execution context before draining: the
+	// containment teardown runs under that cancellation.
+	h.baseCancel()
 	shutdownErr := h.server.Shutdown(ctx)
 	if shutdownErr != nil {
 		_ = h.server.Close()
 	}
 	if err := h.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) && shutdownErr == nil {
 		shutdownErr = err
+	}
+	if waitErr := h.waitActiveCalls(ctx); waitErr != nil && shutdownErr == nil {
+		shutdownErr = waitErr
 	}
 	h.removeSocket()
 	return shutdownErr

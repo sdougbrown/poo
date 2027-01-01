@@ -1,16 +1,19 @@
 package host
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/core"
 	safeexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/protect"
+	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/codegraph"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/grep"
@@ -37,9 +40,11 @@ var fileToolNames = map[string]bool{
 	"codegraph": true,
 }
 
-// standardTools returns the file tools a host links when Config.Tools is nil.
+// standardTools returns the tools a host links when Config.Tools is nil.
 // codegraph is tree-only: it has no embedder and no language-server locator.
-func standardTools() map[string]core.Tool {
+// Bash runs under the host's validated containment executor; there is no
+// local Bash path.
+func standardTools(executor safeexec.Executor) map[string]core.Tool {
 	return map[string]core.Tool{
 		"read":      read.New(),
 		"write":     write.New(),
@@ -47,12 +52,14 @@ func standardTools() map[string]core.Tool {
 		"grep":      grep.New(),
 		"patch":     patch.New(),
 		"codegraph": codegraph.New(),
+		"bash":      bash.New(bash.WithExecutor(executor)),
 	}
 }
 
 // hostPolicy is the immutable policy the host was started with.
 type hostPolicy struct {
 	protectedPaths []string
+	protected      *protect.Set
 	restrictRead   bool
 	restrictGrep   bool
 	restrictEdit   bool
@@ -66,11 +73,13 @@ func hostPolicyFrom(cfg Config) (hostPolicy, error) {
 			return hostPolicy{}, errors.New("invalid protected path glob")
 		}
 	}
-	if _, err := protect.Compile(cfg.ProtectedPaths); err != nil {
+	protected, err := protect.Compile(cfg.ProtectedPaths)
+	if err != nil {
 		return hostPolicy{}, fmt.Errorf("invalid protected path glob: %w", err)
 	}
 	return hostPolicy{
 		protectedPaths: append([]string(nil), cfg.ProtectedPaths...),
+		protected:      protected,
 		restrictRead:   cfg.RestrictRead,
 		restrictGrep:   cfg.RestrictGrep,
 		restrictEdit:   cfg.RestrictEdit,
@@ -160,13 +169,17 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 	}
 	release := h.beginCall(req.CallID)
 	defer release()
+	callCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(h.baseCtx, cancel)
+	defer stop()
 	prepareEnv := policy.prepareEnv(root)
 	prepared, err := tool.Prepare(req.Arguments, prepareEnv)
 	if err != nil {
 		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(err)})
 		return
 	}
-	result, err := tool.Call(r.Context(), prepared, h.toolEnv(req, prepareEnv))
+	result, err := tool.Call(callCtx, prepared, h.toolEnv(req, prepareEnv))
 	if err != nil {
 		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(err)})
 		return
@@ -179,7 +192,42 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 // preparation and releases it on every exit.
 func (h *Host) beginCall(callID string) func() {
 	_ = callID
-	return func() {}
+	h.callMu.Lock()
+	h.activeCalls++
+	h.callMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			h.callMu.Lock()
+			h.activeCalls--
+			if h.activeCalls == 0 && h.activeZero != nil {
+				close(h.activeZero)
+				h.activeZero = nil
+			}
+			h.callMu.Unlock()
+		})
+	}
+}
+
+// waitActiveCalls waits for every registered call to finish its teardown,
+// bounded by ctx.
+func (h *Host) waitActiveCalls(ctx context.Context) error {
+	h.callMu.Lock()
+	if h.activeCalls == 0 {
+		h.callMu.Unlock()
+		return nil
+	}
+	if h.activeZero == nil {
+		h.activeZero = make(chan struct{})
+	}
+	done := h.activeZero
+	h.callMu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (h *Host) toolEnv(req protocol.CallRequest, prepareEnv core.PrepareEnv) core.ToolEnv {

@@ -325,8 +325,12 @@ func TestHostRunsEveryWorkspaceDependentTool(t *testing.T) {
 	base := httpBase(t, addr)
 	caller := newCaller(t, client, base, "")
 
-	if want := []string{"codegraph", "edit", "grep", "patch", "read", "write"}; !slices.Equal(handshakeRoot(t, client, base, "").Tools, want) {
+	if want := []string{"bash", "codegraph", "edit", "grep", "patch", "read", "write"}; !slices.Equal(handshakeRoot(t, client, base, "").Tools, want) {
 		t.Fatalf("default linked tools = %v, want %v", handshakeRoot(t, client, base, "").Tools, want)
+	}
+	bash := caller.call("bash", map[string]any{"command": "printf bash-ok"}).ok(t)
+	if !strings.Contains(bash.Text, "bash-ok") {
+		t.Fatalf("bash text = %q, want the contained command output", bash.Text)
 	}
 
 	got := caller.call("read", map[string]any{"path": "hello.txt"}).ok(t)
@@ -394,8 +398,8 @@ func TestHostRunsEveryWorkspaceDependentTool(t *testing.T) {
 		t.Fatalf("read image without modality = %q", noImage.Text)
 	}
 
-	unlinked := caller.call("bash", map[string]any{"command": "echo hi"}).hostError(t, `workspace "ws"`)
-	if !strings.Contains(unlinked, "bash") {
+	unlinked := caller.call("fetch", map[string]any{"url": "http://127.0.0.1:1"}).hostError(t, `workspace "ws"`)
+	if !strings.Contains(unlinked, "fetch") {
 		t.Fatalf("unlinked refusal %q does not name the tool", unlinked)
 	}
 }

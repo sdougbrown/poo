@@ -257,7 +257,7 @@ func TestRemoteWorkspaceAuthFailureNamesWorkspace(t *testing.T) {
 	}
 	defer client.Close()
 	wantRoot, _ := filepath.EvalSymlinks(sub)
-	if got := client.Info(); got.Root != wantRoot || !slices.Equal(got.Tools, []string{"codegraph", "edit", "grep", "patch", "read", "write"}) {
+	if got := client.Info(); got.Root != wantRoot || !slices.Equal(got.Tools, []string{"bash", "codegraph", "edit", "grep", "patch", "read", "write"}) {
 		t.Fatalf("Info = %+v, want root %q and the standard file tools", got, wantRoot)
 	}
 	t.Run("session calls fail naming the workspace", func(t *testing.T) {

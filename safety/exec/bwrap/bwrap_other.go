@@ -86,6 +86,12 @@ func New(Options) (*Executor, error) {
 // Name is the executor's name.
 func (e *Executor) Name() string { return Name }
 
+// Capabilities reports that this platform cannot create the containment
+// boundary, so no detach or process-tree guarantee is available.
+func (e *Executor) Capabilities() pooexec.Capabilities {
+	return pooexec.Capabilities{Detach: false, ProcessTree: pooexec.ProcessTreeUnsupported}
+}
+
 // Start reports the executor as unavailable.
 func (e *Executor) Start(context.Context, pooexec.Command, io.Writer) (pooexec.Process, error) {
 	return nil, &UnavailableError{Detail: "bubblewrap is only available on Linux"}

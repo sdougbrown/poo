@@ -160,6 +160,12 @@ func New(opts Options) (*Executor, error) {
 // Name is the executor's name.
 func (e *Executor) Name() string { return Name }
 
+// Capabilities reports that the sandbox owns the whole process tree and
+// never detaches a command from its call.
+func (e *Executor) Capabilities() pooexec.Capabilities {
+	return pooexec.Capabilities{Detach: false, ProcessTree: pooexec.ProcessTreeEnforced}
+}
+
 // Start runs the command in a sandbox.
 //
 // The command sees the read-only system directories, its working

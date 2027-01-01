@@ -321,7 +321,7 @@ func TestHostServesTCP(t *testing.T) {
 	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &info); err != nil {
 		t.Fatalf("decode info: %v", err)
 	}
-	if info.Root == "" || !slices.Equal(info.Tools, []string{"codegraph", "edit", "grep", "patch", "read", "write"}) {
+	if info.Root == "" || !slices.Equal(info.Tools, []string{"bash", "codegraph", "edit", "grep", "patch", "read", "write"}) {
 		t.Fatalf("info = %+v", info)
 	}
 }

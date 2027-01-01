@@ -191,12 +191,31 @@ type Detacher interface {
 	LaunchDetached(ctx context.Context, c Command, opts DetachedOptions) (DetachedResult, error)
 }
 
+// ProcessTreeGuarantee reports how an executor ends the processes a
+// command starts.
+type ProcessTreeGuarantee uint8
+
+const (
+	// ProcessTreeUnsupported reports that the executor makes no whole-tree
+	// teardown guarantee.
+	ProcessTreeUnsupported ProcessTreeGuarantee = iota
+	// ProcessTreeGroup reports that teardown covers the command's process
+	// group; a descendant that leaves the group can survive.
+	ProcessTreeGroup
+	// ProcessTreeEnforced reports an OS-enforced execution boundary whose
+	// teardown ends every descendant, including one that left the process
+	// group or session.
+	ProcessTreeEnforced
+)
+
 // Capabilities reports what an Executor supports beyond running a command.
 type Capabilities struct {
 	// Detach reports that the executor permits detaching: a detached
 	// launch, or a service promoted out of the session lifetime when the
 	// executor also implements ServiceStarter.
 	Detach bool
+	// ProcessTree reports the executor's whole-tree teardown guarantee.
+	ProcessTree ProcessTreeGuarantee
 }
 
 // CapabilityReporter is optionally implemented by an Executor that reports
