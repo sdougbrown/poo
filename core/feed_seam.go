@@ -110,7 +110,7 @@ func (s *Session) setFeedSubscribeWaitSeam(seam feedSubscribeWaitSeamFunc) func(
 // feedSubscribeWaitSeamHook runs the session's subscription-wait seam, if
 // it has one.
 //
-// The caller must not hold the session's lock: the seam is where a test
+// The caller must not hold the session's lock. The seam is where a test
 // acts on the session between a stopping incarnation's exit and the
 // subscription's retry.
 func (s *Session) feedSubscribeWaitSeamHook() {

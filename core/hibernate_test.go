@@ -3525,9 +3525,9 @@ func TestHibernateBlocksReSubscribeAgainstStoppingSupervisor(t *testing.T) {
 // subscription racing the completion of a timer's unsubscribe. The
 // cancellation retires its marker and stops its incarnation in one step,
 // so the subscription cannot record feed.subscribed against the cancelled
-// incarnation: it waits for the supervisor to exit, starts a replacement
-// with its own durable record, and the replacement's armed wake agrees
-// with the committed hibernation.
+// incarnation. It waits for the supervisor to exit and starts a
+// replacement with its own durable record. The replacement's armed wake
+// agrees with the committed hibernation.
 func TestHibernateStartsReplacementAfterUnsubscribeCompletion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -3681,12 +3681,12 @@ func (c *heldTimerClock) releaseAll() {
 }
 
 // TestHibernateWaitsForEachStoppingIncarnation covers two subscriptions
-// reaching the same stopped timer: a delayed subscriber awaits the stopped
-// incarnation's supervisor, the first re-arms a replacement, and that
+// reaching the same stopped timer. A delayed subscriber awaits the stopped
+// incarnation's supervisor and the first re-arms a replacement. That
 // replacement is cancelled while its supervisor is stopping. The delayed
-// subscriber must wait for the replacement's supervisor to exit rather
-// than record a prompt-only subscription against the stopping incarnation,
-// and then start a real replacement whose durable record, timer and
+// subscriber must wait for the replacement's supervisor to exit instead of
+// recording a prompt-only subscription against the stopping incarnation.
+// It then starts a real replacement whose durable record, timer and
 // committed wake agree.
 func TestHibernateWaitsForEachStoppingIncarnation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

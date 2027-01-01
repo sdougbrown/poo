@@ -1723,8 +1723,8 @@ func (s *Session) cancelFeedIncarnationLocked(f *feedState) error {
 // in-flight unsubscribe marker and wakes every subscription waiting for
 // it.
 //
-// The caller holds the session's lock, and must note the blocker change
-// itself once the whole transition is applied, so the notified state never
+// The caller holds the session's lock and notes the blocker change itself
+// once the whole transition is applied. Then the notified state never
 // shows a completed unsubscribe beside an incarnation that still looks
 // runnable.
 func (s *Session) retireFeedUnsubscribeLocked(f *feedState, unsub chan struct{}) {
@@ -1939,7 +1939,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 	instance := feedInstanceLabel(spec.Name, values, sub.end)
 	id := string(FeedOrigin(instance))
 	// waitedIncarnation is the incarnation whose supervisor exit this call
-	// has already awaited, so a retry re-arms that stopped incarnation and
+	// has already awaited. A retry re-arms that stopped incarnation and
 	// waits again only for a later one that is stopping.
 	var waitedIncarnation uint64
 
