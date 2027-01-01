@@ -558,6 +558,10 @@ func (s *Session) planOneCall(ctx context.Context, handle string, index int, cal
 	if !nested {
 		prepEnv.RunningJobs = runningJobs
 	}
+	if plan.remote != nil {
+		plan.remote.Background = prepEnv.Background
+		plan.remote.RunningJobs = slices.Clone(prepEnv.RunningJobs)
+	}
 	prepared, err := tool.Prepare(plan.stripped, prepEnv)
 	if err != nil {
 		var inv *ErrInvalidArgs
@@ -2258,6 +2262,12 @@ func callPrepared(ctx context.Context, tool Tool, name string, args json.RawMess
 	policy.Workspace = nil
 	policy.WorkspaceEnv = nil
 	policy.WorkspaceProjection = nil
+	policy.Background = remote.Background
+	policy.RunningJobs = slices.Clone(remote.RunningJobs)
+	settings := env.Settings
+	if rs, ok := tool.(RemoteSettingser); ok {
+		settings = rs.RemoteSettings(settings)
+	}
 	req := WorkspaceRequest{
 		Workspace:   remote.Workspace,
 		BindingPath: remote.BindingPath,
@@ -2266,7 +2276,7 @@ func callPrepared(ctx context.Context, tool Tool, name string, args json.RawMess
 		Arguments:   args,
 		Env:         childEnv,
 		Policy:      policy,
-		Settings:    env.Settings,
+		Settings:    settings,
 		SessionID:   env.SessionID,
 		RunID:       env.RunID,
 		Handle:      env.Handle,

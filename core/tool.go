@@ -154,6 +154,12 @@ type ToolEnv struct {
 	SetDetach func(fn func(onCommit func(receipt string) error) (string, error))
 	// Env is the scrubbed child environment for a subprocess tool.
 	Env []string
+	// FinalEnv reports that Env is already the final permitted child
+	// environment: every permitted scrub, preset and editor default has
+	// been applied and the host removed its own credential. A subprocess
+	// tool that receives it uses it unchanged instead of rebuilding it
+	// from its own rules.
+	FinalEnv bool
 	// Model is the model the run is speaking to, when the caller knows it.
 	//
 	// A session that has not switched models fills it in; the zero value
@@ -213,6 +219,10 @@ type ToolSettings struct {
 	// BashTimeoutS is the bash tool's timeout for a call, and the ceiling
 	// on a call's own `timeout`.
 	BashTimeoutS int
+	// BashTimeoutNS is the bash tool's timeout in nanoseconds. It carries
+	// a tool instance's own timeout to a remote host and is used when
+	// BashTimeoutS is zero.
+	BashTimeoutNS int64
 	// ObservationCapChars is the cap on the observation shown to the model.
 	ObservationCapChars int
 	// ReadOutputCapChars is the cap on the read tool's output.
@@ -396,6 +406,17 @@ type RemoteArgumenter interface {
 	// RemoteArguments returns the effective arguments to send to a remote
 	// workspace host.
 	RemoteArguments(args json.RawMessage) json.RawMessage
+}
+
+// RemoteSettingser is implemented by a tool whose own instance limits
+// resolve the settings a remote workspace host runs a call with.
+//
+// The host's linked tools keep their defaults; the resolved settings carry
+// the client tool instance's effective timeout and caps.
+type RemoteSettingser interface {
+	// RemoteSettings returns the settings a remote host runs one call of
+	// this tool with, given the session's settings.
+	RemoteSettings(settings ToolSettings) ToolSettings
 }
 
 // LocalWorkspaceSurfaceTool is implemented by a tool whose process or file

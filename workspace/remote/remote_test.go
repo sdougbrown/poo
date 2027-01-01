@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -23,6 +24,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/workspace/host"
 	"github.com/sdougbrown/poo/workspace/protocol"
 	"github.com/sdougbrown/poo/workspace/remote"
@@ -193,6 +195,35 @@ func TestRemoteWorkspaceUnreachableNamesWorkspace(t *testing.T) {
 			}
 		}
 	}
+	t.Run("session calls fail naming the workspace", func(t *testing.T) {
+		local := t.TempDir()
+		writeTestFile(t, filepath.Join(local, "marker"), "LOCAL-POISON-SENTINEL")
+		for _, addr := range []string{"unix://" + socket, "tcp://" + closedAddr} {
+			ws := &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{
+				"orphan": {Address: addr, CredentialEnv: "WS_TOKEN"},
+			}}
+			tr := integrationTransport(integrationTurns(
+				integrationCall("c1", "read", map[string]any{"workspace": "orphan", "path": "marker"}),
+				integrationCall("c2", "bash", map[string]any{"workspace": "orphan", "command": "cat marker"}),
+			)...)
+			sink := pootest.NewSink()
+			d := dialerFor(lookupEnv(map[string]string{"WS_TOKEN": testSecret}))
+			s := startIntegrationSession(t, integrationOptions(t, tr, sink, local, ws, d.Dial))
+			runIntegrationSession(t, s, "unreachable")
+			for _, tool := range []string{"read", "bash"} {
+				got := integrationResults(sink, tool)
+				if len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Text, `remote workspace "orphan"`) || !strings.Contains(got[0].Text, "unreachable") {
+					t.Fatalf("%s result = %+v, want a workspace-named unreachable error", tool, got)
+				}
+				if strings.Contains(got[0].Text, "LOCAL-POISON-SENTINEL") {
+					t.Errorf("%s result exposes the local tree: %s", tool, got[0].Text)
+				}
+			}
+			if got := readTestFile(t, filepath.Join(local, "marker")); got != "LOCAL-POISON-SENTINEL" {
+				t.Errorf("local tree changed: %q", got)
+			}
+		}
+	})
 }
 
 func TestRemoteWorkspaceAuthFailureNamesWorkspace(t *testing.T) {
@@ -229,6 +260,38 @@ func TestRemoteWorkspaceAuthFailureNamesWorkspace(t *testing.T) {
 	if got := client.Info(); got.Root != wantRoot || !slices.Equal(got.Tools, []string{"codegraph", "edit", "grep", "patch", "read", "write"}) {
 		t.Fatalf("Info = %+v, want root %q and the standard file tools", got, wantRoot)
 	}
+	t.Run("session calls fail naming the workspace", func(t *testing.T) {
+		writeTestFile(t, filepath.Join(sub, "inside.txt"), "HOST-ROOT-CONTENT-SENTINEL")
+		local := t.TempDir()
+		writeTestFile(t, filepath.Join(local, "inside.txt"), "LOCAL-POISON-SENTINEL")
+		ws := &core.WorkspaceOptions{Remotes: map[string]core.RemoteWorkspace{
+			"devbox": {Address: h.Addr(), CredentialEnv: "CLIENT_WS_TOKEN", Path: "sub"},
+		}}
+		tr := integrationTransport(integrationTurns(
+			integrationCall("c1", "read", map[string]any{"workspace": "devbox", "path": "inside.txt"}),
+		)...)
+		sink := pootest.NewSink()
+		d := dialerFor(lookupEnv(map[string]string{"CLIENT_WS_TOKEN": wrongSecret}))
+		s := startIntegrationSession(t, integrationOptions(t, tr, sink, local, ws, d.Dial))
+		runIntegrationSession(t, s, "wrong credential")
+		got := integrationResults(sink, "read")
+		if len(got) != 1 || !got[0].IsError || !strings.Contains(got[0].Text, `remote workspace "devbox"`) || !strings.Contains(got[0].Text, "authentication required") {
+			t.Fatalf("read result = %+v, want a workspace-named authentication refusal", got)
+		}
+		for _, bad := range []string{testSecret, wrongSecret, h.Addr(), "HOST-ROOT-CONTENT-SENTINEL", "LOCAL-POISON-SENTINEL"} {
+			if strings.Contains(got[0].Text, bad) {
+				t.Errorf("result %q leaks %q", got[0].Text, bad)
+			}
+		}
+		for _, rec := range sink.Records() {
+			data, _ := json.Marshal(rec)
+			for _, bad := range []string{testSecret, wrongSecret, h.Addr(), "HOST-ROOT-CONTENT-SENTINEL", "LOCAL-POISON-SENTINEL"} {
+				if strings.Contains(string(data), bad) {
+					t.Errorf("record %s leaks %q", rec.Meta().Record, bad)
+				}
+			}
+		}
+	})
 }
 
 func TestRemoteWorkspaceDialRoundTripsEscapedUnixSocketPath(t *testing.T) {
@@ -947,7 +1010,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 			SleepWaitThreshold:         1500 * time.Millisecond,
 			RunningJobs:                []string{"j1"},
 		},
-		Settings:  core.ToolSettings{BashTimeoutS: 30, ObservationCapChars: 100, ReadOutputCapChars: 200},
+		Settings:  core.ToolSettings{BashTimeoutS: 30, BashTimeoutNS: 1500500000, ObservationCapChars: 100, ReadOutputCapChars: 200},
 		SessionID: "s1",
 		RunID:     "r1",
 		Handle:    "h1",
@@ -967,6 +1030,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 		t.Fatalf("attachments = %+v", result.Attachments)
 	}
 	req.Env = nil
+	req.Settings.BashTimeoutNS = math.MaxInt64
 	if _, err := client.Call(context.Background(), req); err != nil {
 		t.Fatalf("second Call: %v", err)
 	}
@@ -984,8 +1048,11 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 		len(first.Policy.ReadRoots) != 1 || len(first.Policy.RunningJobs) != 1 {
 		t.Fatalf("policy = %+v", first.Policy)
 	}
-	if first.Settings.BashTimeoutS != 30 || first.Settings.ObservationCapChars != 100 || first.Settings.ReadOutputCapChars != 200 {
+	if first.Settings.BashTimeoutS != 30 || first.Settings.BashTimeoutNS != 1500500000 || first.Settings.ObservationCapChars != 100 || first.Settings.ReadOutputCapChars != 200 {
 		t.Fatalf("settings = %+v", first.Settings)
+	}
+	if decoded[1].Settings.BashTimeoutNS != math.MaxInt64 {
+		t.Fatalf("second settings = %+v, want the maximum duration", decoded[1].Settings)
 	}
 	if first.Call.SessionID != "s1" || first.Call.RunID != "r1" || first.Call.Handle != "h1" ||
 		first.Call.JobID != "j1" || !first.Call.Service || len(first.Call.Inputs) != 2 {

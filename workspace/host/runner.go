@@ -198,9 +198,11 @@ func (h *Host) toolEnv(req protocol.CallRequest, prepareEnv core.PrepareEnv) cor
 		JobID:      req.Call.JobID,
 		Service:    req.Call.Service,
 		Env:        h.childEnv(req.Tool, req.Env),
+		FinalEnv:   true,
 		Model:      core.ModelInfo{Inputs: inputs},
 		Settings: core.ToolSettings{
 			BashTimeoutS:        req.Settings.BashTimeoutS,
+			BashTimeoutNS:       req.Settings.BashTimeoutNS,
 			ObservationCapChars: req.Settings.ObservationCapChars,
 			ReadOutputCapChars:  req.Settings.ReadOutputCapChars,
 		},

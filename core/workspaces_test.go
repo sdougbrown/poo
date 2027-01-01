@@ -505,3 +505,71 @@ func TestWorkspaceDefaultResolvesLocalBinding(t *testing.T) {
 		t.Fatalf("default local workspace read = %+v, want the local join unchanged", got)
 	}
 }
+
+// TestWorkspaceSchemaMatchesTargets covers the workspace schema injection:
+// every tool that offers workspace is a workspace target, and no other tool
+// offers it.
+func TestWorkspaceSchemaMatchesTargets(t *testing.T) {
+	want := map[string]bool{
+		"bash": true, "read": true, "edit": true, "write": true,
+		"grep": true, "codegraph": true, "patch": true,
+	}
+	actual := map[string]bool{}
+	for _, name := range core.WorkspaceTargetNamesForTest() {
+		actual[name] = true
+		if !want[name] {
+			t.Errorf("workspaceTargets gained %q; add it to this test's tool fixture and expectation", name)
+		}
+	}
+	for name := range want {
+		if !actual[name] {
+			t.Errorf("workspaceTargets lost %q", name)
+		}
+	}
+	tools := map[string]core.Tool{
+		"bash": bash.New(), "read": read.New(), "edit": edit.New(),
+		"write": write.New(), "grep": grep.New(), "codegraph": codegraph.New(),
+		"patch": patch.New(), "echo": &echoTool{},
+	}
+	order := []string{"bash", "read", "edit", "write", "grep", "codegraph", "patch", "echo"}
+	for name := range want {
+		if _, ok := tools[name]; !ok {
+			t.Fatalf("workspace target %q has no tool in this test's fixture", name)
+		}
+	}
+	for _, enabled := range []bool{false, true} {
+		tr := scripted([]fakeResponse{{text: "done"}})
+		opts := testOptions(t, tr, &echoTool{}, &recordingSink{})
+		opts.Tools = tools
+		opts.ToolOrder = order
+		opts.Workspaces = &core.WorkspaceOptions{Enabled: enabled}
+		runSession(t, newTestSession(t, opts), "schema targets")
+		offered := map[string]bool{}
+		for _, spec := range tr.Requests()[0].Tools {
+			var schema struct {
+				Properties map[string]any `json:"properties"`
+			}
+			if len(spec.Schema) > 0 {
+				if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, has := schema.Properties["workspace"]; has {
+				offered[spec.Name] = true
+			}
+		}
+		for name := range want {
+			if offered[name] != enabled {
+				t.Errorf("%s offers workspace=%v when enabled=%v", name, offered[name], enabled)
+			}
+		}
+		for name := range offered {
+			if !want[name] {
+				t.Errorf("%s offers workspace but is not a workspace target", name)
+			}
+		}
+		if enabled && len(offered) != len(want) {
+			t.Errorf("tools offering workspace = %v, want %v", offered, want)
+		}
+	}
+}

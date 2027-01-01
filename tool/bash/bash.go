@@ -344,6 +344,9 @@ type prepared struct {
 	// jobTimeout is the bound a job of this call asked for, already
 	// clamped to poo.MaxJobTimeout. Zero means the call asked for none.
 	jobTimeout time.Duration
+	// rawArgs is the normalized, stripped argument object the call was
+	// prepared with. A remote call keeps it and replaces only saved.
+	rawArgs json.RawMessage
 }
 
 // ScriptUse names the saved definition the call resolved to.
@@ -352,6 +355,36 @@ func (p *prepared) ScriptUse() *core.ScriptRef { return p.script }
 // ResolvedArguments returns the resolved command and arguments.
 func (p *prepared) ResolvedArguments() json.RawMessage {
 	return p.CanonicalKey()
+}
+
+// RemoteArguments returns the effective arguments for a remote host.
+// It keeps the normalized, stripped arguments and replaces only the
+// saved script with the source text Prepare resolved. The args, input,
+// timeout and description fields stay as they were. The replacement
+// never restores a field the core stripped from the call.
+func (p *prepared) RemoteArguments(args json.RawMessage) json.RawMessage {
+	if p.script == nil {
+		return args
+	}
+	source := p.rawArgs
+	if len(source) == 0 {
+		source = args
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(source, &fields); err != nil || fields == nil {
+		return args
+	}
+	delete(fields, "saved")
+	command, err := json.Marshal(p.command)
+	if err != nil {
+		return args
+	}
+	fields["command"] = command
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return args
+	}
+	return encoded
 }
 
 // Summary describes the call for a human reader.
@@ -572,7 +605,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			return nil, core.InvalidArgsf("bash: nohup CMD & requires a top-level inline service call")
 		}
 	}
-	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, projection: env.WorkspaceProjection, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
+	return &prepared{workspace: env.Workspace, workspaceEnv: env.WorkspaceEnv, projection: env.WorkspaceProjection, command: a.Command, argData: a.Args, input: a.Input, script: ref, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout), rawArgs: slices.Clone(raw)}, nil
 }
 
 // requestedTimeout turns a call's `timeout`, in milliseconds, into the
@@ -609,11 +642,13 @@ func requestedJobTimeout(ms *float64) time.Duration {
 // bound: it is the default, and a call's own timeout may shorten it but
 // never pass it. With nothing configured, a call may ask for up to
 // MaxCallTimeout, and DefaultTimeout applies when it asks for none.
-func resolveTimeout(requested time.Duration, settings int, tool time.Duration) time.Duration {
+func resolveTimeout(requested time.Duration, settings core.ToolSettings, tool time.Duration) time.Duration {
 	configured := time.Duration(0)
 	switch {
-	case settings > 0:
-		configured = time.Duration(settings) * time.Second
+	case settings.BashTimeoutS > 0:
+		configured = time.Duration(settings.BashTimeoutS) * time.Second
+	case settings.BashTimeoutNS > 0:
+		configured = time.Duration(settings.BashTimeoutNS)
 	case tool > 0:
 		configured = tool
 	}
@@ -638,7 +673,20 @@ func (t *Tool) ForegroundTimeout(in core.Prepared, settings core.ToolSettings) t
 	if !ok {
 		return 0
 	}
-	return resolveTimeout(p.timeout, settings.BashTimeoutS, t.Timeout)
+	return resolveTimeout(p.timeout, settings, t.Timeout)
+}
+
+// RemoteSettings returns the settings a remote host runs a Bash call with.
+// The session's configured timeout wins over the tool instance's own; a
+// tool timeout the session does not override travels in nanoseconds.
+func (t *Tool) RemoteSettings(settings core.ToolSettings) core.ToolSettings {
+	if settings.BashTimeoutS <= 0 && settings.BashTimeoutNS <= 0 && t.Timeout > 0 {
+		settings.BashTimeoutNS = int64(t.Timeout)
+	}
+	if t.ObservationCap > 0 {
+		settings.ObservationCapChars = t.ObservationCap
+	}
+	return settings
 }
 
 // JobTimeout returns the job bound the call asked for.
@@ -692,7 +740,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			env.Env = exec.ScrubEnv(env.Env, exec.Scrub{Set: p.workspaceEnv})
 		}
 	}
-	timeout := resolveTimeout(p.timeout, env.Settings.BashTimeoutS, t.Timeout)
+	timeout := resolveTimeout(p.timeout, env.Settings, t.Timeout)
 
 	cap := t.ObservationCap
 	if cap <= 0 {
