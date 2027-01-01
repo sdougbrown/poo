@@ -4,6 +4,7 @@ package host_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/workspace/protocol"
 )
 
@@ -72,6 +74,9 @@ func TestClientDisconnectKillsInFlightProcesses(t *testing.T) {
 	conn := dialHostAddress(t, h.Addr())
 	if conn == nil {
 		t.Fatal("dialing the host failed")
+	}
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatalf("setting the connection deadline: %v", err)
 	}
 	request := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: workspace\r\nAuthorization: %s\r\nContent-Type: %s\r\nAccept: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
 		protocol.RouteCall, validAuth(), protocol.ContentTypeJSON, protocol.ContentTypeJSON, len(body))
@@ -150,6 +155,9 @@ func TestHostShutdownKillsInFlightProcesses(t *testing.T) {
 		if conn == nil {
 			t.Fatal("dialing the host failed")
 		}
+		if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+			t.Fatalf("setting the connection deadline: %v", err)
+		}
 		header := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: workspace\r\nAuthorization: %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n",
 			protocol.RouteCall, validAuth(), protocol.ContentTypeJSON, len(body))
 		if _, err := conn.Write([]byte(header)); err != nil {
@@ -198,11 +206,11 @@ func TestHostShutdownKillsInFlightProcesses(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 
+		if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatalf("refreshing the connection deadline: %v", err)
+		}
 		if _, err := conn.Write(body[split:]); err != nil {
 			t.Fatalf("writing the rest of the call body: %v", err)
-		}
-		if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-			t.Fatal(err)
 		}
 		resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
 		if err != nil {
@@ -358,4 +366,101 @@ func TestHostServiceUnderContainmentCancellation(t *testing.T) {
 		t.Fatalf("cancelled service reply = %+v, want a cancelled tool error", parsed)
 	}
 	waitTokensGone(t, tokens)
+}
+
+// TestHostCancelsCallRegisteredAfterCancel covers the registration race: a
+// cancel for a call still in transit arrives before the call registers, so
+// the cancel answers 404. The pending call must not run when its body
+// completes, while a healthy call with another id still runs.
+func TestHostCancelsCallRegisteredAfterCancel(t *testing.T) {
+	root := canonicalDir(t)
+	tool := &fakeTool{}
+	cfg := hostConfig(t, root)
+	cfg.Tools = map[string]core.Tool{"fake": tool}
+	_, addr := startHost(t, cfg)
+	client := rawHTTPClient(t, addr)
+	base := httpBase(t, addr)
+	caller := newCaller(t, client, base, "")
+
+	body, err := callFields{
+		Workspace:    "ws",
+		Tool:         "fake",
+		Arguments:    argsJSON(t, map[string]any{}),
+		ExpectedRoot: caller.expectedRoot,
+		CallID:       "late-call",
+	}.body()
+	if err != nil {
+		t.Fatalf("marshal call: %v", err)
+	}
+	conn := dialHostAddress(t, addr)
+	if conn == nil {
+		t.Fatal("dialing the host failed")
+	}
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatalf("setting the connection deadline: %v", err)
+	}
+	header := fmt.Sprintf("POST %s HTTP/1.1\r\nHost: workspace\r\nAuthorization: %s\r\nContent-Type: %s\r\nAccept: %s\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n",
+		protocol.RouteCall, validAuth(), protocol.ContentTypeJSON, protocol.ContentTypeJSON, len(body))
+	if _, err := conn.Write([]byte(header)); err != nil {
+		t.Fatalf("writing the call headers: %v", err)
+	}
+	reader := bufio.NewReader(conn)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("reading the interim response: %v", err)
+		}
+		if strings.Contains(line, "100") {
+			for {
+				line, err = reader.ReadString('\n')
+				if err != nil {
+					t.Fatalf("reading the interim headers: %v", err)
+				}
+				if line == "\r\n" {
+					break
+				}
+			}
+			break
+		}
+	}
+	split := len(body) / 2
+	if _, err := conn.Write(body[:split]); err != nil {
+		t.Fatalf("writing the first half of the call body: %v", err)
+	}
+	status, message := postHostCancel(t, caller.client, caller.base, "late-call")
+	if status != http.StatusNotFound || message != "workspace host: call not found" {
+		t.Fatalf("cancel before registration = %d %q, want 404 call not found", status, message)
+	}
+	if _, err := conn.Write(body[split:]); err != nil {
+		t.Fatalf("writing the rest of the call body: %v", err)
+	}
+	resp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodPost})
+	if err != nil {
+		t.Fatalf("reading the late call response: %v", err)
+	}
+	data, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		t.Fatalf("reading the late call body: %v", readErr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("late call status = %d, want 200; body %s", resp.StatusCode, data)
+	}
+	var answer protocol.CallResponse
+	if err := protocol.Decode(bytes.NewReader(data), protocol.MaxResponseBytes, &answer); err != nil {
+		t.Fatalf("decoding the late call reply %q: %v", data, err)
+	}
+	if !answer.Result.IsError {
+		t.Fatalf("late call result = %+v, want a cancelled error result", answer.Result)
+	}
+	if tool.prepared.Load() != 0 || tool.called.Load() != 0 {
+		t.Fatalf("a call cancelled before registration ran: prepared=%d called=%d", tool.prepared.Load(), tool.called.Load())
+	}
+	if status, _ := postHostCancel(t, caller.client, caller.base, "late-call"); status != http.StatusNotFound {
+		t.Fatalf("repeated cancel after the late call = %d, want 404", status)
+	}
+	caller.call("fake", map[string]any{}, func(f *callFields) { f.CallID = "healthy-call" }).ok(t)
+	if tool.called.Load() != 1 {
+		t.Fatalf("healthy call count = %d, want 1", tool.called.Load())
+	}
 }

@@ -1881,21 +1881,28 @@ func TestRemoteWorkspaceConcurrentClose(t *testing.T) {
 }
 
 func TestRemoteWorkspaceHealthyLongCallUsesCallerTimeout(t *testing.T) {
-	t.Run("caller timeout cancels and preserves partial output", func(t *testing.T) {
+	t.Run("caller deadline cause cancels and preserves partial output", func(t *testing.T) {
 		root := t.TempDir()
 		tool := newRemoteBlockingCallTool("blocker", 4, false)
 		h := startStubHost(t, root, map[string]core.Tool{"blocker": tool}, nil)
 		client := dialRemoteWorkspace(t, h, integrationDialer(integrationCredEnv, integrationCredential))
-		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-		defer cancel()
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		done := make(chan callOutcome, 1)
+		go func() {
+			res, err := client.Call(ctx, workspaceRequest(client, "blocker", json.RawMessage(`{}`)))
+			done <- callOutcome{res: res, err: err}
+		}()
+		awaitRemoteSignal(t, tool.entered, "the blocking tool entry", 5*time.Second)
 		start := time.Now()
-		result, err := client.Call(ctx, workspaceRequest(client, "blocker", json.RawMessage(`{}`)))
+		cancel(context.DeadlineExceeded)
+		out := awaitRemoteSignal(t, done, "the timed-out call", 5*time.Second)
 		elapsed := time.Since(start)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("timeout call error = %v, want DeadlineExceeded", err)
+		if !errors.Is(out.err, context.DeadlineExceeded) {
+			t.Fatalf("timeout call error = %v, want DeadlineExceeded", out.err)
 		}
-		if !strings.Contains(result.Text, "partial-before-cancel") {
-			t.Fatalf("timeout call result = %+v, want preserved partial output", result)
+		if !strings.Contains(out.res.Text, "partial-before-cancel") {
+			t.Fatalf("timeout call result = %+v, want preserved partial output", out.res)
 		}
 		if elapsed > 10*time.Second {
 			t.Fatalf("timeout call took %v, want bounded", elapsed)
@@ -1905,24 +1912,27 @@ func TestRemoteWorkspaceHealthyLongCallUsesCallerTimeout(t *testing.T) {
 		})
 	})
 
-	t.Run("healthy call runs until it finishes under the caller deadline", func(t *testing.T) {
+	t.Run("healthy call survives a short injected cancel budget without timing startup", func(t *testing.T) {
 		root := t.TempDir()
 		tool := newRemoteBlockingCallTool("blocker", 4, true)
 		t.Cleanup(tool.releaseNow)
 		h := startStubHost(t, root, map[string]core.Tool{"blocker": tool}, nil)
-		client := dialRemoteWorkspace(t, h, integrationDialer(integrationCredEnv, integrationCredential))
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		d := integrationDialer(integrationCredEnv, integrationCredential)
+		const budget = 25 * time.Millisecond
+		remote.SetCancelTimingForTest(d, budget, budget)
+		client := dialRemoteWorkspace(t, h, d)
+		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		done := make(chan callOutcome, 1)
 		go func() {
 			res, err := client.Call(ctx, workspaceRequest(client, "blocker", json.RawMessage(`{}`)))
 			done <- callOutcome{res: res, err: err}
 		}()
-		awaitRemoteSignal(t, tool.entered, "the healthy call", 5*time.Second)
+		awaitRemoteSignal(t, tool.entered, "the healthy call entry", 5*time.Second)
 		select {
 		case out := <-done:
-			t.Fatalf("healthy call ended before release: %+v, %v", out.res, out.err)
-		default:
+			t.Fatalf("healthy call ended during the short cancel budget: %+v, %v", out.res, out.err)
+		case <-time.After(4 * budget):
 		}
 		tool.releaseNow()
 		out := awaitRemoteSignal(t, done, "the healthy call result", 5*time.Second)

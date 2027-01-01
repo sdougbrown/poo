@@ -57,7 +57,11 @@ func TestRemoteJobsAndServicesBlockHibernation(t *testing.T) {
 		{text: "done"},
 		{text: "done"},
 	})
-	sink := &recordingSink{}
+	sink := &blockingRecordSink{
+		kind:    "job.ended",
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
 	opts := testOptions(t, tr, &echoTool{}, sink)
 	opts.WorkspaceDialer = d.Dial
 	opts.Workspaces = ws
@@ -65,6 +69,9 @@ func TestRemoteJobsAndServicesBlockHibernation(t *testing.T) {
 	opts.ToolOrder = []string{"bash"}
 	opts.Jobs = core.JobOptions{OnIdle: core.OnIdleHold}
 	s := newTestSession(t, opts)
+	var releaseOnce sync.Once
+	releaseSink := func() { releaseOnce.Do(func() { close(sink.release) }) }
+	t.Cleanup(releaseSink)
 
 	if _, err := s.Prompt(context.Background(), "start real jobs"); err != nil {
 		t.Fatalf("Prompt: %v", err)
@@ -125,20 +132,24 @@ func TestRemoteJobsAndServicesBlockHibernation(t *testing.T) {
 	}
 
 	// The ordinary job ends; the service alone still blocks hibernation.
+	// Wait for its terminal record to enter the sink first, which is the
+	// deterministic gap between the job's ended row and its held result.
 	close(ordinaryRelease)
-	waitFor(t, "the ordinary job to finish", func() bool {
-		return slices.Equal(s.JobsRunning(), []string{"j2"})
-	})
-	if got := s.HeldJobs(); !slices.Contains(got, "j1") {
-		t.Fatalf("held jobs = %v, want the ordinary job result held", got)
+	await(sink.entered, "the ordinary job's terminal record")
+	if got := s.JobsRunning(); !slices.Equal(got, []string{"j2"}) {
+		t.Fatalf("running jobs after the ordinary job ended = %v, want the service only", got)
 	}
+	releaseSink()
+	waitFor(t, "the ordinary job result to be held", func() bool {
+		return slices.Contains(s.HeldJobs(), "j1")
+	})
 
 	// The service ends; nothing blocks hibernation any more.
 	close(serviceRelease)
 	waitFor(t, "the service to finish", func() bool {
 		return len(s.JobsRunning()) == 0
 	})
-	if got := s.HeldJobs(); !slices.Contains(got, "j2") {
-		t.Fatalf("held jobs = %v, want the service result held", got)
-	}
+	waitFor(t, "the service result to be held", func() bool {
+		return slices.Contains(s.HeldJobs(), "j2")
+	})
 }

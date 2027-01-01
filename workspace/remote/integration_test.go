@@ -171,10 +171,12 @@ func startIntegrationSession(t *testing.T, opts core.Options) *core.Session {
 
 func runIntegrationSession(t *testing.T, s *core.Session, prompt string) core.Result {
 	t.Helper()
-	if _, err := s.Prompt(context.Background(), prompt); err != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := s.Prompt(ctx, prompt); err != nil {
 		t.Fatalf("Prompt(%q): %v", prompt, err)
 	}
-	res, err := s.Wait(context.Background())
+	res, err := s.Wait(ctx)
 	if err != nil {
 		t.Fatalf("Wait(%q): %v", prompt, err)
 	}
