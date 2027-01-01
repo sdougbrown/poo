@@ -1245,6 +1245,7 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	job.resultPending = cause != CauseDetached
 	job.endedAt = time.Now()
 	job.output.release()
+	s.noteHibernateChangeLocked()
 	// A panic or close may have bypassed the completion chain after commit.
 	if job.detach != nil && cause != CauseDetached {
 		if _, detached := job.detach.detachedReceipt(); detached {
@@ -1456,7 +1457,7 @@ func (s *Session) queueFeedInputClaimLocked(in feedInput) (*feedInputClaim, erro
 	if s.broken {
 		return nil, ErrSessionBroken
 	}
-	if s.closed {
+	if s.closed || s.unloading {
 		return nil, ErrSessionClosed
 	}
 	if in.admit != nil && !in.admit() {
@@ -1586,9 +1587,7 @@ func (s *Session) queueFeedInputWrite(in feedInput, claim *feedInputClaim) error
 // The instance's label is not validated here: a caller that takes a
 // feed's name validates it before it queues the input.
 func (s *Session) queueFeedInput(in feedInput) error {
-	s.mu.Lock()
-	claim, err := s.queueFeedInputClaimLocked(in)
-	s.mu.Unlock()
+	claim, err := s.claimFeedInput(in)
 	if err != nil {
 		return err
 	}
@@ -1598,6 +1597,29 @@ func (s *Session) queueFeedInput(in feedInput) error {
 		s.mu.Unlock()
 	}()
 	return s.queueFeedInputWrite(in, claim)
+}
+
+// claimFeedInput takes one feed input's acceptance decision, waiting for a
+// pre-commit unload claim to commit or roll back first. A committed unload
+// refuses the input because the producer is frozen.
+func (s *Session) claimFeedInput(in feedInput) (*feedInputClaim, error) {
+	for {
+		if s.awaitUnloadDecision() {
+			return nil, ErrSessionClosed
+		}
+		s.mu.Lock()
+		if s.unloading && !s.unloadCommitted {
+			decision := s.unloadDecision
+			s.mu.Unlock()
+			if decision != nil {
+				<-decision
+			}
+			continue
+		}
+		claim, err := s.queueFeedInputClaimLocked(in)
+		s.mu.Unlock()
+		return claim, err
+	}
 }
 
 // feedInputText renders the model-facing text of one instance of a
@@ -1749,6 +1771,10 @@ func (s *Session) queueJobResult(result jobResult) {
 // waiting state is taken exactly once.
 func (s *Session) deliverJobResults() {
 	s.mu.Lock()
+	if s.closed || s.unloading {
+		s.mu.Unlock()
+		return
+	}
 	switch {
 	case s.run == nil:
 		s.mu.Unlock()
@@ -1758,8 +1784,8 @@ func (s *Session) deliverJobResults() {
 		run := s.run
 		run.waking++
 		s.mu.Unlock()
-		defer s.endWaking(run)
 		if !s.drainJobQueue(run) {
+			s.releaseWaking(run)
 			return
 		}
 		// The run leaves the waiting state and goes to the gate.
@@ -2309,6 +2335,7 @@ func (s *Session) takeJobResultLocked(run *runState) (jobQueueItem, bool) {
 		s.jobQueue = append(s.jobQueue[:i], s.jobQueue[i+1:]...)
 		run.deliveringJobs = append(run.deliveringJobs, item)
 		s.publishResultLocked(item.result, liveResultDelivering)
+		s.noteHibernateChangeLocked()
 		return item, true
 	}
 	return jobQueueItem{}, false
@@ -2497,7 +2524,7 @@ func (s *Session) enterWaiting(run *runState, turn int, timeout time.Duration) (
 	var deadline time.Time
 	var label string
 	if timeout > 0 {
-		deadline = time.Now().Add(timeout).UTC()
+		deadline = s.now().Add(timeout).UTC()
 		label = timeout.String()
 	}
 
@@ -2593,53 +2620,109 @@ func (s *Session) enterWaitingLocked(run *runState, deadline time.Time, label st
 // an optional yield deadline expires, or when the run is cancelled. The
 // call blocks until one of those, and leaves the run in the requesting
 // state when it is still the session's waiting run.
+//
+// The wait deadline stays on the run for the life of the wait, under the
+// session's lock, so a hibernation snapshot reads the exact instant. An
+// unload claim that lands during the wait freezes the run until the unload
+// commits or rolls back.
 func (s *Session) waitWhileWaiting(run *runState) {
-	s.mu.Lock()
-	deadline := run.waitDeadline
-	label := run.waitDuration
-	run.waitDeadline = time.Time{}
-	run.waitDuration = ""
-	if s.state != StateWaiting || s.run != run {
+	for {
+		s.mu.Lock()
+		if s.state != StateWaiting || s.run != run {
+			s.mu.Unlock()
+			return
+		}
+		if run.exitOwner == runExitUnload {
+			if s.unloadCommitted {
+				s.mu.Unlock()
+				return
+			}
+			decision := s.unloadDecision
+			s.mu.Unlock()
+			if decision != nil {
+				<-decision
+			}
+			continue
+		}
+		deadline := run.waitDeadline
+		label := run.waitDuration
+		wake, orphaned := run.wake, run.orphaned
+		s.mu.Unlock()
+
+		woke := false
+		if !deadline.IsZero() {
+			d := deadline.Sub(s.now())
+			if d <= 0 {
+				s.fireYieldTimeout(run, wake, s.now(), label)
+				woke = true
+			} else {
+				tick, stop := newTimer(d)
+				select {
+				case <-wake:
+					stop()
+					woke = true
+				case <-run.ctx.Done():
+					stop()
+					woke = true
+				case at := <-tick:
+					stop()
+					s.fireYieldTimeout(run, wake, at, label)
+					woke = true
+				}
+			}
+		} else {
+			for waiting := true; waiting; {
+				select {
+				case <-wake:
+					woke = true
+					waiting = false
+				case <-run.ctx.Done():
+					woke = true
+					waiting = false
+				case <-orphaned:
+					// A refused notice means something is on its way again: the
+					// run keeps waiting for it.
+					if s.queueNoWakeSourceNotice(run) {
+						woke = true
+						waiting = false
+					}
+				}
+			}
+		}
+		if !woke {
+			continue
+		}
+		s.raceHook("wait-leaves")
+		s.mu.Lock()
+		if run.exitOwner == runExitUnload {
+			if s.unloadCommitted {
+				s.mu.Unlock()
+				return
+			}
+			decision := s.unloadDecision
+			s.mu.Unlock()
+			if decision != nil {
+				<-decision
+			}
+			s.mu.Lock()
+			if run.exitOwner == runExitUnload {
+				if s.unloadCommitted {
+					s.mu.Unlock()
+					return
+				}
+				// The claim rolled back without a decision channel.
+			}
+		}
+		run.waitDeadline = time.Time{}
+		run.waitDuration = ""
+		run.waitTimed = false
+		if s.run == run && s.state == StateWaiting {
+			// The run leaves the waiting state and goes to the gate.
+			s.transitionLocked(nil, StateRequesting)
+		}
 		s.mu.Unlock()
 		return
 	}
-	wake, orphaned := run.wake, run.orphaned
-	s.mu.Unlock()
-
-	if !deadline.IsZero() {
-		d := time.Until(deadline)
-		if d <= 0 {
-			s.fireYieldTimeout(run, wake, time.Now(), label)
-		} else {
-			tick, stop := newTimer(d)
-			defer stop()
-			select {
-			case <-wake:
-			case <-run.ctx.Done():
-			case at := <-tick:
-				s.fireYieldTimeout(run, wake, at, label)
-			}
-		}
-	} else {
-		for waiting := true; waiting; {
-			select {
-			case <-wake:
-				waiting = false
-			case <-run.ctx.Done():
-				waiting = false
-			case <-orphaned:
-				// A refused notice means something is on its way again: the
-				// run keeps waiting for it.
-				waiting = !s.queueNoWakeSourceNotice(run)
-			}
-		}
-	}
-	s.mu.Lock()
-	if s.run == run && s.state == StateWaiting {
-		// The run leaves the waiting state and goes to the gate.
-		s.transitionLocked(nil, StateRequesting)
-	}
-	s.mu.Unlock()
 }
 
 // fireYieldTimeout queues one timeout wake for the current wait.
@@ -2709,7 +2792,7 @@ func (s *Session) signalWake(run *runState) {
 		return
 	}
 	s.mu.Lock()
-	if s.run != run || s.state != StateWaiting {
+	if s.run != run || s.state != StateWaiting || s.closed || s.unloading {
 		s.mu.Unlock()
 		return
 	}
@@ -2733,8 +2816,9 @@ func (s *Session) deliverWaitingInput(run *runState, input queuedInput) {
 	s.mu.Lock()
 	// The take is a claim on the input, so it checks the seal like any
 	// other. An input the finalization owns is not delivered: it is
-	// reported with the run's reason instead.
-	if s.run != run || s.state != StateWaiting || run.committed || run.finalizing || run.sealed {
+	// reported with the run's reason instead. An unload claim freezes the
+	// delivery.
+	if s.run != run || s.state != StateWaiting || s.closed || s.unloading || run.committed || run.finalizing || run.sealed || run.exitOwner == runExitUnload {
 		s.mu.Unlock()
 		return
 	}
@@ -2761,16 +2845,17 @@ func (s *Session) deliverWaitingInput(run *runState, input queuedInput) {
 
 	s.deliverInput(run, input)
 	s.signalWake(run)
-	s.endWaking(run)
 }
 
-// endWaking retires a delivery's claim on waking a waiting run, after its
-// wake is published.
-func (s *Session) endWaking(run *runState) {
+// releaseWaking retires a wake claim whose delivery did not publish a wake.
+func (s *Session) releaseWaking(run *runState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run.waking--
+	if run.waking > 0 {
+		run.waking--
+	}
 	s.noteWakeSourceLostLocked()
+	s.noteHibernateChangeLocked()
 }
 
 // cancelJob stops one job.

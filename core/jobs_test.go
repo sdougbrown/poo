@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
@@ -943,4 +944,29 @@ func TestJobsToolRemindsModelNotToPollWhileRunning(t *testing.T) {
 	if !strings.Contains(got, core.RunningJobsHintText) {
 		t.Errorf("jobs output is %q, want it to contain %q", got, core.RunningJobsHintText)
 	}
+}
+
+func TestAHibernateSnapshotKeepsTheWaitingDeadlineForTheLifeOfTheWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+		sink := newLifecycleSink()
+		tr := scripted([]fakeResponse{{calls: []core.ToolCall{pauseCall()}}, {text: "awake"}})
+		s := newTestSession(t, waitingOptions(t, tr, sink, 10*time.Minute), core.WithOpening("logged"))
+		core.SetNowForTest(s, func() time.Time { return now })
+		startWaitingRun(t, s)
+		want := now.Add(10 * time.Minute).Format(time.RFC3339Nano)
+		for range 2 {
+			wakes := s.HibernateState().Wakes
+			if len(wakes) != 1 || wakes[0].Kind != core.WakeKindWait || wakes[0].At != want {
+				t.Fatalf("wakes = %+v, want the wait deadline %s kept", wakes, want)
+			}
+		}
+		if _, err := s.Send("wake", core.Steer); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		waitRecords(t, sink.recordingSink, "run.settled", 1)
+		if wakes := s.HibernateState().Wakes; len(wakes) != 0 {
+			t.Fatalf("after the wait ended wakes = %+v, want none", wakes)
+		}
+	})
 }

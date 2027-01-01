@@ -144,14 +144,21 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 			workDone:     make(chan struct{}, 1),
 			repeats:      newRepeatCounter(),
 		},
-		continues: continues,
-		cancel:    cancel,
-		startedAt: s.now(),
-		trigger:   trigger,
-		wake:      make(chan struct{}, 1),
-		orphaned:  make(chan struct{}, 1),
+		continues:  continues,
+		cancel:     cancel,
+		startedAt:  s.now(),
+		trigger:    trigger,
+		wake:       make(chan struct{}, 1),
+		orphaned:   make(chan struct{}, 1),
+		driverDone: make(chan struct{}),
 	}
 	run.callOwner.run = run
+	driverLaunched := false
+	defer func() {
+		if !driverLaunched {
+			s.markDriverExited(run)
+		}
+	}()
 	s.run = run
 	// Whatever starts a run takes over from a wait to continue the last one.
 	s.endLimitWaitLocked()
@@ -415,6 +422,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 
 	// The run goes on in the background: the caller gets the run's
 	// identifier at once, and Wait tells it how the run ended.
+	driverLaunched = true
 	go s.drive(run)
 
 	return runID, nil
@@ -423,8 +431,10 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 // drive runs the loop until the run settles.
 //
 // Every path out of the loop goes through finalize, so the run always
-// has exactly one settle record.
+// has exactly one settle record. The driver's completion is reported as
+// the outermost deferred call, after the timer and panic cleanup.
 func (s *Session) drive(run *runState) {
+	defer s.finishDriver(run)
 	defer s.recoverRun(run)
 	// The duration budget is a timer: it fires even while a tool is
 	// running, and it settles the run through the normal protocol. It
@@ -441,10 +451,24 @@ func (s *Session) drive(run *runState) {
 // finalization, the same reopen on a queued input, and the same duration
 // budget.
 func (s *Session) driveResumed(run *runState, plan *ContinuationPlan) {
+	defer s.finishDriver(run)
 	defer s.recoverRun(run)
 	defer s.stopRunTimer(run)
 
 	s.driveFrom(run, s.resumePhases(run, plan))
+}
+
+// finishDriver reports that a run's driver goroutine has ended.
+//
+// It runs after the timer stopped and any panic was finalized, so a
+// hibernate that joins the driver knows its cleanup is complete.
+// The run's settling tail sees the actual driver exit too.
+func (s *Session) finishDriver(run *runState) {
+	s.hibernateHook("driver-done")
+	s.markDriverExited(run)
+	if run.driverDone != nil {
+		close(run.driverDone)
+	}
 }
 
 // recoverRun is the panic recovery every run goroutine defers.
@@ -465,8 +489,8 @@ func (s *Session) recoverRun(run *runState) {
 // the run back when a queued input reopens it.
 func (s *Session) driveFrom(run *runState, cands []candidate) {
 	for {
-		_, abandoned := s.finalizeCandidates(run, true, s.settleCandidates(run, cands))
-		if !abandoned {
+		result := s.finalizeCandidates(run, true, s.settleCandidates(run, cands))
+		if !result.abandoned {
 			return
 		}
 		// A queued input reopened the run, and the loop carries on in
@@ -692,7 +716,7 @@ func (s *Session) loop(run *runState) []candidate {
 	for {
 		// A cancellation of the run's own context ends the run.
 		if err := run.ctx.Err(); err != nil {
-			if cancelledByFinalize(run) {
+			if cancelledByFinalize(run) || cancelledByUnload(run) {
 				return nil
 			}
 			return []candidate{newCandidate(ReasonCancelled, cancelDetail(err))}
@@ -702,6 +726,9 @@ func (s *Session) loop(run *runState) []candidate {
 		// Nothing is requested, no tool runs and no hook fires while the
 		// run waits.
 		s.waitWhileWaiting(run)
+		if s.runUnloadCommitted(run) {
+			return nil
+		}
 
 		// The next-request gate. Every path to a new request comes
 		// through it.
@@ -790,7 +817,7 @@ func (s *Session) loop(run *runState) []candidate {
 				s.interruptedActivityTurn(run, turn, resp, false)
 				continue
 			}
-			if cancelledByFinalize(run) {
+			if cancelledByFinalize(run) || cancelledByUnload(run) {
 				return nil
 			}
 			// The stream carried part of an answer: what it said
@@ -839,7 +866,7 @@ func (s *Session) loop(run *runState) []candidate {
 					Text:   storeErr.Error(),
 				})}
 			} else if cancelled {
-				if cancelledByFinalize(run) {
+				if cancelledByFinalize(run) || cancelledByUnload(run) {
 					return nil
 				}
 				return []candidate{newCandidate(ReasonCancelled, cancelDetail(run.ctx.Err()))}
@@ -1283,6 +1310,7 @@ func (s *Session) drainInputs(run *runState, includeFollowUp bool) bool {
 		// finalization can see that it is in flight and report it if
 		// the delivery is abandoned.
 		run.delivering = append(run.delivering, input)
+		s.noteHibernateChangeLocked()
 		s.mu.Unlock()
 		ok := s.deliverInput(run, input)
 		delivered = true
@@ -1311,6 +1339,7 @@ func (s *Session) drainInputs(run *runState, includeFollowUp bool) bool {
 		input := s.followUpQueue[0]
 		s.followUpQueue = s.followUpQueue[1:]
 		run.delivering = append(run.delivering, input)
+		s.noteHibernateChangeLocked()
 		s.mu.Unlock()
 		ok := s.deliverInput(run, input)
 		delivered = true
@@ -1495,13 +1524,14 @@ func (s *Session) writeDeliveryBy(ctx context.Context, run *runState, rec Record
 	if !ok {
 		return errDeliveryAbandoned
 	}
+	defer s.endWrite(gate)
 	writeCtx := ctx
 	if inFlight {
 		writeCtx = context.WithoutCancel(ctx)
 	}
 	wctx, cancel := context.WithTimeout(writeCtx, s.recordBudget())
 	defer cancel()
-	if err := s.appendToSink(wctx, rec, gate); err != nil {
+	if err := s.appendToSink(wctx, rec); err != nil {
 		if errors.Is(err, errWriteFenced) {
 			return errDeliveryAbandoned
 		}
@@ -2703,6 +2733,13 @@ func cancelledByFinalize(run *runState) bool {
 	return context.Cause(run.ctx) == errFinalizing
 }
 
+// cancelledByUnload reports that the run's context ended because the
+// session hibernated it. The unload owns the run's exit: no settle
+// candidate and no run.settled record follow it.
+func cancelledByUnload(run *runState) bool {
+	return context.Cause(run.ctx) == errRunUnloaded
+}
+
 // externalCancellation reports that the run's own context ended for a
 // reason other than the finalization's own cancellation.
 //
@@ -2717,7 +2754,7 @@ func (s *Session) externalCancellation(run *runState) (SettleDetail, bool) {
 		return SettleDetail{}, false
 	}
 	cause := context.Cause(run.ctx)
-	if cause == errFinalizing {
+	if cause == errFinalizing || cause == errRunUnloaded {
 		return SettleDetail{}, false
 	}
 	if cause == nil {

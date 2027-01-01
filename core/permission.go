@@ -278,6 +278,7 @@ func (s *Session) armResumedAsk(handle string, ask PermissionAsk, opts Permissio
 	}
 	if s.awaiting == nil || s.awaiting.AskID == "" {
 		s.awaiting = &AwaitingInfo{Kind: AskKindPermission, AskID: ask.AskID, Deadline: opts.Deadline}
+		s.noteHibernateChangeLocked()
 	}
 	s.mu.Unlock()
 	return ask, opts
@@ -292,6 +293,7 @@ func (s *Session) clearAwaiting(askID string) {
 	}
 	if askID == "" || s.awaiting.AskID == askID {
 		s.awaiting = nil
+		s.noteHibernateChangeLocked()
 	}
 }
 

@@ -76,9 +76,11 @@ func switchWindow(name string, declared, previous int) (int, []string) {
 }
 
 // setModelLocked validates and installs a chat model switch while the caller
-// holds s.mu. It does not publish live state or write the models_changed
-// record: Configure writes the record outside the lock, then publishes and
-// emits.
+// holds s.mu. It registers the models_changed write in the same critical
+// section as the admitted switch. An unload then samples the outstanding
+// write instead of overtaking the switch. It does not publish live state or
+// write the record: Configure submits the write outside the lock, then
+// publishes and emits.
 func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (modelSwitchCommit, error) {
 	// A change is admitted when a prompt would be: between runs.
 	if err := s.admissionErrLocked(); err != nil {
@@ -159,6 +161,13 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	info.ModelID = modelID
 	info.API = api
 	info.ContextLimit = limit
+	// Claim the models_changed write under this lock with the admitted
+	// switch. An unload then samples the outstanding write instead of
+	// overtaking the switch before its record is registered.
+	gate, ok := s.beginWriteLocked("session.models_changed")
+	if !ok {
+		return modelSwitchCommit{}, ErrSessionClosed
+	}
 	// The switch itself: the transport, the model's identity, the
 	// window and the output limit.
 	var replaced ChatTransport
@@ -182,7 +191,7 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	s.promptBuilder = s.promptBuilder.WithEnv(env)
 	s.promptText = promptText
 	s.promptSections = promptSections
-	return modelSwitchCommit{outcome: outcome, omitted: omitted, replaced: replaced}, nil
+	return modelSwitchCommit{outcome: outcome, omitted: omitted, replaced: replaced, gate: gate}, nil
 }
 
 func sameTransport(a, b ChatTransport) bool {
@@ -196,16 +205,55 @@ func sameTransport(a, b ChatTransport) bool {
 	return a == b
 }
 
-// modelSwitchCommit carries the post-lock record and event payload for a
-// committed chat model switch.
+// ModelSwitchHooks are the seams a model switch is tested at.
+type ModelSwitchHooks struct {
+	// BeforeModelsChangedWrite runs after an admitted chat model switch
+	// releases the session's lock and before its session.models_changed
+	// record is submitted.
+	BeforeModelsChangedWrite func()
+}
+
+// SetModelSwitchHooks installs the model switch hooks and returns a
+// function that removes them.
+func (s *Session) SetModelSwitchHooks(hooks *ModelSwitchHooks) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.modelSwitchHooks
+	s.modelSwitchHooks = hooks
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.modelSwitchHooks = prev
+	}
+}
+
+// modelSwitchHook runs the named model switch hook, if the session has one.
+//
+// The caller must not hold the session's lock.
+func (s *Session) modelSwitchHook(name string) {
+	s.mu.Lock()
+	hooks := s.modelSwitchHooks
+	s.mu.Unlock()
+	if hooks == nil {
+		return
+	}
+	if name == "before-record-write" && hooks.BeforeModelsChangedWrite != nil {
+		hooks.BeforeModelsChangedWrite()
+	}
+}
+
+// modelSwitchCommit carries the registered record write and the post-lock
+// event payload for a committed chat model switch.
 type modelSwitchCommit struct {
 	outcome  ModelSwitch
 	omitted  []OmittedBlock
 	replaced ChatTransport
+	gate     *writeGate
 }
 
 // writeModelsChangedRecord persists the session.models_changed record for a
-// committed chat model switch. The caller does not hold s.mu.
+// committed chat model switch through the write registered with the switch.
+// The caller does not hold s.mu.
 func (s *Session) writeModelsChangedRecord(mc modelSwitchCommit) error {
 	rec := &ModelsChangedRecord{
 		RecordMeta: NewRecordMeta("session.models_changed"),
@@ -214,7 +262,7 @@ func (s *Session) writeModelsChangedRecord(mc modelSwitchCommit) error {
 		Warnings:   mc.outcome.Warnings,
 		Omitted:    mc.omitted,
 	}
-	return s.write(context.Background(), rec)
+	return s.writeClaimed(context.Background(), rec, mc.gate)
 }
 
 // emitModelsChanged emits EventModelsChanged for a switch whose record was

@@ -68,6 +68,44 @@ var (
 	ErrInvalidSessionID = &Error{Code: CodeInvalidSessionID, Message: "the session id is not a plain name"}
 )
 
+// LifecycleWriteError wraps a failed lifecycle write and reports whether the
+// record may have reached the session's log despite the failure.
+//
+// A lifecycle append that fails before its bytes are written is a proven
+// noncommitment: nothing in the log names the hibernation, wake or close. A
+// failure after the bytes are written, such as a failed sync or an unconfirmed
+// commit, leaves the durable outcome uncertain.
+type LifecycleWriteError struct {
+	// Err is the failure underneath.
+	Err error
+	// Ambiguous reports that the record's bytes may have been appended even
+	// though the write failed.
+	Ambiguous bool
+}
+
+// Error returns the wrapped failure's message.
+func (e *LifecycleWriteError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the failure underneath.
+func (e *LifecycleWriteError) Unwrap() error { return e.Err }
+
+// LifecycleWriteNoncommitted reports whether the failed write's record
+// provably did not reach the log.
+func (e *LifecycleWriteError) LifecycleWriteNoncommitted() bool { return !e.Ambiguous }
+
+// lifecycleNoncommitted wraps err as a proven noncommitment unless it already
+// carries a lifecycle classification.
+func lifecycleNoncommitted(err error) error {
+	if err == nil {
+		return nil
+	}
+	var classified *LifecycleWriteError
+	if errors.As(err, &classified) {
+		return err
+	}
+	return &LifecycleWriteError{Err: err}
+}
+
 // Error is a store failure with a code.
 //
 // The code is what a client reports. The message says what happened, and

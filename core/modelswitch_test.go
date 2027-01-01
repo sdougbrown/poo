@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/ext/compact/native"
@@ -1059,4 +1060,287 @@ func TestSwitchingANonComparableTransportDoesNotPanic(t *testing.T) {
 	if _, err := s.SetModel(chatModel("next", 100000), sliceTransport{turns: []string{"next"}}); err != nil {
 		t.Fatalf("switching models: %v", err)
 	}
+}
+
+func TestModelSwitchAdmissionOrdersWithHibernate(t *testing.T) {
+	alpha := core.ModelInfo{
+		Name:         "alpha",
+		ModelID:      "alpha-id",
+		API:          core.APIChatCompletions,
+		Ops:          []core.Op{core.OpChat},
+		ContextLimit: 16000,
+	}
+	beta := core.ModelInfo{
+		Name:         "beta",
+		ModelID:      "beta-id",
+		API:          core.APIChatCompletions,
+		Ops:          []core.Op{core.OpChat},
+		ContextLimit: 16000,
+	}
+	newSession := func(t *testing.T, sink *lifecycleSink) *core.Session {
+		t.Helper()
+		opts := testOptions(t, scripted(nil), &echoTool{}, sink)
+		opts.Model = alpha
+		return newTestSession(t, opts, core.WithOpening("logged"))
+	}
+
+	t.Run("switch admitted before unload writes models_changed first", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink := newLifecycleSink()
+			s := newSession(t, sink)
+			startRev := s.LiveState().Rev
+			entered, release := make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			releaseHook := func() { releaseOnce.Do(func() { close(release) }) }
+			defer releaseHook()
+			defer s.SetModelSwitchHooks(&core.ModelSwitchHooks{BeforeModelsChangedWrite: func() {
+				close(entered)
+				<-release
+			}})()
+
+			type configureOutcome struct {
+				result core.ConfigureResult
+				err    error
+			}
+			configured := make(chan configureOutcome, 1)
+			go func() {
+				result, err := s.Configure(core.Configuration{Chat: &core.ModelConfiguration{Info: beta}})
+				configured <- configureOutcome{result: result, err: err}
+			}()
+			<-entered
+
+			if got := s.LiveState(); got.Model.Chat != "alpha" || got.Rev != startRev {
+				releaseHook()
+				t.Fatalf("live state at the write barrier: chat=%q rev=%d, want alpha rev=%d", got.Model.Chat, got.Rev, startRev)
+			}
+			state, err := s.Hibernate(context.Background())
+			if !errors.Is(err, core.ErrNotHibernatable) {
+				releaseHook()
+				t.Fatalf("Hibernate while the switch write is outstanding = %v, want ErrNotHibernatable", err)
+			}
+			if !hasBlocker(state, core.BlockerOutstandingWrite) {
+				releaseHook()
+				t.Fatalf("Hibernate blockers = %v, want outstanding_write", state.Blockers)
+			}
+			if got := sink.count("session.models_changed"); got != 0 {
+				releaseHook()
+				t.Fatalf("session.models_changed records = %d, want 0 before the switch write is released", got)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				releaseHook()
+				t.Fatalf("session.hibernated records = %d, want 0 while the switch write is outstanding", got)
+			}
+
+			releaseHook()
+			outcome := awaitSignal(t, configured, "Configure")
+			if outcome.err != nil {
+				t.Fatalf("Configure: %v", outcome.err)
+			}
+			if outcome.result.ModelSwitch == nil || outcome.result.ModelSwitch.To != "beta" {
+				t.Fatalf("Configure model switch = %+v, want switch to beta", outcome.result.ModelSwitch)
+			}
+			if got := sink.count("session.models_changed"); got != 1 {
+				t.Fatalf("session.models_changed records = %d, want 1", got)
+			}
+			if got := sink.count("session.hibernated"); got != 0 {
+				t.Fatalf("session.hibernated records before retry = %d, want 0", got)
+			}
+			if got := s.LiveState(); got.Model.Chat != "beta" || got.Rev != startRev+1 {
+				t.Fatalf("live state after the switch: chat=%q rev=%d, want beta rev=%d", got.Model.Chat, got.Rev, startRev+1)
+			}
+
+			state, err = s.Hibernate(context.Background())
+			if err != nil {
+				t.Fatalf("Hibernate after the switch wrote its record: %v", err)
+			}
+			if !state.Eligible {
+				t.Fatalf("Hibernate state = %+v, want eligible", state)
+			}
+			if got := sink.count("session.hibernated"); got != 1 {
+				t.Fatalf("session.hibernated records = %d, want 1", got)
+			}
+			var names []string
+			for _, rec := range sink.allRecords() {
+				switch rec.Meta().Record {
+				case "session.models_changed", "session.hibernated":
+					names = append(names, rec.Meta().Record)
+				}
+			}
+			if !slices.Equal(names, []string{"session.models_changed", "session.hibernated"}) {
+				t.Fatalf("record order = %v, want session.models_changed before session.hibernated", names)
+			}
+		})
+	})
+
+	t.Run("unload first refuses the switch without mutation or write", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink := newLifecycleSink()
+			s := newSession(t, sink)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			releaseHook := func() { releaseOnce.Do(func() { close(release) }) }
+			defer releaseHook()
+			defer s.SetHibernateHooks(&core.HibernateHooks{BeforeHibernateWrite: func() {
+				close(entered)
+				<-release
+			}})()
+
+			hib := make(chan error, 1)
+			go func() {
+				_, err := s.Hibernate(context.Background())
+				hib <- err
+			}()
+			<-entered
+
+			before := s.LiveState()
+			result, err := s.Configure(core.Configuration{Chat: &core.ModelConfiguration{Info: beta}})
+			if !errors.Is(err, core.ErrSessionClosed) {
+				releaseHook()
+				t.Fatalf("Configure while the unload claim stands = %v, want ErrSessionClosed", err)
+			}
+			if result.ModelSwitch != nil {
+				releaseHook()
+				t.Fatalf("Configure model switch = %+v, want nil", result.ModelSwitch)
+			}
+			if got := s.LiveState(); got.Model.Chat != "alpha" || got.Rev != before.Rev || got.Admission != before.Admission {
+				releaseHook()
+				t.Fatalf("live state after the refused switch: chat=%q rev=%d admission=%q, want alpha rev=%d admission=%q",
+					got.Model.Chat, got.Rev, got.Admission, before.Rev, before.Admission)
+			}
+			if got := sink.count("session.models_changed"); got != 0 {
+				releaseHook()
+				t.Fatalf("session.models_changed records = %d, want 0", got)
+			}
+
+			releaseHook()
+			if err := awaitSignal(t, hib, "Hibernate"); err != nil {
+				t.Fatalf("Hibernate: %v", err)
+			}
+
+			result, err = s.Configure(core.Configuration{Chat: &core.ModelConfiguration{Info: beta}})
+			if !errors.Is(err, core.ErrSessionClosed) {
+				t.Fatalf("Configure after the unload committed = %v, want ErrSessionClosed", err)
+			}
+			if result.ModelSwitch != nil {
+				t.Fatalf("Configure after the unload committed model switch = %+v, want nil", result.ModelSwitch)
+			}
+			if got := s.LiveState(); got.Model.Chat != "alpha" {
+				t.Fatalf("live state after the unload: chat=%q, want alpha", got.Model.Chat)
+			}
+			if got := sink.count("session.models_changed"); got != 0 {
+				t.Fatalf("session.models_changed records = %d, want 0", got)
+			}
+			if got := sink.count("session.hibernated"); got != 1 {
+				t.Fatalf("session.hibernated records = %d, want 1", got)
+			}
+		})
+	})
+}
+
+// blockingClassificationError is a sink failure whose Is method holds the
+// error classification at a barrier, so a test can act while the session has
+// not yet published the broken state.
+type blockingClassificationError struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+// Error describes the refused write.
+func (e *blockingClassificationError) Error() string {
+	return "the model-change record was refused"
+}
+
+// Is reports that the error is not the write-fenced sentinel, after holding
+// the classification at the barrier.
+func (e *blockingClassificationError) Is(target error) bool {
+	e.once.Do(func() { close(e.entered) })
+	<-e.release
+	return false
+}
+
+// TestModelSwitchWriteFailureKeepsUnloadBlocked covers the ordering at a
+// failed chat model switch: the admitted switch keeps its unload exclusion
+// through error classification and broken-state publication. Hibernate cannot
+// commit in that interval, and the broken session refuses a later unload.
+func TestModelSwitchWriteFailureKeepsUnloadBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := newLifecycleSink()
+		opts := testOptions(t, scripted(nil), &echoTool{}, sink)
+		opts.Model = chatModel("alpha", 16000)
+		s := newTestSession(t, opts, core.WithOpening("logged"))
+		startRev := s.LiveState().Rev
+
+		writeErr := &blockingClassificationError{
+			entered: make(chan struct{}),
+			release: make(chan struct{}),
+		}
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(writeErr.release) }) }
+		defer release()
+		sink.setBefore(func(rec core.Record) error {
+			if rec.Meta().Record == "session.models_changed" {
+				return writeErr
+			}
+			return nil
+		})
+
+		type configureOutcome struct {
+			result core.ConfigureResult
+			err    error
+		}
+		configured := make(chan configureOutcome, 1)
+		go func() {
+			result, err := s.Configure(core.Configuration{Chat: &core.ModelConfiguration{Info: chatModel("beta", 16000)}})
+			configured <- configureOutcome{result: result, err: err}
+		}()
+		awaitSignal(t, writeErr.entered, "the model-switch write failure classification")
+
+		state, err := s.Hibernate(context.Background())
+		if !errors.Is(err, core.ErrNotHibernatable) {
+			release()
+			t.Fatalf("Hibernate during failure classification = %v, want ErrNotHibernatable", err)
+		}
+		if !hasBlocker(state, core.BlockerOutstandingWrite) {
+			release()
+			t.Fatalf("Hibernate blockers during classification = %v, want outstanding_write", state.Blockers)
+		}
+		if got := sink.count("session.hibernated"); got != 0 {
+			release()
+			t.Fatalf("session.hibernated records during classification = %d, want 0", got)
+		}
+		if got := s.LiveState(); got.Model.Chat != "alpha" || got.Rev != startRev {
+			release()
+			t.Fatalf("live state during classification: chat=%q rev=%d, want alpha rev=%d", got.Model.Chat, got.Rev, startRev)
+		}
+
+		release()
+		outcome := awaitSignal(t, configured, "Configure failure")
+		if outcome.err == nil {
+			t.Fatal("Configure succeeded, want the models_changed write failure")
+		}
+		if outcome.result.ModelSwitch == nil || outcome.result.ModelSwitch.To != "beta" {
+			t.Fatalf("Configure model switch = %+v, want the applied switch to beta", outcome.result.ModelSwitch)
+		}
+		if got := sink.count("session.models_changed"); got != 0 {
+			t.Fatalf("session.models_changed records = %d, want 0", got)
+		}
+		if got := sink.count("session.hibernated"); got != 0 {
+			t.Fatalf("session.hibernated records = %d, want 0", got)
+		}
+		if got := s.LiveState(); got.Model.Chat != "beta" || got.Rev <= startRev {
+			t.Fatalf("live state after the failed switch: chat=%q rev=%d, want beta published after rev %d", got.Model.Chat, got.Rev, startRev)
+		}
+
+		state = s.HibernateState()
+		if state.Eligible || !hasBlocker(state, core.BlockerBroken) {
+			t.Fatalf("HibernateState after the failed switch = %+v, want the broken blocker", state)
+		}
+		if _, err := s.Hibernate(context.Background()); !errors.Is(err, core.ErrSessionBroken) {
+			t.Fatalf("Hibernate after the failed switch = %v, want ErrSessionBroken", err)
+		}
+		if got := sink.count("session.hibernated"); got != 0 {
+			t.Fatalf("session.hibernated records after the failure = %d, want 0", got)
+		}
+	})
 }

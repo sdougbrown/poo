@@ -202,10 +202,10 @@ func (l *Log) Append(ctx context.Context, rec core.Record) error {
 		if err == nil {
 			err = errInjected
 		}
-		return l.failWrite(rec.Meta().Record, n, err)
+		return &logWriteError{l.failWrite(rec.Meta().Record, n, err)}
 	}
 	if err := l.writeLine(b, rec.Meta().Record); err != nil {
-		return err
+		return &logWriteError{err}
 	}
 	l.seq = next
 	return nil
@@ -285,6 +285,18 @@ func (l *Log) poisonWrite(writeErr error, n int, cleanupErr error) error {
 	}
 	return fmt.Errorf("%w; rolling back %d bytes: %w", writeErr, n, cleanupErr)
 }
+
+// logWriteError reports a log write that failed inside the file write, after
+// bytes may have reached the file.
+type logWriteError struct {
+	err error
+}
+
+// Error returns the wrapped failure's message.
+func (e *logWriteError) Error() string { return e.err.Error() }
+
+// Unwrap returns the failure underneath.
+func (e *logWriteError) Unwrap() error { return e.err }
 
 // appendLine writes a record's line as it was recorded.
 //

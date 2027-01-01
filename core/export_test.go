@@ -281,6 +281,27 @@ func SetLiveEventHook(s *Session, fn func(Event)) func() {
 // removes it.
 func SetDeliveredSeam(s *Session, seam func()) func() { return s.setDeliveredSeam(seam) }
 
+// SetFeedUnsubscribeSeam installs the seam a feed cancellation holds at.
+// The seam runs after the unsubscribe decision and before the record write
+// is registered. The returned function removes it.
+func SetFeedUnsubscribeSeam(s *Session, seam func()) func() {
+	return s.setFeedUnsubscribeSeam(seam)
+}
+
+// SetFeedUnsubscribeDoneSeam installs the seam a feed cancellation holds at
+// once its successful unsubscribe completion is applied to the incarnation.
+// The returned function removes it.
+func SetFeedUnsubscribeDoneSeam(s *Session, seam func()) func() {
+	return s.setFeedUnsubscribeDoneSeam(seam)
+}
+
+// SetFeedSubscribeWaitSeam installs the seam a subscription holds at after
+// it awaited a stopping incarnation's supervisor. The returned function
+// removes it.
+func SetFeedSubscribeWaitSeam(s *Session, seam func()) func() {
+	return s.setFeedSubscribeWaitSeam(seam)
+}
+
 // SetNowForTest overrides the session clock in external package tests.
 func SetNowForTest(s *Session, fn func() time.Time) {
 	s.nowFn = fn

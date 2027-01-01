@@ -782,12 +782,12 @@ func (s *Store) Append(ctx context.Context, rec core.Record) error {
 // without an open session refuses the write.
 func (s *Store) AppendLifecycle(ctx context.Context, rec core.Record) error {
 	if !session.IsLifecycleRecord(rec) {
-		return &session.Error{Code: session.CodeStoreError, Message: rec.Meta().Record + " is not a lifecycle record"}
+		return &session.LifecycleWriteError{Err: &session.Error{Code: session.CodeStoreError, Message: rec.Meta().Record + " is not a lifecycle record"}}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
-		return &session.Error{Code: session.CodeStoreError, Message: "the store has no open session"}
+		return &session.LifecycleWriteError{Err: &session.Error{Code: session.CodeStoreError, Message: "the store has no open session"}}
 	}
 	return s.appendLifecycleLocked(ctx, s.open, rec)
 }
@@ -891,43 +891,43 @@ func (s *Store) reopenClosedLoad(ctx context.Context, owner *LeaseAuthority, id 
 // zero when nothing was appended.
 func (s *Store) lifecycleWriteTx(ctx context.Context, owner *LeaseAuthority, id string, choose func(session.Lifecycle, int, time.Time) (core.Record, error)) (int64, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	owner.fenceMu.Lock()
 	defer owner.fenceMu.Unlock()
 	if owner.isLost() {
-		return 0, session.ErrLeaseLost
+		return 0, lifecycleWriteFailure(session.ErrLeaseLost)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	defer tx.Rollback()
 	if err := owner.checkInTx(tx); err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	var exists int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ?`, id).Scan(&exists); err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	if exists == 0 {
-		return 0, session.ErrSessionNotFound
+		return 0, lifecycleWriteFailure(session.ErrSessionNotFound)
 	}
 	recs, _, err := s.readRecordsIn(ctx, tx, id, nil)
 	if err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	if len(recs) == 0 {
-		return 0, &session.Error{Code: session.CodeCorruptLog, Message: "the log holds no session"}
+		return 0, lifecycleWriteFailure(&session.Error{Code: session.CodeCorruptLog, Message: "the log holds no session"})
 	}
 	nowT := s.now()
 	rec, err := choose(session.LifecycleOf(recs), len(recs), nowT)
 	if err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	if rec == nil {
 		if err := tx.Commit(); err != nil {
-			return 0, err
+			return 0, &session.LifecycleWriteError{Err: err, Ambiguous: true}
 		}
 		return 0, nil
 	}
@@ -935,24 +935,24 @@ func (s *Store) lifecycleWriteTx(ctx context.Context, owner *LeaseAuthority, id 
 	core.Stamp(rec, seq, nowT)
 	line, err := s.codec.Encode(rec)
 	if err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
 		id, rec.Meta().Record, string(line), nowT.Format(time.RFC3339Nano)); err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, nowT.Format(time.RFC3339Nano), id); err != nil {
-		return 0, err
+		return 0, lifecycleWriteFailure(err)
 	}
 	s.lifecycleCommitHook()
 	if s.lifecycleCommitFault != nil {
-		return 0, s.lifecycleCommitFault
+		return 0, lifecycleWriteFailure(s.lifecycleCommitFault)
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, &session.LifecycleWriteError{Err: err, Ambiguous: true}
 	}
 	if s.lifecycleAfterCommitFault != nil {
-		return seq, s.lifecycleAfterCommitFault
+		return seq, &session.LifecycleWriteError{Err: s.lifecycleAfterCommitFault, Ambiguous: true}
 	}
 	return seq, nil
 }
@@ -999,6 +999,19 @@ func joinLifecycleResult(opErr, releaseErr error) error {
 		return opErr
 	}
 	return errors.Join(opErr, releaseErr)
+}
+
+// lifecycleWriteFailure wraps err as a proven noncommitment unless it already
+// carries a lifecycle classification.
+func lifecycleWriteFailure(err error) error {
+	if err == nil {
+		return nil
+	}
+	var classified *session.LifecycleWriteError
+	if errors.As(err, &classified) {
+		return err
+	}
+	return &session.LifecycleWriteError{Err: err}
 }
 
 // LeaseLost is the channel that closes when the open session's lease is

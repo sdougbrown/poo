@@ -95,10 +95,16 @@ func (s *Session) transitionLocked(tx *liveTx, to State) {
 	if s.state == StateSettled && to == StateRequesting && (s.run == nil || s.run.committed || s.run.finalizing) {
 		return
 	}
+	if s.state == StateWaiting && to != StateWaiting && s.run != nil {
+		// The driver consumed any delivered wake when it leaves the waiting
+		// state, so the wake claim and the transition are one step.
+		s.run.waking = 0
+	}
 	s.state = to
 	s.inspectStateLocked(to)
 	s.transitions = append(s.transitions, to)
 	if to == StateSettling && tx != nil {
 		s.stageRunLocked(tx)
 	}
+	s.noteHibernateChangeLocked()
 }
