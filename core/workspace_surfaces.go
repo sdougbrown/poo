@@ -130,3 +130,21 @@ func (s *Session) refuseWorkspaceRelativeFeed(what string) error {
 	}
 	return fmt.Errorf("%s is unsupported with remote workspace %q", what, name)
 }
+
+// refuseWorkspaceSubscription returns the refusal for a prepared feed
+// subscription whose action depends on the local working directory while a
+// remote workspace is selected by default. It runs while the call is
+// prepared, before before-tool hooks can run a local command probe.
+func (s *Session) refuseWorkspaceSubscription(prepared Prepared) error {
+	p, ok := prepared.(*feedsPrepared)
+	if !ok || p.action != "subscribe" {
+		return nil
+	}
+	if p.sub.adHoc {
+		return s.refuseWorkspaceRelativeFeed("an ad-hoc command feed")
+	}
+	if spec, ok := s.optionalFeeds[p.sub.feed]; ok && spec.WorkspaceDependent {
+		return s.refuseWorkspaceRelativeFeed(fmt.Sprintf("the feed %q", p.sub.feed))
+	}
+	return nil
+}

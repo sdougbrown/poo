@@ -205,7 +205,16 @@ func (t *FeedsTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepared, erro
 	default:
 		return nil, InvalidArgsf("feeds: unknown action %q", action)
 	}
-	return prepareFeedSubscription(raw, env)
+	prepared, err := prepareFeedSubscription(raw, env)
+	if err != nil {
+		return nil, err
+	}
+	if t.session != nil {
+		if err := t.session.refuseWorkspaceSubscription(prepared); err != nil {
+			return nil, InvalidArgsf("%s: %v", FeedsToolName, err)
+		}
+	}
+	return prepared, nil
 }
 
 func prepareFeedSubscription(raw json.RawMessage, env PrepareEnv) (Prepared, error) {

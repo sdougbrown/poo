@@ -1,0 +1,200 @@
+package core_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/hook"
+	"github.com/sdougbrown/poo/tool/bash"
+)
+
+// commandProbeHook builds a real before-tool hook whose context carries a
+// command probe, so a session test observes whether the probe started an
+// executor before the call was refused.
+func commandProbeHook(t *testing.T, executor pooexec.Executor) core.BeforeToolHook {
+	t.Helper()
+	allow := &hook.Action{Kind: hook.ActionAllow}
+	compiled, err := hook.Validate("probe-hook", hook.Spec{
+		Point: hook.PointBeforeTool,
+		Context: hook.ContextSpec{Probes: []hook.Probe{
+			{Name: "status", Command: []string{"sentinel-probe"}},
+		}},
+		Entry: "ask",
+		Steps: map[string]hook.Step{
+			"ask": {
+				Question: hook.QuestionSpec{
+					Kind:         hook.QuestionPredicate,
+					Instructions: "Does the evidence hold?",
+					True:         "it holds",
+					False:        "it does not",
+				},
+				Branches: map[string]hook.Branch{
+					"true":  {MinProbability: 0.5, Action: allow},
+					"false": {MinProbability: 0.5, Action: allow},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("validating the command-probe hook: %v", err)
+	}
+	return hook.NewRunner(compiled, hook.ProbeEnv{Executor: executor, Env: []string{"PATH=/usr/bin"}}, time.Second)
+}
+
+func workspaceRemoteOptions() *core.WorkspaceOptions {
+	return &core.WorkspaceOptions{
+		Remotes: map[string]core.RemoteWorkspace{
+			"api": {Address: "unix:///tmp/poo-api.sock", CredentialEnv: "POO_KEY"},
+		},
+		Default: "api",
+	}
+}
+
+// TestWorkspaceFeedSubscriptionRefusesBeforeCommandProbeHooks covers the
+// session dispatch boundary: a workspace-dependent feed subscription is
+// refused during preparation, before a consumer before-tool hook can run
+// its local command probe. Management and non-workspace subscriptions stay
+// available.
+func TestWorkspaceFeedSubscriptionRefusesBeforeCommandProbeHooks(t *testing.T) {
+	t.Run("ad-hoc subscription", func(t *testing.T) {
+		local := t.TempDir()
+		executor := &surfaceSentinelExecutor{}
+		var runnerStarted atomic.Int32
+		runner := func(string, []string, *string) core.FeedRunner {
+			return func(ctx context.Context, _ core.FeedIO) error {
+				runnerStarted.Add(1)
+				return nil
+			}
+		}
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{{
+				CallID:    "1",
+				Name:      core.FeedsToolName,
+				Arguments: json.RawMessage(`{"action":"subscribe","command":"echo hi"}`),
+			}}},
+			{text: "done"},
+		})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkingDir = local
+		opts.WorkspaceDialer = (&fakeRemoteDialer{}).Dial
+		opts.Workspaces = workspaceRemoteOptions()
+		opts.Tools["bash"] = bash.New()
+		opts.ToolOrder = append(opts.ToolOrder, "bash")
+		opts.BeforeTool = []core.BeforeToolHook{commandProbeHook(t, executor)}
+		opts.AdHoc = core.AdHocFeedOptions{Enabled: true, Runner: runner}
+		s := newTestSession(t, opts, core.WithDecider(core.ModelInfo{}, pootest.NewStubDecider(0.9)))
+		runSession(t, s, "subscribe ad hoc")
+
+		results := toolResults(sink, core.FeedsToolName)
+		if len(results) != 1 || !results[0].IsError ||
+			!strings.Contains(results[0].Text, core.FeedsToolName) ||
+			!strings.Contains(results[0].Text, `"api"`) {
+			t.Fatalf("ad-hoc subscription result = %+v, want a refusal naming feeds and the workspace", results)
+		}
+		if got := executor.count(); got != 0 {
+			t.Errorf("the command probe started the executor %d time(s) before the refusal, want none", got)
+		}
+		if got := runnerStarted.Load(); got != 0 {
+			t.Errorf("the ad-hoc runner started %d time(s), want none", got)
+		}
+		if starts := feedStarts(sink); len(starts) != 0 {
+			t.Errorf("the refused subscription started %d feed attempt(s), want none", len(starts))
+		}
+	})
+
+	t.Run("configured workspace-dependent subscription", func(t *testing.T) {
+		local := t.TempDir()
+		executor := &surfaceSentinelExecutor{}
+		var runnerStarted atomic.Int32
+		spec := core.FeedSpec{
+			Name:               "watch",
+			Optional:           true,
+			WorkspaceDependent: true,
+			Run: func(ctx context.Context, _ core.FeedIO) error {
+				runnerStarted.Add(1)
+				return nil
+			},
+		}
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{{
+				CallID:    "1",
+				Name:      core.FeedsToolName,
+				Arguments: json.RawMessage(`{"action":"subscribe","feed":"watch"}`),
+			}}},
+			{text: "done"},
+		})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkingDir = local
+		opts.WorkspaceDialer = (&fakeRemoteDialer{}).Dial
+		opts.Workspaces = workspaceRemoteOptions()
+		opts.BeforeTool = []core.BeforeToolHook{commandProbeHook(t, executor)}
+		s := newTestSession(t, opts,
+			core.WithFeeds(spec),
+			core.WithDecider(core.ModelInfo{}, pootest.NewStubDecider(0.9)))
+		runSession(t, s, "subscribe configured")
+
+		results := toolResults(sink, core.FeedsToolName)
+		if len(results) != 1 || !results[0].IsError ||
+			!strings.Contains(results[0].Text, core.FeedsToolName) ||
+			!strings.Contains(results[0].Text, `"api"`) {
+			t.Fatalf("configured subscription result = %+v, want a refusal naming feeds and the workspace", results)
+		}
+		if got := executor.count(); got != 0 {
+			t.Errorf("the command probe started the executor %d time(s) before the refusal, want none", got)
+		}
+		if got := runnerStarted.Load(); got != 0 {
+			t.Errorf("the feed runner started %d time(s), want none", got)
+		}
+	})
+
+	t.Run("management and non-workspace subscription stay", func(t *testing.T) {
+		local := t.TempDir()
+		executor := &surfaceSentinelExecutor{}
+		spec := core.FeedSpec{Name: "service", Optional: true, Run: waitingFeed}
+		tr := scripted([]fakeResponse{
+			{calls: []core.ToolCall{
+				{CallID: "1", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"list"}`)},
+				{CallID: "2", Name: core.FeedsToolName, Arguments: json.RawMessage(`{"action":"subscribe","feed":"service"}`)},
+			}},
+			{text: "done"},
+		})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		opts.WorkingDir = local
+		opts.WorkspaceDialer = (&fakeRemoteDialer{}).Dial
+		opts.Workspaces = workspaceRemoteOptions()
+		opts.BeforeTool = []core.BeforeToolHook{commandProbeHook(t, executor)}
+		s := newTestSession(t, opts,
+			core.WithFeeds(spec),
+			core.WithDecider(core.ModelInfo{}, pootest.NewStubDecider(0.9)))
+		runSession(t, s, "manage feeds")
+
+		results := toolResults(sink, core.FeedsToolName)
+		if len(results) != 2 {
+			t.Fatalf("feed management results = %d, want 2", len(results))
+		}
+		waitFor(t, "the preserved service feed to start", func() bool {
+			return len(feedStarts(sink)) >= 1
+		})
+		for i, result := range results {
+			if result.IsError {
+				t.Errorf("feed management result %d = %q, want success", i+1, result.Text)
+			}
+		}
+		if !strings.Contains(results[0].Text, "service") {
+			t.Errorf("the list result = %q, want the configured service feed", results[0].Text)
+		}
+		if got := executor.count(); got == 0 {
+			t.Error("the command-probe hook did not run for the preserved subscription")
+		}
+	})
+}
