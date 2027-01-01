@@ -640,6 +640,10 @@ type feedState struct {
 	// instance's identity: the label carries it, so a subscription that
 	// ends sooner is another instance.
 	end feedEnd
+	// incarnation counts this instance's incarnations from 1. A re-arm
+	// starts the next one, so a cancellation never clears or stops the
+	// replacement it raced. Protected by the session's lock.
+	incarnation uint64
 	// letGo reports that this incarnation's unsubscribe is on the log, so
 	// stops that race each other write it once and still cancel.
 	letGo bool
@@ -651,11 +655,11 @@ type feedState struct {
 	// stop is under way, so the one stop is decided once however many
 	// inputs race it.
 	ending bool
-	// unsubscribing reports that this incarnation's feed.unsubscribed
-	// record is being written. It keeps a subscription transition visible
-	// to eligibility even after a racing cancel marked the instance
-	// cancelled. Protected by the session's lock.
-	unsubscribing bool
+	// unsubscribing is closed when this incarnation's feed.unsubscribed
+	// write finishes, and nil when none is in flight. It keeps the mutation
+	// visible to eligibility and lets a re-arm wait for the write. Protected
+	// by the session's lock.
+	unsubscribing chan struct{}
 	// valueRev counts the state values this instance has published to live
 	// state, from 1.
 	valueRev int64
@@ -756,19 +760,20 @@ func (s *Session) newFeedState(spec FeedSpec, scope map[string]string, end feedE
 		started = true
 	}
 	return &feedState{
-		name:      spec.Name,
-		instance:  instance,
-		origin:    FeedOrigin(instance),
-		spec:      spec,
-		scope:     scope,
-		end:       end,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      make(chan struct{}),
-		started:   started,
-		status:    status,
-		lastError: spec.FaultError,
-		startedAt: time.Now(),
+		name:        spec.Name,
+		instance:    instance,
+		origin:      FeedOrigin(instance),
+		spec:        spec,
+		scope:       scope,
+		end:         end,
+		ctx:         ctx,
+		cancel:      cancel,
+		done:        make(chan struct{}),
+		incarnation: 1,
+		started:     started,
+		status:      status,
+		lastError:   spec.FaultError,
+		startedAt:   time.Now(),
 	}
 }
 
@@ -1582,6 +1587,8 @@ func (r *feedFault) remedy() string {
 func (s *Session) cancelFeed(instanceID string) error {
 	var f *feedState
 	var ok bool
+	var incarnation uint64
+	var unsub chan struct{}
 	writeIt := false
 	for {
 		s.mu.Lock()
@@ -1617,10 +1624,12 @@ func (s *Session) cancelFeed(instanceID string) error {
 		}
 		// This incarnation's unsubscribe is on the log once: a second stop
 		// that races it still cancels, but writes nothing.
+		incarnation = f.incarnation
 		writeIt = !f.letGo
 		f.letGo = true
 		if writeIt {
-			f.unsubscribing = true
+			unsub = make(chan struct{})
+			f.unsubscribing = unsub
 			s.noteHibernateChangeLocked()
 		}
 		s.mu.Unlock()
@@ -1630,11 +1639,7 @@ func (s *Session) cancelFeed(instanceID string) error {
 		s.feedUnsubscribeSeamHook()
 		err := s.writeFeedUnsubscribed(f)
 		s.mu.Lock()
-		f.unsubscribing = false
-		if err != nil && !f.cancelled && f.status != feedStopped {
-			f.letGo = false
-		}
-		s.noteHibernateChangeLocked()
+		s.finishFeedUnsubscribeLocked(f, unsub, err)
 		s.mu.Unlock()
 		if err != nil {
 			// The log cannot say the instance let go, so the session does not
@@ -1645,9 +1650,23 @@ func (s *Session) cancelFeed(instanceID string) error {
 	}
 	s.mu.Lock()
 	f, ok = s.feeds[instanceID]
-	if !ok || f.status == feedStopped || f.cancelled {
+	if !ok || f.incarnation != incarnation {
+		// A re-arm replaced the incarnation this cancellation decided
+		// against: the unsubscribe finished, and nothing here may touch the
+		// replacement.
+		s.mu.Unlock()
+		return ErrUnknownJob
+	}
+	if f.status == feedStopped {
 		// The instance stopped while its unsubscribe was being written:
-		// there is nothing left to cancel.
+		// there is nothing left to cancel, and the completed mutation no
+		// longer blocks eligibility.
+		f.letGo = false
+		s.noteHibernateChangeLocked()
+		s.mu.Unlock()
+		return ErrUnknownJob
+	}
+	if f.cancelled {
 		s.mu.Unlock()
 		return ErrUnknownJob
 	}
@@ -1666,8 +1685,25 @@ func (s *Session) cancelFeed(instanceID string) error {
 	// A runner may be slow to return, and a cancelled feed already counts
 	// as no wake source.
 	s.noteWakeSourceLostLocked()
+	s.noteHibernateChangeLocked()
 	s.mu.Unlock()
 	return nil
+}
+
+// finishFeedUnsubscribeLocked retires one incarnation's in-flight
+// unsubscribe marker and wakes every subscription waiting for it.
+//
+// The caller holds the session's lock. err is the record write's failure,
+// nil when the unsubscribe reached the log.
+func (s *Session) finishFeedUnsubscribeLocked(f *feedState, unsub chan struct{}, err error) {
+	if f.unsubscribing == unsub {
+		f.unsubscribing = nil
+		if err != nil && !f.cancelled && f.status != feedStopped {
+			f.letGo = false
+		}
+	}
+	close(unsub)
+	s.noteHibernateChangeLocked()
 }
 
 // stopFeedInstance stops one instance because its own end condition has
@@ -1888,6 +1924,15 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			<-starting
 			continue
 		}
+		if known && f.unsubscribing != nil {
+			// An unsubscribe is writing this incarnation's record. Wait for
+			// it to finish before re-arming, so the re-arm follows it on the
+			// log and cannot clear its in-flight marker.
+			unsub := f.unsubscribing
+			s.mu.Unlock()
+			<-unsub
+			continue
+		}
 		if known && f.ending && !waited {
 			// The instance reached its end condition: its stop is in flight,
 			// and its supervisor closes done when it exits. Waiting for that
@@ -1979,6 +2024,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 		s.mu.Lock()
 		f.starting = nil
 		var stillbornErr error
+		var stillbornUnsub chan struct{}
 		writeUnsub := false
 		if started {
 			if !fresh {
@@ -1988,13 +2034,14 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				// it. The context being replaced is released here, because its
 				// supervisor is not the only holder of it: leaving it to the
 				// garbage collector would keep a child of the job context alive
-				// per re-arm.
+				// per re-arm. The next incarnation is what an older
+				// cancellation compares against.
 				f.cancel(ErrJobCancelled)
 				f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 				f.done = make(chan struct{})
+				f.incarnation++
 				f.letGo = false
 				f.cancelled = false
-				f.unsubscribing = false
 				// The end condition is the instance's, but reaching it is not:
 				// the instance that stops again has not stopped yet.
 				f.ending = false
@@ -2008,7 +2055,8 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				writeUnsub = !f.letGo
 				f.letGo = true
 				if writeUnsub {
-					f.unsubscribing = true
+					stillbornUnsub = make(chan struct{})
+					f.unsubscribing = stillbornUnsub
 				}
 				f.cancelled = true
 				f.ending = true
@@ -2043,8 +2091,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			if writeUnsub {
 				err := s.writeFeedUnsubscribed(f)
 				s.mu.Lock()
-				f.unsubscribing = false
-				s.noteHibernateChangeLocked()
+				s.finishFeedUnsubscribeLocked(f, stillbornUnsub, err)
 				s.mu.Unlock()
 				if err != nil {
 					s.logWarn("a feed instance that was stillborn could not be unsubscribed",
@@ -2072,6 +2119,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 // The instance is not subscribed again: its feed.subscribed record is on
 // the log, and a second one would say the same thing twice.
 func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscription) {
+subs:
 	for _, sub := range subs {
 		if ctx.Err() != nil {
 			return
@@ -2114,49 +2162,68 @@ func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscr
 		}
 		id := string(FeedOrigin(instance))
 
-		s.mu.Lock()
-		if s.closed || s.broken {
+		for {
+			s.mu.Lock()
+			if s.closed || s.broken {
+				s.mu.Unlock()
+				return
+			}
+			f, known := s.feeds[id]
+			if known && f.starting != nil {
+				// A subscription is writing this instance's record. The
+				// resumption leaves it to that call, which is the one that
+				// starts the supervisor.
+				s.mu.Unlock()
+				continue subs
+			}
+			if known && f.unsubscribing != nil {
+				// An unsubscribe is writing this incarnation's record. Wait
+				// for it to finish before re-arming the instance.
+				unsub := f.unsubscribing
+				s.mu.Unlock()
+				select {
+				case <-unsub:
+				case <-ctx.Done():
+					return
+				}
+				continue
+			}
+			if known && f.status != feedStopped && f.status != feedSuspended {
+				// The instance is already running: the store's own session
+				// may have taken it on before the resumption ran.
+				s.mu.Unlock()
+				continue subs
+			}
+			if !known {
+				f = s.newFeedState(spec, values, end)
+				s.feeds[id] = f
+				s.feedOrder = append(s.feedOrder, f)
+			} else {
+				// The instance's supervisor is gone with its context, so the
+				// resumption is a fresh context and a fresh supervisor, and
+				// the end condition is reached only once the resumed run
+				// reaches it.
+				f.cancel(ErrJobCancelled)
+				f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
+				f.done = make(chan struct{})
+				f.incarnation++
+				f.letGo = false
+				f.cancelled = false
+				f.ending = false
+			}
+			if sub.Prompt != "" {
+				f.filterPrompt = FeedFilterPrompt{Question: sub.Prompt, MinNoProbability: sub.MinNoProbability, Data: slices.Clone(sub.Data)}
+			}
+			f.startedAt = time.Now()
+			f.status = feedRunning
+			f.restartAt = time.Time{}
+			f.started = true
+			s.publishFeedLocked(f)
 			s.mu.Unlock()
-			return
-		}
-		f, known := s.feeds[id]
-		if known && f.starting != nil {
-			// A subscription is writing this instance's record. The
-			// resumption leaves it to that call, which is the one that
-			// starts the supervisor.
-			s.mu.Unlock()
-			continue
-		}
-		if known && f.status != feedStopped && f.status != feedSuspended {
-			// The instance is already running: the store's own session
-			// may have taken it on before the resumption ran.
-			s.mu.Unlock()
-			continue
-		}
-		if !known {
-			f = s.newFeedState(spec, values, end)
-			s.feeds[id] = f
-			s.feedOrder = append(s.feedOrder, f)
-		} else {
-			// The instance's supervisor is gone with its context, so the
-			// resumption is a fresh context and a fresh supervisor, and the
-			// end condition is reached only once the resumed run reaches it.
-			f.cancel(ErrJobCancelled)
-			f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
-			f.done = make(chan struct{})
-			f.ending = false
-		}
-		if sub.Prompt != "" {
-			f.filterPrompt = FeedFilterPrompt{Question: sub.Prompt, MinNoProbability: sub.MinNoProbability, Data: slices.Clone(sub.Data)}
-		}
-		f.startedAt = time.Now()
-		f.status = feedRunning
-		f.restartAt = time.Time{}
-		f.started = true
-		s.publishFeedLocked(f)
-		s.mu.Unlock()
 
-		go s.runFeed(f)
+			go s.runFeed(f)
+			break
+		}
 	}
 }
 

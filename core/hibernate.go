@@ -363,7 +363,7 @@ func (s *Session) hibernateStateLocked() HibernationState {
 		if f == nil {
 			continue
 		}
-		if f.starting != nil || f.unsubscribing || (!f.cancelled && (f.ending || f.letGo)) {
+		if f.starting != nil || f.unsubscribing != nil || (!f.cancelled && (f.ending || f.letGo)) {
 			add(blockerWithInstance(BlockerMutableSubscription, f.instance))
 		}
 		// Every ad-hoc instance blocks hibernation for the rest of the
@@ -430,6 +430,11 @@ func (s *Session) hibernateStateLocked() HibernationState {
 			add(BlockerInputQueued)
 		}
 		if !clean {
+			add(BlockerPendingRun)
+		} else if run != nil {
+			// A held waiting continuation and a live run are two runs a
+			// durable planner cannot preserve as one waiting state: it keeps
+			// only the latest unsettled run.
 			add(BlockerPendingRun)
 		} else if !plan.WaitDeadline.IsZero() {
 			wakes = append(wakes, WakeDeadline{
