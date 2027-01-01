@@ -1,13 +1,15 @@
-//go:build unix
+//go:build linux
 
 package host_test
 
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -200,8 +202,10 @@ func tokenLive(tok procToken) bool {
 	return current.start == tok.start
 }
 
-// waitTokensGone waits for every recorded descendant to terminate within a
-// bounded diagnostic deadline.
+// waitTokensGone waits for every recorded descendant to become non-live
+// within a bounded diagnostic deadline. A zombie or a reused start time is
+// not live: this proves eventual non-liveness, not that the owner reaped the
+// process before its terminal reply.
 func waitTokensGone(t *testing.T, tokens map[string]procToken) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
@@ -222,48 +226,50 @@ func waitTokensGone(t *testing.T, tokens map[string]procToken) {
 	}
 }
 
-// cleanupTokens registers a cleanup that kills any recorded descendant that
-// is still the same process. It is registered before the action triggers.
-func cleanupTokens(t *testing.T, tokens map[string]procToken) {
-	t.Helper()
-	t.Cleanup(func() {
-		for _, tok := range tokens {
-			if tokenLive(tok) {
-				_ = syscall.Kill(tok.pid, syscall.SIGKILL)
-			}
-		}
-	})
+// tokenCleanup records independently mapped, identity-checked fixture
+// tokens and signals only the processes whose start time still matches.
+// Registering it before launch gives every later assertion a cleanup path
+// without ever signalling a numeric PID read from a file.
+type tokenCleanup struct {
+	mu     sync.Mutex
+	tokens map[string]procToken
 }
 
-// cleanupPIDFile registers a cleanup that kills the PID named by a file when
-// it still names a live process.
-func cleanupPIDFile(t *testing.T, path string) {
+// registerTokenCleanup registers the mapped-token cleanup before launch.
+func registerTokenCleanup(t *testing.T) *tokenCleanup {
 	t.Helper()
-	t.Cleanup(func() {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return
-		}
-		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-		if err != nil || pid <= 0 {
-			return
-		}
-		tok, ok, _ := readProcToken(pid)
-		if ok {
+	cleanup := &tokenCleanup{tokens: map[string]procToken{}}
+	t.Cleanup(cleanup.kill)
+	return cleanup
+}
+
+// add records one identity-checked token as soon as it is mapped.
+func (c *tokenCleanup) add(name string, tok procToken) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tokens[name] = tok
+}
+
+// kill signals every recorded descendant that is still the same process.
+// A missing process, a zombie or a reused start time is left alone.
+func (c *tokenCleanup) kill() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, tok := range c.tokens {
+		if tokenLive(tok) {
 			_ = syscall.Kill(tok.pid, syscall.SIGKILL)
 		}
-	})
+	}
 }
 
-// hostTokenForNamespacePID maps a PID reported inside the sandbox PID
+// lookupNamespaceToken maps a PID reported inside the sandbox PID
 // namespace to the host process token: the host PID, its start time and its
 // host ppid/pgrp/session. It matches both the namespace link and the deepest
 // NSpid entry, so a reused PID cannot be mistaken for the descendant.
-func hostTokenForNamespacePID(t *testing.T, ns string, nsPID int) procToken {
-	t.Helper()
+func lookupNamespaceToken(ns string, nsPID int) (procToken, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		t.Fatalf("reading /proc: %v", err)
+		return procToken{}, fmt.Errorf("reading /proc: %w", err)
 	}
 	wantNS := strconv.Itoa(nsPID)
 	for _, entry := range entries {
@@ -287,30 +293,48 @@ func hostTokenForNamespacePID(t *testing.T, ns string, nsPID int) procToken {
 			if len(fields) >= 2 && fields[len(fields)-1] == wantNS {
 				token, ok, detail := readProcToken(pid)
 				if !ok {
-					t.Fatalf("namespace PID %d at host PID %d is not live: %s", nsPID, pid, detail)
+					return procToken{}, fmt.Errorf("namespace PID %d at host PID %d is not live: %s", nsPID, pid, detail)
 				}
-				return token
+				return token, nil
 			}
 		}
 	}
-	t.Fatalf("no host process matches namespace %s PID %d", ns, nsPID)
-	return procToken{}
+	return procToken{}, fmt.Errorf("no host process matches namespace %s PID %d", ns, nsPID)
 }
 
-// helperTokens reads every named descendant token from the readiness record
-// and maps the sandbox PIDs the helper reported to host process tokens.
-func helperTokens(t *testing.T, root string, rec readyRecord) map[string]procToken {
+// helperTokens reads every named descendant token from the readiness record,
+// registers each mapped token with cleanup as soon as it is known, and only
+// then asserts the fixture's shape, so an assertion failure still leaves
+// cleanup armed for every mapped identity.
+func helperTokens(t *testing.T, root string, rec readyRecord, cleanup *tokenCleanup) map[string]procToken {
 	t.Helper()
 	nsRaw, err := os.ReadFile(filepath.Join(root, "ns"))
 	if err != nil {
 		t.Fatalf("reading helper namespace: %v", err)
 	}
 	ns := strings.TrimSpace(string(nsRaw))
-	tokens := map[string]procToken{
-		"parent":     hostTokenForNamespacePID(t, ns, rec.parent),
-		"term":       hostTokenForNamespacePID(t, ns, rec.term),
-		"child":      hostTokenForNamespacePID(t, ns, rec.child),
-		"grandchild": hostTokenForNamespacePID(t, ns, rec.grandchild),
+	order := []struct {
+		name string
+		pid  int
+	}{
+		{"parent", rec.parent},
+		{"term", rec.term},
+		{"child", rec.child},
+		{"grandchild", rec.grandchild},
+	}
+	tokens := map[string]procToken{}
+	var failures []string
+	for _, entry := range order {
+		token, err := lookupNamespaceToken(ns, entry.pid)
+		if err != nil {
+			failures = append(failures, err.Error())
+			continue
+		}
+		cleanup.add(entry.name, token)
+		tokens[entry.name] = token
+	}
+	if len(failures) > 0 {
+		t.Fatalf("mapping helper descendants: %s", strings.Join(failures, "; "))
 	}
 	if tokens["parent"].pid == tokens["child"].pid || tokens["child"].pid == tokens["grandchild"].pid || tokens["parent"].pid == tokens["grandchild"].pid {
 		t.Fatalf("helper PIDs are not distinct: %+v", tokens)
@@ -381,5 +405,42 @@ func releaseHelper(t *testing.T, root string) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("releasing helper blocked for 5s")
+	}
+}
+
+// TestTokenCleanupSignalsOnlyIdentityMatchedProcess proves the mapped-token
+// cleanup never signals a process whose start time no longer matches, while
+// it still stops the same identity it recorded. No numeric PID file is read.
+func TestTokenCleanupSignalsOnlyIdentityMatchedProcess(t *testing.T) {
+	sleeper := exec.Command("/bin/sleep", "300")
+	if err := sleeper.Start(); err != nil {
+		t.Skipf("cannot start a sleeper: %v", err)
+	}
+	waited := make(chan struct{})
+	go func() {
+		_ = sleeper.Wait()
+		close(waited)
+	}()
+	t.Cleanup(func() {
+		_ = sleeper.Process.Kill()
+		<-waited
+	})
+	token, ok, detail := readProcToken(sleeper.Process.Pid)
+	if !ok {
+		t.Fatalf("reading the sleeper token: %s", detail)
+	}
+	reused := token
+	reused.start = "0"
+	(&tokenCleanup{tokens: map[string]procToken{"reused": reused}}).kill()
+	if !tokenLive(token) {
+		t.Fatal("cleanup signalled a process whose identity did not match")
+	}
+	(&tokenCleanup{tokens: map[string]procToken{"own": token}}).kill()
+	deadline := time.Now().Add(5 * time.Second)
+	for tokenLive(token) {
+		if time.Now().After(deadline) {
+			t.Fatal("cleanup did not signal the identity-matched process")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

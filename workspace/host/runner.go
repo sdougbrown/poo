@@ -92,6 +92,7 @@ func hostPolicyFrom(cfg Config) (hostPolicy, error) {
 // the request's additive tightening. Request read roots are never granted.
 type effectivePolicy struct {
 	protectedPaths             []string
+	protected                  *protect.Set
 	restrictRead               bool
 	restrictGrep               bool
 	restrictEdit               bool
@@ -120,11 +121,13 @@ func (h *Host) mergePolicy(request protocol.Policy) (effectivePolicy, error) {
 	globs := make([]string, 0, len(h.policy.protectedPaths)+len(request.ProtectedPaths))
 	globs = append(globs, h.policy.protectedPaths...)
 	globs = append(globs, request.ProtectedPaths...)
-	if _, err := protect.Compile(globs); err != nil {
+	protected, err := protect.Compile(globs)
+	if err != nil {
 		return effectivePolicy{}, errInvalidRequestPolicy
 	}
 	return effectivePolicy{
 		protectedPaths:             globs,
+		protected:                  protected,
 		restrictRead:               restriction(h.policy.restrictRead, request.RestrictRead),
 		restrictGrep:               restriction(h.policy.restrictGrep, request.RestrictGrep),
 		restrictEdit:               restriction(h.policy.restrictEdit, request.RestrictEdit),
@@ -171,6 +174,7 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 	defer release()
 	callCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	callCtx = safeexec.WithMasker(callCtx, policy.protected)
 	stop := context.AfterFunc(h.baseCtx, cancel)
 	defer stop()
 	prepareEnv := policy.prepareEnv(root)

@@ -227,6 +227,37 @@ func New(opts ...Option) *Tool {
 	return t
 }
 
+// Snapshot returns a host-owned copy of the tool's configuration bound to
+// executor. Later changes to the original tool's fields do not affect the
+// copy, and the copy keeps its own spill state.
+func (t *Tool) Snapshot(executor exec.Executor) *Tool {
+	clone := &Tool{
+		Timeout:        t.Timeout,
+		ObservationCap: t.ObservationCap,
+		Executor:       executor,
+		Scrub:          cloneScrub(t.Scrub),
+		spillMaxFiles:  t.spillMaxFiles,
+		spillMaxBytes:  t.spillMaxBytes,
+	}
+	return clone
+}
+
+func cloneScrub(scrub Scrub) Scrub {
+	clone := Scrub{
+		Names:       append([]string(nil), scrub.Names...),
+		Globs:       append([]string(nil), scrub.Globs...),
+		Passthrough: append([]string(nil), scrub.Passthrough...),
+		Deny:        append([]string(nil), scrub.Deny...),
+	}
+	if scrub.Set != nil {
+		clone.Set = make(map[string]string, len(scrub.Set))
+		for name, value := range scrub.Set {
+			clone.Set[name] = value
+		}
+	}
+	return clone
+}
+
 // bashAcceptedArgs and bashAcceptedArgsNoScripts list the bash tool's schema
 // parameters with their types, derived directly from bashSchema so errors stay
 // in sync with Spec and SpecFor.

@@ -1742,7 +1742,7 @@ func (envProbePrepared) Summary() string { return "env probe" }
 type envProbeTool struct{}
 
 func (envProbeTool) Spec() core.ToolSpec {
-	return core.ToolSpec{Name: "bash", Class: core.ClassReadOnly}
+	return core.ToolSpec{Name: "probe", Class: core.ClassReadOnly}
 }
 
 func (envProbeTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
@@ -1792,7 +1792,7 @@ func TestHostChildEnvNeverInheritsHostCredential(t *testing.T) {
 	cfg := host.Config{
 		Root:          root,
 		CredentialEnv: hostEnvName,
-		Tools:         map[string]core.Tool{"bash": envProbeTool{}, "read": envProbeTool{}},
+		Tools:         map[string]core.Tool{"probe": envProbeTool{}, "read": envProbeTool{}},
 	}
 	_, addr := startHost(t, cfg)
 	client := rawHTTPClient(t, addr)
@@ -1818,28 +1818,28 @@ func TestHostChildEnvNeverInheritsHostCredential(t *testing.T) {
 			}
 		}
 	}
-	omittedDefault := envLines(t, caller.call("bash", map[string]any{}))
+	omittedDefault := envLines(t, caller.call("probe", map[string]any{}))
 	assertNoHost(t, omittedDefault)
 	if len(omittedDefault) != 0 {
-		t.Fatalf("bash child with omitted env has entries %v", omittedDefault)
+		t.Fatalf("probe child with omitted env has entries %v", omittedDefault)
 	}
 
 	empty := []string{}
-	omitted := envLines(t, caller.call("bash", map[string]any{}, func(f *callFields) {
+	omitted := envLines(t, caller.call("probe", map[string]any{}, func(f *callFields) {
 		f.Env = &empty
 	}))
 	assertNoHost(t, omitted)
 	if len(omitted) != 0 {
-		t.Fatalf("bash child with empty env has entries %v", omitted)
+		t.Fatalf("probe child with empty env has entries %v", omitted)
 	}
 
 	supplied := []string{"FOO=bar", hostEnvName + "=injected"}
-	lines := envLines(t, caller.call("bash", map[string]any{}, func(f *callFields) {
+	lines := envLines(t, caller.call("probe", map[string]any{}, func(f *callFields) {
 		f.Env = &supplied
 	}))
 	assertNoHost(t, lines)
 	if len(lines) != 1 || lines[0] != "FOO=bar" {
-		t.Fatalf("bash child env = %v, want only FOO=bar", lines)
+		t.Fatalf("probe child env = %v, want only FOO=bar", lines)
 	}
 
 	fileEnv := envLines(t, caller.call("read", map[string]any{}, func(f *callFields) {

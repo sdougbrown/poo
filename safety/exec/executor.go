@@ -253,6 +253,26 @@ type Masker interface {
 	Expand(root string) ([]string, error)
 }
 
+// maskerContextKey keeps a per-call masker on the execution context.
+type maskerContextKey struct{}
+
+// WithMasker attaches a per-call protected-path masker to ctx. A sandboxed
+// executor uses it for that call instead of its configured masker, so a host
+// can apply the effective policy of one request without mutating shared
+// executor options.
+func WithMasker(ctx context.Context, masker Masker) context.Context {
+	if masker == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, maskerContextKey{}, masker)
+}
+
+// MaskerFromContext returns the per-call masker attached to ctx, or nil.
+func MaskerFromContext(ctx context.Context) Masker {
+	masker, _ := ctx.Value(maskerContextKey{}).(Masker)
+	return masker
+}
+
 // Options are what a constructor is given.
 type Options struct {
 	// Masker expands the protected paths to mask. It is nil when the

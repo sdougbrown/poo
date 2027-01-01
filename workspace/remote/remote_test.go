@@ -85,6 +85,9 @@ func startUnixHostAt(t *testing.T, socketPath, root, credentialName, credential 
 		},
 	})
 	if err != nil {
+		if errors.Is(err, host.ErrContainmentUnavailable) {
+			t.Skipf("skip: host containment is unavailable on this host: %v", err)
+		}
 		t.Fatalf("host.New: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

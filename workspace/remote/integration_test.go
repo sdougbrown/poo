@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -58,7 +59,7 @@ func remoteHostTools() map[string]core.Tool {
 var remoteToolOrder = []string{"read", "write", "edit", "grep", "patch", "codegraph", "bash"}
 
 func remoteSessionEnv() []string {
-	return append([]string{"PATH=" + os.Getenv("PATH"), "LANG=C"}, raceEnv()...)
+	return []string{"PATH=" + os.Getenv("PATH"), "LANG=C"}
 }
 
 // shortSocketDir returns a uniquely named directory for a test socket and
@@ -108,6 +109,9 @@ func startIntegrationHost(t *testing.T, listen, root, credentialName, credential
 	}
 	h, err := host.New(cfg)
 	if err != nil {
+		if errors.Is(err, host.ErrContainmentUnavailable) {
+			t.Skipf("skip: host containment is unavailable on this host: %v", err)
+		}
 		t.Fatalf("host.New: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

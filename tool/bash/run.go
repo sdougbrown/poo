@@ -183,7 +183,7 @@ type serviceCommand struct {
 	command    string
 	stmt       *syntax.Stmt
 	start, end uint
-	verbEnd    uint
+	lead       uint
 	stdout     bool
 	stderr     bool
 }
@@ -205,16 +205,35 @@ func parseServiceCommand(command string) (*serviceCommand, error) {
 		stmt:    stmt,
 		start:   call.Args[0].Pos().Offset(),
 		end:     serviceMergeOffset(stmt, call),
-		verbEnd: call.Args[0].End().Offset(),
+		lead:    serviceLeadOffset(stmt, call),
 		stdout:  stdout,
 		stderr:  stderr,
 	}, nil
 }
 
+// serviceLeadOffset returns the offset of the earliest token of the command:
+// a leading redirection or assignment executes before the nohup word.
+func serviceLeadOffset(stmt *syntax.Stmt, call *syntax.CallExpr) uint {
+	lead := call.Args[0].Pos().Offset()
+	for _, assign := range call.Assigns {
+		if off := assign.Pos().Offset(); off < lead {
+			lead = off
+		}
+	}
+	for _, r := range stmt.Redirs {
+		if off := r.Pos().Offset(); off < lead {
+			lead = off
+		}
+	}
+	return lead
+}
+
 // rewrite replaces the shell with the service command, keeping the caller's
 // redirections and optional end-of-command text after the added suffix.
-// A generated stdout redirect lands right after the nohup command word, so
-// an existing stderr redirection sees the redirected stdout.
+// A generated stdout redirect is established before every caller redirect,
+// leading or trailing, so a descriptor duplication sees the default log the
+// way a local service's inherited stdout does, while the caller's redirects
+// keep their relative order and explicit destinations.
 func (s *serviceCommand) rewrite(prefix, stdoutRedirect string) string {
 	suffix := ""
 	if !s.stderr {
@@ -223,7 +242,7 @@ func (s *serviceCommand) rewrite(prefix, stdoutRedirect string) string {
 	if stdoutRedirect == "" {
 		return s.command[:s.start] + prefix + s.command[s.start:s.end] + suffix + s.command[s.end:]
 	}
-	return s.command[:s.start] + prefix + s.command[s.start:s.verbEnd] + stdoutRedirect + s.command[s.verbEnd:s.end] + suffix + s.command[s.end:]
+	return s.command[:s.lead] + stdoutRedirect + " " + s.command[s.lead:s.start] + prefix + s.command[s.start:s.end] + suffix + s.command[s.end:]
 }
 
 func serviceLogStartOffset(dir, path string) int64 {
@@ -292,7 +311,7 @@ func runContainedService(ctx context.Context, c exec.Command, executor exec.Exec
 	stdoutRedirect := ""
 	log, startOffset := "", int64(0)
 	if !service.stdout {
-		stdoutRedirect = " >>nohup.out"
+		stdoutRedirect = ">>nohup.out"
 		log = "nohup.out"
 		startOffset = serviceLogStartOffset(c.Dir, log)
 	} else if env.SetInspect != nil && !env.RestrictRead {

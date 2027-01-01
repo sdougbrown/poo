@@ -69,6 +69,9 @@ func startHost(t *testing.T, cfg host.Config) (*host.Host, string) {
 	}
 	h, err := host.New(cfg)
 	if err != nil {
+		if errors.Is(err, host.ErrContainmentUnavailable) {
+			t.Skipf("skip: host containment is unavailable on this host: %v", err)
+		}
 		t.Fatalf("host.New: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

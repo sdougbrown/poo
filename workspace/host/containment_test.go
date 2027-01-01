@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux
 
 package host_test
 
@@ -18,6 +18,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	safeexec "github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/workspace/host"
 	"github.com/sdougbrown/poo/workspace/protocol"
@@ -119,10 +120,11 @@ func TestHostContainmentHelperReadyAndSeparateSessionDescendant(t *testing.T) {
 	_, root, caller := containmentCaller(t)
 	writeContainmentHelper(t, root)
 
+	cleanup := registerTokenCleanup(t)
 	fields := helperCallFields(t, caller, "sh ./helper.sh parent .")
 	replies := startHostCall(t, caller, fields)
 	rec := awaitReadyRecord(t, root)
-	tokens := helperTokens(t, root, rec)
+	tokens := helperTokens(t, root, rec, cleanup)
 	requireTermIgnored(t, tokens["term"])
 
 	nsBytes, err := os.ReadFile(filepath.Join(root, "ns"))
@@ -137,7 +139,6 @@ func TestHostContainmentHelperReadyAndSeparateSessionDescendant(t *testing.T) {
 		t.Fatalf("helper namespace = %q, want a sandbox namespace different from host %q", ns, hostNS)
 	}
 
-	cleanupTokens(t, tokens)
 	releaseHelper(t, root)
 	reply := awaitReply(t, replies, 10*time.Second)
 	result := parseCallReply(t, reply.status, reply.data, reply.err).ok(t)
@@ -167,8 +168,8 @@ func TestHostRefusesDetachWithoutCapability(t *testing.T) {
 	t.Run("cleverer launch dies at teardown", func(t *testing.T) {
 		_, root, caller := containmentCaller(t)
 		writeCleverLaunchHelper(t, root)
+		cleanup := registerTokenCleanup(t)
 		pidFile := filepath.Join(root, "clever.pid")
-		cleanupPIDFile(t, pidFile)
 
 		replies := startHostCall(t, caller, helperCallFields(t, caller, "sh ./clever.sh"))
 		deadline := time.Now().Add(15 * time.Second)
@@ -195,8 +196,11 @@ func TestHostRefusesDetachWithoutCapability(t *testing.T) {
 		if err != nil {
 			t.Fatalf("reading clever namespace: %v", err)
 		}
-		token := hostTokenForNamespacePID(t, strings.TrimSpace(string(nsBytes)), pid)
-		cleanupTokens(t, map[string]procToken{"clever": token})
+		token, err := lookupNamespaceToken(strings.TrimSpace(string(nsBytes)), pid)
+		if err != nil {
+			t.Fatalf("mapping clever descendant: %v", err)
+		}
+		cleanup.add("clever", token)
 		releaseHelper(t, root)
 		reply := awaitReply(t, replies, 10*time.Second)
 		result := parseCallReply(t, reply.status, reply.data, reply.err).ok(t)
@@ -209,6 +213,7 @@ func TestHostRefusesDetachWithoutCapability(t *testing.T) {
 	t.Run("explicit jobs detach", func(t *testing.T) {
 		h, root, _ := containmentCaller(t)
 		writeContainmentHelper(t, root)
+		cleanup := registerTokenCleanup(t)
 		serviceArgs, err := json.Marshal(map[string]any{"workspace": "ws", "command": "nohup sh ./helper.sh parent . &"})
 		if err != nil {
 			t.Fatal(err)
@@ -250,8 +255,7 @@ func TestHostRefusesDetachWithoutCapability(t *testing.T) {
 		}
 
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
-		cleanupTokens(t, tokens)
+		tokens := helperTokens(t, root, rec, cleanup)
 
 		var startText, detachText string
 		for _, record := range sink.Records() {
@@ -283,40 +287,6 @@ func TestHostRefusesDetachWithoutCapability(t *testing.T) {
 	})
 }
 
-func TestHostContainmentFailClosedWithoutSupport(t *testing.T) {
-	check := func(t *testing.T, cfg host.Config) {
-		t.Helper()
-		socket := filepath.Join(t.TempDir(), "ws.sock")
-		cfg.Listen = "unix://" + socket
-		cfg.Root = canonicalDir(t)
-		cfg.CredentialEnv = "TOKEN"
-		cfg.LookupEnv = envLookup(map[string]string{"TOKEN": testCredential})
-		_, err := host.New(cfg)
-		if err == nil {
-			t.Fatal("host started without containment support")
-		}
-		for _, want := range []string{"containment", "teardown"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("startup error %q does not contain %q", err.Error(), want)
-			}
-		}
-		if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
-			t.Fatalf("socket exists after containment refusal: %v", statErr)
-		}
-	}
-
-	t.Run("default containment unavailable", func(t *testing.T) {
-		t.Setenv("PATH", "")
-		check(t, host.Config{})
-	})
-	t.Run("local bash tool refused", func(t *testing.T) {
-		check(t, host.Config{Tools: map[string]core.Tool{"bash": bash.New()}})
-	})
-	t.Run("process group only executor refused", func(t *testing.T) {
-		check(t, host.Config{Tools: map[string]core.Tool{"bash": bash.New(bash.WithExecutor(bash.NewLocal()))}})
-	})
-}
-
 func TestHostServiceExecutesUnderContainment(t *testing.T) {
 	t.Run("alive under containment until cancellation", func(t *testing.T) {
 		_, root, caller := containmentCaller(t)
@@ -325,11 +295,12 @@ func TestHostServiceExecutesUnderContainment(t *testing.T) {
 			f.Call = &protocol.Call{SessionID: "s1", RunID: "r1", Handle: "h1", JobID: "j1", Service: true}
 			f.Settings = &protocol.Settings{BashTimeoutNS: 1}
 		})
+		cleanup := registerTokenCleanup(t)
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		t.Cleanup(cancel)
 		replies := startCancelableHostCall(t, ctx, caller, fields)
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
+		tokens := helperTokens(t, root, rec, cleanup)
 
 		nsBytes, err := os.ReadFile(filepath.Join(root, "ns"))
 		if err != nil {
@@ -344,7 +315,6 @@ func TestHostServiceExecutesUnderContainment(t *testing.T) {
 			t.Fatalf("service log = %q (%v), want the service output", logBytes, err)
 		}
 
-		cleanupTokens(t, tokens)
 		cancel()
 		reply := awaitReply(t, replies, 10*time.Second)
 		if reply.err == nil {
@@ -380,6 +350,18 @@ func TestHostServiceExecutesUnderContainment(t *testing.T) {
 		}
 	})
 
+	t.Run("leading stderr redirection sees the default log", func(t *testing.T) {
+		_, root, caller := containmentCaller(t)
+		fields := helperCallFields(t, caller, "2>&1 nohup sh -c 'printf out; printf err >&2'", func(f *callFields) {
+			f.Call = &protocol.Call{SessionID: "s1", RunID: "r1", Handle: "h1", JobID: "j5", Service: true}
+		})
+		reply := postCall(t, caller.client, caller.base, fields)
+		parseCallReply(t, reply.status, reply.data, nil).ok(t)
+		if got := mustRead(t, filepath.Join(root, "nohup.out")); got != "outerr" {
+			t.Fatalf("service default log = %q, want outerr", got)
+		}
+	})
+
 	t.Run("non-nohup service refused", func(t *testing.T) {
 		_, _, caller := containmentCaller(t)
 		fields := helperCallFields(t, caller, "sleep 30", func(f *callFields) {
@@ -399,12 +381,12 @@ func TestHostContainmentTeardownOnConnectionLossAndShutdown(t *testing.T) {
 	t.Run("connection loss", func(t *testing.T) {
 		_, root, caller := containmentCaller(t)
 		writeContainmentHelper(t, root)
+		cleanup := registerTokenCleanup(t)
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		t.Cleanup(cancel)
 		replies := startCancelableHostCall(t, ctx, caller, helperCallFields(t, caller, "sh ./helper.sh parent ."))
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
-		cleanupTokens(t, tokens)
+		tokens := helperTokens(t, root, rec, cleanup)
 
 		cancel()
 		reply := awaitReply(t, replies, 10*time.Second)
@@ -417,10 +399,15 @@ func TestHostContainmentTeardownOnConnectionLossAndShutdown(t *testing.T) {
 	t.Run("host shutdown", func(t *testing.T) {
 		h, root, caller := containmentCaller(t)
 		writeContainmentHelper(t, root)
+		cleanup := registerTokenCleanup(t)
+		t.Cleanup(func() {
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer closeCancel()
+			_ = h.Close(closeCtx)
+		})
 		replies := startHostCall(t, caller, helperCallFields(t, caller, "sh ./helper.sh parent ."))
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
-		cleanupTokens(t, tokens)
+		tokens := helperTokens(t, root, rec, cleanup)
 
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer closeCancel()
@@ -453,8 +440,9 @@ func TestHostContainmentTeardownOnTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
+	cleanup := registerTokenCleanup(t)
 	ctx, cancel := context.WithCancelCause(context.Background())
-	defer cancel(nil)
+	t.Cleanup(func() { cancel(nil) })
 	type callResult struct {
 		res core.ToolResult
 		err error
@@ -466,8 +454,7 @@ func TestHostContainmentTeardownOnTimeout(t *testing.T) {
 	}()
 
 	rec := awaitReadyRecord(t, root)
-	tokens := helperTokens(t, root, rec)
-	cleanupTokens(t, tokens)
+	tokens := helperTokens(t, root, rec, cleanup)
 
 	cancel(context.DeadlineExceeded)
 	var outcome callResult
@@ -573,16 +560,16 @@ func TestContainmentToolTeardownPaths(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Prepare: %v", err)
 		}
+		cleanup := registerTokenCleanup(t)
 		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		t.Cleanup(cancel)
 		done := make(chan core.ToolResult, 1)
 		go func() {
 			res, _ := tool.Call(ctx, prepared, core.ToolEnv{PrepareEnv: prepareEnv, Env: append([]string(nil), helperPathEnv...), FinalEnv: true})
 			done <- res
 		}()
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
-		cleanupTokens(t, tokens)
+		tokens := helperTokens(t, root, rec, cleanup)
 		cancel()
 		var res core.ToolResult
 		select {
@@ -601,14 +588,14 @@ func TestContainmentToolTeardownPaths(t *testing.T) {
 		writeContainmentHelper(t, root)
 		executor := host.ContainmentExecutorForTest(h)
 		raw := bashTurnArguments(t, "sh ./helper.sh parent .", true)
+		cleanup := registerTokenCleanup(t)
 		s, sink := containmentToolSession(t, root, executor, []pootest.Turn{
 			{Calls: []pootest.Call{{ID: "job", Name: "bash", Arguments: raw}}},
 			{Text: "done"},
 			{Text: "done"},
 		})
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
-		cleanupTokens(t, tokens)
+		tokens := helperTokens(t, root, rec, cleanup)
 		if !strings.Contains(strings.Join(s.JobsRunning(), ","), "j1") {
 			t.Fatalf("running jobs = %v, want j1", s.JobsRunning())
 		}
@@ -627,13 +614,13 @@ func TestContainmentToolTeardownPaths(t *testing.T) {
 		writeContainmentHelper(t, root)
 		executor := host.ContainmentExecutorForTest(h)
 		raw := bashTurnArguments(t, "nohup sh ./helper.sh parent . &", false)
+		cleanup := registerTokenCleanup(t)
 		s, sink := containmentToolSession(t, root, executor, []pootest.Turn{
 			{Calls: []pootest.Call{{ID: "service", Name: "bash", Arguments: raw}}},
 			{Text: "done"},
 		})
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
-		cleanupTokens(t, tokens)
+		tokens := helperTokens(t, root, rec, cleanup)
 		if err := s.CancelJob("j1"); err != nil {
 			t.Fatalf("CancelJob: %v", err)
 		}
@@ -647,13 +634,13 @@ func TestContainmentToolTeardownPaths(t *testing.T) {
 		writeContainmentHelper(t, root)
 		executor := host.ContainmentExecutorForTest(h)
 		raw := bashTurnArguments(t, "nohup sh ./helper.sh parent . &", false)
+		cleanup := registerTokenCleanup(t)
 		s, _ := containmentToolSession(t, root, executor, []pootest.Turn{
 			{Calls: []pootest.Call{{ID: "service", Name: "bash", Arguments: raw}}},
 			{Text: "done"},
 		})
 		rec := awaitReadyRecord(t, root)
-		tokens := helperTokens(t, root, rec)
-		cleanupTokens(t, tokens)
+		tokens := helperTokens(t, root, rec, cleanup)
 		if err := s.Close(); err != nil {
 			t.Fatalf("Close: %v", err)
 		}
@@ -661,9 +648,255 @@ func TestContainmentToolTeardownPaths(t *testing.T) {
 	})
 }
 
-func TestLocalExecutorReportsProcessGroupTeardown(t *testing.T) {
-	caps := safeexec.CapabilitiesOf(bash.NewLocal())
-	if !caps.Detach || caps.ProcessTree != safeexec.ProcessTreeGroup {
-		t.Fatalf("local executor capabilities = %+v, want detach and process-group teardown", caps)
+func writeContainmentFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("creating %s: %v", filepath.Dir(path), err)
 	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+func TestHostEffectivePolicyReachesContainment(t *testing.T) {
+	t.Run("host and request protected paths are masked", func(t *testing.T) {
+		root := canonicalDir(t)
+		writeContainmentFile(t, filepath.Join(root, "host-secret.txt"), "HOST-SECRET-SENTINEL")
+		writeContainmentFile(t, filepath.Join(root, "request-secret.txt"), "REQUEST-SECRET-SENTINEL")
+		writeContainmentFile(t, filepath.Join(root, "public.txt"), "PUBLIC-SENTINEL")
+		cfg := hostConfig(t, root)
+		cfg.ProtectedPaths = []string{filepath.Join(root, "host-secret.txt")}
+		_, addr := startHost(t, cfg)
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		reply := caller.call("bash", map[string]any{
+			"command": "cat host-secret.txt 2>/dev/null; cat request-secret.txt 2>/dev/null; cat public.txt",
+		}, func(f *callFields) {
+			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "request-secret.txt")}}
+		})
+		result := reply.ok(t)
+		if strings.Contains(result.Text, "HOST-SECRET-SENTINEL") {
+			t.Errorf("the host protected path was readable in the sandbox: %q", result.Text)
+		}
+		if strings.Contains(result.Text, "REQUEST-SECRET-SENTINEL") {
+			t.Errorf("the request protected path was readable in the sandbox: %q", result.Text)
+		}
+		if !strings.Contains(result.Text, "PUBLIC-SENTINEL") {
+			t.Errorf("the public file was not readable in the sandbox: %q", result.Text)
+		}
+	})
+
+	t.Run("later created match is masked", func(t *testing.T) {
+		root := canonicalDir(t)
+		cfg := hostConfig(t, root)
+		cfg.ProtectedPaths = []string{filepath.Join(root, "*.secret")}
+		_, addr := startHost(t, cfg)
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		caller.call("bash", map[string]any{"command": "printf first"}).ok(t)
+		writeContainmentFile(t, filepath.Join(root, "late.secret"), "LATE-SECRET-SENTINEL")
+		result := caller.call("bash", map[string]any{
+			"command": "cat late.secret 2>/dev/null; printf marker",
+		}).ok(t)
+		if strings.Contains(result.Text, "LATE-SECRET-SENTINEL") {
+			t.Errorf("a protected file created after the first call was readable: %q", result.Text)
+		}
+		if !strings.Contains(result.Text, "marker") {
+			t.Errorf("the second call did not run: %q", result.Text)
+		}
+	})
+
+	t.Run("two policies on the same root stay isolated", func(t *testing.T) {
+		root := canonicalDir(t)
+		writeContainmentFile(t, filepath.Join(root, "alpha.secret"), "ALPHA-SECRET-SENTINEL")
+		writeContainmentFile(t, filepath.Join(root, "beta.secret"), "BETA-SECRET-SENTINEL")
+		_, addr := startHost(t, hostConfig(t, root))
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		command := "cat alpha.secret 2>/dev/null; printf '|'; cat beta.secret 2>/dev/null"
+		alpha := caller.call("bash", map[string]any{"command": command}, func(f *callFields) {
+			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "alpha.secret")}}
+		}).ok(t)
+		if strings.Contains(alpha.Text, "ALPHA-SECRET-SENTINEL") {
+			t.Errorf("the alpha policy leaked its own protected file: %q", alpha.Text)
+		}
+		if !strings.Contains(alpha.Text, "BETA-SECRET-SENTINEL") {
+			t.Errorf("the alpha policy masked the other policy's file: %q", alpha.Text)
+		}
+		beta := caller.call("bash", map[string]any{"command": command}, func(f *callFields) {
+			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "beta.secret")}}
+		}).ok(t)
+		if strings.Contains(beta.Text, "BETA-SECRET-SENTINEL") {
+			t.Errorf("the beta policy leaked its own protected file: %q", beta.Text)
+		}
+		if !strings.Contains(beta.Text, "ALPHA-SECRET-SENTINEL") {
+			t.Errorf("the beta policy masked the other policy's file: %q", beta.Text)
+		}
+	})
+
+	t.Run("concurrent policies stay isolated", func(t *testing.T) {
+		root := canonicalDir(t)
+		writeContainmentFile(t, filepath.Join(root, "alpha.secret"), "ALPHA-SECRET-SENTINEL")
+		writeContainmentFile(t, filepath.Join(root, "beta.secret"), "BETA-SECRET-SENTINEL")
+		_, addr := startHost(t, hostConfig(t, root))
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		command := "cat alpha.secret 2>/dev/null; printf '|'; cat beta.secret 2>/dev/null"
+		alphaFields := helperCallFields(t, caller, command, func(f *callFields) {
+			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "alpha.secret")}}
+		})
+		betaFields := helperCallFields(t, caller, command, func(f *callFields) {
+			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "beta.secret")}}
+		})
+		alphaReplies := startHostCall(t, caller, alphaFields)
+		betaReplies := startHostCall(t, caller, betaFields)
+		alphaReply := awaitReply(t, alphaReplies, 15*time.Second)
+		betaReply := awaitReply(t, betaReplies, 15*time.Second)
+		alpha := parseCallReply(t, alphaReply.status, alphaReply.data, alphaReply.err).ok(t)
+		beta := parseCallReply(t, betaReply.status, betaReply.data, betaReply.err).ok(t)
+		if strings.Contains(alpha.Text, "ALPHA-SECRET-SENTINEL") || !strings.Contains(alpha.Text, "BETA-SECRET-SENTINEL") {
+			t.Errorf("concurrent alpha call = %q", alpha.Text)
+		}
+		if strings.Contains(beta.Text, "BETA-SECRET-SENTINEL") || !strings.Contains(beta.Text, "ALPHA-SECRET-SENTINEL") {
+			t.Errorf("concurrent beta call = %q", beta.Text)
+		}
+	})
+}
+
+func TestHostProbeOnlyBackendIsRefused(t *testing.T) {
+	binDir := t.TempDir()
+	fake := filepath.Join(binDir, "bwrap")
+	script := "#!/bin/sh\n" +
+		"case \"$*\" in\n" +
+		"  *__poo_bwrap_helper__*)\n" +
+		"    echo 'bwrap: --as-pid-1 strict launch is not supported' >&2\n" +
+		"    exit 1\n" +
+		"    ;;\n" +
+		"esac\n" +
+		"exit 0\n"
+	if err := os.WriteFile(fake, []byte(script), 0o700); err != nil {
+		t.Fatalf("writing the probe-only bwrap: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+	socket := filepath.Join(t.TempDir(), "ws.sock")
+	_, err := host.New(host.Config{
+		Listen:        "unix://" + socket,
+		Root:          canonicalDir(t),
+		CredentialEnv: "TOKEN",
+		LookupEnv:     envLookup(map[string]string{"TOKEN": testCredential}),
+	})
+	if err == nil {
+		t.Fatal("host accepted a probe-only containment backend")
+	}
+	for _, want := range []string{"containment", "teardown"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("startup error %q does not contain %q", err.Error(), want)
+		}
+	}
+	if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
+		t.Fatalf("socket exists after probe-only containment refusal: %v", statErr)
+	}
+}
+
+type wrappedBashTool struct {
+	inner *bash.Tool
+}
+
+func (w wrappedBashTool) Spec() core.ToolSpec { return w.inner.Spec() }
+func (w wrappedBashTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
+	return w.inner.Prepare(raw, env)
+}
+func (w wrappedBashTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	return w.inner.Call(ctx, in, env)
+}
+
+func TestHostRejectsUnvalidatedBashSlot(t *testing.T) {
+	t.Run("wrapper registered as bash", func(t *testing.T) {
+		socket := filepath.Join(t.TempDir(), "ws.sock")
+		cfg := hostConfig(t, canonicalDir(t))
+		cfg.Listen = "unix://" + socket
+		cfg.Tools = map[string]core.Tool{
+			"bash": wrappedBashTool{inner: bash.New(bash.WithExecutor(bash.NewLocal()))},
+		}
+		_, err := host.New(cfg)
+		if err == nil {
+			t.Fatal("host served an unvalidated wrapper in the bash slot")
+		}
+		for _, want := range []string{"bash", "containment", "teardown"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("startup error %q does not contain %q", err.Error(), want)
+			}
+		}
+		if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
+			t.Fatalf("socket exists after bash slot refusal: %v", statErr)
+		}
+	})
+}
+
+func TestHostSuppliedBashToolIsOwnedAndMasked(t *testing.T) {
+	t.Run("post construction mutation does not change the served bash", func(t *testing.T) {
+		executor, err := bwrap.New(bwrap.Options{})
+		if err != nil {
+			t.Skipf("the bwrap containment executor is unavailable: %v", err)
+		}
+		root := canonicalDir(t)
+		supplied := bash.New(bash.WithExecutor(executor))
+		cfg := hostConfig(t, root)
+		cfg.Tools = map[string]core.Tool{"bash": supplied}
+		_, addr := startHost(t, cfg)
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		supplied.Executor = bash.NewLocal()
+		supplied.ObservationCap = 1
+		result := caller.call("bash", map[string]any{
+			"command": "readlink /proc/self/ns/pid > observed.ns; printf snapshot-ok-marker",
+		}).ok(t)
+		hostNS, err := os.Readlink("/proc/self/ns/pid")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(mustRead(t, filepath.Join(root, "observed.ns"))); got == hostNS {
+			t.Fatalf("the served bash ran in the host namespace after the supplied executor was mutated: %q", got)
+		}
+		var envelope struct {
+			Output string `json:"output"`
+		}
+		if err := json.Unmarshal(result.Structured, &envelope); err != nil || envelope.Output != "snapshot-ok-marker" {
+			t.Fatalf("the served bash used mutated observation cap state: %q (%v)", result.Structured, err)
+		}
+	})
+
+	t.Run("host effective mask applies to supplied bash", func(t *testing.T) {
+		executor, err := bwrap.New(bwrap.Options{})
+		if err != nil {
+			t.Skipf("the bwrap containment executor is unavailable: %v", err)
+		}
+		root := canonicalDir(t)
+		writeContainmentFile(t, filepath.Join(root, "host-secret.txt"), "HOST-SECRET-SENTINEL")
+		writeContainmentFile(t, filepath.Join(root, "request-secret.txt"), "REQUEST-SECRET-SENTINEL")
+		writeContainmentFile(t, filepath.Join(root, "public.txt"), "PUBLIC-SENTINEL")
+		cfg := hostConfig(t, root)
+		cfg.ProtectedPaths = []string{filepath.Join(root, "host-secret.txt")}
+		cfg.Tools = map[string]core.Tool{"bash": bash.New(bash.WithExecutor(executor))}
+		_, addr := startHost(t, cfg)
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		result := caller.call("bash", map[string]any{
+			"command": "cat host-secret.txt 2>/dev/null; cat request-secret.txt 2>/dev/null; cat public.txt",
+		}, func(f *callFields) {
+			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "request-secret.txt")}}
+		}).ok(t)
+		if strings.Contains(result.Text, "HOST-SECRET-SENTINEL") || strings.Contains(result.Text, "REQUEST-SECRET-SENTINEL") {
+			t.Errorf("the supplied bash escaped the host effective mask: %q", result.Text)
+		}
+		if !strings.Contains(result.Text, "PUBLIC-SENTINEL") {
+			t.Errorf("the supplied bash could not read the public file: %q", result.Text)
+		}
+	})
 }

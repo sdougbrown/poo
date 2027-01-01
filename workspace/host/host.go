@@ -49,8 +49,11 @@ type Config struct {
 	RestrictWrite bool
 	RestrictPatch bool
 	LookupEnv     func(string) (string, bool)
-	// Tools are the linked tools. A nil map links the standard file tool
-	// set; an empty non-nil map links no tools.
+	// Tools are the linked tools. A nil map links the standard tool set,
+	// including Bash under the host's validated containment executor. A
+	// supplied "bash" entry must be a *bash.Tool whose executor guarantees
+	// whole-tree teardown; the host serves a snapshot of its configuration,
+	// never the caller's mutable value. An empty non-nil map links no tools.
 	Tools  map[string]core.Tool
 	Logger *slog.Logger
 }
@@ -139,16 +142,35 @@ func New(cfg Config) (*Host, error) {
 		}
 		tools = standardTools(executor)
 	} else {
-		suppliedContainment := false
+		supplied := make(map[string]core.Tool, len(tools))
 		for name, tool := range tools {
-			if err := validateSuppliedBash(name, tool); err != nil {
-				return nil, err
+			if name == "bash" {
+				bashTool, ok := tool.(*bash.Tool)
+				if !ok {
+					return nil, fmt.Errorf("workspace host: tool %q: %w: only a host-validated bash tool can guarantee descendant teardown", name, ErrContainmentUnavailable)
+				}
+				if err := validateContainment(bashTool.Executor); err != nil {
+					return nil, fmt.Errorf("tool %q: %w", name, err)
+				}
+				snapshot := bashTool.Snapshot(bashTool.Executor)
+				supplied[name] = snapshot
+				executor = snapshot.Executor
+				continue
 			}
-			if _, ok := tool.(*bash.Tool); ok {
-				suppliedContainment = true
+			if bashTool, ok := tool.(*bash.Tool); ok {
+				if err := validateContainment(bashTool.Executor); err != nil {
+					return nil, fmt.Errorf("tool %q: %w", name, err)
+				}
+				snapshot := bashTool.Snapshot(bashTool.Executor)
+				supplied[name] = snapshot
+				if executor == nil {
+					executor = snapshot.Executor
+				}
+				continue
 			}
+			supplied[name] = tool
 		}
-		if !suppliedContainment {
+		if executor == nil {
 			selected, selectErr := defaultContainment(policy.protected)
 			if selectErr != nil {
 				return nil, selectErr
@@ -156,7 +178,9 @@ func New(cfg Config) (*Host, error) {
 			if err := validateContainment(selected); err != nil {
 				return nil, err
 			}
+			executor = selected
 		}
+		tools = supplied
 	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	h := &Host{
