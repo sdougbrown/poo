@@ -73,6 +73,9 @@ type Host struct {
 	socketPath     string
 	socketInfo     os.FileInfo
 	closeTimeout   time.Duration
+	// mergePolicyHook is an optional test seam run at the start of each
+	// request policy merge.
+	mergePolicyHook func()
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc

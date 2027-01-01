@@ -31,8 +31,10 @@ const (
 	// 100 Continue before it tries to read the gated call body; the body
 	// itself still refuses to send until the server approves.
 	expectContinueTimeout = time.Second
-	// continueHandshakeTimeout bounds waiting for 100 Continue before the
-	// call fails without sending its body. It is not an execution bound.
+	// continueHandshakeTimeout bounds the whole pre-body handshake from
+	// when the gated call body is created, covering the transport's Expect
+	// wait and its fallback. The deadline retires when the server approves
+	// the body and never bounds healthy execution.
 	continueHandshakeTimeout = 5 * time.Second
 )
 
@@ -68,40 +70,55 @@ type activeCall struct {
 const bashToolName = "bash"
 
 // gatedCallBody withholds a tool call body until the server sends 100
-// Continue and the caller and transport are still live. A transport that
-// stops waiting for 100 and falls back to reading the body still blocks here
-// instead of sending bytes early.
+// Continue before one pre-body deadline and while the caller and transport
+// are still live. A transport that stops waiting for 100 and falls back to
+// reading the body still blocks here instead of sending bytes early.
+// Approval after the deadline fails closed; approval retires the deadline,
+// which never bounds execution.
 type gatedCallBody struct {
 	body       *bytes.Reader
 	caller     context.Context
 	transport  context.Context
-	continueCh <-chan struct{}
 	stopCh     chan struct{}
 	closeCh    chan struct{}
-	timeout    time.Duration
+	approvedCh chan struct{}
+	timeoutCh  chan struct{}
+	deadline   time.Time
 
 	stopOnce  sync.Once
 	closeOnce sync.Once
 	mu        sync.Mutex
 	released  bool
 	closed    bool
+	stopped   bool
+	approved  bool
+	timedOut  bool
 	timer     *time.Timer
 }
 
-func newGatedCallBody(body []byte, caller, transport context.Context, continueCh <-chan struct{}, timeout time.Duration) *gatedCallBody {
-	return &gatedCallBody{
+func newGatedCallBody(body []byte, caller, transport context.Context, timeout time.Duration) *gatedCallBody {
+	b := &gatedCallBody{
 		body:       bytes.NewReader(body),
 		caller:     caller,
 		transport:  transport,
-		continueCh: continueCh,
 		stopCh:     make(chan struct{}),
 		closeCh:    make(chan struct{}),
-		timeout:    timeout,
+		approvedCh: make(chan struct{}),
+		timeoutCh:  make(chan struct{}),
+		deadline:   time.Now().Add(timeout),
 	}
+	b.timer = time.AfterFunc(timeout, b.expire)
+	return b
 }
 
 func (b *gatedCallBody) stop() {
-	b.stopOnce.Do(func() { close(b.stopCh) })
+	b.stopOnce.Do(func() {
+		close(b.stopCh)
+		b.mu.Lock()
+		b.stopped = true
+		b.stopTimerLocked()
+		b.mu.Unlock()
+	})
 }
 
 func (b *gatedCallBody) Close() error {
@@ -111,6 +128,34 @@ func (b *gatedCallBody) Close() error {
 	b.stopTimerLocked()
 	b.mu.Unlock()
 	return nil
+}
+
+// approve records the server's 100 Continue if it arrived before the
+// pre-body deadline, retiring the deadline. A late approval fails closed.
+func (b *gatedCallBody) approve() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.approved || b.timedOut || b.released || b.closed || b.stopped {
+		return
+	}
+	if !time.Now().Before(b.deadline) {
+		b.timedOut = true
+		close(b.timeoutCh)
+		return
+	}
+	b.approved = true
+	b.stopTimerLocked()
+	close(b.approvedCh)
+}
+
+func (b *gatedCallBody) expire() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.approved || b.timedOut || b.released || b.closed || b.stopped {
+		return
+	}
+	b.timedOut = true
+	close(b.timeoutCh)
 }
 
 func (b *gatedCallBody) Read(p []byte) (int, error) {
@@ -130,14 +175,21 @@ func (b *gatedCallBody) wait() error {
 		b.mu.Unlock()
 		return err
 	}
-	if b.timer == nil {
-		b.timer = time.NewTimer(b.timeout)
+	if b.approved {
+		b.released = true
+		b.stopTimerLocked()
+		b.mu.Unlock()
+		return nil
 	}
-	timerC := b.timer.C
+	if b.timedOut {
+		b.mu.Unlock()
+		return errContinueTimeout
+	}
+	approvedCh, timeoutCh := b.approvedCh, b.timeoutCh
 	b.mu.Unlock()
 
 	select {
-	case <-b.continueCh:
+	case <-approvedCh:
 	case <-b.stopCh:
 		return errCallBodyStopped
 	case <-b.closeCh:
@@ -146,12 +198,8 @@ func (b *gatedCallBody) wait() error {
 		return b.caller.Err()
 	case <-b.transport.Done():
 		return b.transport.Err()
-	case <-timerC:
-		select {
-		case <-b.continueCh:
-		default:
-			return errContinueTimeout
-		}
+	case <-timeoutCh:
+		return errContinueTimeout
 	}
 
 	b.mu.Lock()
@@ -161,6 +209,9 @@ func (b *gatedCallBody) wait() error {
 	}
 	if err := b.refusedLocked(); err != nil {
 		return err
+	}
+	if b.timedOut || !b.approved {
+		return errContinueTimeout
 	}
 	b.released = true
 	b.stopTimerLocked()
@@ -268,18 +319,17 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	})
 	defer func() {
 		close(callDone)
-		watchCancel()
+		// Join an already started cancel attempt before retiring its
+		// watcher context, so an early Do return does not abort the call's
+		// one authenticated cancel POST.
 		if !stopWatcher() {
 			<-callbackDone
 		}
+		watchCancel()
 	}()
 
-	continueCh := make(chan struct{})
-	var continueOnce sync.Once
-	trace := &httptrace.ClientTrace{
-		Got100Continue: func() { continueOnce.Do(func() { close(continueCh) }) },
-	}
-	gated := newGatedCallBody(body, ctx, transportCtx, continueCh, continueHandshakeTimeout)
+	gated := newGatedCallBody(body, ctx, transportCtx, continueHandshakeTimeout)
+	trace := &httptrace.ClientTrace{Got100Continue: gated.approve}
 	defer gated.stop()
 	httpReq, err := http.NewRequestWithContext(transportCtx, http.MethodPost, endpointURL(c.addr, protocol.RouteCall), nil)
 	if err != nil {

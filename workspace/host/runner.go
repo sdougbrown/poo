@@ -114,6 +114,9 @@ func restriction(host, request bool) bool {
 }
 
 func (h *Host) mergePolicy(request protocol.Policy) (effectivePolicy, error) {
+	if h.mergePolicyHook != nil {
+		h.mergePolicyHook()
+	}
 	for _, glob := range request.ProtectedPaths {
 		if strings.ContainsAny(glob, "\x00\r\n") {
 			return effectivePolicy{}, errInvalidRequestPolicy
@@ -197,6 +200,10 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 	}
 	if len(policy.protectedPaths) > 0 {
 		callCtx = safeexec.WithMasker(callCtx, policy.protected)
+	}
+	if callCtx.Err() != nil {
+		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(callCancelled(callCtx))})
+		return
 	}
 	prepareEnv := policy.prepareEnv(root)
 	prepared, err := tool.Prepare(req.Arguments, prepareEnv)
