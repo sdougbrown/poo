@@ -28,6 +28,8 @@ If your settings select the SQLite store, add a blank import of `github.com/sdou
 That import registers the backend without opening a database or changing the configured store.
 A binary that links neither package can still use `server.New` with its own composition.
 
+The standard composition wires `WorkspaceDialer` to `remote.NewDialer().Dial`; a binary that omits it refuses remote workspace bindings at build time. See [Remote Workspaces](/capabilities/remote-workspaces).
+
 ## Wiring `server.New` and `wire.Serve`
 
 `server.New` takes loaded settings, linked tools, executors, and profiles, and returns a `*server.Server` that implements `wire.Factory`. Pass it to `wire.Serve` to expose the JSON-RPC 2.0 protocol over stdio:

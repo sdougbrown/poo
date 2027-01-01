@@ -251,3 +251,9 @@ tools:
 - **`tools.env.passthrough`** — restricts the inherited environment to *only* the listed variable names, dropping all others. Two additions come after the filter: the variables `tools.env.set` names, and — in the bash tool — editor defaults for names the list does not claim.
 
 Separately, a launcher can set `POO_CREDENTIAL_ENV` (colon-separated variable names on Unix) to keep credential variables available to manifests via `env:NAME` bindings while withholding them from `bash` commands. See [Sandboxing (bwrap)](/operations/sandbox) for launcher credential details.
+
+## Remote Workspace Hosts
+
+A remote workspace host enforces its own protected paths and per-tool restrictions from its host-policy file. Request policy can only tighten that policy. See [Host-owned enforcement](/capabilities/remote-workspaces#host-owned-enforcement).
+
+Each remote binding's `credential_env` variable name is scrubbed from session and child environments. The name is reserved: presets, `tools.env.set`, launcher templates, and `tools.env.passthrough` cannot rebind it. The host also removes its own credential variable name from Bash children and never passes its environment to them. See [Credentials](/capabilities/remote-workspaces#credentials).

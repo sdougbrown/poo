@@ -296,6 +296,10 @@ Call `workspaces` with `{"action":"save","name":"api","path":"/work/api","preset
 
 On a later turn, pass `"workspace":"api"` to `read`, `grep`, `edit`, `write` or `bash`. Use relative file paths. Bash starts a fresh shell in that folder, including for saved scripts. Only the local Bash executor accepts a workspace. Sandboxed executors may use the starting directory as a writable mount. Each call resolves the name during preparation. Omitting the name keeps the session defaults.
 
+A settings-owned remote binding runs the same tools on a host beside another tree. `read`, `write`, `edit`, `grep`, `patch`, `codegraph`, `bash`, and background jobs accept the remote `"workspace"` target. `workspaces.default` may name a remote binding as the session default. See [Remote Workspaces](/capabilities/remote-workspaces) for host startup, host policy, credentials, containment, and cancellation.
+
+The `workspaces` tool lists and inspects remote bindings beside local names. Saving or removing a settings-bound remote name is refused. An explicit local workspace overrides a remote default for that call.
+
 A workspace grants no permissions and is not a sandbox. File restrictions still use the session root. Bash still applies the child environment policy. The session saves the preset name, not its values. Use non-secret settings only: shell commands can print their environment. A restored session uses the current profile's presets.
 
 ## `scripts`

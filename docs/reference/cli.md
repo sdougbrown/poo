@@ -35,7 +35,7 @@ poo --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ## Shared Flags
 
-Every subcommand accepts these common flags. Precedence is profile, then settings file, then CLI flags (last writer wins), except repeated manifest path flags append to the settings' paths. See [Settings Discovery](/configuration/settings-discovery) for how `--settings` is resolved when omitted.
+Every subcommand accepts these common flags, except `poo workspace host`, which accepts only `--settings` as its host-policy file. Precedence is profile, then settings file, then CLI flags (last writer wins), except repeated manifest path flags append to the settings' paths. See [Settings Discovery](/configuration/settings-discovery) for how `--settings` is resolved when omitted.
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
@@ -229,6 +229,27 @@ Serve the JSON-RPC 2.0 wire protocol over stdin and stdout (one JSON object per 
 ```bash
 poo serve --profile code --working-dir /srv/project
 ```
+
+### `poo workspace host`
+
+Serve one remote workspace host beside the files. The host runs poo's file tools and contained `bash` against the workspace root. See [Remote Workspaces](/capabilities/remote-workspaces) for the binding settings, host policy, credentials, and cancellation.
+
+```bash
+poo workspace host --listen unix:///run/poo/build.sock \
+  --credential-env POO_BUILD_TOKEN --root /srv/project --settings /etc/poo/host-policy.yaml
+```
+
+**Flags:** Accepts `--settings` and:
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--listen` | string | required | Listen address: `unix:///absolute/path` or `tcp://host:port`. |
+| `--credential-env` | string | required | Name of the environment variable holding the bearer credential. Never its value. |
+| `--root` | string | current directory | Workspace root directory the host serves. |
+
+`--settings` names a dedicated host-policy file, not a session settings file. It accepts only the `protected_paths` and `restrict` keys, is read once before listening, and requires at least one protection. Unknown keys, wrong types, missing files, and other flags are refused. There is no credential value flag.
+
+The host fails closed when containment is unavailable. On startup it prints one line naming only the listen address and root. `SIGINT` and `SIGTERM` stop it, cancel active calls, and remove its Unix socket.
 
 ### `poo inspect`
 

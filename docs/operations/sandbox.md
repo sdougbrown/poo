@@ -65,6 +65,8 @@ The paths are the settings' `tools.protected_paths`, and
 example: the operator's own secrets, protected from a model that goes
 looking.
 
+A remote workspace host runs every Bash call under this executor. It masks the `protected_paths` from its own host-policy file and reads its bearer credential from its named environment variable. See [Remote Workspaces](/capabilities/remote-workspaces#host-owned-enforcement) for host enforcement and [Credentials](/capabilities/remote-workspaces#credentials) for the credential workflow.
+
 ### What ends the sandbox
 
 The sandbox ends when the command ends, and the kernel ends a

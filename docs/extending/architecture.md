@@ -22,6 +22,7 @@ Packages are grouped by subsystem:
 | `poo/safety/hook` | Declarative decision hooks: the spec check, the probe runner, and the runner that adapts a hook to the five points |
 | `poo/safety/protect` | Protected-path matcher shared by tools and permission policy |
 | `poo/pootest` | Exported test helpers: scripted transport, in-memory sink, stub decider, scripted compactor |
+| `poo/workspace/{protocol,remote,host}` | Remote workspace protocol, authenticated client dialer, and workspace host behind the `WorkspaceDialer` composition seam |
 
 ### Tools and execution
 

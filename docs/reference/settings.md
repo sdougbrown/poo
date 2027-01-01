@@ -43,14 +43,14 @@ Named local workspaces and settings-owned remote workspace bindings. A profile's
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `workspaces.enabled` | `bool` | On for built-in `code` with `local`, off otherwise | Enable [named workspaces](/capabilities/tools-and-jobs#workspaces) and per-call selection. A non-empty `remotes` map or `default` implies active resolution. |
-| `workspaces.presets` | `map` | Empty | Map each preset name to Bash environment variables with string values. |
-| `workspaces.default` | `string` | Empty | Workspace used when a call omits `workspace`. A valid workspace name; its target may be a local workspace saved at runtime. |
-| `workspaces.remotes.<name>.address` | `string` | Required | Remote host address: `unix:///absolute/path` or `tcp://host:port`. Plaintext is allowed; optional TLS is not required. |
-| `workspaces.remotes.<name>.credential_env` | `string` | Required | Environment variable name holding the bearer credential, never its value. Scrubbed from session and child environments. |
-| `workspaces.remotes.<name>.path` | `string` | Empty | Optional host-side directory below the host root. Must not contain control characters. |
-| `workspaces.remotes.<name>.preset` | `string` | Empty | Name of a Bash environment preset from `workspaces.presets` for this workspace. |
-| `workspaces.remotes.<name>.description` | `string` | Empty | Printable one-line description, at most 160 runes. |
+| `workspaces.enabled` | `bool` | On for built-in `code` with `local`, off otherwise | Enable [named workspaces](/capabilities/tools-and-jobs#workspaces) and per-call selection. A non-empty `remotes` map or `default` implies active resolution. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
+| `workspaces.presets` | `map` | Empty | Map each preset name to Bash environment variables with string values. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
+| `workspaces.default` | `string` | Empty | Workspace used when a call omits `workspace`. A valid workspace name; its target may be a local workspace saved at runtime. See [default workspace](/capabilities/remote-workspaces#default-workspace). |
+| `workspaces.remotes.<name>.address` | `string` | Required | Remote host address: `unix:///absolute/path` or `tcp://host:port`. Plaintext is allowed; optional TLS is not required. See [addresses and TLS](/capabilities/remote-workspaces#addresses-and-tls). |
+| `workspaces.remotes.<name>.credential_env` | `string` | Required | Environment variable name holding the bearer credential, never its value. Scrubbed from session and child environments. See [credentials](/capabilities/remote-workspaces#credentials). |
+| `workspaces.remotes.<name>.path` | `string` | Empty | Optional host-side directory below the host root. Must not contain control characters. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
+| `workspaces.remotes.<name>.preset` | `string` | Empty | Name of a Bash environment preset from `workspaces.presets` for this workspace. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
+| `workspaces.remotes.<name>.description` | `string` | Empty | Printable one-line description, at most 160 runes. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
 
 Each remote entry may also set `name`; when present it must match its map key. A remote entry is always validated as a remote binding, even when its address is empty.
 
@@ -83,10 +83,10 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 |---|---|---|---|
 | `profiles.<name>.base` | `string` | Required | Name of the linked or defined profile this profile inherits from. |
 | `profiles.<name>.observe.enabled` | `bool` | Inherited | Override the base profile's visibility, falling back to `observe.enabled`. |
-| `profiles.<name>.workspaces.enabled` | `bool` | On for built-in `code` with `local`, off otherwise | Enable [named workspaces](/capabilities/tools-and-jobs#workspaces) and per-call selection. A non-empty `remotes` map or `default` implies active resolution. A child profile inherits the whole block unless it sets its own. |
-| `profiles.<name>.workspaces.presets` | map | Empty | Map each preset name to Bash environment variables with string values. |
-| `profiles.<name>.workspaces.remotes` | map | Empty | Remote workspace bindings with the shape of top-level `workspaces.remotes`. A profile block replaces the top-level block whole. |
-| `profiles.<name>.workspaces.default` | `string` | Empty | Default workspace name for this profile; may name a local saved workspace or one of its remote bindings. |
+| `profiles.<name>.workspaces.enabled` | `bool` | On for built-in `code` with `local`, off otherwise | Enable [named workspaces](/capabilities/tools-and-jobs#workspaces) and per-call selection. A non-empty `remotes` map or `default` implies active resolution. A child profile inherits the whole block unless it sets its own. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
+| `profiles.<name>.workspaces.presets` | map | Empty | Map each preset name to Bash environment variables with string values. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
+| `profiles.<name>.workspaces.remotes` | map | Empty | Remote workspace bindings with the shape of top-level `workspaces.remotes`. A profile block replaces the top-level block whole. See [binding a remote workspace](/capabilities/remote-workspaces#binding-a-remote-workspace). |
+| `profiles.<name>.workspaces.default` | `string` | Empty | Default workspace name for this profile; may name a local saved workspace or one of its remote bindings. See [default workspace](/capabilities/remote-workspaces#default-workspace). |
 | `profiles.<name>.skills_defaults` | `bool` | Inherits `skills.default` | Overrides whether the settings' own skills catalog (`skills.default` and `skills.user_path`) loads for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. |
 | `profiles.<name>.user_prompt` | `bool` | Inherits `session.user_prompt` | Overrides whether the operator's instructions (`session.user_prompt_file` / `session.user_prompt`) fill the prompt's `user` section for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` on the invocation still wins over the profile's word. A `user` section set through `system_prompt.sections` is not affected. |
 | `profiles.<name>.mcp_defaults` | `bool` | Inherits `mcp.defaults` | Overrides whether poo's default `mcp` directory loads for sessions under this profile. |
