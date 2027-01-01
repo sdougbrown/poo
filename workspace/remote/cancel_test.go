@@ -1480,6 +1480,18 @@ type callOutcome struct {
 	err error
 }
 
+func callRemoteBounded(t *testing.T, client core.WorkspaceClient, what string, req core.WorkspaceRequest) callOutcome {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out := make(chan callOutcome, 1)
+	go func() {
+		res, err := client.Call(ctx, req)
+		out <- callOutcome{res: res, err: err}
+	}()
+	return awaitRemoteSignal(t, out, what, 8*time.Second)
+}
+
 func TestRemoteWorkspaceCancelWhileStarting(t *testing.T) {
 	root := t.TempDir()
 	executor := newGatedEnforcedExecutor()
@@ -1841,10 +1853,12 @@ func TestRemoteWorkspaceConcurrentClose(t *testing.T) {
 	client := dialRemoteWorkspace(t, h, integrationDialer(integrationCredEnv, integrationCredential))
 
 	const callers = 4
+	callCtx, callCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer callCancel()
 	outcomes := make(chan callOutcome, callers)
 	for range callers {
 		go func() {
-			res, err := client.Call(context.Background(), workspaceRequest(client, "blocker", json.RawMessage(`{}`)))
+			res, err := client.Call(callCtx, workspaceRequest(client, "blocker", json.RawMessage(`{}`)))
 			outcomes <- callOutcome{res: res, err: err}
 		}()
 	}
@@ -1872,8 +1886,9 @@ func TestRemoteWorkspaceConcurrentClose(t *testing.T) {
 			t.Fatalf("call %d succeeded after Close: %+v", i+1, out.res)
 		}
 	}
-	if _, err := client.Call(context.Background(), workspaceRequest(client, "blocker", json.RawMessage(`{}`))); err == nil || !errors.Is(err, remote.ErrClientClosed) {
-		t.Fatalf("call after Close error = %v, want ErrClientClosed", err)
+	afterClose := callRemoteBounded(t, client, "the call after Close", workspaceRequest(client, "blocker", json.RawMessage(`{}`)))
+	if afterClose.err == nil || !errors.Is(afterClose.err, remote.ErrClientClosed) {
+		t.Fatalf("call after Close error = %v, want ErrClientClosed", afterClose.err)
 	}
 	waitRemoteCondition(t, "all aborted tool calls to observe cancellation", 5*time.Second, func() bool {
 		return tool.canceled.Load() == callers

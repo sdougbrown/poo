@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -164,10 +165,11 @@ func (p effectivePolicy) prepareEnv(root string) core.PrepareEnv {
 // serveCall validates the request policy and runs the linked tool on the
 // host tree with per-request environments. A Prepare or Call error becomes a
 // model-visible error result; policy and root failures are host errors.
-func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.CallRequest, tool core.Tool, root string) {
+func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.CallRequest, tool core.Tool, root string, ticket *admissionTicket) {
 	callCtx, cancelCall := context.WithCancelCause(r.Context())
 	defer cancelCall(nil)
-	release, err := h.beginCall(req.CallID, cancelCall)
+	digest := sha256.Sum256([]byte(req.CallID))
+	release, cancelled, err := h.beginCall(digest, cancelCall, ticket)
 	if err != nil {
 		status := http.StatusConflict
 		if errors.Is(err, errHostShuttingDown) {
@@ -176,16 +178,21 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 		writeError(w, status, err.Error())
 		return
 	}
-	defer release()
-	policy, err := h.mergePolicy(req.Policy)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: %s", boundedLabel(req.Workspace), err.Error()))
+	if cancelled {
+		cancelCall(context.Canceled)
+		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(callCancelled(callCtx))})
 		return
 	}
+	defer release()
 	stop := context.AfterFunc(h.baseCtx, func() { cancelCall(context.Canceled) })
 	defer stop()
 	if callCtx.Err() != nil {
 		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(callCancelled(callCtx))})
+		return
+	}
+	policy, err := h.mergePolicy(req.Policy)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: %s", boundedLabel(req.Workspace), err.Error()))
 		return
 	}
 	if len(policy.protectedPaths) > 0 {
@@ -217,38 +224,40 @@ func callCancelled(ctx context.Context) error {
 	return context.Canceled
 }
 
-// beginCall registers the call's cancellation owner before any tool
-// preparation or start and refuses a duplicate active ID or a call admitted
-// during shutdown. The returned release unregisters the call on every exit.
-func (h *Host) beginCall(callID string, cancel context.CancelCauseFunc) (func(), error) {
+// beginCall promotes an unresolved admission to an active call under the
+// admission lock. Shutdown and duplicate active IDs are refused first; a
+// cancelled admission fails closed before any policy merge, preparation or
+// tool work; otherwise the cancellation owner is installed atomically. The
+// returned release unregisters the call on every exit.
+func (h *Host) beginCall(digest [sha256.Size]byte, cancel context.CancelCauseFunc, ticket *admissionTicket) (func(), bool, error) {
 	h.callMu.Lock()
 	defer h.callMu.Unlock()
 	if h.admissionStopped {
-		return nil, errHostShuttingDown
+		ticket.releaseLocked(h)
+		return nil, false, errHostShuttingDown
 	}
 	if h.activeByID == nil {
-		h.activeByID = make(map[string]*activeCall)
+		h.activeByID = make(map[[sha256.Size]byte]*activeCall)
 	}
-	if _, duplicate := h.activeByID[callID]; duplicate {
-		return nil, errCallIDActive
+	if _, duplicate := h.activeByID[digest]; duplicate {
+		ticket.releaseLocked(h)
+		return nil, false, errCallIDActive
 	}
-	now := time.Now()
-	h.pruneCallIDsLocked(now)
+	cancelled := h.admissionCancelledLocked(digest, ticket.startSeq)
+	ticket.releaseLocked(h)
+	if cancelled {
+		return nil, true, nil
+	}
 	entry := &activeCall{cancel: cancel}
-	h.activeByID[callID] = entry
+	h.activeByID[digest] = entry
 	h.activeCalls++
-	if _, pending := h.pendingCancels[callID]; pending {
-		delete(h.pendingCancels, callID)
-		cancel(context.Canceled)
-	}
 	var once sync.Once
 	release := func() {
 		once.Do(func() {
 			h.callMu.Lock()
-			if h.activeByID[callID] == entry {
-				delete(h.activeByID, callID)
+			if h.activeByID[digest] == entry {
+				delete(h.activeByID, digest)
 			}
-			h.completedIDs = rememberCallID(h.completedIDs, callID, time.Now())
 			h.activeCalls--
 			if h.activeCalls == 0 && h.activeZero != nil {
 				close(h.activeZero)
@@ -257,7 +266,7 @@ func (h *Host) beginCall(callID string, cancel context.CancelCauseFunc) (func(),
 			h.callMu.Unlock()
 		})
 	}
-	return release, nil
+	return release, false, nil
 }
 
 // waitActiveCalls waits for every registered call to finish its teardown,

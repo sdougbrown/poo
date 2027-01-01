@@ -349,8 +349,9 @@ func TestRemoteWorkspaceCancelPendingRequestAfter404(t *testing.T) {
 
 	transport.releaseNow()
 	tool.releaseNow()
-	if _, err := client.Call(context.Background(), workspaceRequest(client, "blocker", json.RawMessage(`{}`))); err != nil {
-		t.Fatalf("healthy control call after the aborted pending call: %v", err)
+	control := callRemoteBounded(t, client, "the healthy control call after the aborted pending call", workspaceRequest(client, "blocker", json.RawMessage(`{}`)))
+	if control.err != nil {
+		t.Fatalf("healthy control call after the aborted pending call: %v", control.err)
 	}
 	if calls := tool.calls.Load(); calls != 1 {
 		t.Fatalf("healthy control call count = %d, want 1", calls)
@@ -388,18 +389,15 @@ func (h *remoteHeldResponseTransport) releaseBodyNow() {
 func (h *remoteHeldResponseTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	switch r.URL.Path {
 	case protocol.RouteCall:
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			return nil, err
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		var call protocol.CallRequest
-		if protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &call) == nil {
-			select {
-			case h.callID <- call.CallID:
-			default:
+		r.Body = newRecordingRequestBody(r.Body, r.ContentLength, func(body []byte) {
+			var call protocol.CallRequest
+			if protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &call) == nil {
+				select {
+				case h.callID <- call.CallID:
+				default:
+				}
 			}
-		}
+		})
 		resp, err := h.base.RoundTrip(r)
 		if err != nil || resp == nil || resp.StatusCode != http.StatusOK {
 			return resp, err

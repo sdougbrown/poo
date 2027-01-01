@@ -77,13 +77,15 @@ type Host struct {
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
 
-	callMu           sync.Mutex
-	admissionStopped bool
-	activeByID       map[string]*activeCall
-	activeCalls      int
-	activeZero       chan struct{}
-	completedIDs     map[string]time.Time
-	pendingCancels   map[string]time.Time
+	callMu               sync.Mutex
+	admissionStopped     bool
+	activeByID           map[[sha256.Size]byte]*activeCall
+	activeCalls          int
+	activeZero           chan struct{}
+	unresolved           int
+	admissionSeq         uint64
+	admissionLostThrough uint64
+	admissionLatest      map[[sha256.Size]byte]uint64
 
 	closeMu   sync.Mutex
 	closing   bool
@@ -94,13 +96,11 @@ type Host struct {
 const (
 	authRequiredMessage = "workspace host: authentication required"
 	defaultCloseTimeout = 10 * time.Second
-	// callIDMemoryTTL bounds how long a completed call id and a cancel
-	// for a not-yet-registered id are remembered, so a cancel racing
-	// registration stops the late call while an unrelated reused id is
-	// not affected forever.
-	callIDMemoryTTL = 30 * time.Second
-	// callIDMemoryCap bounds each remembered call-id set.
-	callIDMemoryCap = 1024
+	// callAdmissionDigestCap bounds how many fixed-size call-id digests
+	// the host remembers for cancellations that arrive while admissions
+	// are still unresolved. Once the budget is exceeded the oldest digest
+	// is evicted and overlapping admissions fail closed.
+	callAdmissionDigestCap = 1024
 )
 
 var (
@@ -114,6 +114,16 @@ var (
 // activeCall is one registered call's cancellation owner.
 type activeCall struct {
 	cancel context.CancelCauseFunc
+}
+
+// admissionTicket tracks one call request still decoding its body before
+// it can be promoted to an active call. Tickets are anonymous: cancellation
+// evidence is recorded against the call id digest and applies only to
+// admissions that started before the cancellation sequence.
+type admissionTicket struct {
+	host     *Host
+	startSeq uint64
+	released bool
 }
 
 // New validates the configuration, binds the listener and returns a host
@@ -436,6 +446,11 @@ func (h *Host) handleCall(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
+	// The ticket exists before the first body read: for an Expect:
+	// 100-continue request the host publishes 100 only from that read, so
+	// every call body the client sends has an unresolved admission.
+	ticket := h.beginAdmission()
+	defer ticket.release()
 	var req protocol.CallRequest
 	if !decodeBody(w, r, &req) {
 		return
@@ -474,7 +489,7 @@ func (h *Host) handleCall(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q: the effective root changed since the handshake", boundedLabel(req.Workspace)))
 		return
 	}
-	h.serveCall(w, r, req, tool, root)
+	h.serveCall(w, r, req, tool, root, ticket)
 }
 
 func callRootRefusal(err error) string {
@@ -502,17 +517,11 @@ func (h *Host) handleCancel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "workspace host: call id is required")
 		return
 	}
+	digest := sha256.Sum256([]byte(req.CallID))
 	h.callMu.Lock()
-	entry := h.activeByID[req.CallID]
+	entry := h.activeByID[digest]
 	if entry == nil {
-		now := time.Now()
-		h.pruneCallIDsLocked(now)
-		// An id that never registered may be a call still in transit: a
-		// bounded reservation stops that call when it reaches admission.
-		// A completed call's id stays reusable.
-		if _, completed := h.completedIDs[req.CallID]; !completed {
-			h.pendingCancels = rememberCallID(h.pendingCancels, req.CallID, now)
-		}
+		h.recordCancelledAdmissionLocked(digest)
 		h.callMu.Unlock()
 		writeError(w, http.StatusNotFound, "workspace host: call not found")
 		return
@@ -522,43 +531,80 @@ func (h *Host) handleCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct{}{})
 }
 
-// pruneCallIDsLocked drops remembered call ids older than the memory window.
-func (h *Host) pruneCallIDsLocked(now time.Time) {
-	for id, at := range h.completedIDs {
-		if now.Sub(at) > callIDMemoryTTL {
-			delete(h.completedIDs, id)
-		}
+// beginAdmission starts an unresolved admission before the request body is
+// read. Its start sequence scopes cancellation evidence to this admission.
+func (h *Host) beginAdmission() *admissionTicket {
+	h.callMu.Lock()
+	defer h.callMu.Unlock()
+	ticket := &admissionTicket{host: h, startSeq: h.admissionSeq}
+	h.unresolved++
+	return ticket
+}
+
+func (t *admissionTicket) release() {
+	h := t.host
+	h.callMu.Lock()
+	t.releaseLocked(h)
+	h.callMu.Unlock()
+}
+
+func (t *admissionTicket) releaseLocked(h *Host) {
+	if t.released {
+		return
 	}
-	for id, at := range h.pendingCancels {
-		if now.Sub(at) > callIDMemoryTTL {
-			delete(h.pendingCancels, id)
-		}
+	t.released = true
+	h.unresolved--
+	if h.unresolved == 0 {
+		h.admissionLatest = nil
+		h.admissionLostThrough = 0
 	}
 }
 
-// rememberCallID records one call id, bounded by TTL and capacity.
-func rememberCallID(m map[string]time.Time, id string, now time.Time) map[string]time.Time {
-	if m == nil {
-		m = make(map[string]time.Time)
+// recordCancelledAdmissionLocked records a 404 cancel while at least one
+// admission is unresolved. Only the call-id digest is kept. Refreshing an
+// existing digest never evicts another; a new digest at capacity evicts the
+// oldest sequence and advances the failure boundary.
+func (h *Host) recordCancelledAdmissionLocked(digest [sha256.Size]byte) {
+	if h.unresolved == 0 {
+		return
 	}
-	for key, at := range m {
-		if now.Sub(at) > callIDMemoryTTL {
-			delete(m, key)
-		}
+	if h.admissionLatest == nil {
+		h.admissionLatest = make(map[[sha256.Size]byte]uint64)
 	}
-	for len(m) >= callIDMemoryCap {
-		oldest := ""
-		var oldestAt time.Time
-		for key, at := range m {
-			if oldest == "" || at.Before(oldestAt) {
-				oldest = key
-				oldestAt = at
+	h.admissionSeq++
+	if _, ok := h.admissionLatest[digest]; ok {
+		h.admissionLatest[digest] = h.admissionSeq
+		return
+	}
+	if len(h.admissionLatest) >= callAdmissionDigestCap {
+		var evictKey [sha256.Size]byte
+		var evictSeq uint64
+		first := true
+		for key, seq := range h.admissionLatest {
+			if first || seq < evictSeq {
+				evictKey, evictSeq, first = key, seq, false
 			}
 		}
-		delete(m, oldest)
+		delete(h.admissionLatest, evictKey)
+		if evictSeq > h.admissionLostThrough {
+			h.admissionLostThrough = evictSeq
+		}
 	}
-	m[id] = now
-	return m
+	h.admissionLatest[digest] = h.admissionSeq
+}
+
+// admissionCancelledLocked reports whether cancellation evidence recorded
+// after the admission started applies to it. Evicting a digest advances
+// lostThrough, so unrelated admissions that were already unresolved when
+// older evidence was lost also fail closed: the host cannot tell whether
+// their cancellation was the evicted one. Admissions that start later begin
+// past lostThrough and are not affected by the earlier overflow.
+func (h *Host) admissionCancelledLocked(digest [sha256.Size]byte, startSeq uint64) bool {
+	if h.admissionLostThrough > startSeq {
+		return true
+	}
+	seq, ok := h.admissionLatest[digest]
+	return ok && seq > startSeq
 }
 
 func (h *Host) effectiveRoot(bindingPath string) (string, error) {

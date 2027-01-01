@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"os/exec"
@@ -36,6 +37,13 @@ const (
 	testSecret  = "remote-workspace-secret-sentinel-0123456789"
 	wrongSecret = "wrong-secret-sentinel-9876543210"
 )
+
+func readApprovedBody(r *http.Request) ([]byte, error) {
+	if trace := httptrace.ContextClientTrace(r.Context()); trace != nil && trace.Got100Continue != nil {
+		trace.Got100Continue()
+	}
+	return io.ReadAll(r.Body)
+}
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
@@ -722,7 +730,7 @@ func TestCredentialTravelsOnlyInAuthChannel(t *testing.T) {
 	seenURLs := make([]string, 0, 2)
 	seenBodies := make([][]byte, 0, 2)
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		body, err := io.ReadAll(r.Body)
+		body, err := readApprovedBody(r)
 		if err != nil {
 			return nil, err
 		}
@@ -1079,7 +1087,7 @@ func TestRemoteClientCallMapsRequestAndResponse(t *testing.T) {
 		if r.URL.Path == protocol.RouteInfo {
 			return response(200, infoJSON("/root")), nil
 		}
-		body, _ := io.ReadAll(r.Body)
+		body, _ := readApprovedBody(r)
 		var call protocol.CallRequest
 		if err := protocol.Decode(bytes.NewReader(body), protocol.MaxRequestBytes, &call); err != nil {
 			t.Errorf("decode call: %v", err)
@@ -1199,7 +1207,7 @@ func TestRemoteClientEnvRules(t *testing.T) {
 		var raw []byte
 		client := dial(t, func(r *http.Request) (*http.Response, error) {
 			calls.Add(1)
-			body, err := io.ReadAll(r.Body)
+			body, err := readApprovedBody(r)
 			if err != nil {
 				return nil, err
 			}

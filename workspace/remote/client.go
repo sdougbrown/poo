@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,19 @@ const (
 	// process-group teardown's two KillGrace windows plus margin and stays
 	// compatible with the session close record budget.
 	cancelFlushGrace = 5 * time.Second
+	// expectContinueTimeout is how long the HTTP transport waits for a
+	// 100 Continue before it tries to read the gated call body; the body
+	// itself still refuses to send until the server approves.
+	expectContinueTimeout = time.Second
+	// continueHandshakeTimeout bounds waiting for 100 Continue before the
+	// call fails without sending its body. It is not an execution bound.
+	continueHandshakeTimeout = 5 * time.Second
+)
+
+var (
+	errContinueTimeout = errors.New("workspace protocol: timed out waiting for 100 Continue")
+	errCallBodyStopped = errors.New("workspace protocol: call body stopped before 100 Continue")
+	errCallBodyClosed  = errors.New("workspace protocol: call body closed before 100 Continue")
 )
 
 // Client is an authenticated connection to one remote workspace host.
@@ -52,6 +66,136 @@ type activeCall struct {
 }
 
 const bashToolName = "bash"
+
+// gatedCallBody withholds a tool call body until the server sends 100
+// Continue and the caller and transport are still live. A transport that
+// stops waiting for 100 and falls back to reading the body still blocks here
+// instead of sending bytes early.
+type gatedCallBody struct {
+	body       *bytes.Reader
+	caller     context.Context
+	transport  context.Context
+	continueCh <-chan struct{}
+	stopCh     chan struct{}
+	closeCh    chan struct{}
+	timeout    time.Duration
+
+	stopOnce  sync.Once
+	closeOnce sync.Once
+	mu        sync.Mutex
+	released  bool
+	closed    bool
+	timer     *time.Timer
+}
+
+func newGatedCallBody(body []byte, caller, transport context.Context, continueCh <-chan struct{}, timeout time.Duration) *gatedCallBody {
+	return &gatedCallBody{
+		body:       bytes.NewReader(body),
+		caller:     caller,
+		transport:  transport,
+		continueCh: continueCh,
+		stopCh:     make(chan struct{}),
+		closeCh:    make(chan struct{}),
+		timeout:    timeout,
+	}
+}
+
+func (b *gatedCallBody) stop() {
+	b.stopOnce.Do(func() { close(b.stopCh) })
+}
+
+func (b *gatedCallBody) Close() error {
+	b.closeOnce.Do(func() { close(b.closeCh) })
+	b.mu.Lock()
+	b.closed = true
+	b.stopTimerLocked()
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *gatedCallBody) Read(p []byte) (int, error) {
+	if err := b.wait(); err != nil {
+		return 0, err
+	}
+	return b.body.Read(p)
+}
+
+func (b *gatedCallBody) wait() error {
+	b.mu.Lock()
+	if b.released {
+		b.mu.Unlock()
+		return nil
+	}
+	if err := b.refusedLocked(); err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	if b.timer == nil {
+		b.timer = time.NewTimer(b.timeout)
+	}
+	timerC := b.timer.C
+	b.mu.Unlock()
+
+	select {
+	case <-b.continueCh:
+	case <-b.stopCh:
+		return errCallBodyStopped
+	case <-b.closeCh:
+		return errCallBodyClosed
+	case <-b.caller.Done():
+		return b.caller.Err()
+	case <-b.transport.Done():
+		return b.transport.Err()
+	case <-timerC:
+		select {
+		case <-b.continueCh:
+		default:
+			return errContinueTimeout
+		}
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.released {
+		return nil
+	}
+	if err := b.refusedLocked(); err != nil {
+		return err
+	}
+	b.released = true
+	b.stopTimerLocked()
+	return nil
+}
+
+func (b *gatedCallBody) refusedLocked() error {
+	if b.closed {
+		return errCallBodyClosed
+	}
+	select {
+	case <-b.stopCh:
+		return errCallBodyStopped
+	default:
+	}
+	if err := b.caller.Err(); err != nil {
+		return err
+	}
+	if err := b.transport.Err(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (b *gatedCallBody) stopTimerLocked() {
+	if b.timer == nil {
+		return
+	}
+	if !b.timer.Stop() {
+		select {
+		case <-b.timer.C:
+		default:
+		}
+	}
+}
 
 // Info returns the handshake's effective root and linked tools.
 func (c *Client) Info() core.WorkspaceInfo {
@@ -130,12 +274,23 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 		}
 	}()
 
-	httpReq, err := http.NewRequestWithContext(transportCtx, http.MethodPost, endpointURL(c.addr, protocol.RouteCall), bytes.NewReader(body))
+	continueCh := make(chan struct{})
+	var continueOnce sync.Once
+	trace := &httptrace.ClientTrace{
+		Got100Continue: func() { continueOnce.Do(func() { close(continueCh) }) },
+	}
+	gated := newGatedCallBody(body, ctx, transportCtx, continueCh, continueHandshakeTimeout)
+	defer gated.stop()
+	httpReq, err := http.NewRequestWithContext(transportCtx, http.MethodPost, endpointURL(c.addr, protocol.RouteCall), nil)
 	if err != nil {
 		return core.ToolResult{}, fmt.Errorf("remote workspace %q: %w", c.name, ErrProtocol)
 	}
+	httpReq = httpReq.WithContext(httptrace.WithClientTrace(transportCtx, trace))
+	httpReq.Body = gated
+	httpReq.ContentLength = int64(len(body))
 	// A side-effecting call is sent once: no replay body and no redirect.
 	httpReq.GetBody = nil
+	httpReq.Header.Set("Expect", "100-continue")
 	httpReq.Header.Set(protocol.HeaderAuthorization, protocol.AuthorizationHeader(c.credential))
 	httpReq.Header.Set("Content-Type", protocol.ContentTypeJSON)
 	httpReq.Header.Set("Accept", protocol.ContentTypeJSON)
@@ -143,6 +298,7 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 		return core.ToolResult{}, c.cancelledError(cancellationCause(ctx))
 	}
 	resp, err := c.httpClient.Do(httpReq)
+	gated.stop()
 	if err != nil {
 		return core.ToolResult{}, c.transportError(ctx, err)
 	}
@@ -208,6 +364,9 @@ func (c *Client) transportError(ctx context.Context, err error) error {
 	}
 	if c.isClosed() {
 		return c.closedError()
+	}
+	if errors.Is(err, errContinueTimeout) {
+		return fmt.Errorf("remote workspace %q: %w", c.name, ErrProtocol)
 	}
 	return mapTransportError(c.name, err)
 }
@@ -285,14 +444,12 @@ func (c *Client) cancelRemoteCall(watchCtx context.Context, callID string, abort
 		}
 	}
 	ack, lateBody := c.sendCancel(cancelCtx, callID)
-	if lateBody != nil {
-		go func(body io.Closer) {
-			<-cancelCtx.Done()
-			_ = body.Close()
-		}(lateBody)
-	}
 	if !ack && !responseStarted.Load() {
 		abort()
+		cancelCancel()
+		if lateBody != nil {
+			_ = lateBody.Close()
+		}
 		stopTimer()
 		return
 	}
@@ -302,6 +459,10 @@ func (c *Client) cancelRemoteCall(watchCtx context.Context, callID string, abort
 	case <-watchCtx.Done():
 	}
 	stopTimer()
+	cancelCancel()
+	if lateBody != nil {
+		_ = lateBody.Close()
+	}
 }
 
 // sendCancel sends one cancel request. A non-200 answer returns false and its

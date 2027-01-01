@@ -182,10 +182,11 @@ func (d *Dialer) transport(addr protocol.Address) *http.Transport {
 			}
 			return dialer.DialContext(ctx, "tcp", addr.Target)
 		},
-		DisableCompression:  true,
-		MaxIdleConns:        8,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     90 * time.Second,
+		DisableCompression:    true,
+		MaxIdleConns:          8,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		ExpectContinueTimeout: expectContinueTimeout,
 	}
 }
 
