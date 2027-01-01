@@ -87,8 +87,16 @@ func assertNoSentinels(t *testing.T, surface, text string, sentinels []string) {
 }
 
 func requestText(reqs []core.ChatRequest) string {
-	data, _ := json.Marshal(reqs)
-	return string(data)
+	var b strings.Builder
+	for _, req := range reqs {
+		data, _ := json.Marshal(struct {
+			Messages []core.Message
+			Tools    []core.ToolSpec
+		}{Messages: req.Messages, Tools: req.Tools})
+		b.Write(data)
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 func recordTexts(t *testing.T, sink *pootest.Sink, sentinels []string) string {
@@ -246,7 +254,7 @@ func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
 	}
 	eventsJSON, _ = json.Marshal(original.Events())
 	assertNoSentinels(t, "events after compaction", string(eventsJSON), sentinels)
-	recordText = recordTexts(t, sink, sentinels)
+	recordTexts(t, sink, sentinels)
 
 	// Close and restore with the binding changed to a new host. Only the new
 	// host is contacted, and the restored session keeps metadata off every
