@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,9 @@ func lifecycleSettled(runID string) *core.RunSettledRecord {
 // errCloseInjected is the close failure the lifecycle tests inject beside a
 // sync failure.
 var errCloseInjected = errors.New("session: the injected close failure")
+
+// errRollbackInjected is the rollback failure the partial-write tests inject.
+var errRollbackInjected = errors.New("session: the injected rollback failure")
 
 // closedCount returns how many session.closed records a log holds.
 func closedCount(recs []core.Record) int {
@@ -589,6 +593,110 @@ func TestLifecycleWriteRecoversTheLiveSequenceAfterAZeroByteWrite(t *testing.T) 
 	})
 }
 
+// TestStalePartialWriteRollbackDoesNotTruncateSuccessor covers a stale
+// predecessor's ordinary append: its partial bytes are rolled back only
+// under its own authority. A successor that took over the expired lease,
+// repaired the tail and synced session.closed keeps its complete file when
+// the predecessor returns.
+func TestStalePartialWriteRollbackDoesNotTruncateSuccessor(t *testing.T) {
+	ctx := context.Background()
+	for _, successor := range []struct {
+		name   string
+		leased bool
+	}{
+		{"flock successor", false},
+		{"lease successor", true},
+	} {
+		t.Run(successor.name, func(t *testing.T) {
+			dir := t.TempDir()
+			clk := &testClock{t: pruneNow}
+			pred := lifecycleStore(t, dir, clk, true)
+			if _, err := pred.Create(ctx, createdRecord("s1")); err != nil {
+				t.Fatalf("creating the session: %v", err)
+			}
+			if err := pred.AppendLifecycle(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Fatalf("hibernating the session: %v", err)
+			}
+			path := pred.path("s1")
+			log := pred.open.log
+			reached := make(chan struct{})
+			proceed := make(chan struct{})
+			var releaseOnce sync.Once
+			var hookOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(proceed) }) }
+			defer release()
+			log.beforeRollback = func() {
+				hookOnce.Do(func() {
+					close(reached)
+					<-proceed
+				})
+			}
+			log.partialWriteFault = log.writes + 1
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "stale"}
+			writeDone := make(chan error, 1)
+			go func() { writeDone <- pred.Append(ctx, named) }()
+			awaitRecording(t, reached, "the partial write before rollback")
+
+			clk.Advance(time.Minute)
+			succ := lifecycleStore(t, dir, clk, successor.leased)
+			if err := succ.EndSession(ctx, "s1", "kill"); err != nil {
+				t.Fatalf("the successor's kill: %v", err)
+			}
+			closedBytes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the successor's log: %v", err)
+			}
+			recs := logRecords(t, path)
+			if got := recordNames(recs); !reflect.DeepEqual(got, []string{"session.created", "session.hibernated", "session.closed"}) {
+				t.Fatalf("the successor's records are %v, want the create, hibernation and close", got)
+			}
+
+			release()
+			if err := awaitRecording(t, writeDone, "the stale ordinary append"); err == nil {
+				t.Fatal("the stale ordinary append succeeded after the lease expired")
+			} else if !errors.Is(err, ErrLeaseLost) {
+				t.Errorf("the stale ordinary append returned %v, want the lease lost", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the log after the stale rollback: %v", err)
+			}
+			if !bytes.Equal(after, closedBytes) {
+				t.Fatalf("the stale rollback changed the successor's durable bytes from %d to %d", len(closedBytes), len(after))
+			}
+			recs = logRecords(t, path)
+			if got := recordingSeqs(recs); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+				t.Fatalf("the durable sequences after the stale rollback are %v, want [1 2 3]", got)
+			}
+			if got := closedCount(recs); got != 1 {
+				t.Errorf("the log holds %d closes after the stale rollback, want 1", got)
+			}
+
+			other := lifecycleStore(t, dir, clk, successor.leased)
+			if _, err := other.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+				t.Errorf("the ordinary load after the successful kill returned %v, want the closed refusal", err)
+			}
+			if err := pred.AppendLifecycle(ctx, closedRecord("retry")); err == nil {
+				t.Fatal("the stale predecessor's close confirmation succeeded")
+			}
+			healthy := lifecycleStore(t, dir, clk, successor.leased)
+			if err := healthy.EndSession(ctx, "s1", "kill"); err != nil {
+				t.Fatalf("the healthy successor's confirmation returned %v, want nil", err)
+			}
+			healthyBytes, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("reading the log after the healthy confirmation: %v", err)
+			}
+			if !bytes.Equal(healthyBytes, closedBytes) {
+				t.Errorf("the healthy confirmation changed the durable bytes from %d to %d", len(closedBytes), len(healthyBytes))
+			}
+			if got := closedCount(logRecords(t, path)); got != 1 {
+				t.Errorf("the log holds %d closes after the healthy confirmation, want 1", got)
+			}
+		})
+	}
+}
+
 // TestLogPartialWriteRollsBackAndKeepsSequenceDense covers a direct log write
 // that persists part of its line and fails: the partial bytes are cut back,
 // the failed write consumes no sequence number, and the next complete record
@@ -646,6 +754,37 @@ func TestLogPartialWriteRollsBackAndKeepsSequenceDense(t *testing.T) {
 	}
 	if _, err := log.ReadRecords(ctx); err != nil {
 		t.Fatalf("the log readback failed after the partial write: %v", err)
+	}
+}
+
+// TestClosedLogSyncStillSucceeds covers the ordinary closed log: it is not a
+// poisoned opening, so its sync and read remain the closed log's no-op and
+// recorded bytes.
+func TestClosedLogSyncStillSucceeds(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	log, err := Open(path)
+	if err != nil {
+		t.Fatalf("opening the log: %v", err)
+	}
+	if err := log.Append(ctx, runStarted("r1")); err != nil {
+		t.Fatalf("appending the first record: %v", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatalf("closing the log: %v", err)
+	}
+	if err := log.Sync(ctx); err != nil {
+		t.Errorf("syncing an ordinarily closed log returned %v, want nil", err)
+	}
+	read, err := log.ReadRecords(ctx)
+	if err != nil {
+		t.Errorf("reading an ordinarily closed log returned %v, want nil", err)
+	}
+	if len(read) != 1 {
+		t.Errorf("the closed log reads %d records, want 1", len(read))
+	}
+	if got := len(logRecords(t, path)); got != 1 {
+		t.Errorf("the closed log holds %d records, want 1", got)
 	}
 }
 

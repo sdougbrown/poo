@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -627,9 +628,31 @@ func awaitSQLiteRecording[T any](t *testing.T, ch <-chan T, what string) T {
 	}
 }
 
-// sqliteRecordingWaitBound is the window an opening change must stay blocked
-// while a write's reconciliation is held at a barrier.
-const sqliteRecordingWaitBound = 100 * time.Millisecond
+// sqliteAwaitOpeningWait waits until the opening call has attempted to pass
+// the recording's operation lock and is queued behind the outstanding writes.
+// A pending opening writer makes the shared probe fail. The deadline is only
+// hang protection.
+func sqliteAwaitOpeningWait(t *testing.T, rec *session.Recording, openingDone <-chan sqliteRecordingLoadResult, what string) {
+	t.Helper()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case res := <-openingDone:
+			t.Fatalf("%s returned (%v, %v) while the write was still reconciling", what, res.loaded != nil, res.err)
+		default:
+		}
+		if rec.OpeningWaitPending() {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("hang protection: %s did not attempt the opening within 10s", what)
+		default:
+		}
+		runtime.Gosched()
+	}
+}
 
 // sqliteRecordingAllSeqs returns the sequence numbers of a history.
 func sqliteRecordingAllSeqs(recs []core.Record) []int64 {
@@ -701,12 +724,7 @@ func TestRecordingStableOpeningOverSQLite(t *testing.T) {
 			loaded, err := rec.Reopen(ctx, "s1")
 			reopenDone <- sqliteRecordingLoadResult{loaded: loaded, err: err}
 		}()
-		select {
-		case res := <-reopenDone:
-			close(gate.release)
-			t.Fatalf("Reopen returned (%v, %v) while the close write was still reconciling", res.loaded != nil, res.err)
-		case <-time.After(sqliteRecordingWaitBound):
-		}
+		sqliteAwaitOpeningWait(t, rec, reopenDone, "Reopen")
 		close(gate.release)
 		if err := awaitSQLiteRecording(t, writeDone, "the close write"); err != nil {
 			t.Fatalf("the close write returned %v, want nil", err)
@@ -769,12 +787,7 @@ func TestRecordingStableOpeningOverSQLite(t *testing.T) {
 					loaded, err := rec.Load(ctx, "s1")
 					loadDone <- sqliteRecordingLoadResult{loaded: loaded, err: err}
 				}()
-				select {
-				case res := <-loadDone:
-					close(gate.release)
-					t.Fatalf("Load returned (%v, %v) while the hibernation write was still reconciling", res.loaded != nil, res.err)
-				case <-time.After(sqliteRecordingWaitBound):
-				}
+				sqliteAwaitOpeningWait(t, rec, loadDone, "Load")
 				close(gate.release)
 				if err := awaitSQLiteRecording(t, writeDone, "the hibernation write"); err != nil {
 					t.Fatalf("the hibernation write returned %v, want nil", err)
@@ -828,13 +841,7 @@ func TestRecordingStableOpeningOverSQLite(t *testing.T) {
 			loaded, err := rec.Reopen(ctx, "s1")
 			reopenDone <- sqliteRecordingLoadResult{loaded: loaded, err: err}
 		}()
-		select {
-		case res := <-reopenDone:
-			close(appendGate.release)
-			close(readGate.release)
-			t.Fatalf("Reopen returned (%v, %v) while two appends were outstanding", res.loaded != nil, res.err)
-		case <-time.After(sqliteRecordingWaitBound):
-		}
+		sqliteAwaitOpeningWait(t, rec, reopenDone, "Reopen")
 		close(appendGate.release)
 		close(readGate.release)
 		if err := awaitSQLiteRecording(t, ordinaryDone, "the ordinary append"); err != nil {

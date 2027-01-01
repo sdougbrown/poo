@@ -427,6 +427,18 @@ func (r *Recording) EndSession(ctx context.Context, id, source string) error {
 	return ender.EndSession(ctx, id, source)
 }
 
+// OpeningWaitPending reports whether an opening change is waiting on the
+// operation lock for outstanding writes and their reconciliation to finish.
+// It is a test seam: the stable-opening tests wait for this pending state
+// instead of treating elapsed time as evidence that the opening is blocked.
+func (r *Recording) OpeningWaitPending() bool {
+	if r.ops.TryRLock() {
+		r.ops.RUnlock()
+		return false
+	}
+	return true
+}
+
 // Load reads a session through the wrapped store and observes the loaded
 // history's latest lifecycle position by value.
 //

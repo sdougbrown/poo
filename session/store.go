@@ -894,7 +894,10 @@ func (s *FileStore) Append(ctx context.Context, rec core.Record) error {
 	if err := s.open.owner.CheckHeld(); err != nil {
 		return err
 	}
-	if err := s.open.log.Append(ctx, rec); err != nil {
+	owner := s.open.owner
+	if err := s.open.log.append(ctx, rec, func(fn func() error) error {
+		return s.withOwnerFence(owner, fn)
+	}); err != nil {
 		return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
 	}
 	if NeedsSync(rec, s.open.tools) {
@@ -1065,6 +1068,9 @@ func (s *FileStore) ensureExplicitReopen(ctx context.Context, id string, owner s
 func (s *FileStore) appendLifecycleLocked(ctx context.Context, open *openSession, rec core.Record) error {
 	s.lifecycleFenceHook()
 	return s.withLifecycleFence(open.owner, open.id, func() error {
+		if err := open.log.poisonedError(); err != nil {
+			return &Error{Code: CodeStoreError, Message: "writing " + rec.Meta().Record, Err: err}
+		}
 		_, recs, torn, _, err := s.inspectLog(open.path)
 		if err != nil {
 			return err
@@ -1138,7 +1144,10 @@ func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) erro
 	if err := s.open.owner.CheckHeld(); err != nil {
 		return err
 	}
-	if err := s.open.log.appendLine(ctx, line, seq); err != nil {
+	owner := s.open.owner
+	if err := s.open.log.appendLine(ctx, line, seq, func(fn func() error) error {
+		return s.withOwnerFence(owner, fn)
+	}); err != nil {
 		return &Error{Code: CodeStoreError, Message: "writing a copied record", Err: err}
 	}
 	return nil

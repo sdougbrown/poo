@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -2038,9 +2039,31 @@ func awaitRecording[T any](t *testing.T, ch <-chan T, what string) T {
 	}
 }
 
-// recordingWaitBound is the window an opening change must stay blocked while
-// a write's reconciliation is held at a barrier.
-const recordingWaitBound = 100 * time.Millisecond
+// awaitOpeningWait waits until the opening call has attempted to pass the
+// recording's operation lock and is queued behind the outstanding writes.
+// A pending opening writer makes the shared probe fail. The deadline is only
+// hang protection.
+func awaitOpeningWait(t *testing.T, rec *Recording, openingDone <-chan recordingLoadResult, what string) {
+	t.Helper()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case res := <-openingDone:
+			t.Fatalf("%s returned (%v, %v) while the write was still reconciling", what, res.loaded != nil, res.err)
+		default:
+		}
+		if rec.OpeningWaitPending() {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatalf("hang protection: %s did not attempt the opening within 10s", what)
+		default:
+		}
+		runtime.Gosched()
+	}
+}
 
 // recordingSeqs returns the sequence numbers of a history.
 func recordingSeqs(recs []core.Record) []int64 {
@@ -2094,12 +2117,7 @@ func TestRecordingStableOpeningWaitsForWrites(t *testing.T) {
 					loaded, err := rec.Reopen(ctx, "s1")
 					reopenDone <- recordingLoadResult{loaded: loaded, err: err}
 				}()
-				select {
-				case res := <-reopenDone:
-					close(gate.release)
-					t.Fatalf("Reopen returned (%v, %v) while the close write was still reconciling", res.loaded != nil, res.err)
-				case <-time.After(recordingWaitBound):
-				}
+				awaitOpeningWait(t, rec, reopenDone, "Reopen")
 				close(gate.release)
 				if err := awaitRecording(t, writeDone, "the close write"); err != nil {
 					t.Fatalf("the close write returned %v, want nil", err)
@@ -2159,12 +2177,7 @@ func TestRecordingStableOpeningWaitsForWrites(t *testing.T) {
 					loaded, err := rec.Load(ctx, "s1")
 					loadDone <- recordingLoadResult{loaded: loaded, err: err}
 				}()
-				select {
-				case res := <-loadDone:
-					close(gate.release)
-					t.Fatalf("Load returned (%v, %v) while the hibernation write was still reconciling", res.loaded != nil, res.err)
-				case <-time.After(recordingWaitBound):
-				}
+				awaitOpeningWait(t, rec, loadDone, "Load")
 				close(gate.release)
 				if err := awaitRecording(t, writeDone, "the hibernation write"); err != nil {
 					t.Fatalf("the hibernation write returned %v, want nil", err)
@@ -2209,12 +2222,7 @@ func TestRecordingStableOpeningWaitsForWrites(t *testing.T) {
 			loaded, err := rec.Load(ctx, "s1")
 			loadDone <- recordingLoadResult{loaded: loaded, err: err}
 		}()
-		select {
-		case res := <-loadDone:
-			close(gate.release)
-			t.Fatalf("Load returned (%v, %v) while the ordinary append was still recording", res.loaded != nil, res.err)
-		case <-time.After(recordingWaitBound):
-		}
+		awaitOpeningWait(t, rec, loadDone, "Load")
 		close(gate.release)
 		if err := awaitRecording(t, writeDone, "the ordinary append"); err != nil {
 			t.Fatalf("the ordinary append returned %v, want nil", err)
@@ -2265,13 +2273,7 @@ func TestRecordingStableOpeningWaitsForWrites(t *testing.T) {
 			loaded, err := rec.Reopen(ctx, "s1")
 			reopenDone <- recordingLoadResult{loaded: loaded, err: err}
 		}()
-		select {
-		case res := <-reopenDone:
-			close(appendGate.release)
-			close(readGate.release)
-			t.Fatalf("Reopen returned (%v, %v) while two appends were outstanding", res.loaded != nil, res.err)
-		case <-time.After(recordingWaitBound):
-		}
+		awaitOpeningWait(t, rec, reopenDone, "Reopen")
 		close(appendGate.release)
 		close(readGate.release)
 		if err := awaitRecording(t, ordinaryDone, "the ordinary append"); err != nil {
@@ -2899,6 +2901,111 @@ func TestRecordingEqualClockPreStamp(t *testing.T) {
 				t.Fatalf("the recording's lifecycle sequences are %v, want [2 3]", got)
 			}
 			assertRecordingMatchesDurable(t, "the recorded close", cache, durable, 3)
+		})
+	}
+}
+
+// TestPoisonedLogRefusesCloseConfirmation covers a close whose sync failed
+// and whose retry runs on a log poisoned by a failed partial-write rollback.
+// The poisoned opening cannot confirm or cache the tombstone without a sync;
+// a healthy opening confirms the stored tombstone without duplication.
+func TestPoisonedLogRefusesCloseConfirmation(t *testing.T) {
+	ctx := context.Background()
+	for _, entry := range recordingWriteEntries() {
+		t.Run(entry.name, func(t *testing.T) {
+			store, rec := newRecordingStore(t)
+			if err := rec.Append(ctx, hibernatedRecord(testWakes()...)); err != nil {
+				t.Fatalf("recording the hibernation: %v", err)
+			}
+			store.lifecycleSyncFault = errInjected
+			ambiguous := recordingClosed("2026-10-20T12:12:00Z", "kill")
+			if err := entry.write(rec, ctx, ambiguous); !errors.Is(err, errInjected) {
+				t.Fatalf("the ambiguous close returned %v, want the injected sync failure", err)
+			}
+			store.lifecycleSyncFault = nil
+			if got := lifecycleSeqs(rec.Records()); !reflect.DeepEqual(got, []int64{2}) {
+				t.Fatalf("the recording's lifecycle sequences are %v, want [2]", got)
+			}
+
+			log := store.open.log
+			log.partialWriteFault = log.writes + 1
+			log.truncateFault = errRollbackInjected
+			named := &core.SessionNamedRecord{RecordMeta: core.NewRecordMeta("session.named"), Name: "poison"}
+			if err := rec.Append(ctx, named); err == nil {
+				t.Fatal("the partial ordinary append succeeded although its rollback failed")
+			} else if !errors.Is(err, errRollbackInjected) {
+				t.Errorf("the partial ordinary append returned %v, want the rollback failure", err)
+			}
+			log.partialWriteFault = 0
+			log.truncateFault = nil
+			beforeBytes, err := os.ReadFile(store.path("s1"))
+			if err != nil {
+				t.Fatalf("reading the durable bytes after the poisoned rollback: %v", err)
+			}
+
+			syncsBefore := log.syncs
+			retry := recordingClosed("2026-10-20T13:00:00Z", "repeat")
+			if err := entry.write(rec, ctx, retry); err == nil {
+				t.Fatal("the poisoned opening confirmed the close without a sync")
+			}
+			if got := log.syncs; got != syncsBefore {
+				t.Errorf("the poisoned confirmation ran %d syncs, want the unchanged %d", got-syncsBefore, syncsBefore)
+			}
+			if got := lifecycleSeqs(rec.Records()); !reflect.DeepEqual(got, []int64{2}) {
+				t.Errorf("the recording cached an unconfirmed close: %v, want [2]", got)
+			}
+			if err := log.Sync(ctx); err == nil {
+				t.Error("the poisoned log synced")
+			}
+			if _, err := rec.ReadRecords(ctx); err == nil {
+				t.Error("the poisoned opening served an authoritative read")
+			}
+			afterBytes, err := os.ReadFile(store.path("s1"))
+			if err != nil {
+				t.Fatalf("reading the durable bytes after the poisoned confirmation: %v", err)
+			}
+			if !bytes.Equal(afterBytes, beforeBytes) {
+				t.Errorf("the poisoned confirmation changed the durable bytes from %d to %d", len(beforeBytes), len(afterBytes))
+			}
+			recs := logRecords(t, store.path("s1"))
+			if got := recordingSeqs(recs); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+				t.Errorf("the durable sequences are %v, want [1 2 3]", got)
+			}
+			if got := closedCount(recs); got != 1 {
+				t.Errorf("the durable history holds %d closes, want 1", got)
+			}
+
+			if err := store.Close(); err != nil {
+				t.Fatalf("closing the poisoned store: %v", err)
+			}
+			healthy, err := NewStore(store.dir)
+			if err != nil {
+				t.Fatalf("opening the healthy store: %v", err)
+			}
+			t.Cleanup(func() { healthy.Close() })
+			if err := healthy.EndSession(ctx, "s1", "kill"); err != nil {
+				t.Fatalf("the healthy close confirmation returned %v, want nil", err)
+			}
+			recs = logRecords(t, store.path("s1"))
+			if got := recordingSeqs(recs); !reflect.DeepEqual(got, []int64{1, 2, 3}) {
+				t.Errorf("the healthy confirmation's durable sequences are %v, want [1 2 3]", got)
+			}
+			if got := closedCount(recs); got != 1 {
+				t.Errorf("the healthy confirmation left %d closes, want 1", got)
+			}
+			if _, err := healthy.Load(ctx, "s1"); !errors.Is(err, ErrSessionClosed) {
+				t.Errorf("the ordinary load after the healthy confirmation returned %v, want the closed refusal", err)
+			}
+			reopened, err := healthy.Reopen(ctx, "s1")
+			if err != nil {
+				t.Fatalf("the healthy reopen returned %v, want nil", err)
+			}
+			if got := recordingSeqs(reopened.Records); !reflect.DeepEqual(got, []int64{1, 2, 3, 4}) {
+				t.Errorf("the reopened sequences are %v, want [1 2 3 4]", got)
+			}
+			if got := closedCount(reopened.Records); got != 1 {
+				t.Errorf("the reopened history holds %d closes, want 1", got)
+			}
 		})
 	}
 }
