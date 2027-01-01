@@ -42,7 +42,7 @@ workspaces:
 
 A profile's whole `workspaces` block replaces the top-level block. A remote map key must be a valid workspace name. An optional `name` field must match its map key.
 
-Remote entries are validated explicitly as remote bindings, even when the address is empty. Bad addresses, missing credential variables, missing presets, and malformed defaults fail with typed `CodeInvalid` errors.
+Remote entries are validated explicitly as remote bindings, even when the address is empty. Bad addresses, a missing or malformed `credential_env` name, missing presets, and malformed defaults fail with typed `CodeInvalid` errors. An environment variable named by a valid `credential_env` that is unset or empty fails at dial time, not validation: the client names the workspace.
 
 The session resolves a remote name at call preparation time. Calls carry the binding path and expected effective root. The host revalidates the root and refuses a changed, missing, non-directory, or escaped root.
 
@@ -60,7 +60,7 @@ Bearer authentication is mandatory on every request. A missing, wrong, or wrong-
 
 A binding stores only the credential variable's name, never its value. The client reads the variable at dial time. The host reads its own variable at startup.
 
-The host refuses to start when its variable is unset, empty, or unusable in an Authorization header. Unusable means whitespace or control characters; the host never trims a secret. The error names the variable and never prints a value. The client fails its dial naming the workspace.
+The host refuses to start when its variable is unset, empty, or unusable in an Authorization header. Unusable means whitespace or control characters, including Unicode ones; the host never trims a secret. The error names the variable and never prints a value. The client fails its dial naming the workspace.
 
 The credential travels only in the `Authorization` header. It never appears in a URL, path, request body, settings file, CLI flag, argv, startup line, help, transcript, event, notice, or error.
 
@@ -96,7 +96,7 @@ poo workspace host \
 | Flag | Required | Meaning |
 |---|---|---|
 | `--listen ADDRESS` | yes | `unix:///absolute/path` or `tcp://host:port` address to bind. |
-| `--credential-env ENV` | yes | Environment variable name holding the bearer credential. Never its value, and the value cannot carry whitespace or control characters. |
+| `--credential-env ENV` | yes | Environment variable name holding the bearer credential. Never its value, and the value cannot carry whitespace or control characters, including Unicode ones. |
 | `--root DIR` | no | Workspace root directory. Defaults to the process working directory. |
 | `--settings FILE` | yes | Path to the dedicated host-policy file described below. |
 
@@ -224,7 +224,7 @@ An unsupported source file returns a clear refusal. Use `read` or `grep` for tha
 
 An unreachable host fails the call naming the workspace and the cause. An authentication failure names the workspace and never prints the credential. A refused handshake starts no tool.
 
-The client never consults a local directory for an unreachable remote workspace. A default remote workspace that is unreachable fails every workspace-dependent call. A failed dial is forgotten, so a later explicit call can retry after the host returns.
+The client never consults a local directory for an unreachable remote workspace. A default remote workspace that is unreachable fails calls that resolve to that workspace. A call naming another workspace resolves on its own. A failed dial is forgotten, so a later explicit call can retry after the host returns.
 
 A binary without a linked remote workspace client refuses a remote binding at build time. The error is a configuration error naming the workspace. Non-workspace operations keep working beside the failed remote selection.
 

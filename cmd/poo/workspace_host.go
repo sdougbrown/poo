@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/pelletier/go-toml/v2"
 	clicontract "github.com/sdougbrown/cli-contract"
@@ -73,36 +74,69 @@ calls and remove the Unix socket the host created.`
 // workspaceHostSynopsis is the exact invocation of `poo workspace host`.
 const workspaceHostSynopsis = "poo workspace host --listen ADDRESS --credential-env ENV [--root DIR] --settings FILE"
 
-// workspaceHostHelpRequested reports whether argv asks for the workspace host
-// leaf help in either spelling cli-contract supports.
+// workspaceHostHelpRequested reports whether argv asks for the workspace
+// host leaf help in any spelling or shared-flag placement the parser accepts.
+// It parses argv against a stub copy of the declared app that cannot run a
+// handler. Value consumption and the -- terminator keep the parser's rules.
+// The rendered workspace host usage identifies a leaf help request.
 func workspaceHostHelpRequested(args []string) bool {
-	if len(args) == 3 && args[0] == "help" && args[1] == "workspace" && args[2] == "host" {
-		return true
-	}
-	if len(args) < 3 || args[0] != "workspace" || args[1] != "host" {
+	if !mayRequestWorkspaceHostHelp(args) {
 		return false
 	}
-	rest := args[2:]
-	for i := 0; i < len(rest); i++ {
-		token := rest[i]
-		if token == "--" {
-			return false
-		}
-		if token == "-h" || token == "--help" || token == "--help=true" {
-			return true
-		}
-		if token == "--help=false" {
-			continue
-		}
-		if strings.HasPrefix(token, "--") {
-			name, _, hasValue := strings.Cut(strings.TrimPrefix(token, "--"), "=")
-			if !hasValue && (name == "listen" || name == "credential-env" || name == "root" || name == "settings") {
-				i++
-			}
+	var stdout bytes.Buffer
+	if code := clicontract.Run(workspaceHostHelpProbeApp(), pooAdapter{}, args, &stdout, io.Discard); code != 0 {
+		return false
+	}
+	return strings.Contains(stdout.String(), "\nUsage:\n  poo workspace host ")
+}
+
+// mayRequestWorkspaceHostHelp keeps the probe off ordinary invocations: a
+// workspace host help path names both commands and a help spelling.
+func mayRequestWorkspaceHostHelp(args []string) bool {
+	var workspace, host, help bool
+	for _, arg := range args {
+		switch {
+		case arg == "workspace":
+			workspace = true
+		case arg == "host":
+			host = true
+		case arg == "help", strings.Contains(arg, "help"), strings.HasPrefix(arg, "-h"):
+			help = true
 		}
 	}
-	return false
+	return workspace && host && help
 }
+
+// workspaceHostHelpProbeApp copies the declared app with every leaf handler
+// replaced, so the parser can classify argv without side effects.
+func workspaceHostHelpProbeApp() *clicontract.App {
+	app := pooApp(io.Discard)
+	probe := *app
+	probe.Commands = make([]*clicontract.Command, len(app.Commands))
+	for i, command := range app.Commands {
+		probe.Commands[i] = workspaceHostHelpProbeCommand(command)
+	}
+	return &probe
+}
+
+func workspaceHostHelpProbeCommand(command *clicontract.Command) *clicontract.Command {
+	probe := *command
+	if len(command.Subcommands) > 0 {
+		probe.Subcommands = make([]*clicontract.Command, len(command.Subcommands))
+		for i, sub := range command.Subcommands {
+			probe.Subcommands[i] = workspaceHostHelpProbeCommand(sub)
+		}
+		return &probe
+	}
+	probe.Handle = func(context.Context, clicontract.Invocation, io.Writer) (any, error) {
+		return nil, errWorkspaceHostHelpProbe
+	}
+	probe.Raw = nil
+	probe.Stream = nil
+	return &probe
+}
+
+var errWorkspaceHostHelpProbe = errors.New("workspace host help probe dispatched")
 
 // printWorkspaceHostHelp prints the leaf help users see: the declared flags
 // plus the required --settings shared flag, without the shared flags this
@@ -295,7 +329,7 @@ func validWorkspaceHostCredential(value string) bool {
 		return false
 	}
 	for _, r := range value {
-		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
 			return false
 		}
 	}
@@ -320,35 +354,45 @@ func workspaceHostSettingsPath(named string) (string, error) {
 
 // resolveWorkspaceHostRoot resolves the workspace root to the canonical
 // absolute directory the host serves. An empty root means the current
-// working directory. The named path reaches the filesystem before any
-// cleaning, so symlinks and .. resolve as the OS resolves them.
+// working directory. A relative root resolves against the process's physical
+// working directory, not a logical PWD. The named path reaches the filesystem
+// before any cleaning, so symlinks and .. resolve as the OS resolves them.
 func resolveWorkspaceHostRoot(root string) (string, error) {
-	if root == "" {
+	named := root
+	if root == "" || !filepath.IsAbs(root) {
 		working, err := os.Getwd()
 		if err != nil {
 			return "", fmt.Errorf("resolving the current directory: %w", err)
 		}
-		root = working
+		physical, err := filepath.EvalSymlinks(working)
+		if err != nil {
+			return "", fmt.Errorf("resolving the current directory: %w", err)
+		}
+		if root == "" {
+			root = physical
+		} else {
+			root = physical + string(filepath.Separator) + root
+		}
 	}
 	resolved, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", fmt.Errorf("--root %q: %w", root, err)
+		if named == "" {
+			named = root
+		}
+		return "", fmt.Errorf("--root %q: %w", named, err)
+	}
+	if !filepath.IsAbs(resolved) {
+		return "", fmt.Errorf("--root %q resolved to a non-absolute path", named)
 	}
 	if hasWorkspaceHostControl(resolved) {
 		return "", fmt.Errorf("workspace root %q contains control characters", resolved)
 	}
-	if !filepath.IsAbs(resolved) {
-		resolved, err = filepath.Abs(resolved)
-		if err != nil {
-			return "", fmt.Errorf("--root %q: %w", root, err)
-		}
-	}
 	info, err := os.Stat(resolved)
 	if err != nil {
-		return "", fmt.Errorf("--root %q: %w", root, err)
+		return "", fmt.Errorf("--root %q: %w", named, err)
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("--root %q is not a directory", root)
+		return "", fmt.Errorf("--root %q is not a directory", named)
 	}
 	return resolved, nil
 }
@@ -357,7 +401,7 @@ func resolveWorkspaceHostRoot(root string) (string, error) {
 // that would break the single startup line.
 func hasWorkspaceHostControl(path string) bool {
 	for _, r := range path {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) {
 			return true
 		}
 	}
@@ -461,7 +505,12 @@ func decodeWorkspaceHostPolicy(path string, data []byte) (map[string]any, error)
 
 // decodeWorkspaceHostJSONPolicy parses one JSON document from its token
 // stream, rejecting duplicate member names at every level and trailing data.
+// The raw text is validated before decoding so malformed encodings cannot be
+// replaced before schema validation.
 func decodeWorkspaceHostJSONPolicy(data []byte) (map[string]any, error) {
+	if err := validateWorkspaceHostJSONText(data); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	value, err := decodeWorkspaceHostJSONValue(dec, "the policy")
 	if err != nil {
@@ -478,6 +527,75 @@ func decodeWorkspaceHostJSONPolicy(data []byte) (map[string]any, error) {
 		return nil, errors.New("the policy must be a mapping")
 	}
 	return doc, nil
+}
+
+// validateWorkspaceHostJSONText refuses invalid UTF-8 bytes and unpaired
+// UTF-16 surrogate escapes before encoding/json can replace them with U+FFFD.
+// A valid surrogate pair, an explicit \ufffd escape and a literal U+FFFD stay
+// valid.
+func validateWorkspaceHostJSONText(data []byte) error {
+	if !utf8.Valid(data) {
+		return errors.New("the document contains invalid UTF-8")
+	}
+	inString := false
+	for i := 0; i < len(data); i++ {
+		switch {
+		case !inString:
+			if data[i] == '"' {
+				inString = true
+			}
+		case data[i] == '"':
+			inString = false
+		case data[i] == '\\':
+			i++
+			if i >= len(data) {
+				return nil
+			}
+			if data[i] != 'u' {
+				continue
+			}
+			r, ok := workspaceHostJSONHex4(data, i+1)
+			if !ok {
+				return nil
+			}
+			i += 4
+			if r >= 0xD800 && r <= 0xDBFF {
+				if i+6 >= len(data) || data[i+1] != '\\' || data[i+2] != 'u' {
+					return fmt.Errorf("unpaired UTF-16 surrogate \\u%04x", r)
+				}
+				low, ok := workspaceHostJSONHex4(data, i+3)
+				if !ok || low < 0xDC00 || low > 0xDFFF {
+					return fmt.Errorf("unpaired UTF-16 surrogate \\u%04x", r)
+				}
+				i += 6
+			} else if r >= 0xDC00 && r <= 0xDFFF {
+				return fmt.Errorf("unpaired UTF-16 surrogate \\u%04x", r)
+			}
+		}
+	}
+	return nil
+}
+
+// workspaceHostJSONHex4 reads four hexadecimal digits starting at start.
+func workspaceHostJSONHex4(data []byte, start int) (rune, bool) {
+	if start < 0 || start+4 > len(data) {
+		return 0, false
+	}
+	var r rune
+	for _, b := range data[start : start+4] {
+		r <<= 4
+		switch {
+		case b >= '0' && b <= '9':
+			r |= rune(b - '0')
+		case b >= 'a' && b <= 'f':
+			r |= rune(b-'a') + 10
+		case b >= 'A' && b <= 'F':
+			r |= rune(b-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return r, true
 }
 
 // decodeWorkspaceHostJSONValue reads one JSON value from dec. where names

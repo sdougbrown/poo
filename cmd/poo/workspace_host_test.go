@@ -176,6 +176,23 @@ func TestWorkspaceHostCommandHelp(t *testing.T) {
 	for _, invocation := range [][]string{
 		{"workspace", "host", "-h"},
 		{"help", "workspace", "host"},
+		{"--settings", "host.yaml", "workspace", "host", "--help"},
+		{"workspace", "--settings", "host.yaml", "host", "-h"},
+		{"workspace", "host", "-help"},
+		{"workspace", "host", "-h=true"},
+		{"workspace", "host", "--help=1"},
+		{"workspace", "host", "--help=true"},
+		{"workspace", "host", "--ephemeral", "--help"},
+		{"workspace", "host", "--ephemeral=false", "--help"},
+		{"--profile", "code", "workspace", "host", "--help"},
+		{"workspace", "--settings", "host.yaml", "host", "--root", ".", "--help"},
+		{"--settings", "host.yaml", "help", "workspace", "host"},
+		{"help", "--settings", "host.yaml", "workspace", "host"},
+		{"help", "workspace", "host", "--settings", "host.yaml"},
+		{"workspace", "host", "--listen", "unix:///tmp/unused.sock", "--help"},
+		{"workspace", "host", "-settings", "host.yaml", "--help"},
+		{"-settings", "host.yaml", "workspace", "host", "--help"},
+		{"workspace", "host", "--root", "..", "--help"},
 	} {
 		code, stderr, other := runCLIWithStdout(t, invocation...)
 		if code != 0 {
@@ -184,6 +201,36 @@ func TestWorkspaceHostCommandHelp(t *testing.T) {
 		if other != stdout {
 			t.Errorf("poo %s printed different help:\n%s", strings.Join(invocation, " "), other)
 		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantCode int
+	}{
+		{"listen value consumes help", []string{"workspace", "host", "--listen", "--help"}, 2},
+		{"settings value consumes help", []string{"workspace", "host", "--settings", "--help"}, 2},
+		{"profile value consumes help", []string{"workspace", "host", "--profile", "--help"}, 2},
+		{"terminator hides help", []string{"workspace", "host", "--", "--help"}, 2},
+		{"help false dispatches", []string{"workspace", "host", "--help=false"}, 2},
+		{"help zero dispatches", []string{"workspace", "host", "--help=0"}, 2},
+		{"help invalid value refused", []string{"workspace", "host", "--help=maybe"}, 2},
+		{"unknown flag before help refused", []string{"workspace", "host", "--bogus", "--help"}, 2},
+		{"unknown flag after help refused", []string{"workspace", "host", "--help", "--bogus"}, 2},
+		{"unknown shorthand before help refused", []string{"workspace", "host", "-bogus", "--help"}, 2},
+		{"help command own help", []string{"help", "workspace", "host", "--help"}, 0},
+		{"workspace group help", []string{"workspace", "--help", "host"}, 0},
+		{"shorthand consumes host", []string{"workspace", "-h", "host", "--help"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stderr, other := runCLIWithStdout(t, tc.args...)
+			if code != tc.wantCode {
+				t.Fatalf("poo %s exited %d, want %d: %s", strings.Join(tc.args, " "), code, tc.wantCode, stderr)
+			}
+			if other == stdout {
+				t.Errorf("poo %s printed the workspace host leaf help", strings.Join(tc.args, " "))
+			}
+		})
 	}
 
 	command := pooApp(io.Discard).Find("workspace host")
@@ -363,6 +410,7 @@ func TestWorkspaceHostRefusesUnusableCredentialValue(t *testing.T) {
 		{"internal tab", "hello\ttoken"},
 		{"control character", "hello-token\x01"},
 		{"delete character", "hello-token\x7f"},
+		{"C1 control character", "test\u009f"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			name := "POO_STAGE9_UNUSABLE_TOKEN"
@@ -595,6 +643,8 @@ func TestWorkspaceHostStartupAndSignalExit(t *testing.T) {
 			{"json duplicate protected_paths", ".json", `{"protected_paths":["/tmp/**"],"protected_paths":[]}`, "duplicate"},
 			{"json duplicate restrict masks invalid", ".json", `{"protected_paths":["/tmp/**"],"restrict":{"oops":1},"restrict":{"read":true}}`, "duplicate"},
 			{"json duplicate restrict member", ".json", `{"protected_paths":["/tmp/**"],"restrict":{"read":"oops","read":true}}`, "duplicate"},
+			{"json invalid UTF-8 path", ".json", "{\"protected_paths\":[\"/tmp/\xff\"],\"restrict\":{\"read\":true}}", "UTF-8"},
+			{"json unpaired surrogate path", ".json", `{"protected_paths":["/tmp/\ud800"],"restrict":{"read":true}}`, "surrogate"},
 			{"json trailing document", ".json", `{"protected_paths":["/tmp/**"]}{"restrict":{"read":true}}`, "JSON"},
 			{"yaml second document", ".yaml", "protected_paths:\n  - \"/tmp/**\"\n---\ntools: {}\n", "document"},
 			{"yaml invalid trailing document", ".yaml", "protected_paths:\n  - \"/tmp/**\"\n---\ninvalid: [\n", "YAML"},
@@ -989,6 +1039,26 @@ func TestWorkspaceHostResolvesNamedPathsLikeTheOS(t *testing.T) {
 		}
 	})
 
+	t.Run("logical PWD root resolution", func(t *testing.T) {
+		link := filepath.Join(work, "link")
+		t.Chdir(link)
+		t.Setenv("PWD", link)
+		for _, arg := range []string{".", "..", ""} {
+			want, err := filepath.EvalSymlinks(link + string(filepath.Separator) + arg)
+			if err != nil {
+				t.Fatalf("OS resolution for %q: %v", arg, err)
+			}
+			root, err := resolveWorkspaceHostRoot(arg)
+			if err != nil {
+				t.Errorf("resolveWorkspaceHostRoot(%q): %v", arg, err)
+				continue
+			}
+			if root != want {
+				t.Errorf("resolveWorkspaceHostRoot(%q) = %q, want the OS target %q", arg, root, want)
+			}
+		}
+	})
+
 	t.Run("settings symlink dotdot", func(t *testing.T) {
 		t.Chdir(work)
 		opts, err := parseWorkspaceHostOptions(t, "--listen", listen, "--credential-env", envName, "--root", other, "--settings", "link/../host.yaml")
@@ -1049,6 +1119,51 @@ func TestWorkspaceHostResolvesNamedPathsLikeTheOS(t *testing.T) {
 			t.Errorf("socket exists after shutdown: %v", err)
 		}
 	})
+
+	t.Run("real host root with logical PWD", func(t *testing.T) {
+		requireWorkspaceHostContainment(t)
+		binary := buildTheBinary(t, nil)
+		link := filepath.Join(work, "link")
+		for _, tc := range []struct {
+			name string
+			arg  string
+		}{
+			{"dot", "."},
+			{"dotdot", ".."},
+			{"omitted", ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				want, err := filepath.EvalSymlinks(link + string(filepath.Separator) + tc.arg)
+				if err != nil {
+					t.Fatalf("OS resolution for %q: %v", tc.arg, err)
+				}
+				socketPath := filepath.Join(shortWorkspaceHostDir(t), "ws.sock")
+				listen := "unix://" + socketPath
+				args := []string{"workspace", "host", "--listen", listen, "--credential-env", envName, "--settings", goodPolicy}
+				if tc.arg != "" {
+					args = append(args, "--root", tc.arg)
+				}
+				process := startWorkspaceHostProcessInDir(t, binary, link, args,
+					workspaceHostProcessEnv(envName+"="+workspaceHostTestSecret, "PWD="+link))
+				line := process.waitForStartup(t, 15*time.Second)
+				addr := parseWorkspaceHostStartup(t, line, want)
+				client := dialWorkspaceHost(t, addr, envName, workspaceHostTestSecret)
+				if info := client.Info(); info.Root != want {
+					t.Errorf("host root = %q, want the OS target %q", info.Root, want)
+				}
+				if err := process.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+					t.Fatalf("signaling host: %v", err)
+				}
+				exitErr := process.waitExit(t, 15*time.Second)
+				if code := hostProcessExitCode(exitErr); code != 0 {
+					t.Errorf("exit code = %d, want 0; stderr: %s", code, process.stderrText())
+				}
+				if _, err := os.Lstat(socketPath); !os.IsNotExist(err) {
+					t.Errorf("socket exists after shutdown: %v", err)
+				}
+			})
+		}
+	})
 }
 
 func TestWorkspaceHostRefusesControlCharactersInRoot(t *testing.T) {
@@ -1059,6 +1174,10 @@ func TestWorkspaceHostRefusesControlCharactersInRoot(t *testing.T) {
 	}
 	newline := filepath.Join(base, "a\nb")
 	if err := os.MkdirAll(newline, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c1 := filepath.Join(base, "a\u009fb")
+	if err := os.MkdirAll(c1, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "link")
@@ -1105,6 +1224,20 @@ func TestWorkspaceHostRefusesControlCharactersInRoot(t *testing.T) {
 	})
 	t.Run("resolved cwd", func(t *testing.T) {
 		t.Chdir(newline)
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, []string{"workspace", "host", "--listen", listen, "--credential-env", envName, "--settings", policy}, socketPath)
+	})
+	t.Run("explicit relative root", func(t *testing.T) {
+		t.Chdir(newline)
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, workspaceHostCLIArgs(listen, envName, ".", policy), socketPath)
+	})
+	t.Run("C1 control argument", func(t *testing.T) {
+		listen, socketPath := shortSocket(t)
+		checkRefused(t, workspaceHostCLIArgs(listen, envName, c1, policy), socketPath)
+	})
+	t.Run("C1 control cwd", func(t *testing.T) {
+		t.Chdir(c1)
 		listen, socketPath := shortSocket(t)
 		checkRefused(t, []string{"workspace", "host", "--listen", listen, "--credential-env", envName, "--settings", policy}, socketPath)
 	})
@@ -1309,7 +1442,13 @@ type hostProcess struct {
 
 func startWorkspaceHostProcess(t *testing.T, binary string, args, env []string) *hostProcess {
 	t.Helper()
+	return startWorkspaceHostProcessInDir(t, binary, "", args, env)
+}
+
+func startWorkspaceHostProcessInDir(t *testing.T, binary, dir string, args, env []string) *hostProcess {
+	t.Helper()
 	cmd := exec.Command(binary, args...)
+	cmd.Dir = dir
 	cmd.Env = env
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1511,6 +1650,19 @@ func TestWorkspaceHostPolicyFileFormats(t *testing.T) {
 		}
 	})
 
+	t.Run("json valid unicode escapes", func(t *testing.T) {
+		path := writeHostTestFile(t, filepath.Join(t.TempDir(), "host-policy.json"),
+			`{"protected_paths":["/tmp/\ud834\udd1e","/tmp/\ufffd"],"restrict":{"read":true}}`)
+		got, err := loadWorkspaceHostPolicy(path)
+		if err != nil {
+			t.Fatalf("loadWorkspaceHostPolicy: %v", err)
+		}
+		want := workspaceHostPolicy{ProtectedPaths: []string{"/tmp/\U0001D11E", "/tmp/\uFFFD"}, RestrictRead: true}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("loaded policy = %+v, want %+v", got, want)
+		}
+	})
+
 	t.Run("yaml scalar alias", func(t *testing.T) {
 		path := writeHostTestFile(t, filepath.Join(t.TempDir(), "host-policy.yaml"),
 			"protected_paths:\n  - \"/tmp/ok/**\"\nrestrict:\n  read: &flag true\n  grep: *flag\n")
@@ -1550,6 +1702,10 @@ func TestWorkspaceHostPolicyRejects(t *testing.T) {
 		{"json duplicate restrict masks invalid", "host-policy.json", `{"protected_paths":["/tmp/ok/**"],"restrict":{"oops":1},"restrict":{"read":true}}`, "duplicate"},
 		{"json duplicate restrict member", "host-policy.json", `{"protected_paths":["/tmp/ok/**"],"restrict":{"read":"oops","read":true}}`, "duplicate"},
 		{"json trailing document", "host-policy.json", `{"protected_paths":["/tmp/ok/**"]}{"restrict":{"read":true}}`, "trailing"},
+		{"json invalid UTF-8 path", "host-policy.json", "{\"protected_paths\":[\"/tmp/\xff\"],\"restrict\":{\"read\":true}}", "UTF-8"},
+		{"json high surrogate path", "host-policy.json", `{"protected_paths":["/tmp/\ud800"],"restrict":{"read":true}}`, "surrogate"},
+		{"json low surrogate path", "host-policy.json", `{"protected_paths":["/tmp/\udc00"],"restrict":{"read":true}}`, "surrogate"},
+		{"json high surrogate not paired", "host-policy.json", `{"protected_paths":["/tmp/\ud834x"],"restrict":{"read":true}}`, "surrogate"},
 		{"json null key impossible", "host-policy.json", `{"protected_paths":["/tmp/ok/**"],"restrict":{"read":null}}`, "restrict.read"},
 		{"yaml second document", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\n---\ntools: {}\n", "document"},
 		{"yaml invalid trailing document", "host-policy.yaml", "protected_paths: [\"/tmp/ok/**\"]\n---\ninvalid: [\n", "document"},
