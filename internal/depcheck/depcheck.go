@@ -302,11 +302,16 @@ func (c Checker) rules() []rule {
 		{path: m + "/workspace/remote", allowed: []string{m + "/core", m + "/workspace/protocol"}},
 		// The optional workspace host: the core contracts, the protocol
 		// vocabulary, the executor and protected-path packages, and the
-		// workspace-dependent tools it serves.
+		// workspace-dependent tools it serves, with the shared closure
+		// those tools read.
 		{path: m + "/workspace/host", allowed: []string{
-			m + "/core", m + "/workspace/protocol", m + "/safety/exec", m + "/safety/protect",
+			m + "/core", m + "/core/prompt", m + "/workspace/protocol",
+			m + "/safety/exec", m + "/safety/protect",
 			m + "/tool/bash", m + "/tool/read", m + "/tool/write", m + "/tool/edit",
-			m + "/tool/grep", m + "/tool/patch", m + "/tool/codegraph",
+			m + "/tool/grep", m + "/tool/patch", m + "/tool/codegraph", m + "/tool/outline",
+			m + "/ext/lsp", m + "/internal/caps", m + "/internal/diff",
+			m + "/internal/fileio", m + "/internal/jsonutil", m + "/internal/tokenize",
+			m + "/provider/embed",
 		}, external: true},
 		// The client itself: it launches the declared servers with the
 		// environment the exec package's rules scrub, and it wraps the
