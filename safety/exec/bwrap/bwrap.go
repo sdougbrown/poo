@@ -127,10 +127,16 @@ type Options struct {
 
 // Executor runs a command in a bubblewrap sandbox.
 type Executor struct {
+	// initialized reports that New constructed the executor and its startup
+	// probe succeeded. A zero-value or nil executor never claims containment.
+	initialized bool
 	// gateTimeout bounds the startup gate's wait; tests bound it short.
 	gateTimeout time.Duration
 	binary      string
-	opts        Options
+	// opts is the effective configuration frozen when New built the
+	// executor: caller-owned bind slices and the network value are copied,
+	// and the default read-only binds are captured at that moment.
+	opts Options
 
 	// masksMu guards the read-only bind expansion cache: immutable
 	// system binds under the executor's configured masker may be reused,
@@ -171,22 +177,51 @@ func New(opts Options) (*Executor, error) {
 		}
 		binary = abs
 	}
-	executor := &Executor{binary: binary, opts: opts, maskCache: map[string][]string{}, gateTimeout: ReadyTimeout}
+	effective := freezeOptions(opts)
+	if len(effective.ROBinds) == 0 {
+		effective.ROBinds = append([]string(nil), DefaultROBinds...)
+	}
+	executor := &Executor{binary: binary, opts: effective, maskCache: map[string][]string{}, gateTimeout: ReadyTimeout}
 	if err := executor.probe(); err != nil {
 		return nil, &UnavailableError{
 			Detail: "bubblewrap cannot run the sandbox's strict launch path",
 			Err:    err,
 		}
 	}
+	executor.initialized = true
 	return executor, nil
+}
+
+// freezeOptions copies the effective launch options so later changes to the
+// caller's bind slices or network value do not change the executor.
+func freezeOptions(opts Options) Options {
+	frozen := Options{
+		Binary: opts.Binary,
+		Masker: opts.Masker,
+	}
+	if opts.Network != nil {
+		value := *opts.Network
+		frozen.Network = &value
+	}
+	if len(opts.ROBinds) > 0 {
+		frozen.ROBinds = append([]string(nil), opts.ROBinds...)
+	}
+	if len(opts.RWBinds) > 0 {
+		frozen.RWBinds = append([]string(nil), opts.RWBinds...)
+	}
+	return frozen
 }
 
 // Name is the executor's name.
 func (e *Executor) Name() string { return Name }
 
 // Capabilities reports that the sandbox owns the whole process tree and
-// never detaches a command from its call.
+// never detaches a command from its call. An executor that did not come from
+// a successful New reports no containment boundary.
 func (e *Executor) Capabilities() pooexec.Capabilities {
+	if e == nil || !e.initialized {
+		return pooexec.Capabilities{Detach: false, ProcessTree: pooexec.ProcessTreeUnsupported}
+	}
 	return pooexec.Capabilities{Detach: false, ProcessTree: pooexec.ProcessTreeEnforced}
 }
 
@@ -203,6 +238,14 @@ func (e *Executor) Capabilities() pooexec.Capabilities {
 // A context that has already ended starts nothing: Start returns
 // its error and no sandbox.
 func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) (pooexec.Process, error) {
+	if e == nil || !e.initialized {
+		return nil, &UnavailableError{Detail: "the executor was not initialized by New"}
+	}
+	return e.start(ctx, c, out)
+}
+
+// start is the launch path shared by Start and the construction probe.
+func (e *Executor) start(ctx context.Context, c pooexec.Command, out io.Writer) (pooexec.Process, error) {
 	if len(c.Argv) == 0 {
 		return nil, errors.New("bwrap: the command has no arguments")
 	}
@@ -220,10 +263,15 @@ func (e *Executor) Start(ctx context.Context, c pooexec.Command, out io.Writer) 
 		}
 		c.Dir = dir
 	}
-	masker := pooexec.MaskerFromContext(ctx)
-	cacheRO := masker == nil
-	if masker == nil {
-		masker = e.opts.Masker
+	callMasker := pooexec.MaskerFromContext(ctx)
+	masker := e.opts.Masker
+	cacheRO := callMasker == nil
+	if callMasker != nil {
+		if masker == nil {
+			masker = callMasker
+		} else {
+			masker = composedMasker{masker, callMasker}
+		}
 	}
 	args, err := e.args(c, masker, cacheRO)
 	if err != nil {
@@ -573,12 +621,35 @@ func helperExecutable() (string, error) {
 	return resolved, nil
 }
 
-// roBinds returns the host paths the sandbox mounts read-only.
+// roBinds returns the frozen read-only binds captured at construction.
 func (e *Executor) roBinds() []string {
-	if len(e.opts.ROBinds) > 0 {
-		return e.opts.ROBinds
+	return e.opts.ROBinds
+}
+
+// composedMasker expands every masker it holds, so a per-call masker adds to
+// the executor's configured protections instead of replacing them.
+type composedMasker []Masker
+
+func (m composedMasker) Expand(root string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, masker := range m {
+		if masker == nil {
+			continue
+		}
+		paths, err := masker.Expand(root)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range paths {
+			if path == "" || seen[path] {
+				continue
+			}
+			seen[path] = true
+			out = append(out, path)
+		}
 	}
-	return DefaultROBinds
+	return out, nil
 }
 
 // masks returns the arguments that hide the protected paths.
@@ -778,7 +849,7 @@ func (e *Executor) probe() error {
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
 	defer cancel()
-	process, err := e.Start(ctx, pooexec.Command{
+	process, err := e.start(ctx, pooexec.Command{
 		Argv: []string{"/bin/true"},
 		Dir:  dir,
 		Env:  []string{},

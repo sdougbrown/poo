@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -178,6 +179,9 @@ func hookEvidenceText(t *testing.T, hook *evidenceHook) string {
 }
 
 func TestRemoteBindingNeverLeaksConnectionMetadata(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Unix socket address sentinel needs a Unix socket path")
+	}
 	addressToken := "remote-address-sentinel-4f8e2c"
 	envName := "POO_S6_ENV_SENTINEL_7D9A"
 	secret := "remote-secret-sentinel-3b1c9e2d7f"
@@ -396,7 +400,7 @@ func TestCredentialNeverInArgvTranscriptOrRecords(t *testing.T) {
 	secret := "remote-credential-value-sentinel-8c4a1f"
 	base, err := bwrap.New(bwrap.Options{})
 	if err != nil {
-		t.Skipf("the bwrap containment executor is unavailable: %v", err)
+		skipOrFailContainment(t, err)
 	}
 	recorder := &argvRecordingExecutor{base: base}
 	hostRoot := t.TempDir()

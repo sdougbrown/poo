@@ -22,8 +22,11 @@ import (
 // a field added there surfaces here.
 func newTestExecutor(t *testing.T, binary string, gateTimeout time.Duration) *Executor {
 	t.Helper()
-	opts := Options{Binary: binary}
-	return &Executor{binary: binary, opts: opts, maskCache: map[string][]string{}, gateTimeout: gateTimeout}
+	opts := freezeOptions(Options{Binary: binary})
+	if len(opts.ROBinds) == 0 {
+		opts.ROBinds = append([]string(nil), DefaultROBinds...)
+	}
+	return &Executor{initialized: true, binary: binary, opts: opts, maskCache: map[string][]string{}, gateTimeout: gateTimeout}
 }
 
 // startCommand names the command the sandbox runs: a long-running one,

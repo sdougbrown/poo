@@ -8,9 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -91,7 +91,11 @@ func shortSocketDir(t *testing.T, suffix ...string) string {
 func startIntegrationHost(t *testing.T, listen, root, credentialName, credential string, edit func(*host.Config)) *host.Host {
 	t.Helper()
 	if listen == "" {
-		listen = (&url.URL{Scheme: "unix", Path: filepath.Join(shortSocketDir(t), "ws.sock")}).String()
+		if runtime.GOOS == "windows" {
+			listen = startupListen(runtime.GOOS, "")
+		} else {
+			listen = startupListen(runtime.GOOS, filepath.Join(shortSocketDir(t), "ws.sock"))
+		}
 	}
 	cfg := host.Config{
 		Listen:        listen,
@@ -110,7 +114,7 @@ func startIntegrationHost(t *testing.T, listen, root, credentialName, credential
 	h, err := host.New(cfg)
 	if err != nil {
 		if errors.Is(err, host.ErrContainmentUnavailable) {
-			t.Skipf("skip: host containment is unavailable on this host: %v", err)
+			skipOrFailContainment(t, err)
 		}
 		t.Fatalf("host.New: %v", err)
 	}

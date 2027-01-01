@@ -144,26 +144,21 @@ func New(cfg Config) (*Host, error) {
 	} else {
 		supplied := make(map[string]core.Tool, len(tools))
 		for name, tool := range tools {
-			if name == "bash" {
-				bashTool, ok := tool.(*bash.Tool)
-				if !ok {
+			bashTool, isBash := tool.(*bash.Tool)
+			if name == "bash" && (!isBash || bashTool == nil) {
+				return nil, fmt.Errorf("workspace host: tool %q: %w: only a host-validated bash tool can guarantee descendant teardown", name, ErrContainmentUnavailable)
+			}
+			if isBash {
+				if bashTool == nil {
 					return nil, fmt.Errorf("workspace host: tool %q: %w: only a host-validated bash tool can guarantee descendant teardown", name, ErrContainmentUnavailable)
 				}
-				if err := validateContainment(bashTool.Executor); err != nil {
+				toolExecutor := bashTool.Executor
+				if err := validateContainment(toolExecutor); err != nil {
 					return nil, fmt.Errorf("tool %q: %w", name, err)
 				}
-				snapshot := bashTool.Snapshot(bashTool.Executor)
+				snapshot := bashTool.Snapshot(toolExecutor)
 				supplied[name] = snapshot
-				executor = snapshot.Executor
-				continue
-			}
-			if bashTool, ok := tool.(*bash.Tool); ok {
-				if err := validateContainment(bashTool.Executor); err != nil {
-					return nil, fmt.Errorf("tool %q: %w", name, err)
-				}
-				snapshot := bashTool.Snapshot(bashTool.Executor)
-				supplied[name] = snapshot
-				if executor == nil {
+				if name == "bash" || executor == nil {
 					executor = snapshot.Executor
 				}
 				continue

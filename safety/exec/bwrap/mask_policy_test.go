@@ -33,6 +33,84 @@ func runContained(t *testing.T, executor *bwrap.Executor, dir, script string) (i
 	return code, out.String(), waitErr
 }
 
+func runContainedContext(t *testing.T, ctx context.Context, executor *bwrap.Executor, dir, script string) (int, string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	proc, err := executor.Start(ctx, pooexec.Command{
+		Argv: []string{"/bin/sh", "-c", script},
+		Dir:  dir,
+		Env:  []string{"PATH=/usr/bin:/bin"},
+	}, &out)
+	if err != nil {
+		return -1, "", err
+	}
+	code, waitErr := proc.Wait()
+	return code, out.String(), waitErr
+}
+
+// TestConfiguredAndPerCallMaskersCompose covers the effective mask policy:
+// the executor's configured masker and the per-call masker both apply, even
+// when the per-call masker protects nothing.
+func TestConfiguredAndPerCallMaskersCompose(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"configured.secret": "CONFIGURED-SECRET-SENTINEL",
+		"request.secret":    "REQUEST-SECRET-SENTINEL",
+		"public.txt":        "PUBLIC-SENTINEL",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configured, err := protect.Compile([]string{filepath.Join(root, "configured.secret")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	executor, err := bwrap.New(bwrap.Options{Masker: configured})
+	if err != nil {
+		t.Skipf("the bwrap executor is unavailable: %v", err)
+	}
+	request, err := protect.Compile([]string{filepath.Join(root, "request.secret")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := protect.Compile(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const script = "cat configured.secret 2>/dev/null; printf '|'; cat request.secret 2>/dev/null; printf '|'; cat public.txt"
+	cases := []struct {
+		name           string
+		masker         pooexec.Masker
+		requestVisible bool
+	}{
+		{"request masker", request, false},
+		{"empty per-call masker", empty, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := pooexec.WithMasker(context.Background(), tc.masker)
+			code, out, waitErr := runContainedContext(t, ctx, executor, root, script)
+			if waitErr != nil || code != 0 {
+				t.Fatalf("call exit=%d err=%v output=%q", code, waitErr, out)
+			}
+			if strings.Contains(out, "CONFIGURED-SECRET-SENTINEL") {
+				t.Errorf("the configured masker was lost: %q", out)
+			}
+			if tc.requestVisible {
+				if !strings.Contains(out, "REQUEST-SECRET-SENTINEL") {
+					t.Errorf("the empty per-call masker hid the request file: %q", out)
+				}
+			} else if strings.Contains(out, "REQUEST-SECRET-SENTINEL") {
+				t.Errorf("the per-call masker was lost: %q", out)
+			}
+			if !strings.Contains(out, "PUBLIC-SENTINEL") {
+				t.Errorf("the public file was not readable: %q", out)
+			}
+		})
+	}
+}
+
 // TestWritableRootMaskExpansionIsFreshForEveryCall covers protected-path
 // freshness under the writable working root: a file created after an earlier
 // command walked the root must still be masked by the next command.

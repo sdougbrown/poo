@@ -3,6 +3,7 @@ package host
 import (
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/exec/bwrap"
@@ -28,11 +29,23 @@ func defaultContainment(protected *protect.Set) (exec.Executor, error) {
 // whole-tree teardown. A host never substitutes a weaker executor:
 // bash.NewLocal() reports only process-group teardown and is refused.
 func validateContainment(executor exec.Executor) error {
-	if executor == nil {
+	if executor == nil || nilExecutor(executor) {
 		return fmt.Errorf("workspace host: %w: no containment-capable executor can guarantee descendant teardown", ErrContainmentUnavailable)
 	}
 	if capabilities := exec.CapabilitiesOf(executor); capabilities.ProcessTree != exec.ProcessTreeEnforced {
 		return fmt.Errorf("workspace host: %w: executor %q cannot guarantee descendant teardown", ErrContainmentUnavailable, executor.Name())
 	}
 	return nil
+}
+
+// nilExecutor reports whether the interface holds a typed nil pointer, which
+// would otherwise pass the nil interface check and panic or falsely claim
+// capabilities.
+func nilExecutor(executor exec.Executor) bool {
+	value := reflect.ValueOf(executor)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	}
+	return false
 }

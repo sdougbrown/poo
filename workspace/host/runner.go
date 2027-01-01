@@ -174,7 +174,9 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 	defer release()
 	callCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	callCtx = safeexec.WithMasker(callCtx, policy.protected)
+	if len(policy.protectedPaths) > 0 {
+		callCtx = safeexec.WithMasker(callCtx, policy.protected)
+	}
 	stop := context.AfterFunc(h.baseCtx, cancel)
 	defer stop()
 	prepareEnv := policy.prepareEnv(root)

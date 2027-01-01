@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -53,10 +54,45 @@ func envLookup(values map[string]string) func(string) (string, bool) {
 
 func validAuth() string { return protocol.AuthorizationHeader(testCredential) }
 
+const requireContainmentEnv = "POO_REQUIRE_CONTAINMENT"
+
+// skipOrFailContainment reports an unavailable containment backend. A
+// provisioned lane sets requireContainmentEnv to require the real host cases;
+// local development gets a visible skip.
+func skipOrFailContainment(t *testing.T, err error) {
+	t.Helper()
+	if os.Getenv(requireContainmentEnv) != "" {
+		t.Fatalf("containment is required by %s but unavailable: %v", requireContainmentEnv, err)
+	}
+	t.Skipf("skip: host containment is unavailable on this host: %v", err)
+}
+
+// platformListenAddress returns a listen address valid on goos. Windows has
+// no Unix socket path form, so startup checks there use a loopback TCP
+// address instead of a drive-qualified unix path.
+func platformListenAddress(goos, unixSocketPath string) string {
+	if goos == "windows" {
+		return "tcp://127.0.0.1:0"
+	}
+	return "unix://" + unixSocketPath
+}
+
+// platformListen returns a valid startup listen address and, on platforms
+// with Unix sockets, the socket path a no-listener assertion can check.
+func platformListen(t *testing.T) (listen, socket string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return platformListenAddress(runtime.GOOS, ""), ""
+	}
+	socket = filepath.Join(t.TempDir(), "ws.sock")
+	return platformListenAddress(runtime.GOOS, socket), socket
+}
+
 func startHost(t *testing.T, cfg host.Config) (*host.Host, string) {
 	t.Helper()
 	if cfg.Listen == "" {
-		cfg.Listen = "unix://" + filepath.Join(t.TempDir(), "ws.sock")
+		listen, _ := platformListen(t)
+		cfg.Listen = listen
 	}
 	if cfg.Root == "" {
 		cfg.Root = t.TempDir()
@@ -70,7 +106,7 @@ func startHost(t *testing.T, cfg host.Config) (*host.Host, string) {
 	h, err := host.New(cfg)
 	if err != nil {
 		if errors.Is(err, host.ErrContainmentUnavailable) {
-			t.Skipf("skip: host containment is unavailable on this host: %v", err)
+			skipOrFailContainment(t, err)
 		}
 		t.Fatalf("host.New: %v", err)
 	}
@@ -181,9 +217,9 @@ func TestHostRefusesToStartWithoutCredentialEnv(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			socket := filepath.Join(t.TempDir(), "ws.sock")
+			listen, socket := platformListen(t)
 			_, err := host.New(host.Config{
-				Listen:        "unix://" + socket,
+				Listen:        listen,
 				Root:          t.TempDir(),
 				CredentialEnv: tc.envName,
 				LookupEnv:     tc.lookup,
@@ -194,8 +230,10 @@ func TestHostRefusesToStartWithoutCredentialEnv(t *testing.T) {
 			if tc.envName != "" && !strings.Contains(err.Error(), tc.envName) {
 				t.Fatalf("error %q does not name env var %q", err, tc.envName)
 			}
-			if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
-				t.Fatalf("socket exists after failed startup: %v", statErr)
+			if socket != "" {
+				if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
+					t.Fatalf("socket exists after failed startup: %v", statErr)
+				}
 			}
 		})
 	}
@@ -214,8 +252,9 @@ func TestHostStartupFailures(t *testing.T) {
 		}
 	})
 	t.Run("relative root", func(t *testing.T) {
+		listen, _ := platformListen(t)
 		_, err := host.New(host.Config{
-			Listen:        "unix://" + filepath.Join(t.TempDir(), "ws.sock"),
+			Listen:        listen,
 			Root:          "relative",
 			CredentialEnv: "TOKEN",
 			LookupEnv:     envLookup(map[string]string{"TOKEN": testCredential}),
@@ -225,8 +264,9 @@ func TestHostStartupFailures(t *testing.T) {
 		}
 	})
 	t.Run("missing root", func(t *testing.T) {
+		listen, _ := platformListen(t)
 		_, err := host.New(host.Config{
-			Listen:        "unix://" + filepath.Join(t.TempDir(), "ws.sock"),
+			Listen:        listen,
 			Root:          filepath.Join(t.TempDir(), "missing"),
 			CredentialEnv: "TOKEN",
 			LookupEnv:     envLookup(map[string]string{"TOKEN": testCredential}),
@@ -240,8 +280,9 @@ func TestHostStartupFailures(t *testing.T) {
 		if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		listen, _ := platformListen(t)
 		_, err := host.New(host.Config{
-			Listen:        "unix://" + filepath.Join(t.TempDir(), "ws.sock"),
+			Listen:        listen,
 			Root:          file,
 			CredentialEnv: "TOKEN",
 			LookupEnv:     envLookup(map[string]string{"TOKEN": testCredential}),
@@ -251,6 +292,9 @@ func TestHostStartupFailures(t *testing.T) {
 		}
 	})
 	t.Run("existing unix path is left alone", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("unix socket paths are unavailable on Windows")
+		}
 		path := filepath.Join(t.TempDir(), "ws.sock")
 		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
 			t.Fatal(err)
@@ -271,9 +315,9 @@ func TestHostStartupFailures(t *testing.T) {
 	})
 	t.Run("malformed protected path glob", func(t *testing.T) {
 		for _, glob := range []string{"relative/path", "[", "bad\x00glob"} {
-			socket := filepath.Join(t.TempDir(), "ws.sock")
+			listen, socket := platformListen(t)
 			_, err := host.New(host.Config{
-				Listen:         "unix://" + socket,
+				Listen:         listen,
 				Root:           t.TempDir(),
 				CredentialEnv:  "TOKEN",
 				LookupEnv:      envLookup(map[string]string{"TOKEN": testCredential}),
@@ -282,8 +326,10 @@ func TestHostStartupFailures(t *testing.T) {
 			if err == nil {
 				t.Fatalf("host started with malformed protected glob %q", glob)
 			}
-			if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
-				t.Fatalf("socket exists after malformed policy startup failure: %v", statErr)
+			if socket != "" {
+				if _, statErr := os.Lstat(socket); !os.IsNotExist(statErr) {
+					t.Fatalf("socket exists after malformed policy startup failure: %v", statErr)
+				}
 			}
 		}
 	})
@@ -713,6 +759,9 @@ func TestCloseForcesStalledBodyOnFallbackDeadline(t *testing.T) {
 }
 
 func TestHostAddrEscapesUnixSocketPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket paths are unavailable on Windows")
+	}
 	socketPath := filepath.Join(t.TempDir(), "w#%.sock")
 	listen := (&url.URL{Scheme: "unix", Path: socketPath}).String()
 	_, addr := startHost(t, host.Config{
@@ -739,6 +788,9 @@ func TestHostAddrEscapesUnixSocketPath(t *testing.T) {
 }
 
 func TestSocketCleanupWithoutForeignUnlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket cleanup is unavailable on Windows")
+	}
 	t.Run("own socket removed", func(t *testing.T) {
 		h, addr := startHost(t, host.Config{CredentialEnv: "TOKEN", LookupEnv: envLookup(map[string]string{"TOKEN": testCredential})})
 		parsed, err := protocol.ParseAddress(addr)

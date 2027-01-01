@@ -19,6 +19,7 @@ import (
 	"github.com/sdougbrown/poo/pootest"
 	safeexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/exec/bwrap"
+	"github.com/sdougbrown/poo/safety/protect"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/workspace/host"
 	"github.com/sdougbrown/poo/workspace/protocol"
@@ -36,6 +37,15 @@ type asyncReply struct {
 }
 
 func envPtr(env []string) *[]string { return &env }
+
+func bwrapForTest(t *testing.T, opts bwrap.Options) *bwrap.Executor {
+	t.Helper()
+	executor, err := bwrap.New(opts)
+	if err != nil {
+		skipOrFailContainment(t, err)
+	}
+	return executor
+}
 
 func helperCallFields(t *testing.T, caller hostCaller, command string, mutate ...func(*callFields)) callFields {
 	t.Helper()
@@ -839,10 +849,7 @@ func TestHostRejectsUnvalidatedBashSlot(t *testing.T) {
 
 func TestHostSuppliedBashToolIsOwnedAndMasked(t *testing.T) {
 	t.Run("post construction mutation does not change the served bash", func(t *testing.T) {
-		executor, err := bwrap.New(bwrap.Options{})
-		if err != nil {
-			t.Skipf("the bwrap containment executor is unavailable: %v", err)
-		}
+		executor := bwrapForTest(t, bwrap.Options{})
 		root := canonicalDir(t)
 		supplied := bash.New(bash.WithExecutor(executor))
 		cfg := hostConfig(t, root)
@@ -871,15 +878,41 @@ func TestHostSuppliedBashToolIsOwnedAndMasked(t *testing.T) {
 		}
 	})
 
-	t.Run("host effective mask applies to supplied bash", func(t *testing.T) {
-		executor, err := bwrap.New(bwrap.Options{})
-		if err != nil {
-			t.Skipf("the bwrap containment executor is unavailable: %v", err)
-		}
+	t.Run("caller backing configuration mutation does not change served bash", func(t *testing.T) {
+		outside := t.TempDir()
+		marker := filepath.Join(outside, "marker.txt")
+		writeContainmentFile(t, marker, "FROZEN-CONFIG-SENTINEL")
+		rw := []string{outside}
+		network := true
+		executor := bwrapForTest(t, bwrap.Options{RWBinds: rw, Network: &network})
 		root := canonicalDir(t)
+		cfg := hostConfig(t, root)
+		cfg.Tools = map[string]core.Tool{"bash": bash.New(bash.WithExecutor(executor))}
+		_, addr := startHost(t, cfg)
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		rw[0] = filepath.Join(t.TempDir(), "missing-bind")
+		network = false
+		result := caller.call("bash", map[string]any{
+			"command": "cat " + marker,
+		}).ok(t)
+		if !strings.Contains(result.Text, "FROZEN-CONFIG-SENTINEL") {
+			t.Fatalf("the served bash lost its validated configuration: %q", result.Text)
+		}
+	})
+
+	t.Run("configured, host and request masks compose", func(t *testing.T) {
+		root := canonicalDir(t)
+		writeContainmentFile(t, filepath.Join(root, "configured-secret.txt"), "CONFIGURED-SECRET-SENTINEL")
 		writeContainmentFile(t, filepath.Join(root, "host-secret.txt"), "HOST-SECRET-SENTINEL")
 		writeContainmentFile(t, filepath.Join(root, "request-secret.txt"), "REQUEST-SECRET-SENTINEL")
 		writeContainmentFile(t, filepath.Join(root, "public.txt"), "PUBLIC-SENTINEL")
+		configured, err := protect.Compile([]string{filepath.Join(root, "configured-secret.txt")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		executor := bwrapForTest(t, bwrap.Options{Masker: configured})
 		cfg := hostConfig(t, root)
 		cfg.ProtectedPaths = []string{filepath.Join(root, "host-secret.txt")}
 		cfg.Tools = map[string]core.Tool{"bash": bash.New(bash.WithExecutor(executor))}
@@ -888,12 +921,40 @@ func TestHostSuppliedBashToolIsOwnedAndMasked(t *testing.T) {
 		base := httpBase(t, addr)
 		caller := newCaller(t, client, base, "")
 		result := caller.call("bash", map[string]any{
-			"command": "cat host-secret.txt 2>/dev/null; cat request-secret.txt 2>/dev/null; cat public.txt",
+			"command": "cat configured-secret.txt 2>/dev/null; cat host-secret.txt 2>/dev/null; cat request-secret.txt 2>/dev/null; cat public.txt",
 		}, func(f *callFields) {
 			f.Policy = &protocol.Policy{ProtectedPaths: []string{filepath.Join(root, "request-secret.txt")}}
 		}).ok(t)
-		if strings.Contains(result.Text, "HOST-SECRET-SENTINEL") || strings.Contains(result.Text, "REQUEST-SECRET-SENTINEL") {
-			t.Errorf("the supplied bash escaped the host effective mask: %q", result.Text)
+		for _, secret := range []string{"CONFIGURED-SECRET-SENTINEL", "HOST-SECRET-SENTINEL", "REQUEST-SECRET-SENTINEL"} {
+			if strings.Contains(result.Text, secret) {
+				t.Errorf("the supplied bash leaked %s: %q", secret, result.Text)
+			}
+		}
+		if !strings.Contains(result.Text, "PUBLIC-SENTINEL") {
+			t.Errorf("the supplied bash could not read the public file: %q", result.Text)
+		}
+	})
+
+	t.Run("configured masker applies with empty host and request policy", func(t *testing.T) {
+		root := canonicalDir(t)
+		writeContainmentFile(t, filepath.Join(root, "configured-secret.txt"), "CONFIGURED-SECRET-SENTINEL")
+		writeContainmentFile(t, filepath.Join(root, "public.txt"), "PUBLIC-SENTINEL")
+		configured, err := protect.Compile([]string{filepath.Join(root, "configured-secret.txt")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		executor := bwrapForTest(t, bwrap.Options{Masker: configured})
+		cfg := hostConfig(t, root)
+		cfg.Tools = map[string]core.Tool{"bash": bash.New(bash.WithExecutor(executor))}
+		_, addr := startHost(t, cfg)
+		client := rawHTTPClient(t, addr)
+		base := httpBase(t, addr)
+		caller := newCaller(t, client, base, "")
+		result := caller.call("bash", map[string]any{
+			"command": "cat configured-secret.txt 2>/dev/null; cat public.txt",
+		}).ok(t)
+		if strings.Contains(result.Text, "CONFIGURED-SECRET-SENTINEL") {
+			t.Errorf("the configured masker was lost with an empty host policy: %q", result.Text)
 		}
 		if !strings.Contains(result.Text, "PUBLIC-SENTINEL") {
 			t.Errorf("the supplied bash could not read the public file: %q", result.Text)
