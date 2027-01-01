@@ -54,19 +54,23 @@ func (JSONLCodec) Encode(rec core.Record) ([]byte, error) {
 
 // Decode returns the record a line holds.
 func (JSONLCodec) Decode(line []byte) (core.Record, error) {
-	var envelope struct {
-		Record string `json:"record"`
-	}
-	if err := json.Unmarshal(line, &envelope); err != nil {
-		return nil, &Error{Code: CodeCorruptLog, Message: "the line is not a record", Err: err}
-	}
-	newRecord, ok := recordTypes[envelope.Record]
+	name, _, ok := recordPrefix(line)
 	if !ok {
-		return nil, &Error{Code: CodeCodecMismatch, Message: "the log holds an unknown record: " + envelope.Record}
+		var envelope struct {
+			Record string `json:"record"`
+		}
+		if err := json.Unmarshal(line, &envelope); err != nil {
+			return nil, &Error{Code: CodeCorruptLog, Message: "the line is not a record", Err: err}
+		}
+		name = envelope.Record
+	}
+	newRecord, ok := recordTypes[name]
+	if !ok {
+		return nil, &Error{Code: CodeCodecMismatch, Message: "the log holds an unknown record: " + name}
 	}
 	rec := newRecord()
 	if err := json.Unmarshal(line, rec); err != nil {
-		return nil, &Error{Code: CodeCorruptLog, Message: "the line is not a " + envelope.Record, Err: err}
+		return nil, &Error{Code: CodeCorruptLog, Message: "the line is not a " + name, Err: err}
 	}
 	return rec, nil
 }

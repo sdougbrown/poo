@@ -132,6 +132,15 @@ func bytesLines(data []byte) [][]byte {
 	return out
 }
 
+// size returns the log's length in bytes.
+func (l *Log) size() (int64, error) {
+	info, err := l.f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
 // Path returns the log's path.
 func (l *Log) Path() string { return l.path }
 

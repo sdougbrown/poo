@@ -524,6 +524,13 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		return nil, &Error{Code: CodeStoreError, Message: "opening " + path, Err: err}
 	}
 	log.appendFault = s.appendFault
+	// The torn tail is gone and the authority keeps other writers out, so
+	// whatever lies past this offset after the recovery is what it wrote.
+	recovered, err := log.size()
+	if err != nil {
+		log.Close()
+		return nil, &Error{Code: CodeStoreError, Message: "stating " + path, Err: err}
+	}
 	// The recovery resolves the session's pending operations. A durable
 	// session's are planned instead, so its run continues. A failure
 	// partway leaves the log with what it wrote, and the next load
@@ -534,17 +541,18 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		return nil, err
 	}
 	// The records the session holds are the ones on disk, recovery
-	// included.
-	final, _, err := s.readLog(path, true)
+	// included. Only the recovery's own records are left to read.
+	tail, err := readLinesFrom(path, recovered)
 	if err != nil {
 		log.Close()
 		return nil, err
 	}
-	recs, err = s.decodeRecords(final)
+	added, err := s.decodeRecords(tail)
 	if err != nil {
 		log.Close()
 		return nil, err
 	}
+	recs = append(recs, added...)
 
 	s.open = &openSession{
 		id:    id,
@@ -611,6 +619,23 @@ func (s *FileStore) readLog(path string, truncate bool) ([][]byte, bool, error) 
 		}
 	}
 	return bytesLines(data[:whole]), true, nil
+}
+
+// readLinesFrom returns the whole lines of a log that start at an offset.
+func readLinesFrom(path string, offset int64) ([][]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+	}
+	return bytesLines(data), nil
 }
 
 // decodeRecords decodes the lines of a log.
@@ -1097,22 +1122,53 @@ const summaryScanBuffer = 64 * 1024
 // The scan reads what a summary needs and no more: a summary is about
 // the session's shape, not about its messages. A log with a torn tail
 // is read as far as it goes.
+//
+// Most records only move the last activity, so the scan skims their
+// timestamps and decodes the one line the newest of them came from. If that
+// line is damaged, the timestamp does not count, and the scan starts over and
+// decodes every line.
 func scanSummary(path string) (*scanned, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
 	}
 	defer f.Close()
-	out := &scanned{}
-	reader := bufio.NewReaderSize(f, summaryScanBuffer)
+	out, intact, err := scanLines(f, true)
+	if err == nil && !intact {
+		if _, err = f.Seek(0, io.SeekStart); err == nil {
+			out, _, err = scanLines(f, false)
+		}
+	}
+	if err != nil {
+		return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+	}
+	return out, nil
+}
+
+// scanLines folds a log's lines into a summary. With skim set, it answers
+// intact=false when the line that set the last activity does not decode.
+func scanLines(r io.Reader, skim bool) (out *scanned, intact bool, err error) {
+	out = &scanned{}
+	var newest time.Time
+	var newestLine []byte
+	reader := bufio.NewReaderSize(r, summaryScanBuffer)
 	for {
 		line, err := readLine(reader)
 		if err != nil {
-			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+			return nil, false, err
 		}
 		if line == nil {
 			// A tail with no newline was cut short, and is not a record.
-			return out, nil
+			break
+		}
+		if skim {
+			if name, stamp, ok := recordPrefix(line); ok && !summarized(name) {
+				if ts := parseTime(stamp); ts.After(newest) {
+					newest = ts
+					newestLine = append(newestLine[:0], line...)
+				}
+				continue
+			}
 		}
 		// A line that does not decode is skipped, so one corrupt record
 		// does not hide the activity that followed it.
@@ -1121,6 +1177,40 @@ func scanSummary(path string) (*scanned, error) {
 			out.add(summary)
 		}
 	}
+	if newest.After(out.lastActivity) {
+		var summary summaryLine
+		if json.Unmarshal(newestLine, &summary) != nil {
+			return nil, false, nil
+		}
+		out.add(summary)
+	}
+	return out, true, nil
+}
+
+// recordPrefix returns the name and timestamp at the front of a record's
+// line, without decoding the rest. It does not say that the rest is intact.
+//
+// The codec writes a record's envelope first and in one order, so the scan
+// of a store does not pay to parse every message and tool result in it. A
+// line in any other shape answers false, and the caller decodes it.
+func recordPrefix(line []byte) (name, ts string, ok bool) {
+	rest, ok := bytes.CutPrefix(line, []byte(`{"record":"`))
+	if !ok {
+		return "", "", false
+	}
+	rawName, rest, ok := bytes.Cut(rest, []byte(`","seq":`))
+	if !ok {
+		return "", "", false
+	}
+	seq, rest, ok := bytes.Cut(rest, []byte(`,"ts":"`))
+	if !ok {
+		return "", "", false
+	}
+	rawTS, _, ok := bytes.Cut(rest, []byte(`"`))
+	if !ok || bytes.ContainsAny(rawName, `"\\`) || bytes.ContainsAny(seq, `",:{}[]`) || bytes.IndexByte(rawTS, '\\') >= 0 {
+		return "", "", false
+	}
+	return string(rawName), string(rawTS), true
 }
 
 // readLine returns the next newline-terminated line, or a nil line at

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bufio"
 	"errors"
 	"io/fs"
 	"os"
@@ -27,18 +28,35 @@ func metadataWith(codec Codec, dir, id string) (Metadata, error) {
 		return Metadata{}, err
 	}
 	path := filepath.Join(dir, id+".jsonl")
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return Metadata{}, ErrSessionNotFound
 		}
 		return Metadata{}, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
 	}
-	lines := bytesLines(data)
-	if len(lines) == 0 {
+	defer f.Close()
+	header, err := readLine(bufio.NewReader(f))
+	if err != nil {
+		return Metadata{}, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+	}
+	if header == nil {
 		return Metadata{}, &Error{Code: CodeCorruptLog, Message: "the log holds no session"}
 	}
-	migrated, err := migratedLines(codec, lines)
+	format, err := logFormat(header)
+	if err != nil {
+		return Metadata{}, err
+	}
+	if format == codec.Version() {
+		return metadataOf(header)
+	}
+	// A migration takes the whole log, so a log in another format is read
+	// to its end.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Metadata{}, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+	}
+	migrated, err := migratedLines(codec, bytesLines(data))
 	if err != nil {
 		return Metadata{}, err
 	}
