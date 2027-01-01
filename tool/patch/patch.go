@@ -675,10 +675,13 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			for _, other := range stagedWrites[i:] {
 				other.src.target.Discard(other.temp)
 			}
-			restored, failures := rollback(stagedWrites[:i])
+			restored, failures, unsynced := rollback(stagedWrites[:i])
 			msg := fmt.Sprintf("patch: a test-forced commit failure; %d file(s) were restored to their original bytes", restored)
 			if failures > 0 {
 				msg += fmt.Sprintf("; %d restore(s) failed: the patch cannot promise past a broken disk", failures)
+			}
+			if unsynced > 0 {
+				msg += fmt.Sprintf("; %d restore(s) landed but could not be durably synced", unsynced)
 			}
 			return core.ToolResult{Text: msg, IsError: true}, nil
 		}
@@ -694,10 +697,13 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			for _, other := range stagedWrites[i+1:] {
 				other.src.target.Discard(other.temp)
 			}
-			restored, failures := rollback(stagedWrites[:i])
+			restored, failures, unsynced := rollback(stagedWrites[:i])
 			msg := fmt.Sprintf("patch: the write of %s failed: %v; %d file(s) were restored to their original bytes", p.src.path, err, restored)
 			if failures > 0 {
 				msg += fmt.Sprintf("; %d restore(s) failed: the patch cannot promise past a broken disk", failures)
+			}
+			if unsynced > 0 {
+				msg += fmt.Sprintf("; %d restore(s) landed but could not be durably synced", unsynced)
 			}
 			return core.ToolResult{Text: msg, IsError: true}, nil
 		}
@@ -787,7 +793,7 @@ func refusal(p *prepared, i int, why string) (core.ToolResult, error) {
 // rollback undoes the renames that landed, newest first, and reports
 // how many succeeded and how many failed. An update or a move's source
 // is restored by writing its original bytes back; an add is removed.
-func rollback(done []pending) (restored, failures int) {
+func rollback(done []pending) (restored, failures, unsynced int) {
 	for i := len(done) - 1; i >= 0; i-- {
 		src := done[i].src
 		var err error
@@ -797,12 +803,17 @@ func rollback(done []pending) (restored, failures int) {
 			err = src.target.WriteAtomic(src.original, src.mode)
 		}
 		if err != nil {
+			if errors.Is(err, fileio.ErrDirSync) {
+				restored++
+				unsynced++
+				continue
+			}
 			failures++
 			continue
 		}
 		restored++
 	}
-	return restored, failures
+	return restored, failures, unsynced
 }
 
 // applyHunk matches one hunk's old lines against the file's lines and

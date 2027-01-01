@@ -187,16 +187,34 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			old, _, exists, _, err := target.ReadVerified(gate.Verify)
 			p.unchanged = err == nil && exists && old == p.content
 		}
-		if err := target.WriteAtomic(p.content, info.Mode().Perm()); err != nil {
+		if err := writeAtomic(target, p.content, info.Mode().Perm()); err != nil && !errors.Is(err, fileio.ErrDirSync) {
 			return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+		} else if err != nil {
+			return landedResult(fmt.Sprintf("wrote %s (%s)", p.path, fileio.SizeSummary(p.content)), err), nil
 		}
 		return core.ToolResult{Text: fmt.Sprintf("wrote %s (%s)", p.path, fileio.SizeSummary(p.content))}, nil
 	case errors.Is(err, os.ErrNotExist):
-		if err := target.WriteAtomic(p.content, fileio.FileMode); err != nil {
+		if err := writeAtomic(target, p.content, fileio.FileMode); err != nil && !errors.Is(err, fileio.ErrDirSync) {
 			return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+		} else if err != nil {
+			return landedResult(fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(p.content)), err), nil
 		}
 		return core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(p.content))}, nil
 	default:
 		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 	}
+}
+
+// landedResult reports a write whose rename landed but whose directory sync
+// failed: the change is in place, and only its durability is unknown.
+func landedResult(text string, syncErr error) core.ToolResult {
+	return core.ToolResult{
+		Text: text + fmt.Sprintf("\nwrite: the change landed but could not be durably synced: %v", syncErr),
+	}
+}
+
+// writeAtomic writes the target's content. Tests replace it to inject
+// failures at a known point.
+var writeAtomic = func(t *fileio.Target, content string, mode os.FileMode) error {
+	return t.WriteAtomic(content, mode)
 }
