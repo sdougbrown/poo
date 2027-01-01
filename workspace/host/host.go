@@ -76,6 +76,9 @@ type Host struct {
 	// mergePolicyHook is an optional test seam run at the start of each
 	// request policy merge.
 	mergePolicyHook func()
+	// prepareEnvHook is an optional test seam run while each request
+	// preparation environment is built.
+	prepareEnvHook func()
 
 	baseCtx    context.Context
 	baseCancel context.CancelFunc
@@ -102,7 +105,8 @@ const (
 	// callAdmissionDigestCap bounds how many fixed-size call-id digests
 	// the host remembers for cancellations that arrive while admissions
 	// are still unresolved. Once the budget is exceeded the oldest digest
-	// is evicted and overlapping admissions fail closed.
+	// is evicted and admissions whose tickets predate that sequence fail
+	// closed.
 	callAdmissionDigestCap = 1024
 )
 
@@ -598,10 +602,11 @@ func (h *Host) recordCancelledAdmissionLocked(digest [sha256.Size]byte) {
 
 // admissionCancelledLocked reports whether cancellation evidence recorded
 // after the admission started applies to it. Evicting a digest advances
-// lostThrough, so unrelated admissions that were already unresolved when
-// older evidence was lost also fail closed: the host cannot tell whether
-// their cancellation was the evicted one. Admissions that start later begin
-// past lostThrough and are not affected by the earlier overflow.
+// lostThrough to the evicted sequence, so only tickets with
+// startSeq < lostThrough fail closed: the host cannot tell whether their
+// cancellation was the evicted one. A ticket whose startSeq is at or past
+// lostThrough survives even if it was open at eviction. Eviction never
+// affects an unrelated active owner or a future admission.
 func (h *Host) admissionCancelledLocked(digest [sha256.Size]byte, startSeq uint64) bool {
 	if h.admissionLostThrough > startSeq {
 		return true

@@ -31,10 +31,12 @@ const (
 	// 100 Continue before it tries to read the gated call body; the body
 	// itself still refuses to send until the server approves.
 	expectContinueTimeout = time.Second
-	// continueHandshakeTimeout bounds the whole pre-body handshake from
-	// when the gated call body is created, covering the transport's Expect
-	// wait and its fallback. The deadline retires when the server approves
-	// the body and never bounds healthy execution.
+	// continueHandshakeTimeout bounds the pre-body approval deadline from
+	// when the gated call body is created, covering connection setup, the
+	// transport's Expect wait and its fallback. Expiry refuses approval but
+	// does not interrupt a blocked dial, which keeps the dialer's own
+	// timeout. Approval retires the deadline, so it never bounds healthy
+	// execution.
 	continueHandshakeTimeout = 5 * time.Second
 )
 
@@ -237,14 +239,8 @@ func (b *gatedCallBody) refusedLocked() error {
 }
 
 func (b *gatedCallBody) stopTimerLocked() {
-	if b.timer == nil {
-		return
-	}
-	if !b.timer.Stop() {
-		select {
-		case <-b.timer.C:
-		default:
-		}
+	if b.timer != nil {
+		b.timer.Stop()
 	}
 }
 
@@ -312,6 +308,7 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 
 	callDone := make(chan struct{})
 	callbackDone := make(chan struct{})
+	dispatched := false
 	var responseStarted atomic.Bool
 	stopWatcher := context.AfterFunc(ctx, func() {
 		defer close(callbackDone)
@@ -321,9 +318,14 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 		close(callDone)
 		// Join an already started cancel attempt before retiring its
 		// watcher context, so an early Do return does not abort the call's
-		// one authenticated cancel POST.
+		// one authenticated cancel POST. If stopping the watcher won while
+		// the caller context was already cancelled for a dispatched call,
+		// make that same bounded attempt here so asynchronous cancellation
+		// propagation cannot suppress it.
 		if !stopWatcher() {
 			<-callbackDone
+		} else if dispatched && ctx.Err() != nil && !c.isClosed() {
+			c.cancelRemoteCall(watchCtx, callID, transportCancel, callDone, &responseStarted)
 		}
 		watchCancel()
 	}()
@@ -347,6 +349,7 @@ func (c *Client) Call(ctx context.Context, req core.WorkspaceRequest) (core.Tool
 	if err := ctx.Err(); err != nil {
 		return core.ToolResult{}, c.cancelledError(cancellationCause(ctx))
 	}
+	dispatched = true
 	resp, err := c.httpClient.Do(httpReq)
 	gated.stop()
 	if err != nil {

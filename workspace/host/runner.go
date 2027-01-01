@@ -104,6 +104,7 @@ type effectivePolicy struct {
 	disableBackgroundShorthand bool
 	sleepWaitThreshold         time.Duration
 	runningJobs                []string
+	prepareEnvHook             func()
 }
 
 // restriction merges a host policy restriction with a request restriction.
@@ -142,10 +143,14 @@ func (h *Host) mergePolicy(request protocol.Policy) (effectivePolicy, error) {
 		disableBackgroundShorthand: request.DisableBackgroundShorthand,
 		sleepWaitThreshold:         time.Duration(request.SleepWaitThresholdMS) * time.Millisecond,
 		runningJobs:                append([]string(nil), request.RunningJobs...),
+		prepareEnvHook:             h.prepareEnvHook,
 	}, nil
 }
 
 func (p effectivePolicy) prepareEnv(root string) core.PrepareEnv {
+	if p.prepareEnvHook != nil {
+		p.prepareEnvHook()
+	}
 	return core.PrepareEnv{
 		WorkingDir:                 root,
 		LexicalBoundary:            true,
@@ -201,11 +206,11 @@ func (h *Host) serveCall(w http.ResponseWriter, r *http.Request, req protocol.Ca
 	if len(policy.protectedPaths) > 0 {
 		callCtx = safeexec.WithMasker(callCtx, policy.protected)
 	}
+	prepareEnv := policy.prepareEnv(root)
 	if callCtx.Err() != nil {
 		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(callCancelled(callCtx))})
 		return
 	}
-	prepareEnv := policy.prepareEnv(root)
 	prepared, err := tool.Prepare(req.Arguments, prepareEnv)
 	if err != nil {
 		writeJSON(w, http.StatusOK, protocol.CallResponse{Result: errorResult(err)})
