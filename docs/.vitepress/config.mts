@@ -82,6 +82,7 @@ export default defineConfig({
           { text: 'Skills', link: '/capabilities/skills' },
           { text: 'UI Plugins', link: '/capabilities/ui-plugins' },
           { text: 'Built-in Tools & Jobs', link: '/capabilities/tools-and-jobs' },
+          { text: 'Remote Workspaces', link: '/capabilities/remote-workspaces' },
         ],
       },
       {

@@ -3,8 +3,11 @@
 // The command runs one-shot sessions, lists the models it can use,
 // prints the prompt it would send and prunes the sessions it kept. The
 // exit code says why a run ended. The command surface — every command,
-// its flags and its help — is the declaration in app.go, and cli-contract
-// renders the help, the help command and --version from it.
+// its flags and its help — is the declaration in app.go. cli-contract
+// renders the help, the help command and --version from it. `poo workspace
+// host` is the one exception. Its leaf help is rendered here so it omits the
+// shared flags the host refuses. The parser still decides which arguments
+// are help requests.
 package main
 
 import (
@@ -34,6 +37,10 @@ func run(args []string) int {
 	// rest of the line as its flags.
 	if extra, ok := frontDoorAlias(args); ok {
 		return runUIWith(extra)
+	}
+	if workspaceHostHelpRequested(args) {
+		printWorkspaceHostHelp(os.Stdout)
+		return 0
 	}
 	return clicontract.Run(pooApp(os.Stdout), pooAdapter{}, printAlias(args), os.Stdout, os.Stderr)
 }

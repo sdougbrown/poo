@@ -21,8 +21,8 @@ type commandHelp struct {
 }
 
 // commandHelps walks the declaration and returns every command's help
-// expectations, common flags included: cli-contract renders those in each
-// command's global-flags block.
+// expectations, common flags included. Every command accepts all of them
+// except poo workspace host, which accepts only --settings.
 func commandHelps(app *clicontract.App) []commandHelp {
 	var helps []commandHelp
 	var walk func(commands []*clicontract.Command, prefix []string)
@@ -33,7 +33,14 @@ func commandHelps(app *clicontract.App) []commandHelp {
 				walk(command.Subcommands, path)
 				continue
 			}
-			flags := append(append([]clicontract.Flag{}, app.CommonFlags...), command.Flags...)
+			flags := append([]clicontract.Flag{}, command.Flags...)
+			for _, flag := range app.CommonFlags {
+				// poo workspace host takes only --settings from the shared flags.
+				if strings.Join(path, " ") == "workspace host" && flag.Name != "settings" {
+					continue
+				}
+				flags = append(flags, flag)
+			}
 			helps = append(helps, commandHelp{path: path, flags: flags})
 		}
 	}

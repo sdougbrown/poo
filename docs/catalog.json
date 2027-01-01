@@ -162,6 +162,13 @@
           "slug": "tools-and-jobs",
           "title": "Built-in Tools & Jobs",
           "description": "Reference for poo's built-in tools and background jobs, including file access, Go navigation, and command execution."
+        },
+        {
+          "path": "capabilities/remote-workspaces",
+          "file": "capabilities/remote-workspaces.md",
+          "slug": "remote-workspaces",
+          "title": "Remote Workspaces",
+          "description": "Run workspace-dependent tools on a remote poo workspace host with host-owned policy, credentials, containment, and cancellation."
         }
       ]
     },

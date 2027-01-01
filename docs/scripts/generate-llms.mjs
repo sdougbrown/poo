@@ -46,6 +46,7 @@ const sections = [
       'capabilities/skills.md',
       'capabilities/ui-plugins.md',
       'capabilities/tools-and-jobs.md',
+      'capabilities/remote-workspaces.md',
     ],
   },
   {

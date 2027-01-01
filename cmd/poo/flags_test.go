@@ -823,6 +823,7 @@ func TestEveryCommandWithItsOwnFlagsHasABindingTest(t *testing.T) {
 		"mcp list":       "TestEveryOtherCommandBindsItsFlags/mcp_list",
 		"mcp add":        "TestEveryOtherCommandBindsItsFlags/mcp_add",
 		"mcp remove":     "TestEveryOtherCommandBindsItsFlags/mcp_remove",
+		"workspace host": "TestWorkspaceHostFlagsReachTheOptions",
 		// docs and schema read their invocation directly; the command
 		// tests drive --search, --json and --keys.
 		"docs":    "TestDocsCommandJSON",
