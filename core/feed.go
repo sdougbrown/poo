@@ -660,6 +660,12 @@ type feedState struct {
 	// visible to eligibility and lets a re-arm wait for the write. Protected
 	// by the session's lock.
 	unsubscribing chan struct{}
+	// unsubscribed reports that this instance's latest durable subscription
+	// decision is unsubscribe: a feed.unsubscribed record landed after its
+	// latest feed.subscribed record. A successful subscription clears it.
+	// A held continuation's older snapshot cannot re-arm the instance while
+	// it stands. Protected by the session's lock.
+	unsubscribed bool
 	// valueRev counts the state values this instance has published to live
 	// state, from 1.
 	valueRev int64
@@ -1698,7 +1704,9 @@ func (s *Session) cancelFeed(instanceID string) error {
 func (s *Session) finishFeedUnsubscribeLocked(f *feedState, unsub chan struct{}, err error) {
 	if f.unsubscribing == unsub {
 		f.unsubscribing = nil
-		if err != nil && !f.cancelled && f.status != feedStopped {
+		if err == nil {
+			f.unsubscribed = true
+		} else if !f.cancelled && f.status != feedStopped {
 			f.letGo = false
 		}
 	}
@@ -1933,11 +1941,11 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			<-unsub
 			continue
 		}
-		if known && f.ending && !waited {
-			// The instance reached its end condition: its stop is in flight,
-			// and its supervisor closes done when it exits. Waiting for that
-			// is what makes this call a re-arm and not a call that reaches an
-			// instance the pending stop is about to end.
+		if known && (f.ending || f.cancelled) && !waited {
+			// The instance is stopping: its end condition was reached or
+			// its cancellation landed, and its supervisor closes done when
+			// it exits. Waiting for that makes this call a re-arm rather
+			// than one that reaches a stopping incarnation.
 			done := f.done
 			s.mu.Unlock()
 			<-done
@@ -2042,6 +2050,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				f.incarnation++
 				f.letGo = false
 				f.cancelled = false
+				f.unsubscribed = false
 				// The end condition is the instance's, but reaching it is not:
 				// the instance that stops again has not stopped yet.
 				f.ending = false
@@ -2188,6 +2197,13 @@ subs:
 				}
 				continue
 			}
+			if known && f.unsubscribed {
+				// The instance's latest durable decision is unsubscribe: a
+				// cancellation after the continuation was captured wins over
+				// the older snapshot, so the restore leaves it unsubscribed.
+				s.mu.Unlock()
+				continue subs
+			}
 			if known && f.status != feedStopped && f.status != feedSuspended {
 				// The instance is already running: the store's own session
 				// may have taken it on before the resumption ran.
@@ -2209,6 +2225,7 @@ subs:
 				f.incarnation++
 				f.letGo = false
 				f.cancelled = false
+				f.unsubscribed = false
 				f.ending = false
 			}
 			if sub.Prompt != "" {
