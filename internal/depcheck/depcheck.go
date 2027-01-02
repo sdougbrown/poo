@@ -57,6 +57,10 @@
 //     core package, the session package and the shared wire vocabulary.
 //     It is the HTTP client store, and carries no SQL or service
 //     handler of its own
+//   - the session/storetest package may import the standard library,
+//     the core package and the session package. It holds the shared
+//     store contract suite, and carries no store implementation or
+//     network client of its own
 //   - the server/standard package may import the server package and the
 //     tools, executors, launchers and profiles it composes, with their
 //     closure, and no client or UI package: it is the composition
@@ -273,6 +277,10 @@ func (c Checker) rules() []rule {
 		// shared wire vocabulary. It reaches only the core, session and
 		// shared wire vocabulary, and no service handler or SQL.
 		{path: m + "/session/remote", allowed: []string{m + "/core", m + "/session", m + "/session/remotewire"}},
+		// The shared session store contract suite: every backend runs the
+		// same portable scenarios, so the suite reaches only the core and
+		// session packages and links no store implementation or network.
+		{path: m + "/session/storetest", allowed: []string{m + "/core", m + "/session"}},
 		{path: m + "/safety/exec"},
 		{path: m + "/safety/exec/bwrap", allowed: []string{m + "/safety/exec"}},
 		{path: m + "/safety/protect"},

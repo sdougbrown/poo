@@ -115,24 +115,6 @@ func TestTheStoreReaderSurfacesADecodeFailure(t *testing.T) {
 	}
 }
 
-// TestTheStoreReaderRefusesAStoreWithNoOpenSession covers the guard: a
-// store with no open session has no chain to read, and the read says so
-// in the store's own error code.
-func TestTheStoreReaderRefusesAStoreWithNoOpenSession(t *testing.T) {
-	store, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatalf("opening the store: %v", err)
-	}
-	_, err = store.ReadRecords(context.Background())
-	if err == nil {
-		t.Fatal("the read succeeded on a store with no open session")
-	}
-	var storeErr *Error
-	if !errors.As(err, &storeErr) || storeErr.Code != CodeStoreError {
-		t.Errorf("the read failed with %v, want the store error", err)
-	}
-}
-
 // TestTheRecordingKeepsOnlyWhatTheStoreAcceptedAndReadsTheChain covers
 // the recording over a real store: a write the store refused is in
 // neither the buffer nor the file, and the read goes through the
