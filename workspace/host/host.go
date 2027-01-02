@@ -1,0 +1,406 @@
+// Package host serves a remote workspace over the workspace protocol.
+//
+// It listens on a Unix socket or TCP address, authenticates every request
+// with a bearer credential, and reports the effective workspace root and
+// linked tools. It owns the immutable root and policy it was started with.
+package host
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/protect"
+	"github.com/sdougbrown/poo/workspace/protocol"
+)
+
+// Config describes the listener, root and linked tools of one host.
+type Config struct {
+	Listen        string
+	Root          string
+	CredentialEnv string
+	LookupEnv     func(string) (string, bool)
+	Tools         map[string]core.Tool
+	Logger        *slog.Logger
+}
+
+// Host is one running workspace host.
+type Host struct {
+	addr           string
+	listener       net.Listener
+	server         *http.Server
+	root           string
+	tools          []string
+	linked         map[string]struct{}
+	credentialHash [sha256.Size]byte
+	socketPath     string
+	socketInfo     os.FileInfo
+	closeTimeout   time.Duration
+
+	closeMu   sync.Mutex
+	closing   bool
+	closeDone chan struct{}
+	closeErr  error
+}
+
+const (
+	authRequiredMessage = "workspace host: authentication required"
+	defaultCloseTimeout = 10 * time.Second
+)
+
+var (
+	errPathInvalid = errors.New("workspace host: requested path is invalid")
+	errPathMissing = errors.New("workspace host: requested path is not an existing directory")
+	errPathOutside = errors.New("workspace host: requested path is outside the host root")
+)
+
+// New validates the configuration, binds the listener and returns a host
+// ready to serve.
+func New(cfg Config) (*Host, error) {
+	addr, err := protocol.ParseAddress(cfg.Listen)
+	if err != nil {
+		return nil, fmt.Errorf("workspace host: %w", err)
+	}
+	if cfg.Root == "" || !filepath.IsAbs(cfg.Root) {
+		return nil, errors.New("workspace host: root must be an absolute directory")
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(cfg.Root)
+	if err != nil {
+		return nil, fmt.Errorf("workspace host: resolving root: %w", err)
+	}
+	if info, err := os.Stat(resolvedRoot); err != nil || !info.IsDir() {
+		return nil, errors.New("workspace host: root must be an existing directory")
+	}
+	if cfg.CredentialEnv == "" {
+		return nil, errors.New("workspace host: credential environment variable name is required")
+	}
+	lookup := cfg.LookupEnv
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	credential, ok := lookup(cfg.CredentialEnv)
+	if !ok || credential == "" {
+		return nil, fmt.Errorf("workspace host: credential environment variable %q is unset or empty", cfg.CredentialEnv)
+	}
+	h := &Host{
+		root:         resolvedRoot,
+		tools:        make([]string, 0, len(cfg.Tools)),
+		linked:       make(map[string]struct{}, len(cfg.Tools)),
+		closeTimeout: defaultCloseTimeout,
+	}
+	h.credentialHash = sha256.Sum256([]byte(credential))
+	for name := range cfg.Tools {
+		h.tools = append(h.tools, name)
+		h.linked[name] = struct{}{}
+	}
+	sort.Strings(h.tools)
+
+	switch addr.Scheme {
+	case "unix":
+		if _, err := os.Lstat(addr.Target); err == nil {
+			return nil, fmt.Errorf("workspace host: unix socket %q already exists", addr.Target)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("workspace host: checking unix socket: %w", err)
+		}
+		listener, err := net.Listen("unix", addr.Target)
+		if err != nil {
+			return nil, fmt.Errorf("workspace host: listening on unix socket: %w", err)
+		}
+		if unixListener, ok := listener.(*net.UnixListener); ok {
+			unixListener.SetUnlinkOnClose(false)
+		}
+		info, err := os.Lstat(addr.Target)
+		if err != nil || info.Mode()&os.ModeSocket == 0 {
+			_ = listener.Close()
+			return nil, fmt.Errorf("workspace host: unix socket was not created at %q", addr.Target)
+		}
+		h.listener = listener
+		h.socketPath = addr.Target
+		h.socketInfo = info
+	case "tcp":
+		listener, err := net.Listen("tcp", addr.Target)
+		if err != nil {
+			return nil, fmt.Errorf("workspace host: listening on tcp address: %w", err)
+		}
+		h.listener = listener
+	}
+	if addr.Scheme == "unix" {
+		h.addr = (&url.URL{Scheme: "unix", Path: h.socketPath}).String()
+	} else {
+		h.addr = (&url.URL{Scheme: "tcp", Host: h.listener.Addr().String()}).String()
+	}
+
+	errorLog := log.New(io.Discard, "", 0)
+	if cfg.Logger != nil {
+		errorLog = slog.NewLogLogger(cfg.Logger.Handler(), slog.LevelWarn)
+	}
+	h.server = &http.Server{
+		Handler:           http.HandlerFunc(h.handle),
+		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          errorLog,
+	}
+	return h, nil
+}
+
+// Addr returns the address a client dials for this host.
+func (h *Host) Addr() string { return h.addr }
+
+// Serve runs the HTTP server until ctx is cancelled or Close is called.
+func (h *Host) Serve(ctx context.Context) error {
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- h.server.Serve(h.listener)
+	}()
+	select {
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		closeCtx, cancel := context.WithTimeout(context.Background(), defaultCloseTimeout)
+		defer cancel()
+		closeErr := h.Close(closeCtx)
+		<-errCh
+		return closeErr
+	}
+}
+
+// Close stops accepting requests and shuts the server down within ctx's
+// deadline. At the deadline it closes remaining connections and removes only
+// the socket this host created.
+func (h *Host) Close(ctx context.Context) error {
+	h.closeMu.Lock()
+	if h.closing {
+		done := h.closeDone
+		h.closeMu.Unlock()
+		select {
+		case <-done:
+			h.closeMu.Lock()
+			defer h.closeMu.Unlock()
+			return h.closeErr
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	h.closing = true
+	h.closeDone = make(chan struct{})
+	h.closeMu.Unlock()
+
+	err := h.shutdown(ctx)
+	h.closeMu.Lock()
+	h.closeErr = err
+	close(h.closeDone)
+	h.closeMu.Unlock()
+	return err
+}
+
+func (h *Host) shutdown(ctx context.Context) error {
+	if _, ok := ctx.Deadline(); !ok {
+		timeout := h.closeTimeout
+		if timeout <= 0 {
+			timeout = defaultCloseTimeout
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	shutdownErr := h.server.Shutdown(ctx)
+	if shutdownErr != nil {
+		_ = h.server.Close()
+	}
+	if err := h.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) && shutdownErr == nil {
+		shutdownErr = err
+	}
+	h.removeSocket()
+	return shutdownErr
+}
+
+func (h *Host) removeSocket() {
+	if h.socketPath == "" || h.socketInfo == nil {
+		return
+	}
+	current, err := os.Lstat(h.socketPath)
+	if err != nil || current.Mode()&os.ModeSocket == 0 || !os.SameFile(current, h.socketInfo) {
+		return
+	}
+	_ = os.Remove(h.socketPath)
+}
+
+func (h *Host) handle(w http.ResponseWriter, r *http.Request) {
+	if !h.authorized(r) {
+		writeError(w, http.StatusUnauthorized, authRequiredMessage)
+		return
+	}
+	switch r.URL.Path {
+	case protocol.RouteInfo:
+		h.handleInfo(w, r)
+	case protocol.RouteCall:
+		h.handleCall(w, r)
+	case protocol.RouteCancel:
+		h.handleCancel(w, r)
+	default:
+		writeError(w, http.StatusNotFound, "workspace host: route not found")
+	}
+}
+
+func (h *Host) authorized(r *http.Request) bool {
+	values := r.Header.Values(protocol.HeaderAuthorization)
+	if len(values) != 1 {
+		return false
+	}
+	credential, ok := protocol.BearerCredential(values[0])
+	if !ok {
+		return false
+	}
+	sum := sha256.Sum256([]byte(credential))
+	return subtle.ConstantTimeCompare(sum[:], h.credentialHash[:]) == 1
+}
+
+func (h *Host) handleInfo(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	var req protocol.InfoRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Version != protocol.Version {
+		writeError(w, http.StatusBadRequest, "workspace host: unsupported protocol version")
+		return
+	}
+	root, err := h.effectiveRoot(req.Path)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	tools := make([]string, len(h.tools))
+	copy(tools, h.tools)
+	writeJSON(w, http.StatusOK, protocol.InfoResponse{
+		Version: protocol.Version,
+		Root:    root,
+		Tools:   tools,
+	})
+}
+
+func (h *Host) handleCall(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req protocol.CallRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Version != protocol.Version {
+		writeError(w, http.StatusBadRequest, "workspace host: unsupported protocol version")
+		return
+	}
+	if req.Workspace == "" {
+		writeError(w, http.StatusBadRequest, "workspace host: workspace name is required")
+		return
+	}
+	if req.Tool == "" {
+		writeError(w, http.StatusBadRequest, "workspace host: tool name is required")
+		return
+	}
+	if _, ok := h.linked[req.Tool]; !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("workspace %q does not link tool %q", req.Workspace, req.Tool))
+		return
+	}
+	writeError(w, http.StatusNotImplemented, fmt.Sprintf("workspace %q cannot run tool %q on this host", req.Workspace, req.Tool))
+}
+
+func (h *Host) handleCancel(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req protocol.CancelRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.CallID == "" {
+		writeError(w, http.StatusBadRequest, "workspace host: call id is required")
+		return
+	}
+	writeError(w, http.StatusNotFound, "workspace host: call not found")
+}
+
+func (h *Host) effectiveRoot(bindingPath string) (string, error) {
+	if strings.ContainsAny(bindingPath, "\x00\r\n") {
+		return "", errPathInvalid
+	}
+	candidate := h.root
+	if bindingPath != "" {
+		if filepath.IsAbs(bindingPath) {
+			candidate = filepath.Clean(bindingPath)
+		} else {
+			candidate = filepath.Join(h.root, bindingPath)
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", errPathMissing
+	}
+	if !protect.Within(h.root, resolved) {
+		return "", errPathOutside
+	}
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() {
+		return "", errPathMissing
+	}
+	return resolved, nil
+}
+
+func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	w.Header().Set("Allow", method)
+	writeError(w, http.StatusMethodNotAllowed, "workspace host: method not allowed")
+	return false
+}
+
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	body := http.MaxBytesReader(w, r.Body, protocol.MaxRequestBytes)
+	err := protocol.Decode(body, protocol.MaxRequestBytes, v)
+	if err == nil {
+		return true
+	}
+	var maxErr *http.MaxBytesError
+	if errors.Is(err, protocol.ErrTooLarge) || errors.As(err, &maxErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "workspace host: request body too large")
+		return false
+	}
+	writeError(w, http.StatusBadRequest, "workspace host: invalid request body")
+	return false
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, protocol.ErrorResponse{Message: message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	data, err := protocol.Encode(v, protocol.MaxResponseBytes)
+	if err != nil {
+		http.Error(w, "workspace host: encoding response", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", protocol.ContentTypeJSON)
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+}

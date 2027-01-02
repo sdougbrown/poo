@@ -233,6 +233,9 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/wire/conformance (does not exist yet)",
 		m + "/wire/protocol (does not exist yet)",
 		m + "/wire/websocket (does not exist yet)",
+		m + "/workspace/host (does not exist yet)",
+		m + "/workspace/protocol (does not exist yet)",
+		m + "/workspace/remote (does not exist yet)",
 	}, extra...)
 	slices.Sort(out)
 	return out
