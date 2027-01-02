@@ -46,6 +46,13 @@
 //     core package, the session package and the packages outside the
 //     module that hold the SQLite driver, for it is the opt-in store a
 //     binary links and registers by the settings' store name
+//   - the session/remotewire package may import the standard library,
+//     the core package and the session package. It holds the JSON
+//     vocabulary a remote session store service and its client share
+//   - the session/remoteserve package may import the standard library,
+//     the core package, the session package and the shared wire
+//     vocabulary. It is the HTTP handler over a store backend and
+//     carries no SQL or store client of its own
 //   - the server/standard package may import the server package and the
 //     tools, executors, launchers and profiles it composes, with their
 //     closure, and no client or UI package: it is the composition
@@ -250,6 +257,14 @@ func (c Checker) rules() []rule {
 		// store name. It may reach the driver, and nothing else outside
 		// the module.
 		{path: m + "/session/sqlite", allowed: []string{m + "/core", m + "/session"}, external: true},
+		// The wire vocabulary a remote session store service and its client
+		// share: the envelope, DTOs and paths. It imports nothing beyond
+		// the core and session packages.
+		{path: m + "/session/remotewire", allowed: []string{m + "/core", m + "/session"}},
+		// The remote session store service: the HTTP handler, bearer-token
+		// auth and backend interface. It reaches only the core, session and
+		// shared wire vocabulary.
+		{path: m + "/session/remoteserve", allowed: []string{m + "/core", m + "/session", m + "/session/remotewire"}},
 		{path: m + "/safety/exec"},
 		{path: m + "/safety/exec/bwrap", allowed: []string{m + "/safety/exec"}},
 		{path: m + "/safety/protect"},
