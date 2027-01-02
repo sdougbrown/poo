@@ -622,7 +622,9 @@ See [Sessions & Durability](/operations/sessions-and-durability).
 | `session.durable.max_resumptions` | `int` | `3` | Maximum crash resumptions before the durable planner gives up. Minimum `1`. |
 | `session.durable.lease_ttl_s` | `int` | `30` | Session lease duration before expiry, in seconds. Minimum `1`. |
 | `session.durable.auto_resume` | `bool` | `false` | Automatically resume an unsettled run when a durable session loads. |
-| `session.durable.store` | `string` | `file` | Durable storage backend: `file` or `sqlite`. |
+| `session.durable.store` | `string` | `file` | Durable storage backend: `file`, `sqlite` or `remote`. |
+| `session.durable.remote.url` | `string` | Empty | Remote store service URL. Required when `store` is `remote`; must be `http` or `https` with a host. |
+| `session.durable.remote.credential_env` | `string` | Empty | Environment variable holding the remote store bearer token. Required when `store` is `remote`. |
 
 ```yaml
 session:
@@ -637,4 +639,16 @@ session:
     max_resumptions: 3
     lease_ttl_s: 30
     auto_resume: false
+```
+
+A session behind the remote store service uses its URL and the credential variable's name, never the token value:
+
+```yaml
+session:
+  mode: durable
+  durable:
+    store: remote
+    remote:
+      url: https://sessions.example.internal:8443
+      credential_env: POO_STORE_TOKEN
 ```

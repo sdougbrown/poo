@@ -344,6 +344,14 @@ func (l *closeNotifyListener) Close() error {
 	return l.Listener.Close()
 }
 
+// taggedListener is a non-comparable net.Listener value: embedding a
+// net.Listener in a struct with a slice field makes the struct type
+// non-comparable.
+type taggedListener struct {
+	net.Listener
+	Tags []string
+}
+
 // fakeListener is a non-loopback TCP listener that never accepts.
 type fakeListener struct {
 	addr    net.Addr
@@ -854,6 +862,139 @@ func writeTestCertificate(t *testing.T) (string, string, *x509.CertPool) {
 	return certPath, keyPath, roots
 }
 
+func TestServePreparedUsesTheMaterialPreparedBeforeServing(t *testing.T) {
+	srv := newTestServer(t, &countingBackend{})
+	certPath, keyPath, roots := writeTestCertificate(t)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	cfg, err := PrepareServe(ln, certPath, keyPath)
+	if err != nil {
+		_ = ln.Close()
+		t.Fatalf("PrepareServe: %v", err)
+	}
+	if err := os.Remove(certPath); err != nil {
+		t.Fatalf("removing the prepared certificate: %v", err)
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatalf("removing the prepared key: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.ServePrepared(ctx, ln, cfg) }()
+	client := &http.Client{
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}},
+		Timeout:   5 * time.Second,
+	}
+	status, body := doRequest(t, client, http.MethodGet, "https://"+ln.Addr().String()+"/v1/sessions", nil, bearer())
+	env := decodeEnvelope(t, body)
+	if status != http.StatusOK || !env.OK {
+		t.Fatalf("HTTPS request returned status %d body %s, want a success", status, body)
+	}
+
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("ServePrepared returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ServePrepared did not return after cancellation")
+	}
+}
+
+func TestServePreparedRefusesAListenerItDidNotPrepare(t *testing.T) {
+	t.Run("plaintext configuration is refused on a different listener", func(t *testing.T) {
+		srv := newTestServer(t, &countingBackend{})
+		prepared, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		t.Cleanup(func() { _ = prepared.Close() })
+		cfg, err := PrepareServe(prepared, "", "")
+		if err != nil {
+			t.Fatalf("PrepareServe: %v", err)
+		}
+		other := newFakeListener(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8443})
+		err = srv.ServePrepared(context.Background(), other, cfg)
+		if err == nil {
+			t.Fatal("ServePrepared returned nil for a listener PrepareServe did not validate")
+		}
+		if !strings.Contains(err.Error(), "different listener") {
+			t.Fatalf("ServePrepared error = %q, want a mismatched-listener refusal", err)
+		}
+		if got := other.accepts.Load(); got != 0 {
+			t.Fatalf("the mismatched listener accepted %d connections before the refusal, want 0", got)
+		}
+		select {
+		case <-other.closed:
+		default:
+			t.Fatal("ServePrepared did not close the refused listener")
+		}
+	})
+
+	t.Run("TLS configuration is refused on a different listener", func(t *testing.T) {
+		srv := newTestServer(t, &countingBackend{})
+		certPath, keyPath, _ := writeTestCertificate(t)
+		prepared, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listening: %v", err)
+		}
+		t.Cleanup(func() { _ = prepared.Close() })
+		cfg, err := PrepareServe(prepared, certPath, keyPath)
+		if err != nil {
+			t.Fatalf("PrepareServe: %v", err)
+		}
+		other := newFakeListener(&net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8443})
+		err = srv.ServePrepared(context.Background(), other, cfg)
+		if err == nil {
+			t.Fatal("ServePrepared returned nil for a listener PrepareServe did not validate")
+		}
+		if !strings.Contains(err.Error(), "different listener") {
+			t.Fatalf("ServePrepared error = %q, want a mismatched-listener refusal", err)
+		}
+		if got := other.accepts.Load(); got != 0 {
+			t.Fatalf("the mismatched listener accepted %d connections before the refusal, want 0", got)
+		}
+		select {
+		case <-other.closed:
+		default:
+			t.Fatal("ServePrepared did not close the refused listener")
+		}
+	})
+}
+
+func TestPrepareServePermitsNonLoopbackPlaintext(t *testing.T) {
+	srv := newTestServer(t, &countingBackend{})
+	ln := newFakeListener(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8443})
+	cfg, err := PrepareServe(ln, "", "")
+	if err != nil {
+		t.Fatalf("PrepareServe: %v", err)
+	}
+	if cfg == nil {
+		t.Fatal("PrepareServe returned no configuration")
+	}
+	err = srv.ServePrepared(context.Background(), ln, cfg)
+	if err == nil {
+		t.Fatal("ServePrepared returned nil, want the listener failure")
+	}
+	if strings.Contains(err.Error(), "loopback") {
+		t.Fatalf("ServePrepared error = %q, want the listener failure, not a transport policy failure", err)
+	}
+	if got := ln.accepts.Load(); got == 0 {
+		t.Fatal("ServePrepared did not reach Accept on the prepared non-loopback plaintext listener")
+	}
+	select {
+	case <-ln.closed:
+	default:
+		t.Fatal("ServePrepared did not close the failed listener")
+	}
+}
+
 func TestTheServiceServesTLSWhenConfigured(t *testing.T) {
 	t.Run("plaintext fails and HTTPS succeeds", func(t *testing.T) {
 		backend := &countingBackend{}
@@ -989,6 +1130,36 @@ func TestTheServicePermitsPlaintextOnAnyListener(t *testing.T) {
 			t.Fatal("Serve did not return after cancellation")
 		}
 	})
+}
+
+func TestServeAcceptsANonComparableListenerValue(t *testing.T) {
+	srv := newTestServer(t, &countingBackend{})
+	raw, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	ln := taggedListener{Listener: raw, Tags: []string{"tag"}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(ctx, ln, "", "") }()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	status, body := doRequest(t, client, http.MethodGet, "http://"+ln.Addr().String()+"/v1/sessions", nil, bearer())
+	env := decodeEnvelope(t, body)
+	if status != http.StatusOK || !env.OK {
+		t.Fatalf("loopback HTTP returned status %d body %s, want a success", status, body)
+	}
+
+	cancel()
+	select {
+	case err := <-serveDone:
+		if err != nil {
+			t.Fatalf("Serve returned %v after cancellation, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve did not return after cancellation")
+	}
 }
 
 // gatedAppendBackend commits a batch and then blocks until release.

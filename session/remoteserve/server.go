@@ -108,6 +108,59 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
+// ServeConfig holds a prepared serving configuration. PrepareServe builds
+// it once, and ServePrepared serves the same listener with it.
+type ServeConfig struct {
+	prepared  bool
+	ln        net.Listener
+	tlsConfig *tls.Config
+}
+
+// PrepareServe validates the listener and loads its TLS material once.
+//
+// Without a certificate and key the listener serves plaintext HTTP on any
+// address. With both certFile and keyFile set it loads the certificate pair
+// for HTTPS. A partial pair or unreadable TLS material is refused. The
+// prepared configuration is bound to ln: ServePrepared refuses any other
+// listener. PrepareServe leaves ln open on error; Serve closes it on every
+// startup failure.
+func PrepareServe(ln net.Listener, certFile, keyFile string) (*ServeConfig, error) {
+	if ln == nil {
+		return nil, errors.New("remoteserve: a listener is required")
+	}
+	if (certFile == "") != (keyFile == "") {
+		return nil, errors.New("remoteserve: a TLS certificate and key must be set together")
+	}
+	useTLS := certFile != "" && keyFile != ""
+	if !useTLS {
+		return &ServeConfig{prepared: true, ln: ln}, nil
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("remoteserve: loading the TLS certificate: %w", err)
+	}
+	return &ServeConfig{
+		prepared: true,
+		ln:       ln,
+		tlsConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			Certificates: []tls.Certificate{cert},
+		},
+	}, nil
+}
+
+// sameListener reports whether a and b identify the same listener value.
+func sameListener(a, b net.Listener) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	if va.Type() != vb.Type() || !va.Comparable() {
+		return false
+	}
+	return a == b
+}
+
 // Serve serves the handler on ln until ctx is cancelled or serving
 // fails.
 //
@@ -122,26 +175,46 @@ func (s *Server) Handler() http.Handler {
 // serving failure is returned after the cleanup, preserving the
 // original error even when teardown also fails.
 func (s *Server) Serve(ctx context.Context, ln net.Listener, tlsCert, tlsKey string) error {
+	cfg, err := PrepareServe(ln, tlsCert, tlsKey)
+	if err != nil {
+		if ln != nil {
+			_ = ln.Close()
+		}
+		return err
+	}
+	return s.servePrepared(ctx, cfg)
+}
+
+// ServePrepared serves the handler on ln with a configuration built by
+// PrepareServe until ctx is cancelled or serving fails.
+//
+// ln must be the listener PrepareServe validated; any other listener is
+// refused and closed before serving. TLS material is used as prepared;
+// certificate files are not reopened. When ctx is cancelled or serving
+// fails, active requests drain within ShutdownTimeout before their
+// connections are force-closed; ServePrepared joins the serving goroutine
+// before it returns. A serving failure is returned after the cleanup,
+// preserving the original error even when teardown also fails.
+func (s *Server) ServePrepared(ctx context.Context, ln net.Listener, cfg *ServeConfig) error {
 	if ln == nil {
 		return errors.New("remoteserve: a listener is required")
 	}
-	if (tlsCert == "") != (tlsKey == "") {
+	if cfg == nil || !cfg.prepared || cfg.ln == nil {
 		_ = ln.Close()
-		return errors.New("remoteserve: a TLS certificate and key must be set together")
+		return errors.New("remoteserve: a prepared serving configuration is required")
 	}
-	useTLS := tlsCert != "" && tlsKey != ""
-	var tlsConfig *tls.Config
-	if useTLS {
-		cert, err := tls.LoadX509KeyPair(tlsCert, tlsKey)
-		if err != nil {
-			_ = ln.Close()
-			return fmt.Errorf("remoteserve: loading the TLS certificate: %w", err)
-		}
-		tlsConfig = &tls.Config{
-			MinVersion:   tls.VersionTLS12,
-			Certificates: []tls.Certificate{cert},
-		}
+	if !sameListener(ln, cfg.ln) {
+		_ = ln.Close()
+		return errors.New("remoteserve: the prepared serving configuration belongs to a different listener")
 	}
+	return s.servePrepared(ctx, cfg)
+}
+
+// servePrepared serves the listener held by a prepared configuration.
+func (s *Server) servePrepared(ctx context.Context, cfg *ServeConfig) error {
+	ln := cfg.ln
+	tlsConfig := cfg.tlsConfig
+	useTLS := tlsConfig != nil
 
 	errorLog := log.New(io.Discard, "", 0)
 	if s.logger != nil {

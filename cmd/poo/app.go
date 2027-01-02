@@ -163,9 +163,10 @@ or less left. Set --leeway to change that window, or --force to refresh now.
 Success is silent, including when no refresh is due. A failure exits nonzero.`
 
 // sessionsLong is the help body of `poo sessions`.
-const sessionsLong = `The sessions the store holds. list reads the store, and prune trims it by
-the settings' retention policy or by the flags. list shows the front-door
-profiles unless --all or --profiles names the profiles to show.`
+const sessionsLong = `The sessions the store holds. list reads the store, prune trims it by
+the settings' retention policy or by the flags, and serve hosts the remote
+session store over HTTP(S). list shows the front-door profiles unless --all
+or --profiles names the profiles to show.`
 
 // mcpLongComment keeps the mcp help body with its command in mcp.go.
 
@@ -294,9 +295,9 @@ func pooApp(stdout io.Writer) *clicontract.App {
 			},
 			{
 				Name:        "sessions",
-				Short:       "List and prune the stored sessions",
+				Short:       "List, prune and serve the stored sessions",
 				Long:        sessionsLong,
-				Subcommands: []*clicontract.Command{sessionsListCommand(stdout), sessionsPruneCommand(stdout)},
+				Subcommands: []*clicontract.Command{sessionsListCommand(stdout), sessionsPruneCommand(stdout), sessionsServeCommand(stdout)},
 			},
 			{
 				Name:        "mcp",
