@@ -374,10 +374,12 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			}
 			defer target.Close()
 		}
-		if err := target.WriteAtomic(s.New, fileio.FileMode); err != nil {
+		err := writeAtomic(target, s.New, fileio.FileMode)
+		if err != nil && !errors.Is(err, fileio.ErrDirSync) {
 			return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 		}
-		return core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(s.New))}, nil
+		result := core.ToolResult{Text: fmt.Sprintf("created %s (%s)", p.path, fileio.SizeSummary(s.New))}
+		return landedEdit(result, err), nil
 	}
 	if s.Old == "" {
 		return core.ToolResult{
@@ -398,14 +400,15 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 			IsError: true,
 		}, nil
 	}
-	if err := target.WriteAtomic(replaced, mode); err != nil {
+	err = writeAtomic(target, replaced, mode)
+	if err != nil && !errors.Is(err, fileio.ErrDirSync) {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	summary := fmt.Sprintf("edited %s: 1 replacement", p.path)
 	if s.ReplaceAll {
 		summary = fmt.Sprintf("edited %s: %d replacements", p.path, count)
 	}
-	return editResult(summary, content, replaced, expose), nil
+	return landedEdit(editResult(summary, content, replaced, expose), err), nil
 
 }
 
@@ -460,11 +463,12 @@ func (p *prepared) callBatch(ctx context.Context, target *fileio.Target, content
 	if content == original {
 		return core.ToolResult{Text: "edit: the batch leaves the file unchanged", IsError: true}, nil
 	}
-	if err := target.WriteAtomic(content, mode); err != nil {
+	err := writeAtomic(target, content, mode)
+	if err != nil && !errors.Is(err, fileio.ErrDirSync) {
 		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	summary := fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))
-	return editResult(summary, original, content, expose), nil
+	return landedEdit(editResult(summary, original, content, expose), err), nil
 }
 
 func editResult(summary, before, after string, expose bool) core.ToolResult {
@@ -649,4 +653,25 @@ func lineRange(start, end int) string {
 // binary-file refusal.
 func canExposeSource(env core.ToolEnv, path, abs string) bool {
 	return fileio.ExposeSource(env, path, abs)
+}
+
+// writeAtomic writes the target's content. Tests replace it to inject
+// failures at a known point.
+var writeAtomic = func(t *fileio.Target, content string, mode os.FileMode) error {
+	return t.WriteAtomic(content, mode)
+}
+
+// landedEdit reports an edit whose rename landed but whose directory sync
+// failed: the change is in place, and only its durability is unknown. The
+// note goes in both views, because a live client shows EventText when the
+// edit carries a diff.
+func landedEdit(result core.ToolResult, syncErr error) core.ToolResult {
+	if syncErr != nil {
+		note := fmt.Sprintf("\nedit: the change landed but could not be durably synced: %v", syncErr)
+		result.Text += note
+		if result.EventText != "" {
+			result.EventText += note
+		}
+	}
+	return result
 }
