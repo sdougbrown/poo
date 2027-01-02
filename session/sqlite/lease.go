@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -377,6 +378,52 @@ func leaseLocked(db interface {
 			return false, nil
 		}
 		return false, err
+	}
+	exp, err := time.Parse(time.RFC3339Nano, expiresAt)
+	if err != nil {
+		return false, err
+	}
+	return now.Before(exp), nil
+}
+
+// checkLive verifies inside a write transaction that the lease row still
+// carries this authority's token and has not expired at now.
+//
+// A missing lease, a replaced token, or an expired lease marks the
+// authority lost. It returns session.ErrLeaseLost, so a stale writer is
+// fenced before it changes any row.
+func (a *LeaseAuthority) checkLive(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, now time.Time) error {
+	live, err := leaseAuthorityInTx(ctx, q, a.sessionID, a.token, now)
+	if err != nil {
+		return err
+	}
+	if !live {
+		a.markLost()
+		return session.ErrLeaseLost
+	}
+	return nil
+}
+
+// leaseAuthorityInTx reports whether the lease row in q still carries
+// token and has not expired at now. It is the one authority check the
+// service, the SQLite store's appends and the recovery sink share.
+// Every caller runs it inside the immediate write transaction that its
+// mutation depends on.
+func leaseAuthorityInTx(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, sessionID, token string, now time.Time) (bool, error) {
+	var storedToken, expiresAt string
+	err := q.QueryRowContext(ctx, `SELECT token, expires_at FROM leases WHERE session_id = ?`, sessionID).Scan(&storedToken, &expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if storedToken != token {
+		return false, nil
 	}
 	exp, err := time.Parse(time.RFC3339Nano, expiresAt)
 	if err != nil {
