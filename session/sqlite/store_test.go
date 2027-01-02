@@ -782,6 +782,235 @@ func TestAnExpiredLeaseIsTakenOverWithAWarning(t *testing.T) {
 	}
 }
 
+// TestLocalWritesFenceOnTheLeaseClock covers the fence's clock. Local
+// create, append and recovery writes check lease expiry on the lease
+// authority's clock. Record timestamps stay on the store clock.
+func TestLocalWritesFenceOnTheLeaseClock(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	newStore := func(t *testing.T, storeClk, leaseClk *testClock) *Store {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "test.db")
+		store, err := New(path,
+			WithClock(storeClk.Now),
+			WithLeaseOptions(LeaseOptions{TTL: 10 * time.Second, HeartbeatInterval: time.Hour, OwnerID: "owner1", Now: leaseClk.Now}))
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		t.Cleanup(func() { store.Close() })
+		return store
+	}
+
+	t.Run("lease clock ahead fences append", func(t *testing.T) {
+		storeClk := &testClock{t: start}
+		leaseClk := &testClock{t: start}
+		store := newStore(t, storeClk, leaseClk)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		// The lease clock passes the TTL while the store clock still
+		// reads inside it.
+		leaseClk.Advance(11 * time.Second)
+		if err := store.Append(ctx, runStarted("r1")); !errors.Is(err, session.ErrLeaseLost) {
+			t.Errorf("the append on an expired lease clock returned %v, want the lease lost", err)
+		}
+		recs, err := store.ReadRecords(ctx)
+		if err != nil {
+			t.Fatalf("reading the records: %v", err)
+		}
+		if len(recs) != 1 {
+			t.Errorf("the session holds %d records, want only the header", len(recs))
+		}
+	})
+
+	t.Run("lease clock ahead fences recovery", func(t *testing.T) {
+		storeClk := &testClock{t: start}
+		leaseClk := &testClock{t: start}
+		store := newStore(t, storeClk, leaseClk)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		sink, err := store.makeSink(ctx, "s1", store.open.owner)
+		if err != nil {
+			t.Fatalf("making the recovery sink: %v", err)
+		}
+		leaseClk.Advance(11 * time.Second)
+		if err := sink.Append(ctx, runStarted("r1")); !errors.Is(err, session.ErrLeaseLost) {
+			t.Errorf("the recovery append on an expired lease clock returned %v, want the lease lost", err)
+		}
+		recs, err := store.ReadRecords(ctx)
+		if err != nil {
+			t.Fatalf("reading the records: %v", err)
+		}
+		if len(recs) != 1 {
+			t.Errorf("the session holds %d records, want only the header", len(recs))
+		}
+	})
+
+	t.Run("store clock ahead keeps the lease live", func(t *testing.T) {
+		leaseClk := &testClock{t: start}
+		storeClk := &testClock{t: start}
+		store := newStore(t, storeClk, leaseClk)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("creating the session: %v", err)
+		}
+		// The store clock passes the TTL while the lease clock stays
+		// inside it, so the writes hold and their timestamps follow the
+		// store clock.
+		storeClk.Advance(time.Hour)
+		wantTS := storeClk.Now().UTC().Format(time.RFC3339Nano)
+		if err := store.Append(ctx, runStarted("r1")); err != nil {
+			t.Errorf("the append on a live lease clock returned %v, want nil", err)
+		}
+		sink, err := store.makeSink(ctx, "s1", store.open.owner)
+		if err != nil {
+			t.Fatalf("making the recovery sink: %v", err)
+		}
+		if err := sink.Append(ctx, runStarted("r2")); err != nil {
+			t.Errorf("the recovery append on a live lease clock returned %v, want nil", err)
+		}
+		recs, err := store.ReadRecords(ctx)
+		if err != nil {
+			t.Fatalf("reading the records: %v", err)
+		}
+		if len(recs) != 3 {
+			t.Fatalf("the session holds %d records, want 3", len(recs))
+		}
+		for i, rec := range recs[1:] {
+			if rec.Meta().TS != wantTS {
+				t.Errorf("record %d carries timestamp %q, want the store clock %q", i+1, rec.Meta().TS, wantTS)
+			}
+		}
+	})
+
+	t.Run("create fences on the lease clock", func(t *testing.T) {
+		storeClk := &testClock{t: start}
+		leaseClk := &testClock{t: start}
+		store := newStore(t, storeClk, leaseClk)
+		entered := make(chan struct{})
+		gate := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(gate) }) }
+		beforeWriteTransaction = func() {
+			close(entered)
+			<-gate
+		}
+		t.Cleanup(func() {
+			release()
+			beforeWriteTransaction = nil
+		})
+		done := make(chan error, 1)
+		go func() {
+			_, err := store.Create(ctx, createdRecord("s1"))
+			done <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			release()
+			t.Fatal("the create did not reach the transaction hook")
+		}
+		// The lease clock passes the TTL after the lease is acquired.
+		// The header transaction then checks it, while the store clock
+		// still reads inside the TTL.
+		leaseClk.Advance(11 * time.Second)
+		release()
+		if err := <-done; !errors.Is(err, session.ErrLeaseLost) {
+			t.Errorf("the create on an expired lease clock returned %v, want the lease lost", err)
+		}
+		var sessions, records int
+		if err := store.db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&sessions); err != nil {
+			t.Fatalf("counting sessions: %v", err)
+		}
+		if err := store.db.QueryRow(`SELECT COUNT(*) FROM records`).Scan(&records); err != nil {
+			t.Fatalf("counting records: %v", err)
+		}
+		if sessions != 0 || records != 0 {
+			t.Errorf("the fenced create left %d sessions and %d records, want none", sessions, records)
+		}
+	})
+
+	t.Run("create stamps on the store clock", func(t *testing.T) {
+		leaseClk := &testClock{t: start}
+		storeClk := &testClock{t: start}
+		store := newStore(t, storeClk, leaseClk)
+		// The store clock is past the TTL while the lease clock is not:
+		// the lease stays live, and the header timestamp is the store's.
+		storeClk.Advance(time.Hour)
+		if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+			t.Fatalf("the create on a live lease clock returned %v, want nil", err)
+		}
+		recs, err := store.ReadRecords(ctx)
+		if err != nil {
+			t.Fatalf("reading the records: %v", err)
+		}
+		if want := storeClk.Now().UTC().Format(time.RFC3339Nano); recs[0].Meta().TS != want {
+			t.Errorf("the header timestamp = %q, want the store clock %q", recs[0].Meta().TS, want)
+		}
+		var expiresAt string
+		if err := store.db.QueryRow(`SELECT expires_at FROM leases WHERE session_id = ?`, "s1").Scan(&expiresAt); err != nil {
+			t.Fatalf("reading the lease expiry: %v", err)
+		}
+		if want := leaseClk.Now().Add(10 * time.Second).Format(time.RFC3339Nano); expiresAt != want {
+			t.Errorf("the lease expiry = %q, want the lease clock's %q", expiresAt, want)
+		}
+	})
+}
+
+// TestLocalLivenessReadsTheLeaseClock covers listing, discard and prune
+// liveness: they read the lease authority's clock, the same clock
+// acquisition and writes read. Record timestamps and default retention
+// stay on the store clock.
+func TestLocalLivenessReadsTheLeaseClock(t *testing.T) {
+	ctx := context.Background()
+	start := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	leaseClk := &testClock{t: start}
+	storeClk := &testClock{t: start}
+	path := filepath.Join(t.TempDir(), "test.db")
+	store, err := New(path,
+		WithClock(storeClk.Now),
+		WithLeaseOptions(LeaseOptions{TTL: 10 * time.Second, HeartbeatInterval: time.Hour, OwnerID: "owner1", Now: leaseClk.Now}))
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	// The store clock moves a day ahead while the lease clock stays
+	// inside the live 10-second lease.
+	storeClk.Advance(24 * time.Hour)
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != "s1" || !list[0].Locked {
+		t.Errorf("list = %+v, want s1 locked", list)
+	}
+	if err := store.Discard(ctx, "s1"); !errors.Is(err, session.ErrSessionLocked) {
+		t.Errorf("discarding the live-leased session returned %v, want the session locked", err)
+	}
+	result, err := store.Prune(ctx, session.Policy{MaxAge: time.Hour})
+	if err != nil {
+		t.Fatalf("pruning: %v", err)
+	}
+	if len(result.Deleted) != 0 {
+		t.Errorf("prune deleted %+v, want none", result.Deleted)
+	}
+	if len(result.Skipped) != 1 || result.Skipped[0].ID != "s1" {
+		t.Errorf("prune skipped %+v, want s1", result.Skipped)
+	}
+	if err := store.Append(ctx, runStarted("r1")); err != nil {
+		t.Errorf("the subsequent append returned %v, want nil", err)
+	}
+	recs, err := store.ReadRecords(ctx)
+	if err != nil || len(recs) != 2 {
+		t.Errorf("records after the append = %d, %v; want the header and run.started", len(recs), err)
+	}
+}
+
 // TestAFencedOwnersAppendFailsWithLeaseLost covers the fencing: a write
 // through a store whose lease was taken over fails with ErrLeaseLost,
 // and it writes nothing.

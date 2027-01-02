@@ -202,6 +202,19 @@ func (s *Store) Dir() string { return filepath.Dir(s.path) }
 // now returns the store's clock.
 func (s *Store) now() time.Time { return s.recovery.Now() }
 
+// leaseClock returns the clock the store's lease decisions read: the
+// lease options' clock when set, and the store clock otherwise.
+//
+// Acquisition, listing liveness, discard and prune all read it, so every
+// one of them agrees on whether a lease is live. Record timestamps and a
+// prune's default retention stay on the store clock.
+func (s *Store) leaseClock() func() time.Time {
+	if s.lease.Now != nil {
+		return s.lease.Now
+	}
+	return s.now
+}
+
 // Create starts a session in the store.
 //
 // The session's row and its header record are built in one transaction,
@@ -257,7 +270,7 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 		return "", err
 	}
 	defer tx.Rollback()
-	if err := owner.checkLive(ctx, tx, s.now()); err != nil {
+	if err := owner.checkLive(ctx, tx); err != nil {
 		tx.Rollback()
 		owner.Release()
 		return "", err
@@ -327,7 +340,7 @@ func (s *Store) Fork(ctx context.Context, id string, atSeq int64, build core.Bui
 func (s *Store) Discard(ctx context.Context, id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return discardSession(ctx, s.db, s.now, id)
+	return discardSession(ctx, s.db, s.leaseClock(), id)
 }
 
 // Metadata returns the header of a session the store has not opened.
@@ -346,13 +359,11 @@ func (s *Store) Metadata(ctx context.Context, id string) (session.Metadata, erro
 //
 // The authority is held for the store's own life — a lease's heartbeat
 // ends only at its release — so it takes no context from the open call.
-// The lease runs on the store's clock unless its options name one, so a
-// store given a clock leases, and prunes, on that one timeline.
+// The lease runs on the store's lease clock: LeaseOptions.Now when set,
+// and the store clock otherwise.
 func (s *Store) takeOwner(id string) (*LeaseAuthority, error) {
 	opts := s.lease
-	if opts.Now == nil {
-		opts.Now = s.now
-	}
+	opts.Now = s.leaseClock()
 	return AcquireLease(s.db, id, opts)
 }
 
@@ -505,7 +516,7 @@ func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := checkAppendAuthority(ctx, tx, r.owner, r.id, nextSeq, r.now()); err != nil {
+	if err := checkAppendAuthority(ctx, tx, r.owner, r.id, nextSeq); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -564,7 +575,7 @@ func (s *Store) Append(ctx context.Context, rec core.Record) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := checkAppendAuthority(ctx, tx, s.open.owner, s.open.id, nextSeq, s.now()); err != nil {
+	if err := checkAppendAuthority(ctx, tx, s.open.owner, s.open.id, nextSeq); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -676,21 +687,23 @@ func (s *Store) Pending(ctx context.Context, id string) (*session.Pending, error
 func (s *Store) List(ctx context.Context) ([]session.Listing, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return listSessions(ctx, s.db, s.codec, s.now)
+	return listSessions(ctx, s.db, s.codec, s.leaseClock())
 }
 
 // Prune deletes the sessions a policy marks.
 //
 // A live-leased session is never pruned: the lease holds it. A session
 // that is acquired while the prune runs is rechecked inside the
-// transaction that deletes it, so it is skipped rather than deleted.
+// transaction that deletes it, so it is skipped rather than deleted. A
+// session discarded and recreated, or one that gained a record, after
+// selection is skipped the same way.
 //
 // Nothing is deleted without a policy: a prune with neither an age nor
 // a count fails with ErrNoPolicy.
 func (s *Store) Prune(ctx context.Context, policy session.Policy) (*session.PruneResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return pruneSessions(ctx, s.db, s.codec, s.now, policy)
+	return pruneSessions(ctx, s.db, s.codec, s.leaseClock(), s.now, policy)
 }
 
 // ReadRecords reads the open session's records back, oldest first.
@@ -733,11 +746,12 @@ func runWriteHook() {
 }
 
 // Inside the append's write transaction, checkAppendAuthority verifies
-// that the owner's lease still carries its token and is live at now.
-// It also requires nextSeq to continue the session's session_seq high
-// water. A lease that fails marks the owner lost.
-func checkAppendAuthority(ctx context.Context, tx *sql.Tx, owner *LeaseAuthority, id string, nextSeq int64, now time.Time) error {
-	high, err := checkWriteAuthority(ctx, tx, id, owner.token, now)
+// that the owner's lease still carries its token and is live. The expiry
+// is read on the authority's clock when the transaction checks it. It
+// also requires nextSeq to continue the session's session_seq high water.
+// A lease that fails marks the owner lost.
+func checkAppendAuthority(ctx context.Context, tx *sql.Tx, owner *LeaseAuthority, id string, nextSeq int64) error {
+	high, err := checkWriteAuthority(ctx, tx, id, owner.token, owner.leaseNow())
 	if err != nil {
 		if errors.Is(err, session.ErrLeaseLost) {
 			owner.markLost()
@@ -801,11 +815,90 @@ func metadataOf(ctx context.Context, db *sql.DB, id string) (session.Metadata, e
 	return meta, nil
 }
 
+// recordEnvelope is the minimal header a record line carries: its name,
+// session-local sequence and timestamp. An append validates an incoming
+// line with it, and a tolerant read reads an unknown record's header
+// from it. Every other field, such as an origin shaped unlike this
+// build's, is opaque and ignored.
+type recordEnvelope struct {
+	Record string `json:"record"`
+	Seq    int64  `json:"seq"`
+	TS     string `json:"ts"`
+}
+
+// unknownRecord is a stored record whose name the codec does not know.
+//
+// Its header comes from the line's minimal envelope, so a listing still
+// reads its timestamp and a fork copies its payload bytes. The body is
+// not interpreted.
+type unknownRecord struct {
+	core.RecordMeta
+}
+
+// decodeStoredRecord decodes a stored payload with codec.
+//
+// A record name the codec does not know returns an unknownRecord carrying
+// the line's minimal envelope and ignoring every other field. Any other
+// failure is the codec's error.
+func decodeStoredRecord(codec session.Codec, payload []byte) (core.Record, error) {
+	rec, err := codec.Decode(payload)
+	if err == nil {
+		return rec, nil
+	}
+	if code, ok := session.CodeOf(err); !ok || code != session.CodeCodecMismatch {
+		return nil, err
+	}
+	var env recordEnvelope
+	if jerr := json.Unmarshal(payload, &env); jerr != nil || env.Record == "" {
+		return nil, err
+	}
+	return &unknownRecord{RecordMeta: core.RecordMeta{Record: env.Record, Seq: env.Seq, TS: env.TS}}, nil
+}
+
 // readRecordsFor returns a session's records in global row order and their
-// payload size. When seqs is not nil it also collects the rows' global seq
-// numbers, which Fork uses to bound its copy.
+// payload size. A record name the codec does not know fails the read.
+// When seqs is not nil it also collects the rows' global seq numbers,
+// which Fork uses to bound its copy.
 func readRecordsFor(ctx context.Context, db *sql.DB, codec session.Codec, id string, seqs *[]int64) ([]core.Record, int64, error) {
-	rows, err := db.QueryContext(ctx, `SELECT seq,payload FROM records WHERE session_id = ? ORDER BY seq`, id)
+	return readRecordsWith(ctx, db, id, seqs, func(payload []byte, _ string) (core.Record, error) {
+		return codec.Decode(payload)
+	})
+}
+
+// readRecordsTolerating reads a session's records the way readRecordsFor
+// does. A record name the codec does not know becomes an unknownRecord
+// instead of failing the read. Forking uses it, so a session holding a
+// record from another build's vocabulary still forks.
+func readRecordsTolerating(ctx context.Context, db *sql.DB, codec session.Codec, id string, seqs *[]int64) ([]core.Record, int64, error) {
+	return readRecordsWith(ctx, db, id, seqs, func(payload []byte, _ string) (core.Record, error) {
+		return decodeStoredRecord(codec, payload)
+	})
+}
+
+// readRecordsForSummary reads a session's records for the listing
+// projection. A record whose payload carries no timestamp takes the row's
+// persisted created_at, so an unstamped append still counts as activity.
+// The stored payload bytes are not changed.
+func readRecordsForSummary(ctx context.Context, db *sql.DB, codec session.Codec, id string, seqs *[]int64) ([]core.Record, int64, error) {
+	return readRecordsWith(ctx, db, id, seqs, func(payload []byte, createdAt string) (core.Record, error) {
+		rec, err := decodeStoredRecord(codec, payload)
+		if err != nil {
+			return nil, err
+		}
+		if rec.Meta().TS == "" && createdAt != "" {
+			rec.Meta().TS = createdAt
+		}
+		return rec, nil
+	})
+}
+
+// readRecordsWith returns a session's records in global row order, their
+// payload size and optionally their global row sequences, decoding each
+// payload with decode. The row's persisted created_at is passed alongside
+// the payload so a reader can fall back to it without touching the stored
+// bytes.
+func readRecordsWith(ctx context.Context, db *sql.DB, id string, seqs *[]int64, decode func(payload []byte, createdAt string) (core.Record, error)) ([]core.Record, int64, error) {
+	rows, err := db.QueryContext(ctx, `SELECT seq,payload,COALESCE(created_at, '') FROM records WHERE session_id = ? ORDER BY seq`, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -813,16 +906,16 @@ func readRecordsFor(ctx context.Context, db *sql.DB, codec session.Codec, id str
 	var recs []core.Record
 	var size int64
 	for rows.Next() {
-		var payload string
+		var payload, createdAt string
 		var seq int64
-		if err := rows.Scan(&seq, &payload); err != nil {
+		if err := rows.Scan(&seq, &payload, &createdAt); err != nil {
 			return nil, 0, err
 		}
 		if seqs != nil {
 			*seqs = append(*seqs, seq)
 		}
 		size += int64(len(payload))
-		rec, err := codec.Decode([]byte(payload))
+		rec, err := decode([]byte(payload), createdAt)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -831,9 +924,36 @@ func readRecordsFor(ctx context.Context, db *sql.DB, codec session.Codec, id str
 	return recs, size, rows.Err()
 }
 
-// listSessions summarizes every session in the database. now is the clock
-// the lease liveness reads, never a caller-selected retention clock.
-func listSessions(ctx context.Context, db *sql.DB, codec session.Codec, now func() time.Time) ([]session.Listing, error) {
+// sessionSummary is a session's listing together with the record rows the
+// listing was computed from. The pair is the global row sequence of its
+// header record and of its latest record. Prune carries the pair into
+// the delete transaction. It notices a session discarded and recreated,
+// or one that gained records, after selection.
+type sessionSummary struct {
+	Listing   session.Listing
+	HeaderSeq int64
+	LastSeq   int64
+}
+
+// listSessions summarizes every session in the database. leaseNow is the
+// clock the lease liveness reads, never a caller-selected retention
+// clock.
+func listSessions(ctx context.Context, db *sql.DB, codec session.Codec, leaseNow func() time.Time) ([]session.Listing, error) {
+	summaries, err := listSessionSummaries(ctx, db, codec, leaseNow)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]session.Listing, len(summaries))
+	for i, summary := range summaries {
+		out[i] = summary.Listing
+	}
+	return out, nil
+}
+
+// listSessionSummaries summarizes every session in the database and
+// records the header and latest record row sequences of each listing.
+// leaseNow decides whether a session's lease is reported locked.
+func listSessionSummaries(ctx context.Context, db *sql.DB, codec session.Codec, leaseNow func() time.Time) ([]sessionSummary, error) {
 	type sessionRow struct {
 		id           string
 		metadataJSON string
@@ -858,90 +978,121 @@ func listSessions(ctx context.Context, db *sql.DB, codec session.Codec, now func
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	var out []session.Listing
+	var out []sessionSummary
 	for _, row := range sessions {
 		var meta session.Metadata
 		if err := json.Unmarshal([]byte(row.metadataJSON), &meta); err != nil {
 			return nil, err
 		}
-		recs, size, err := readRecordsFor(ctx, db, codec, row.id, nil)
+		var seqs []int64
+		recs, size, err := readRecordsForSummary(ctx, db, codec, row.id, &seqs)
 		if err != nil {
 			return nil, err
 		}
 		sum := session.Projection{}.Summarize(meta, recs)
 		sum.Size = size
-		locked, err := LeaseLocked(db, row.id, now())
+		locked, err := LeaseLocked(db, row.id, leaseNow())
 		if err != nil {
 			return nil, err
 		}
 		sum.Locked = locked
-		out = append(out, sum)
+		summary := sessionSummary{Listing: sum}
+		if len(seqs) > 0 {
+			summary.HeaderSeq = seqs[0]
+			summary.LastSeq = seqs[len(seqs)-1]
+		}
+		out = append(out, summary)
 	}
 	return out, nil
 }
 
 // pruneSessions deletes the sessions a policy marks, rechecking and
 // deleting each candidate's rows in one immediate transaction.
-func pruneSessions(ctx context.Context, db *sql.DB, codec session.Codec, now func() time.Time, policy session.Policy) (*session.PruneResult, error) {
+//
+// leaseNow decides lease liveness. retentionNow is the clock a policy
+// without its own Now reads, and policy.Now outranks it for retention;
+// neither retention clock decides lease ownership.
+//
+// The recheck refuses a candidate whose lease is live, and one whose
+// session changed after selection. A session discarded and recreated
+// under the same id has a different header row. A session that gained a
+// record has a different latest row.
+func pruneSessions(ctx context.Context, db *sql.DB, codec session.Codec, leaseNow, retentionNow func() time.Time, policy session.Policy) (*session.PruneResult, error) {
 	if policy.MaxAge <= 0 && policy.Keep <= 0 {
 		return nil, session.ErrNoPolicy
 	}
-	retentionNow := policy.Now
-	if retentionNow.IsZero() {
-		retentionNow = now()
+	retention := policy.Now
+	if retention.IsZero() {
+		retention = retentionNow()
 	}
-	summaries, err := listSessions(ctx, db, codec, now)
+	summaries, err := listSessionSummaries(ctx, db, codec, leaseNow)
 	if err != nil {
 		return nil, err
 	}
-	byActivity, marked := session.MarkedBy(policy, summaries, retentionNow)
+	listings := make([]session.Listing, len(summaries))
+	selected := make(map[string]sessionSummary, len(summaries))
+	for i, summary := range summaries {
+		listings[i] = summary.Listing
+		selected[summary.Listing.ID] = summary
+	}
+	byActivity, marked := session.MarkedBy(policy, listings, retention)
 	result := &session.PruneResult{}
-	for _, sum := range byActivity {
-		if !marked(sum) {
+	for _, listing := range byActivity {
+		if !marked(listing) {
 			continue
 		}
 		// A live-leased session is never pruned: the lease holds it.
-		leased, err := LeaseLocked(db, sum.ID, now())
+		leased, err := LeaseLocked(db, listing.ID, leaseNow())
 		if err != nil {
 			return nil, err
 		}
 		if leased {
-			result.Skipped = append(result.Skipped, sum)
+			result.Skipped = append(result.Skipped, listing)
 			continue
 		}
 		if policy.DryRun {
-			result.Deleted = append(result.Deleted, sum)
+			result.Deleted = append(result.Deleted, listing)
 			continue
 		}
 		if beforePruneDelete != nil {
-			beforePruneDelete(sum.ID)
+			beforePruneDelete(listing.ID)
 		}
-		deleted, err := deletePrunedSession(ctx, db, sum.ID, now)
+		deleted, err := deletePrunedSession(ctx, db, listing.ID, selected[listing.ID], leaseNow)
 		if err != nil {
 			return nil, err
 		}
 		if !deleted {
-			result.Skipped = append(result.Skipped, sum)
+			result.Skipped = append(result.Skipped, listing)
 			continue
 		}
-		result.Deleted = append(result.Deleted, sum)
+		result.Deleted = append(result.Deleted, listing)
 	}
 	return result, nil
 }
 
-// deletePrunedSession deletes one pruning candidate unless its lease is
-// live at the clock sampled inside the deleting transaction.
-func deletePrunedSession(ctx context.Context, db *sql.DB, id string, now func() time.Time) (bool, error) {
+// deletePrunedSession deletes one pruning candidate in one immediate
+// transaction. It refuses the candidate when its lease is live at the
+// clock sampled inside that transaction. It also refuses a session no
+// longer the one the prune selected.
+func deletePrunedSession(ctx context.Context, db *sql.DB, id string, selected sessionSummary, leaseNow func() time.Time) (bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	locked, err := leaseLocked(tx, id, now())
+	locked, err := leaseLocked(tx, id, leaseNow())
 	if err != nil {
 		return false, err
 	}
 	if locked {
+		tx.Rollback()
+		return false, nil
+	}
+	var headerSeq, lastSeq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(seq), 0), COALESCE(MAX(seq), 0) FROM records WHERE session_id = ?`, id).Scan(&headerSeq, &lastSeq); err != nil {
+		return false, err
+	}
+	if headerSeq != selected.HeaderSeq || lastSeq != selected.LastSeq {
 		tx.Rollback()
 		return false, nil
 	}
@@ -972,14 +1123,15 @@ func deleteSessionRows(ctx context.Context, tx *sql.Tx, id string) error {
 }
 
 // discardSession deletes a session unless another opener holds its lease,
-// in one immediate transaction.
-func discardSession(ctx context.Context, db *sql.DB, now func() time.Time, id string) error {
+// in one immediate transaction. leaseNow is the clock the lease liveness
+// reads.
+func discardSession(ctx context.Context, db *sql.DB, leaseNow func() time.Time, id string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	locked, err := leaseLocked(tx, id, now())
+	locked, err := leaseLocked(tx, id, leaseNow())
 	if err != nil {
 		return err
 	}
@@ -1002,7 +1154,7 @@ func forkSession(ctx context.Context, db *sql.DB, codec session.Codec, now func(
 	// One SELECT gives us a WAL snapshot without reserving the writer
 	// while we decode the history and fold the pending state.
 	var seqs []int64
-	recs, _, err := readRecordsFor(ctx, db, codec, id, &seqs)
+	recs, _, err := readRecordsTolerating(ctx, db, codec, id, &seqs)
 	if err != nil {
 		return session.Metadata{}, err
 	}

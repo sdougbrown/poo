@@ -280,7 +280,8 @@ func applyV1(tx *sql.Tx) error {
 // The backfill reads the records in global row order in bounded pages.
 // It validates each payload's sequence per session: a session's first
 // record is sequence 1, and every later record continues its previous
-// sequence. A missing, zero, duplicate, out-of-order or gapped sequence
+// sequence. A global row sequence that is not positive, or a payload
+// sequence that is missing, zero, duplicate, out-of-order or gapped,
 // fails the migration as ErrSchema. The transaction's rollback leaves the
 // database at version 1.
 //
@@ -288,6 +289,13 @@ func applyV1(tx *sql.Tx) error {
 // A writer that predates the column fails its insert instead of leaving a
 // row outside the session's sequence.
 func applyV2(tx *sql.Tx) error {
+	var nonpositive int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM records WHERE seq <= 0`).Scan(&nonpositive); err != nil {
+		return fmt.Errorf("%w: %w", ErrSchema, err)
+	}
+	if nonpositive > 0 {
+		return fmt.Errorf("%w: %w", ErrSchema, fmt.Errorf("%d record row(s) carry a nonpositive sequence", nonpositive))
+	}
 	if _, err := tx.Exec(`ALTER TABLE records ADD COLUMN session_seq INTEGER`); err != nil {
 		return fmt.Errorf("%w: %w", ErrSchema, err)
 	}
@@ -360,13 +368,13 @@ func applyV2(tx *sql.Tx) error {
 		)`,
 		`CREATE TRIGGER IF NOT EXISTS records_session_seq_insert
 		 BEFORE INSERT ON records
-		 WHEN NEW.session_seq IS NULL OR NEW.session_seq <= 0
+		 WHEN typeof(NEW.session_seq) <> 'integer' OR NEW.session_seq <= 0
 		 BEGIN
 			SELECT RAISE(ABORT, 'records.session_seq must be a positive integer');
 		 END`,
 		`CREATE TRIGGER IF NOT EXISTS records_session_seq_update
 		 BEFORE UPDATE OF session_seq ON records
-		 WHEN NEW.session_seq IS NULL OR NEW.session_seq <= 0
+		 WHEN typeof(NEW.session_seq) <> 'integer' OR NEW.session_seq <= 0
 		 BEGIN
 			SELECT RAISE(ABORT, 'records.session_seq must be a positive integer');
 		 END`,
