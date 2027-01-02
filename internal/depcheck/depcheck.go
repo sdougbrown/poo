@@ -53,6 +53,10 @@
 //     the core package, the session package and the shared wire
 //     vocabulary. It is the HTTP handler over a store backend and
 //     carries no SQL or store client of its own
+//   - the session/remote package may import the standard library, the
+//     core package, the session package and the shared wire vocabulary.
+//     It is the HTTP client store, and carries no SQL or service
+//     handler of its own
 //   - the server/standard package may import the server package and the
 //     tools, executors, launchers and profiles it composes, with their
 //     closure, and no client or UI package: it is the composition
@@ -265,6 +269,10 @@ func (c Checker) rules() []rule {
 		// auth and backend interface. It reaches only the core, session and
 		// shared wire vocabulary.
 		{path: m + "/session/remoteserve", allowed: []string{m + "/core", m + "/session", m + "/session/remotewire"}},
+		// The remote session store client: the HTTP client store over the
+		// shared wire vocabulary. It reaches only the core, session and
+		// shared wire vocabulary, and no service handler or SQL.
+		{path: m + "/session/remote", allowed: []string{m + "/core", m + "/session", m + "/session/remotewire"}},
 		{path: m + "/safety/exec"},
 		{path: m + "/safety/exec/bwrap", allowed: []string{m + "/safety/exec"}},
 		{path: m + "/safety/protect"},
