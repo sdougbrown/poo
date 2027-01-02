@@ -67,6 +67,8 @@
 //     cmd/poo and embedders share, and reaches the wire only through server
 //   - the server/standard/sqlite package may import the settings, the
 //     session package and the session/sqlite store it registers
+//   - the server/standard/remote package may import the settings, the
+//     session package and the session/remote store it registers
 //   - the tool/cliregistry package may import the standard library, the core
 //     package, the cli package, the prompt package, the decide package, the
 //     bash package, the arguments' shared JSON rules and the packages outside
@@ -549,6 +551,60 @@ func (c Checker) rules() []rule {
 				m + "/safety/protect",
 				m + "/session",
 				m + "/session/sqlite",
+			},
+			external: true,
+		},
+		// The opt-in remote store registration beside the standard
+		// composition: it opens the session/remote client and shares the
+		// settings package's closure with its sibling.
+		{
+			path: m + "/server/standard/remote",
+			allowed: []string{
+				m + "/config",
+				m + "/config/internal/piimport",
+				m + "/config/profile",
+				m + "/core",
+				m + "/core/decide",
+				m + "/core/prompt",
+				m + "/core/prompt/agentsmd",
+				m + "/ext/cli",
+				m + "/ext/compact/handoff",
+				m + "/ext/compact/internal/cut",
+				m + "/ext/compact/mine",
+				m + "/ext/compact/native",
+				m + "/ext/compact/pointer",
+				m + "/ext/compact/summary",
+				m + "/ext/feed",
+				m + "/ext/lsp/manifest",
+				m + "/ext/lsp/wire",
+				m + "/ext/mcp/manifest",
+				m + "/ext/mcp/wire",
+				m + "/ext/skill",
+				m + "/internal/caps",
+				m + "/internal/configdir",
+				m + "/internal/feedrecord",
+				m + "/provider/anthropic",
+				m + "/provider/auth",
+				m + "/provider/catalog",
+				m + "/provider/claudeagent",
+				m + "/provider/ollamacloud",
+				m + "/provider/codex",
+				m + "/provider/embed",
+				m + "/provider/internal/anthropic",
+				m + "/provider/internal/chat",
+				m + "/provider/internal/responses",
+				m + "/provider/internal/support",
+				m + "/provider/internal/transport",
+				m + "/provider/openai",
+				m + "/provider/responses",
+				m + "/safety/exec",
+				m + "/safety/hook",
+				m + "/safety/perm",
+				m + "/safety/perm/decide",
+				m + "/safety/protect",
+				m + "/session",
+				m + "/session/remote",
+				m + "/session/remotewire",
 			},
 			external: true,
 		},

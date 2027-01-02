@@ -406,6 +406,12 @@
     },
     "session.durable.store": {
       "isEmpty": "string"
+    },
+    "session.durable.remote.url": {
+      "isEmpty": "string"
+    },
+    "session.durable.remote.credential_env": {
+      "isEmpty": "string"
     }
   },
   "conditions": {
@@ -606,8 +612,8 @@
       "type": "check",
       "field": "session.durable.store",
       "op": "matches",
-      "pattern": "^(file|sqlite)$",
-      "reason": "session.durable.store must be file or sqlite"
+      "pattern": "^(file|sqlite|remote)$",
+      "reason": "session.durable.store must be file, sqlite or remote"
     },
     {
       "type": "check",

@@ -58,9 +58,19 @@ func (r *Runtime) ModelAPIKey(name string) string {
 // registers a backend of its own leaves the registry the way it found
 // it.
 func RegisterStoreBackendForTest(name string, fn StoreOpener) func() {
+	return registerStoreBackendForTest(name, storeBackendEntry{opener: fn})
+}
+
+// RegisterDirlessStoreBackendForTest registers a dir-less store opener
+// for a test and returns the cleanup that restores the previous entry.
+func RegisterDirlessStoreBackendForTest(name string, fn StoreOpener) func() {
+	return registerStoreBackendForTest(name, storeBackendEntry{opener: fn, dirless: true})
+}
+
+func registerStoreBackendForTest(name string, backend storeBackendEntry) func() {
 	storeBackendsMu.Lock()
 	prev, hadPrev := storeBackends[name]
-	storeBackends[name] = fn
+	storeBackends[name] = backend
 	storeBackendsMu.Unlock()
 	return func() {
 		storeBackendsMu.Lock()

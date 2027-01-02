@@ -3802,6 +3802,19 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 			scrub.Names = append(scrub.Names, provider.Env)
 		}
 	}
+	// The remote session store's credential variable names a credential: a
+	// model-invoked child must not read the bearer token through it. A
+	// project runtime built over a shared server scrubs the base runtime's
+	// selector too, whatever the project's own settings name.
+	remoteCredentialEnvs := []string{settings.DurableSettings().RemoteCredentialEnv}
+	if base := opts.BaseRuntime; base != nil && base.Settings != nil {
+		remoteCredentialEnvs = append(remoteCredentialEnvs, base.Settings.DurableSettings().RemoteCredentialEnv)
+	}
+	for _, name := range remoteCredentialEnvs {
+		if name != "" && !slices.Contains(scrub.Names, name) {
+			scrub.Names = append(scrub.Names, name)
+		}
+	}
 	r.Env = exec.ScrubEnv(os.Environ(), scrub)
 	// A launcher's credentials are different: poo's own subsystems need them,
 	// and a model-invoked subprocess must not see them. They stay in Env and
@@ -5154,15 +5167,7 @@ func (r *Runtime) OpenStore(mode, dir string) (session.Store, error) {
 			dir = r.SessionDir
 		}
 		settings := r.Settings.DurableSettings()
-		opener, ok := storeBackend(settings.Store)
-		if !ok {
-			return nil, &Error{
-				Code:    CodeUnsupported,
-				Field:   "session.durable.store",
-				Message: "no store backend is registered for " + settings.Store,
-			}
-		}
-		return opener(dir, settings, r.Build)
+		return openDurableStoreByName(settings, dir, r.Build)
 	case string(session.ModeEphemeral):
 		return session.NewMemory(), nil
 	}
@@ -5180,8 +5185,13 @@ type DurableSettings struct {
 	LeaseTTL time.Duration
 	// AutoResume says a loaded session resumes its run itself.
 	AutoResume bool
-	// Store is the store's name: "file" or "sqlite".
+	// Store is the store's name: "file", "sqlite" or "remote".
 	Store string
+	// RemoteURL is the remote store service's URL.
+	RemoteURL string
+	// RemoteCredentialEnv is the environment variable the remote store's
+	// bearer token is read from.
+	RemoteCredentialEnv string
 }
 
 // DurableSettings returns the durable mode's settings with the
@@ -5205,7 +5215,46 @@ func (s *Settings) DurableSettings() DurableSettings {
 	if durable.Store != nil && *durable.Store != "" {
 		out.Store = *durable.Store
 	}
+	if durable.Remote.URL != nil {
+		out.RemoteURL = *durable.Remote.URL
+	}
+	if durable.Remote.CredentialEnv != nil {
+		out.RemoteCredentialEnv = *durable.Remote.CredentialEnv
+	}
 	return out
+}
+
+// OpenSessionStore opens the store the settings select, without
+// resolving a model or building a runtime.
+//
+// A durable mode dispatches on the settings' store name through the same
+// opener Runtime.OpenStore uses. A logged or ephemeral mode opens the
+// file store in the session directory. The store carries the process's
+// build, so a session written by another build loads with a warning.
+func OpenSessionStore(settings *Settings, overrides Overrides, build poo.BuildInfo) (session.Store, error) {
+	dir, err := SessionDirectory(settings, overrides)
+	if err != nil {
+		return nil, err
+	}
+	if SessionMode(settings, overrides) == string(session.ModeDurable) {
+		return openDurableStoreByName(settings.DurableSettings(), dir, build)
+	}
+	return session.NewStore(dir, session.WithBuild(build))
+}
+
+// openDurableStoreByName opens the durable store the settings' store name
+// names. A name with no registered backend is refused with the field the
+// settings named.
+func openDurableStoreByName(settings DurableSettings, dir string, build poo.BuildInfo) (session.Store, error) {
+	backend, ok := storeBackend(settings.Store)
+	if !ok {
+		return nil, &Error{
+			Code:    CodeUnsupported,
+			Field:   "session.durable.store",
+			Message: "no store backend is registered for " + settings.Store,
+		}
+	}
+	return backend.opener(dir, settings, build)
 }
 
 // StoreOpener opens the store a session's records go to.
@@ -5225,12 +5274,19 @@ func (s *Settings) DurableSettings() DurableSettings {
 // to.
 type StoreOpener func(dir string, settings DurableSettings, build poo.BuildInfo) (session.Store, error)
 
+// storeBackendEntry is one registered backend: its opener and whether the
+// store keeps no directory.
+type storeBackendEntry struct {
+	opener  StoreOpener
+	dirless bool
+}
+
 var (
 	// storeBackends are the store openers, by the settings' store
 	// name. "file" is built in; a binary registers the rest.
 	storeBackendsMu sync.Mutex
-	storeBackends   = map[string]StoreOpener{
-		"file": openFileStore,
+	storeBackends   = map[string]storeBackendEntry{
+		"file": {opener: openFileStore},
 	}
 )
 
@@ -5243,12 +5299,26 @@ var (
 // registration. A nil opener is refused: the open would panic on the
 // call.
 func RegisterStoreBackend(name string, fn StoreOpener) error {
-	if fn == nil {
+	return registerStoreBackend(name, storeBackendEntry{opener: fn})
+}
+
+// RegisterDirlessStoreBackend registers the opener of a store backend
+// that keeps no session directory, such as the remote store.
+//
+// The name is the settings' session.durable.store value. A nil opener is
+// refused the way RegisterStoreBackend refuses one.
+func RegisterDirlessStoreBackend(name string, fn StoreOpener) error {
+	return registerStoreBackend(name, storeBackendEntry{opener: fn, dirless: true})
+}
+
+// registerStoreBackend records one backend in the registry.
+func registerStoreBackend(name string, backend storeBackendEntry) error {
+	if backend.opener == nil {
 		return &Error{Code: CodeInvalid, Message: "the store backend's opener is nil"}
 	}
 	storeBackendsMu.Lock()
 	defer storeBackendsMu.Unlock()
-	storeBackends[name] = fn
+	storeBackends[name] = backend
 	return nil
 }
 
@@ -5261,12 +5331,19 @@ func StoreBackendRegistered(name string) bool {
 	return ok
 }
 
-// storeBackend returns the opener the settings' store name names.
-func storeBackend(name string) (StoreOpener, bool) {
+// StoreBackendDirless reports whether the named store backend keeps no
+// session directory. An unknown backend is not dir-less.
+func StoreBackendDirless(name string) bool {
+	backend, ok := storeBackend(name)
+	return ok && backend.dirless
+}
+
+// storeBackend returns the backend the settings' store name names.
+func storeBackend(name string) (storeBackendEntry, bool) {
 	storeBackendsMu.Lock()
 	defer storeBackendsMu.Unlock()
-	fn, ok := storeBackends[name]
-	return fn, ok
+	backend, ok := storeBackends[name]
+	return backend, ok
 }
 
 // openFileStore opens the file store a durable session's records go

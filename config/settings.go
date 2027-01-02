@@ -1068,7 +1068,23 @@ type Durable struct {
 	// default is false: the session holds the run, idle, until it is
 	// asked.
 	AutoResume *bool `json:"auto_resume,omitempty"`
-	// Store is the store the sessions live in: "file" or "sqlite".
-	// The default is "file".
+	// Store is the store the sessions live in: "file", "sqlite" or
+	// "remote". The default is "file".
 	Store *string `json:"store,omitempty"`
+	// Remote are the remote store's settings: the service's URL, and
+	// the environment variable the bearer token is read from.
+	Remote Remote `json:"remote,omitempty"`
+}
+
+// Remote are the remote store's settings.
+//
+// A remote store keeps its sessions in a service reached over HTTP(S).
+// The URL names the service. The credential environment variable names
+// the variable the bearer token is read from.
+type Remote struct {
+	// URL is the service's base URL: an http or https URL with a host.
+	URL *string `json:"url,omitempty"`
+	// CredentialEnv is the environment variable the bearer token is read
+	// from.
+	CredentialEnv *string `json:"credential_env,omitempty"`
 }

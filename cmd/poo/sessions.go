@@ -190,7 +190,7 @@ func handleSessionsPrune(inv clicontract.Invocation, stdout, stderr io.Writer) e
 
 // openStore opens the store the sessions live in with the settings the
 // caller already resolved.
-func (o *sessionsOptions) openStore(settings *config.Settings) (*session.FileStore, error) {
+func (o *sessionsOptions) openStore(settings *config.Settings) (session.Store, error) {
 	overrides, err := o.overrides()
 	if err != nil {
 		return nil, err
@@ -271,12 +271,8 @@ func (s pathScope) matches(path string) bool {
 }
 
 // openSessionStore opens the store the sessions live in: the settings'
-// directory, with the command line's override, and the leading ~
-// expanded.
-func openSessionStore(settings *config.Settings, overrides config.Overrides) (*session.FileStore, error) {
-	dir, err := config.SessionDirectory(settings, overrides)
-	if err != nil {
-		return nil, err
-	}
-	return session.NewStore(dir)
+// selected backend, with the command line's overrides and the build the
+// binary runs as.
+func openSessionStore(settings *config.Settings, overrides config.Overrides) (session.Store, error) {
+	return config.OpenSessionStore(settings, overrides, core.BuildInfo{Name: "poo", Version: buildVersion().String()})
 }

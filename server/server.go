@@ -432,7 +432,7 @@ func (f *Server) openingModel(o openingState, name string) (core.ModelInfo, bool
 // take effect on the next session open without restarting the shared server;
 // base HTTP transport and identical base catalogs are still reused via
 // opts.BaseRuntime.
-func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) (openingState, error) {
+func (f *Server) projectRuntime(dir, profileName, model, requestedMode string, restoring bool) (openingState, error) {
 	opts := f.build
 	opts.WorkingDir = dir
 	opts.BaseRuntime = f.runtime
@@ -441,6 +441,15 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 	_, opts.Settings, err = config.DiscoverAndLoad(f.explicitSettings, dir, false)
 	if err != nil {
 		return openingState{}, err
+	}
+	if f.runtime.SessionMode == string(session.ModeDurable) &&
+		config.StoreBackendDirless(f.runtime.Settings.DurableSettings().Store) &&
+		config.SessionMode(opts.Settings, opts.Overrides) == string(session.ModeLogged) {
+		if requestedMode == string(session.ModeEphemeral) {
+			opts.Overrides.SessionMode = string(session.ModeEphemeral)
+		} else {
+			return openingState{}, f.refuseDirlessSessionMode(string(session.ModeLogged))
+		}
 	}
 	if opts.Overrides.SessionDir == "" && opts.Settings.Session.Dir != nil {
 		root, err := config.SessionDirectory(opts.Settings, opts.Overrides)
@@ -507,15 +516,71 @@ func (f *Server) projectRuntime(dir, profileName, model string, restoring bool) 
 	return openingState{runtime: r, qualified: qualified}, nil
 }
 
+// refuseDirlessSessionMode refuses a session mode the server's durable
+// directory-less store cannot hold. Such a store serves only durable
+// sessions, so a logged session would be unreachable after creation or
+// reopening.
+func (f *Server) refuseDirlessSessionMode(mode string) error {
+	if f.runtime.SessionMode != string(session.ModeDurable) {
+		return nil
+	}
+	store := f.runtime.Settings.DurableSettings().Store
+	if !config.StoreBackendDirless(store) {
+		return nil
+	}
+	return &config.Error{
+		Code:    config.CodeUnsupported,
+		Field:   "session.mode",
+		Message: fmt.Sprintf("this server's store %q keeps no directory: it serves no %q session", store, mode),
+	}
+}
+
+// refuseUndiscoverableDirlessProject refuses a durable session on a shared
+// server whose configured durable store keeps no directory while the server
+// serves another mode. Lookup and listing search the configured store in the
+// server's own mode, so a session cannot be discovered or reached there.
+func (f *Server) refuseUndiscoverableDirlessProject(runtime *config.Runtime, mode string) error {
+	if f.roots == nil || mode != string(session.ModeDurable) || f.runtime.SessionMode == string(session.ModeDurable) {
+		return nil
+	}
+	store := runtime.Settings.DurableSettings().Store
+	if !config.StoreBackendDirless(store) {
+		return nil
+	}
+	return &config.Error{
+		Code:    config.CodeUnsupported,
+		Field:   "session.mode",
+		Message: fmt.Sprintf("this server is in the %q mode: it cannot discover a session in its %q store", f.runtime.SessionMode, store),
+	}
+}
+
 func (f *Server) checkDurableStore(runtime *config.Runtime, mode string) error {
 	if f.roots == nil || mode != string(session.ModeDurable) {
 		return nil
 	}
-	if got, want := runtime.Settings.DurableSettings().Store, f.runtime.Settings.DurableSettings().Store; got != want {
+	got, want := runtime.Settings.DurableSettings(), f.runtime.Settings.DurableSettings()
+	if got.Store != want.Store {
 		return &config.Error{
 			Code:    config.CodeUnsupported,
 			Field:   "session.durable.store",
-			Message: fmt.Sprintf("project store %q differs from server store %q", got, want),
+			Message: fmt.Sprintf("project store %q differs from server store %q", got.Store, want.Store),
+		}
+	}
+	if !config.StoreBackendDirless(got.Store) {
+		return nil
+	}
+	if got.RemoteURL != want.RemoteURL {
+		return &config.Error{
+			Code:    config.CodeUnsupported,
+			Field:   "session.durable.remote.url",
+			Message: "project remote store URL differs from the server remote store URL",
+		}
+	}
+	if got.RemoteCredentialEnv != want.RemoteCredentialEnv {
+		return &config.Error{
+			Code:    config.CodeUnsupported,
+			Field:   "session.durable.remote.credential_env",
+			Message: fmt.Sprintf("project credential environment variable %q differs from server %q", got.RemoteCredentialEnv, want.RemoteCredentialEnv),
 		}
 	}
 	return nil
@@ -746,7 +811,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	if f.roots != nil {
 		workDir, err = filepath.Abs(workDir)
 		if err == nil {
-			opening, err = f.projectRuntime(workDir, params.Profile, model, false)
+			opening, err = f.projectRuntime(workDir, params.Profile, model, params.Mode, false)
 		}
 	} else {
 		var r *config.Runtime
@@ -781,6 +846,14 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	}
 	if err := f.checkDurableStore(runtime, mode); err != nil {
 		return nil, nil, err
+	}
+	if err := f.refuseUndiscoverableDirlessProject(runtime, mode); err != nil {
+		return nil, nil, err
+	}
+	if mode == string(session.ModeLogged) {
+		if err := f.refuseDirlessSessionMode(mode); err != nil {
+			return nil, nil, err
+		}
 	}
 	// The modes this process can serve are the ones the handshake
 	// announced. In multi-repo mode each project runtime owns its own
@@ -1050,6 +1123,64 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	return sess, info, nil
 }
 
+// discoverStores visits the stores session lookup and listing search, in
+// order, with the directory each store keeps its sessions in. It closes
+// the stores the visit does not keep.
+//
+// A durable backend that keeps no directory is opened once and ignores
+// any directory hint, reporting an empty directory. An unregistered
+// durable backend is refused before any directory is stated.
+func (f *Server) discoverStores(explicit string, visit func(store session.Store, dir string) (keep bool, err error)) error {
+	if f.runtime.SessionMode == string(session.ModeDurable) {
+		name := f.runtime.Settings.DurableSettings().Store
+		if !config.StoreBackendRegistered(name) {
+			return &config.Error{
+				Code:    config.CodeUnsupported,
+				Field:   "session.durable.store",
+				Message: "no store backend is registered for " + name,
+			}
+		}
+		if config.StoreBackendDirless(name) {
+			store, err := f.runtime.OpenStore(f.runtime.SessionMode, "")
+			if err != nil {
+				return err
+			}
+			keep, err := visit(store, "")
+			if !keep || err != nil {
+				_ = store.Close()
+			}
+			return err
+		}
+	}
+	dirs := f.roots.dirs(f.runtime.SessionDir)
+	if explicit != "" {
+		dirs = []string{explicit}
+	}
+	for _, dir := range dirs {
+		stores, err := f.existingStores(dir)
+		if errors.Is(err, session.ErrSessionNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for i, store := range stores {
+			keep, err := visit(store, dir)
+			if err != nil || keep {
+				if !keep || err != nil {
+					_ = store.Close()
+				}
+				for _, extra := range stores[i+1:] {
+					_ = extra.Close()
+				}
+				return err
+			}
+			_ = store.Close()
+		}
+	}
+	return nil
+}
+
 func (f *Server) existingStores(dir string) ([]session.Store, error) {
 	// Opening a missing store would recreate a deleted root.
 	if _, err := os.Stat(dir); err != nil {
@@ -1099,36 +1230,39 @@ func pathRunsThroughFile(path string) bool {
 }
 
 func (f *Server) sessionStore(ctx context.Context, id, explicit string) (session.Store, session.Metadata, string, error) {
-	dirs := []string{explicit}
-	if explicit == "" {
-		dirs = f.roots.dirs(f.runtime.SessionDir)
-	}
-	for _, dir := range dirs {
-		stores, err := f.existingStores(dir)
-		if err != nil {
-			if !errors.Is(err, session.ErrSessionNotFound) {
-				return nil, session.Metadata{}, "", err
-			}
-			continue
+	var (
+		found session.Store
+		meta  session.Metadata
+		dir   string
+	)
+	err := f.discoverStores(explicit, func(store session.Store, storeDir string) (bool, error) {
+		m, err := store.Metadata(ctx, id)
+		if err == nil {
+			found, meta, dir = store, m, storeDir
+			return true, nil
 		}
-		for i, store := range stores {
-			meta, err := store.Metadata(ctx, id)
-			if err == nil {
-				for _, extra := range stores[i+1:] {
-					_ = extra.Close()
-				}
-				return store, meta, dir, nil
-			}
-			_ = store.Close()
-			if !errors.Is(err, session.ErrSessionNotFound) {
-				for _, extra := range stores[i+1:] {
-					_ = extra.Close()
-				}
-				return nil, session.Metadata{}, "", err
-			}
+		if errors.Is(err, session.ErrSessionNotFound) {
+			return false, nil
+		}
+		return false, err
+	})
+	if err != nil {
+		return nil, session.Metadata{}, "", err
+	}
+	if found == nil {
+		return nil, session.Metadata{}, "", session.ErrSessionNotFound
+	}
+	if meta.Mode != session.ModeDurable {
+		if err := f.refuseDirlessSessionMode(string(meta.Mode)); err != nil {
+			_ = found.Close()
+			return nil, session.Metadata{}, "", err
 		}
 	}
-	return nil, session.Metadata{}, "", session.ErrSessionNotFound
+	if err := f.refuseUndiscoverableDirlessProject(f.runtime, string(meta.Mode)); err != nil {
+		_ = found.Close()
+		return nil, session.Metadata{}, "", err
+	}
+	return found, meta, dir, nil
 }
 
 func (f *Server) refuseEphemeral() error {
@@ -1163,7 +1297,7 @@ func (f *Server) runtimeForLoad(meta session.Metadata) (openingState, error) {
 		if err != nil {
 			return openingState{}, err
 		}
-		return f.projectRuntime(dir, meta.Profile, model, true)
+		return f.projectRuntime(dir, meta.Profile, model, string(meta.Mode), true)
 	}
 	if model != "" && !f.servesModel(model) {
 		model = ""
@@ -1421,30 +1555,21 @@ func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (
 	limit := params.Limit
 	var listings []session.Listing
 	seen := map[string]bool{}
-	for _, dir := range f.roots.dirs(f.runtime.SessionDir) {
-		stores, err := f.existingStores(dir)
-		if errors.Is(err, session.ErrSessionNotFound) {
-			continue
-		}
+	err := f.discoverStores("", func(store session.Store, _ string) (bool, error) {
+		rows, err := store.List(ctx)
 		if err != nil {
-			return protocol.ListResult{}, err
+			return false, err
 		}
-		for i, store := range stores {
-			rows, err := store.List(ctx)
-			_ = store.Close()
-			if err != nil {
-				for _, extra := range stores[i+1:] {
-					_ = extra.Close()
-				}
-				return protocol.ListResult{}, err
-			}
-			for _, row := range rows {
-				if !seen[row.ID] {
-					seen[row.ID] = true
-					listings = append(listings, row)
-				}
+		for _, row := range rows {
+			if !seen[row.ID] {
+				seen[row.ID] = true
+				listings = append(listings, row)
 			}
 		}
+		return false, nil
+	})
+	if err != nil {
+		return protocol.ListResult{}, err
 	}
 	sort.Slice(listings, func(i, j int) bool { return listings[i].ID > listings[j].ID })
 	result := protocol.ListResult{Sessions: []protocol.SessionRow{}}

@@ -1067,6 +1067,9 @@ func TestADurableStoreNameIsChecked(t *testing.T) {
 	if code, ok := config.CodeOf(err); !ok || code != config.CodeInvalid {
 		t.Errorf("the code is %q, want %q", code, config.CodeInvalid)
 	}
+	if !strings.Contains(err.Error(), "remote") {
+		t.Errorf("the error is %v, want it to name the remote backend", err)
+	}
 
 	settings, err := config.Parse([]byte(theModelSettings+"session:\n  mode: durable\n  durable:\n    store: sqlite\n"), config.FormatYAML)
 	if err != nil {
@@ -1097,9 +1100,9 @@ func TestARegisteredStoreBackendIsUsed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
-	// The settings accept only "file" or "sqlite"; the open dispatches
-	// on the name the settings resolve to, so the test names the
-	// backend it registered.
+	// The settings accept only "file", "sqlite" or "remote". The open
+	// dispatches on the name the settings resolve to, so the test names
+	// the backend it registered.
 	*settings.Session.Durable.Store = name
 	runtime := build(t, settings, config.Overrides{})
 	store, err := runtime.OpenStore("durable", t.TempDir())
